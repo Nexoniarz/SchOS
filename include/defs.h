@@ -404,6 +404,10 @@ void            fb_mapped(void);
 int             fbread(struct inode*, uint, char*, int);
 int             fbwrite(struct inode*, uint, char*, int);
 int             fb_ioctl(int request, addr_t arg);
+// dev/disk.c -- /dev/hdN, raw seekable access to a whole disk. The minor is the
+// IDE device number. Writes bypass every filesystem above them.
+int             diskread(struct inode*, uint, char*, int);
+int             diskwrite(struct inode*, uint, char*, int);
 // drivers/net/e1000 -- raw Ethernet. No protocol stack above it yet, so these
 // are the whole interface: queue a frame, take a frame, and the MAC.
 int             e1000_transmit(const void *frame, int len);

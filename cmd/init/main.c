@@ -56,6 +56,16 @@ main(void)
     mknod("/dev/input/event0", 7, 0);   // keyboard
     mknod("/dev/input/event1", 7, 1);   // mouse
 
+    // Raw disks (kernel/dev/disk.c). The minor is the IDE device number, so
+    // hda is the disk the kernel booted from and hdb the second channel.
+    //
+    // Created unconditionally, the same way every other node here is: opening
+    // one when no drive is there fails with ENXIO, which is a better answer
+    // than a missing path, and it keeps this list a description of the device
+    // model rather than of one machine's hardware.
+    mknod("/dev/hda",      8,  0);
+    mknod("/dev/hdb",      8,  1);
+
     // --- /proc -----------------------------------------------------------
     // Synthesised status files, major 6 (kernel/dev/procfs.c). These are the
     // global ones; per-process /proc/<pid>/ directories need synthetic

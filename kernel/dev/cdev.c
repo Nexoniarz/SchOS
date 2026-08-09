@@ -104,4 +104,8 @@ struct devsw devsw[] = {
   // /dev/input/eventN (major 7) — raw evdev events, kernel/dev/input.c. The
   // minor is the device index, so event0 is the keyboard and event1 the mouse.
   [7] = { inputread, inputwrite, inputready, inputclose, inputopen },
+  // /dev/hdN (major 8) — raw disks, kernel/dev/disk.c. The minor is the IDE
+  // device number. No `ready` hook: a disk is always ready, which is what
+  // fileread assumes when one is absent.
+  [8] = { diskread,  diskwrite  },
 };

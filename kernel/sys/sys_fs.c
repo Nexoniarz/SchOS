@@ -47,6 +47,17 @@ struct linux_stat {
 #define LINUX_S_IFREG  0100000
 #define LINUX_S_IFLNK  0120000
 
+// Linux's dev_t: 12 bits of major and 8 of minor packed into the low 32, with
+// the overflow of each above that. Spelled out in full rather than as
+// (major << 8 | minor), because that is how the other side decodes it and a
+// shortcut here would only work while both numbers stayed small.
+static uint64
+linux_makedev(uint32 major, uint32 minor)
+{
+    return ((uint64)(major & 0xfffu) << 8) | (uint64)(minor & 0xffu)
+         | ((uint64)(major & ~0xfffu) << 32) | ((uint64)(minor & ~0xffu) << 12);
+}
+
 static void
 stati_linux(struct inode *ip, struct linux_stat *st)
 {
@@ -73,6 +84,12 @@ stati_linux(struct inode *ip, struct linux_stat *st)
     default:        type_bits = LINUX_S_IFREG; perm_bits = (ip->rwmode & 2) ? 0755 : 0555; break;
     }
     st->st_mode = type_bits | perm_bits;
+
+    // Which device this node actually is. Left at zero until now, so every
+    // entry in /dev printed as "0, 0" under ls -l -- harmless while nothing
+    // read it, and wrong the moment something has to tell two disks apart.
+    if (ip->type == T_DEV)
+        st->st_rdev = linux_makedev(ip->major, ip->minor);
 
     st->st_atime = ip->atime; st->st_mtime = ip->mtime; st->st_ctime = ip->ctime;
 }

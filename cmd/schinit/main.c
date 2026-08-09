@@ -444,6 +444,18 @@ bootstrap(void)
     mknod("/dev/input/event0", 7, 0);   // keyboard
     mknod("/dev/input/event1", 7, 1);   // mouse
 
+    // Raw disks (kernel/dev/disk.c). The minor is the IDE device number, so
+    // hda is device 0 and hdb device 1 -- the same numbering iderw() uses.
+    //
+    // Created unconditionally, like everything else here: opening one when no
+    // drive is present fails with ENXIO, which is a better answer than a
+    // missing path. It also matters that these exist even when absent -- with
+    // no node, `echo x > /dev/hdb` silently creates an ordinary file of that
+    // name and appears to succeed, which is a confusing way to discover the
+    // node was never made.
+    mknod("/dev/hda",      8,  0);
+    mknod("/dev/hdb",      8,  1);
+
     // /proc is a real filesystem (kernel/fs/procfs.c), not a handful of nodes:
     // it has to be, because one directory per process cannot be created ahead
     // of time. That is what makes ps and top work.
