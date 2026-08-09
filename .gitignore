@@ -27,3 +27,9 @@ dist/
 # .claude/memory/ IS tracked -- it is the project memory, and committing it is
 # how it survives a directory rename and reaches the other machines.
 .claude/settings.local.json
+
+# Emacs lock files: dangling symlinks like .#README -> user@host.pid, left
+# behind when a session ends badly. One was committed in the initial import.
+.#*
+*~
+\#*\#
