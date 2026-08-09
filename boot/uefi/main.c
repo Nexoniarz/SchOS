@@ -323,6 +323,45 @@ efi_type_to_e820(UINT32 t)
 
 // ---------------------------------------------------------------------------
 
+static int
+guid_eq(const EFI_GUID *a, const EFI_GUID *b)
+{
+    const UINT8 *p = (const UINT8 *)a, *q = (const UINT8 *)b;
+    for (UINTN i = 0; i < sizeof(EFI_GUID); i++)
+        if (p[i] != q[i])
+            return 0;
+    return 1;
+}
+
+// The ACPI RSDP, from the UEFI configuration table.
+//
+// The kernel's own search scans the EBDA and 0xE0000-0x100000. That is a BIOS
+// convention, and UEFI firmware is under no obligation to leave a copy there --
+// OVMF does not. The kernel therefore found no RSDP, so no MADT, so no IOAPIC,
+// so nothing routed IRQ 4: it booted to a shell prompt on polled serial output
+// and then ignored every key, which reads as a broken console rather than a
+// missing table.
+//
+// ACPI 2.0 is preferred over 1.0 because its RSDP carries the XSDT, whose
+// entries are 64-bit; the 1.0 RSDT is kept only as a fallback.
+static UINT64
+find_rsdp(void)
+{
+    EFI_GUID acpi20 = EFI_ACPI_20_TABLE_GUID;
+    EFI_GUID acpi10 = EFI_ACPI_10_TABLE_GUID;
+    EFI_CONFIGURATION_TABLE *t =
+        (EFI_CONFIGURATION_TABLE *)ST->ConfigurationTable;
+    UINT64 fallback = 0;
+
+    for (UINTN i = 0; i < ST->NumberOfTableEntries; i++) {
+        if (guid_eq(&t[i].VendorGuid, &acpi20))
+            return (UINT64)(UINTN)t[i].VendorTable;
+        if (guid_eq(&t[i].VendorGuid, &acpi10))
+            fallback = (UINT64)(UINTN)t[i].VendorTable;
+    }
+    return fallback;
+}
+
 EFI_STATUS
 EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 {
@@ -340,6 +379,12 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     print(L"schos: kernel entry "); print_hex(entry); print(L"\r\n");
 
     UINT32 fb = setup_framebuffer();
+
+    // Read while boot services still exist and the system table is guaranteed
+    // valid; written to low memory further down, after the firmware has let go
+    // of it, for the same reason the e820 map is.
+    UINT64 rsdp = find_rsdp();
+    print(L"schos: acpi rsdp "); print_hex(rsdp); print(L"\r\n");
 
     // The memory map, and then out. GetMemoryMap must be the last thing before
     // ExitBootServices: the key it returns is invalidated by any allocation,
@@ -401,6 +446,7 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
     copy((void *)E820_MAP_ADDR, e820, nent * sizeof e820[0]);
     *(UINT32 *)E820_COUNT_ADDR = nent;
+    *(UINT64 *)SCHBOOT_RSDP_ADDR = rsdp;
 
     // The page tables mboot_entry would have built. entry64low's first act is
     // a movabs to 0xffff8000...., so the high half must be mapped before the

@@ -18,6 +18,7 @@
 
 #include "types.h"
 #include "defs.h"
+#include "schboot.h"   // SCHBOOT_RSDP_ADDR: the loader/kernel hand-off
 #include "param.h"
 #include "memlayout.h"
 #include "mmu.h"
@@ -134,6 +135,28 @@ scan_rsdp(uint64 base, uint64 len)
 static struct acpi_rsdp *
 find_rsdp(void)
 {
+  // A UEFI loader hands the address over directly, because the scan below is a
+  // BIOS convention that UEFI firmware need not honour and OVMF does not: the
+  // kernel found no RSDP, so no MADT, so no IOAPIC, and nothing routed IRQ 4 --
+  // it reached a shell prompt on polled serial output and then ignored every
+  // key.
+  //
+  // Validated, never trusted. The BIOS path does not write this slot, so there
+  // it holds whatever happened to be in memory, and following a wild pointer
+  // faults before there is anything to report the fault with. The bound is what
+  // the direct map covers; the signature and checksum below do the rest.
+  //
+  // Deliberately *not* requiring 16-byte alignment. That rule applies to
+  // searching the BIOS area, not to a pointer handed over by firmware -- OVMF's
+  // sits at 0x3f77e014, and demanding alignment threw away the very address
+  // this code was added to use.
+  uint64 handed = *(uint64 *)P2V(SCHBOOT_RSDP_ADDR);
+  if (handed && handed < 0x100000000ULL) {
+    struct acpi_rsdp *r = (struct acpi_rsdp *)P2V(handed);
+    if (memcmp(r->sig, "RSD PTR ", 8) == 0 && checksum_ok(r, 20))
+      return r;
+  }
+
   // The EBDA, whose segment address the BIOS leaves at 0x40E.
   uint16 ebda_seg = *(uint16 *)P2V(0x40E);
   if (ebda_seg) {
