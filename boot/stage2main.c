@@ -469,8 +469,8 @@ static int
 boot_menu(void)
 {
   const char *items[] = {
-    "Boot Schunix",
-    "Boot Schunix (verbose)",
+    "Boot SchOS",
+    "Boot SchOS (verbose)",
     "Reboot to firmware setup",
   };
   int nitems = 3;
@@ -481,7 +481,7 @@ boot_menu(void)
 
   for (;;) {
     fill_rect(0, 0, g_width, g_height, SCH_BG);
-    draw_centered(60, "Schunix Boot Manager", SCH_ACCENT);
+    draw_centered(60, "SchOS Boot Manager", SCH_ACCENT);
     draw_memory_line(84, SCH_DIM);
 
     for (int i = 0; i < nitems; i++) {
@@ -547,7 +547,7 @@ splash(void)
 
   // The product, not the loader.
   //
-  // This used to read "Schunix Boot Manager / version 1.0 / Memory: 1023 MB /
+  // This used to read "SchOS Boot Manager / version 1.0 / Memory: 1023 MB /
   // Press F8 for boot menu...", centred, in gold on purple. Every part of that
   // is something a system shows its developer rather than its user: the name
   // of the component doing the work, its version, and a memory figure nobody
@@ -605,7 +605,7 @@ stage2main(void)
 
   if (g_have_fb) {
     fill_rect(0, 0, g_width, g_height, SCH_BG);
-    draw_string((g_width - 7 * 8) / 2, g_height / 2 - 50, "SCHUNIX", SCH_ACCENT, SCH_BG);
+    draw_string((g_width - 7 * 8) / 2, g_height / 2 - 50, "SCHOS", SCH_ACCENT, SCH_BG);
   }
 
   // Booted from a disc we then could not read. Falling through would send
@@ -646,7 +646,7 @@ stage2main(void)
           stosb((void*) hdr->load_end_addr, 0, hdr->bss_end_addr - hdr->load_end_addr);
 
         if (g_have_fb)
-          progress_label("Starting Schunix...");
+          progress_label("Starting SchOS...");
 
         // Jump to kernel entry. NOT a normal C call: kernel/arch/x86_64/
         // entry.S's mboot_entry reads its "argument" (the framebuffer

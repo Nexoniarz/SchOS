@@ -181,7 +181,7 @@
    removed. Third-party software redistributed in a built image -- musl,
    toybox and mksh, all under ports/ -- keeps its own license; see NOTICE.
 
-   Which outside code may be copied into Schunix and which may not -- the
+   Which outside code may be copied into SchOS and which may not -- the
    BSD/GPL rules, the NetBSD advertising clause, and what is deliberately
    never shipped -- is written up in docs/licensing.md. Read it before
    copying anyone else's code in.

@@ -143,7 +143,7 @@ gen_cpuinfo(struct sbuf *sb)
   // otherwise be told a VM with four processors has four to schedule on, when
   // three of them are enumerated and idle. "cpu cores" stays the present count,
   // which is what that field means.
-  // Real values, from CPUID. These used to read "Schunix" and "Schunix virtual
+  // Real values, from CPUID. These used to read "SchOS" and "SchOS virtual
   // CPU" -- a thing to print when you have not asked the processor, and
   // actively unhelpful, because identifying the machine is the one question
   // /proc/cpuinfo exists to answer.
@@ -204,7 +204,8 @@ gen_cpuinfo(struct sbuf *sb)
 static void
 gen_version(struct sbuf *sb)
 {
-  sb_puts(sb, "Schunix version 0.1.0 (schunix) #1 SMP x86_64\n");
+  // The kernel's name, not the system's -- same as "Linux version 6.x" here.
+  sb_puts(sb, "SchIFT version 0.1.0 (schift) #1 SMP x86_64\n");
 }
 
 static void

@@ -547,7 +547,7 @@ add_tree(uint64_t dirino, const char *hostdir)
 int
 main(int argc, char **argv)
 {
-    const char *out = NULL, *sysroot = NULL, *label = "schunix";
+    const char *out = NULL, *sysroot = NULL, *label = "schos";
     uint64_t nblocks = 6000;
 
     for (int i = 1; i < argc; i++) {

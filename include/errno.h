@@ -1,8 +1,8 @@
 // Error numbers, matching the Linux x86_64 ABI values so that musl-linked
 // programs interpret syscall failures correctly. Kernel code returns these
 // negated (e.g. `return -ENOSYS;`), exactly like Linux does internally.
-#ifndef SCHUNIX_ERRNO_H
-#define SCHUNIX_ERRNO_H
+#ifndef SCHOS_ERRNO_H
+#define SCHOS_ERRNO_H
 
 #define EPERM        1   // Operation not permitted
 #define ENOENT       2   // No such file or directory
@@ -57,4 +57,4 @@
 #define ENOTCONN       107   // Transport endpoint is not connected
 #define ECONNREFUSED   111   // Connection refused
 
-#endif // SCHUNIX_ERRNO_H
+#endif // SCHOS_ERRNO_H

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Linux x86_64 syscall number -> Schunix syscall number translation.
+// Linux x86_64 syscall number -> SchOS syscall number translation.
 // Enabled per process by sys_enable_linux_abi (see kernel/sys/sys_compat.c).
 //
 // This file used to be the second half of a two-place registration scheme: a
@@ -16,7 +16,7 @@
 
 #define LINUX_NSYSCALL NSYSCALLS
 
-// Index: Linux x86_64 syscall number. Value: Schunix SYS_* number, or 0 for
+// Index: Linux x86_64 syscall number. Value: SchOS SYS_* number, or 0 for
 // "not implemented" (syscall() then returns -ENOSYS).
 //
 // Syscalls declared NO_LINUX in table.inc all land on the single scratch index

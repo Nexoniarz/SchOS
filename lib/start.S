@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Schunix — process entry point.
+ * SchOS — process entry point.
  *
  * This has to be assembly, and the reason is worth recording.
  *

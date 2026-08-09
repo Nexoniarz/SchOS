@@ -1,4 +1,4 @@
-# How much of Schunix is actually Schunix.
+# How much of SchOS is actually SchOS.
 #
 # `wc -l` over the whole tree answers a question nobody asked: it counts musl,
 # toybox, mksh and a NetBSD checkout, which between them are
@@ -136,13 +136,13 @@ $fmt = @(
 )
 
 Write-Host ''
-Write-Host '  Schunix — first-party source' -ForegroundColor Cyan
+Write-Host '  SchOS — first-party source' -ForegroundColor Cyan
 Write-Host ''
 Write-Host (($results | Where-Object { $_.Files -gt 0 } | Sort-Object Lines -Descending | Format-Table $fmt -AutoSize | Out-String))
 
 # Two totals, because they answer different questions and conflating them
 # flatters the number. "The OS" is what boots and runs on the machine; docs,
-# host-side tools and the projects/ stubs are first-party but are not Schunix
+# host-side tools and the projects/ stubs are first-party but are not SchOS
 # running on hardware. Linux 0.01's 10,239 lines were kernel, headers and boot
 # -- no documentation and no build tooling -- so only the first total is a fair
 # comparison.
@@ -182,7 +182,7 @@ Write-Host ''
 # measure -- every line of every file in the tarball, comments included.
 $lin = 10239
 Write-Host ('  For scale: Linux 0.01 was {0:N0} lines (kernel, headers, boot -- the' -f $lin) -ForegroundColor DarkGray
-Write-Host ('  same things counted above as THE OS ITSELF). Schunix is {0:N1}x that.' -f ($osT / $lin)) -ForegroundColor DarkGray
+Write-Host ('  same things counted above as THE OS ITSELF). SchOS is {0:N1}x that.' -f ($osT / $lin)) -ForegroundColor DarkGray
 Write-Host ''
 
 if ($PerFile) {

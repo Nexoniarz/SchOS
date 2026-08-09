@@ -1,4 +1,4 @@
-# Boot Schunix, run the text-rendering self-test, and capture the result as an image.
+# Boot SchOS, run the text-rendering self-test, and capture the result as an image.
 #
 # The display class cannot be checked without a display: the assertion is "did
 # the right pixels reach the screen", and the only instrument for that is a
@@ -26,7 +26,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$hda  = Join-Path $root 'schunix.img'
+$hda  = Join-Path $root 'schos.img'
 $hdb  = if ($SchFS) { Join-Path $root 'build\schfs.img' } else { Join-Path $root 'build\fs.img' }
 $log  = Join-Path $root 'build\crashshot.log'
 $ppm  = Join-Path $root $Out

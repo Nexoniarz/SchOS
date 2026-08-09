@@ -1,4 +1,4 @@
-# Boot Schunix, crash it on purpose, and capture the crash screen as an image.
+# Boot SchOS, crash it on purpose, and capture the crash screen as an image.
 #
 # The crash screen is the one part of the system you cannot look at by using
 # the system, so it is the one part that quietly rots. This drives it through
@@ -21,7 +21,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$hda  = Join-Path $root 'schunix.img'
+$hda  = Join-Path $root 'schos.img'
 $hdb  = if ($SchFS) { Join-Path $root 'build\schfs.img' } else { Join-Path $root 'build\fs.img' }
 $log  = Join-Path $root 'build\crashshot.log'
 $ppm  = Join-Path $root $Out
@@ -96,7 +96,7 @@ if (Test-Path $log) {
     $text = Get-Content $log -Raw
     Write-Host "==> serial transcript" -ForegroundColor Cyan
     # Only the crash report, not the whole boot.
-    $idx = $text.IndexOf('Schunix stopped')
+    $idx = $text.IndexOf('SchOS stopped')
     if ($idx -ge 0) { Write-Host $text.Substring($idx) } else { Write-Host $text }
 }
 

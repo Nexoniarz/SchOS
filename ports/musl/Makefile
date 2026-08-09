@@ -27,8 +27,8 @@ $(SRCDIR): $(TARBALL)
 # so creating it bumps that directory's mtime — making the directory forever
 # newer than the stamp it contains, and re-running this rule on every single
 # build. The second run then fails, because the patch does not apply twice.
-$(SRCDIR)/.patched: patches/0001-schunix-tls.patch | $(SRCDIR)
-	cd $(SRCDIR) && patch -p1 < $(CURDIR)/patches/0001-schunix-tls.patch
+$(SRCDIR)/.patched: patches/0001-schos-tls.patch | $(SRCDIR)
+	cd $(SRCDIR) && patch -p1 < $(CURDIR)/patches/0001-schos-tls.patch
 	touch $@
 
 $(BUILDDIR)/config.mak: $(SRCDIR)/.patched
@@ -37,7 +37,7 @@ $(BUILDDIR)/config.mak: $(SRCDIR)/.patched
 		--prefix=$(PREFIX) \
 		--disable-shared \
 		CC=$(CC) \
-		CFLAGS="-D__SCHUNIX__ -fno-stack-protector"
+		CFLAGS="-D__SCHOS__ -fno-stack-protector"
 
 $(BUILDDIR)/lib/libc.a: $(BUILDDIR)/config.mak
 	$(MAKE) -C $(BUILDDIR)

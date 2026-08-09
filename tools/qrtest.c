@@ -297,7 +297,7 @@ main(int argc, char **argv)
 
     const char *out = argc > 1 ? argv[1] : "build/qr.png";
     const char *text = argc > 2 ? argv[2] :
-        "SCHUNIX PANIC\n"
+        "SCHOS PANIC\n"
         "build 8f2a91c4\n"
         "trap 14 err 4 cpu 0\n"
         "rip ffffffff80104e2a\n"

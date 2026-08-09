@@ -3,7 +3,7 @@
 // Framebuffer device ABI -- /dev/fb0.
 //
 // These are Linux's fbdev request numbers and structure layouts, not ours.
-// Schunix invented this device, so nothing forced the choice; matching Linux
+// SchOS invented this device, so nothing forced the choice; matching Linux
 // was still the right one. A framebuffer is the first thing a graphics
 // program looks for, and every such program already knows how to ask
 // FBIOGET_VSCREENINFO. Inventing a private struct would have meant patching
@@ -76,7 +76,7 @@ struct fb_var_screeninfo {
 };
 
 struct fb_fix_screeninfo {
-    char id[16];                   // "schunixfb"
+    char id[16];                   // "schosfb"
     unsigned long smem_start;      // physical address of the framebuffer
     unsigned int smem_len;         // its length in bytes
     unsigned int type;

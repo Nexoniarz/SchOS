@@ -41,7 +41,7 @@ uartearlyinit(void)
 
 
   // Announce that we're here.
-  for(p="Schunix UART...\n"; *p; p++)
+  for(p="SchOS UART...\n"; *p; p++)
     uartputc(*p);
 }
 

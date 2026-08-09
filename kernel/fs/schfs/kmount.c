@@ -532,7 +532,7 @@ schfs_kroot(void)
 /* Phase 2 has no VFS integration -- SchFS files are not reachable      */
 /* through open(2) yet -- so this is how the mount is observable from   */
 /* userland at all. It reports the volume and lists the root directory, */
-/* which is enough to confirm from inside a running Schunix that the    */
+/* which is enough to confirm from inside a running SchOS that the    */
 /* kernel really did parse an image mkschfs wrote.                      */
 /* ------------------------------------------------------------------ */
 

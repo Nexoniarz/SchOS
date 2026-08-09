@@ -133,7 +133,7 @@ static void sbputi(struct sb *s, int64 v)
 // Linux's /proc/<pid>/stat, as far as anything here reads it.
 //
 // The field order is not negotiable: ps counts fields by position, so a
-// missing one silently shifts everything after it. Fields Schunix does not
+// missing one silently shifts everything after it. Fields SchOS does not
 // track are zero, which is what Linux itself reports for things a given
 // process has never done.
 static char

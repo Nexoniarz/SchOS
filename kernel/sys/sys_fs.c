@@ -18,7 +18,7 @@
 // -----------------------------------------------------------------------
 // Linux-ABI-compatible struct stat (x86_64 "struct stat" from
 // musl 1.2.5 bits/stat.h) — musl/toybox/dash parse st_mode directly
-// out of this exact byte layout, which bears no resemblance to Schunix's
+// out of this exact byte layout, which bears no resemblance to SchOS's
 // own native `struct stat` (stat.h). Without this, every Linux-ABI process
 // reading stat() results (e.g. ls checking S_ISDIR to decide whether to
 // list a directory or just print its name) gets garbage.
@@ -825,7 +825,7 @@ sys_getdents64(void)
 }
 
 // -----------------------------------------------------------------------
-// Custom SchunixFS ops
+// Custom SchOSFS ops
 // -----------------------------------------------------------------------
 
 addr_t sys_delete(void)

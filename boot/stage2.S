@@ -100,7 +100,7 @@ print16:
   ret
 
 bootmsg:
-  .asciz "Schunix booting...\r\n"
+  .asciz "SchOS booting...\r\n"
 
 .code32
 start32:

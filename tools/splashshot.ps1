@@ -29,7 +29,7 @@ Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $dir | Out-Null
 Remove-Item -Force $log -ErrorAction SilentlyContinue
 
-$hda = Join-Path $root 'schunix.img'
+$hda = Join-Path $root 'schos.img'
 $hdb = Join-Path $root 'build\fs.img'
 
 $monPort = 55556      # not crashshot's port, so the two can run back to back

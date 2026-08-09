@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # mksh (MirBSD Korn Shell) — permissive: https://www.mirbsd.org/mksh.htm
-# Installed as /bin/sh — Schunix standardizes on "sh" as the one shell name;
+# Installed as /bin/sh — SchOS standardizes on "sh" as the one shell name;
 # no ksh/dash/other aliases are installed or looked up by init.
 
 include ../mk/port.mk
@@ -10,7 +10,7 @@ MKSH_URL     := http://www.mirbsd.org/MirOS/dist/mir/mksh/mksh-$(MKSH_VERSION).t
 
 TARBALL := $(DISTDIR)/mksh-$(MKSH_VERSION).tgz
 
-CFLAGS  := -static -D__SCHUNIX__ -I$(MUSL)/include -fno-stack-protector
+CFLAGS  := -static -D__SCHOS__ -I$(MUSL)/include -fno-stack-protector
 LDFLAGS := -static -L$(MUSL)/lib -lc
 
 $(TARBALL): | $(DISTDIR)

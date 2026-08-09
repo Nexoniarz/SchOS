@@ -179,7 +179,7 @@ fb_ioctl(int request, addr_t arg)
     if (!f)
       return -EFAULT;
     memset(f, 0, sizeof(*f));
-    safestrcpy(f->id, "schunixfb", sizeof(f->id));
+    safestrcpy(f->id, "schosfb", sizeof(f->id));
     f->smem_start  = (unsigned long)vga_fb_phys();
     f->smem_len    = (unsigned int)vga_fb_size();
     f->type        = FB_TYPE_PACKED_PIXELS;

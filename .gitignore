@@ -1,7 +1,7 @@
 # Build output. Everything here is reproducible from `make`.
 build/
-schunix.img
-schunix.iso
+schos.img
+schos.iso
 *.o
 *.d
 *.asm

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Schunix — minimal init (PID 1)
+// SchOS — minimal init (PID 1)
 
 #include "types.h"
 #include "user.h"
@@ -89,7 +89,7 @@ main(void)
 
     mkdir("/sys");
 
-    xputs(1, "\nSchunix\n");
+    xputs(1, "\nSchOS\n");
     xputs(1, "init: ready (pid 1)\n");
 
     for (;;) {
@@ -102,7 +102,7 @@ main(void)
 
         if (pid == 0) {
             // exec.c auto-enables Linux ABI for musl binaries (entry >= 0x100000).
-            // Do NOT call enable_linux_abi() here — it corrupts Schunix syscall
+            // Do NOT call enable_linux_abi() here — it corrupts SchOS syscall
             // numbers for the exec/exit calls that follow in this child.
             // Standardized naming: the shell is always /bin/sh, regardless of
             // which implementation backs it (dash, mksh, etc.) — no ksh/mksh/

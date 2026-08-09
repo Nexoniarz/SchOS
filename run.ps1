@@ -1,4 +1,4 @@
-# Schunix launcher (Windows side).
+# SchOS launcher (Windows side).
 #
 # Why this exists: without it you have to hand-type a QEMU command line, and a
 # hand-typed one drifts -- notably onto a stale fs.img, which boots to
@@ -35,7 +35,7 @@ $root = $PSScriptRoot
 
 # The two images QEMU needs. These paths are the single source of truth --
 # keep them in sync with the 'qemu' and 'qemu-schfs' targets in the Makefile.
-$hda = Join-Path $root 'schunix.img'
+$hda = Join-Path $root 'schos.img'
 $hdb = if ($SchFS) { Join-Path $root 'build\schfs.img' }
        else        { Join-Path $root 'build\fs.img' }
 
@@ -58,7 +58,7 @@ if (-not $NoBuild) {
     # of memory, which leaves device 1 free for the SchFS volume. Booting the
     # normal kernel with a SchFS disk as hdb would leave it with no root.
     $target = if ($SchFS) { 'make ramroot && make build/schfs.img' } else { 'make' }
-    & $bash -lc "cd /d/DEV/Schunix && $target"
+    & $bash -lc "cd /d/DEV/SchOS && $target"
     if ($LASTEXITCODE -ne 0) { throw "build failed (exit $LASTEXITCODE)" }
 }
 

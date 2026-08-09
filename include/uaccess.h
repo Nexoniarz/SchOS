@@ -11,13 +11,13 @@
 //      unrelated physical page at the next 4K boundary. Any multi-byte
 //      access through it must stay within a single page.
 //
-// These helpers encapsulate both rules. Because Schunix (like old x86
+// These helpers encapsulate both rules. Because SchOS (like old x86
 // without SMAP) keeps the user page table active in kernel mode, a raw
 // user virtual address is directly dereferenceable once the whole range
 // has been validated — that is what user_ptr() hands back, and why the
 // result is safe across page boundaries where a uva2ka() pointer is not.
-#ifndef SCHUNIX_UACCESS_H
-#define SCHUNIX_UACCESS_H
+#ifndef SCHOS_UACCESS_H
+#define SCHOS_UACCESS_H
 
 #include "types.h"
 
@@ -46,4 +46,4 @@ int copy_to_user(addr_t uaddr, const void *src, uint64 n);
 // or exceeds USER_STR_MAX.
 long strlen_user(addr_t uaddr);
 
-#endif // SCHUNIX_UACCESS_H
+#endif // SCHOS_UACCESS_H

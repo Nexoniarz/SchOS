@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// PSOGM — the Schunix crash screen.
+// PSOGM — the SchOS crash screen.
 //
 // The name is a nod to the Amiga's "Guru Meditation", but nothing else about
 // this is a nod to 1985. Three things it is built around:
@@ -439,7 +439,7 @@ paint(char *reason, addr_t *pcs, int npcs)
 
   // Left-aligned, not centred. Centred text reads as a poster; this is a
   // report, and a report is read down the left edge.
-  vga_text_at(left, y, "Schunix ran into a problem and needs to restart.",
+  vga_text_at(left, y, "SchOS ran into a problem and needs to restart.",
               PSOGM_FG);
   y += ch + ch / 2;
   vga_text_at(left, y, "Nothing on your disks was touched by this.",
@@ -492,7 +492,7 @@ report_serial(char *reason, addr_t *pcs, int npcs)
 {
   cprintf("\n");
   cprintf("  :(\n\n");
-  cprintf("  Schunix ran into a problem and needs to restart.\n");
+  cprintf("  SchOS ran into a problem and needs to restart.\n");
   cprintf("  PSOGM -- Purple Screen of Guru Meditation\n\n");
 
   for (int i = 0; i < nfields; i++) {

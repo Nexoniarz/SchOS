@@ -17,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$hda  = Join-Path $root 'schunix.img'
+$hda  = Join-Path $root 'schos.img'
 $hdb  = Join-Path $root 'build\fs.img'
 $log  = Join-Path $root 'build\ttyshot.log'
 $ppm  = Join-Path $root $Out

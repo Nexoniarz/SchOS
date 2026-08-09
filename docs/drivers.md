@@ -75,9 +75,9 @@ need.
 
 ## 3. Linux drivers
 
-**Decided 2026-08-08.** Linux drivers are not shipped with Schunix and never
+**Decided 2026-08-08.** Linux drivers are not shipped with SchOS and never
 will be. The user may install one on their own machine, through a device
-manager or equivalent, and Schunix will load it.
+manager or equivalent, and SchOS will load it.
 
 The licensing reasoning matters and is worth stating exactly, because it is
 easy to get wrong in both directions:

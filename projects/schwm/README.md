@@ -1,4 +1,4 @@
-# SchWM — the Schunix Window Manager
+# SchWM — the SchOS Window Manager
 
 Policy. Where windows go, which one has focus, what happens when you drag a
 title bar, how alt-tab behaves, what a window looks like at its edges.

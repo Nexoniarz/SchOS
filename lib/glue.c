@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Schunix — first-party userland runtime: _start entry and exit.
+// SchOS — first-party userland runtime: _start entry and exit.
 
 #include "types.h"
 #include "user.h"

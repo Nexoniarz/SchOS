@@ -3,7 +3,7 @@
 // The kernel has always known how long it had been running -- `ticks`, bumped
 // 100 times a second by the timer interrupt -- and has never known what time it
 // was. sys_gettimeofday() returned `ticks / 100` as though it were seconds
-// since the epoch, so every Schunix machine believed it was the 1st of January
+// since the epoch, so every SchOS machine believed it was the 1st of January
 // 1970 and that the date advanced at the rate of its own uptime. `date` printed
 // a number that barely moved, which is what it looks like when a clock is
 // counting from the wrong place rather than not counting at all.

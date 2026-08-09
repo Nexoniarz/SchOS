@@ -142,7 +142,7 @@ seginit(void)
   //                and SS from +8, so the *slot* must exist to keep the
   //                [UCODE32, UDATA, UCODE] triple consecutive. See syscallinit.
   //   SEG_KCPU     is a leftover slot number from 32-bit xv6, where %gs held the
-  //                per-CPU pointer. Schunix uses FS_BASE/TLS instead, but the
+  //                per-CPU pointer. SchOS uses FS_BASE/TLS instead, but the
   //                index has to stay occupied or SEG_TSS stops landing at 7.
   //
   // Deleting either moves every descriptor after it and breaks sysret.

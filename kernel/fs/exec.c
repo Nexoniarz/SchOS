@@ -11,7 +11,7 @@
 #include "errno.h"
 
 // Binaries with entry points at 0x100000+ are musl/Linux-ABI.
-// Schunix-native binaries (init) are linked at 0x4000.
+// SchOS-native binaries (init) are linked at 0x4000.
 #define LINUX_ABI_ENTRY_THRESHOLD 0x100000UL
 extern int linux_syscall_map[];
 extern int linux_syscall_map_size;
@@ -158,7 +158,7 @@ exec(char *path, char **argv)
   }
 
   // Auto-select syscall ABI: musl binaries have entry >= 0x100000;
-  // Schunix-native binaries (init) are linked at 0x4000.
+  // SchOS-native binaries (init) are linked at 0x4000.
   if (elf.entry >= LINUX_ABI_ENTRY_THRESHOLD) {
     myproc()->syscall_map = linux_syscall_map;
     myproc()->map_size    = linux_syscall_map_size;

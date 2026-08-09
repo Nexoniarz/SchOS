@@ -152,7 +152,7 @@ fileread(struct file *f, char *addr, int n)
     }
 
     if((f->ip->rwmode & 2) == 0){
-      cprintf("Schunix: permission denied (read)\n");
+      cprintf("SchOS: permission denied (read)\n");
       iunlock(f->ip);
       return -1;
     }
@@ -208,7 +208,7 @@ filewrite(struct file *f, char *addr, int n)
     }
 
     if((f->ip->rwmode & 1) == 0){
-      cprintf("Schunix: permission denied (write)\n");
+      cprintf("SchOS: permission denied (write)\n");
       iunlock(f->ip);
       return -1;
     }

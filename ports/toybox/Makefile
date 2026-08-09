@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # toybox — 0BSD-licensed: https://landley.net/toybox/
-# Provides Schunix's core utilities (ls, cat, cp, mv, rm, mkdir, ...) as a
+# Provides SchOS's core utilities (ls, cat, cp, mv, rm, mkdir, ...) as a
 # single multicall binary, installed under sysroot/bin/ once per applet name.
 #
 # mkfs (tools/mkfs.c) doesn't understand symlinks or hardlink dedup — each
@@ -16,7 +16,7 @@ TOYBOX_SHA256  := ad88a921133ae2231d9f2df875ec0bd42af4429145caea7d7db9e02208a6fd
 
 TARBALL := $(DISTDIR)/toybox-$(TOYBOX_VERSION).tar.gz
 
-CFLAGS  := -static -D__SCHUNIX__ -I$(MUSL)/include -fno-stack-protector
+CFLAGS  := -static -D__SCHOS__ -I$(MUSL)/include -fno-stack-protector
 LDFLAGS := -static -L$(MUSL)/lib -lc
 
 # The applet list is not hard-coded any more: `toybox` with no arguments prints

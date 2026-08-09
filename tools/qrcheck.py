@@ -126,10 +126,10 @@ alpha = lambda n: "".join(chr(65 + i % 26) for i in range(n))
 
 CASES = [
     "HELLO",
-    "SCHUNIX",
+    "SCHOS",
     "a",
     "0123456789",
-    "SCHUNIX PANIC\ntrap 14 err 4 cpu 0\nrip ffffffff80104e2a",
+    "SCHOS PANIC\ntrap 14 err 4 cpu 0\nrip ffffffff80104e2a",
     bytes(range(1, 40)).decode("latin-1"),          # non-printable payload
 ]
 # One payload that exactly fills each version, and one just under, so both the

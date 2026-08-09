@@ -77,19 +77,29 @@ main(void)
     check(p[100] == 'X', "and so is one further into the segment");
 
     // --- file-backed mmap --------------------------------------------------
+    // Written and compared through one constant, and never by hand-counted
+    // offsets. Those offsets used to spell out SCHUNIX-MMAP-OK a character at a
+    // time -- m[3]=='U' and m[14]=='K' -- with the length 15 written out
+    // separately. Renaming the marker to SCHOS shortened it to 13 and left both
+    // behind: the write ran two bytes off the end of the literal and the
+    // compare read past the data, which failed a file-backed mmap that was
+    // working correctly.
+    static const char MARK[] = "SCHOS-MMAP-OK";
+    const int MARKLEN = (int)(sizeof(MARK) - 1);
+
     int fd = open("/tmp/shmtest.dat", O_CREATE | O_RDWR);
     check(fd >= 0, "created a file to map");
     if (fd >= 0) {
-        write(fd, "SCHUNIX-MMAP-OK", 15);
+        write(fd, MARK, MARKLEN);
         close(fd);
     }
 
     fd = open("/tmp/shmtest.dat", O_RDONLY);
     if (fd >= 0) {
         char *m = mmap(0, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
-        int ok = ((long)m > 0) &&
-                 m[0]=='S' && m[1]=='C' && m[2]=='H' && m[3]=='U' &&
-                 m[8]=='M' && m[13]=='O' && m[14]=='K';
+        int ok = ((long)m > 0);
+        for (int i = 0; ok && i < MARKLEN; i++)
+            ok = (m[i] == MARK[i]);
         check(ok, "mmap of a file returns the file, not zeros");
         close(fd);
     } else {

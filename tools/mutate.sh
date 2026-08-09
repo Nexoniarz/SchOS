@@ -8,7 +8,7 @@
 # say -- would otherwise look exactly like a passing mutation test, which is
 # the same failure this script exists to catch.
 set -e
-cd /mnt/d/DEV/Schunix
+cd /mnt/d/DEV/SchOS
 
 OBJ=kernel/fs/schfs/obj.c
 OBJW=kernel/fs/schfs/objw.c

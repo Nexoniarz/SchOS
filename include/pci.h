@@ -2,7 +2,7 @@
 
 // PCI bus enumeration and driver binding.
 //
-// Until this existed, every driver in Schunix found its hardware by knowing
+// Until this existed, every driver in SchOS found its hardware by knowing
 // where it was: IDE at 0x1F0 because IDE has always been at 0x1F0, the
 // framebuffer wherever the BIOS's VBE call said. That works for exactly the
 // devices that predate PCI and for nothing else. A NIC, an AHCI controller,

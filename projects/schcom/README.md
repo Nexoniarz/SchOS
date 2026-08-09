@@ -1,4 +1,4 @@
-# Schcom — the Schunix Compositor
+# Schcom — the SchOS Compositor
 
 Owns the display. Every pixel that reaches the screen goes through it.
 

@@ -13,7 +13,7 @@ is ink -- which lets the kernel composite it in whatever the theme's accent
 happens to be, anti-aliased, at one byte per pixel. Storing RGB would be four
 times the size and would hardcode a colour into the kernel image.
 
-    python3 tools/mklogo.py "Assets/Schunix Small Logo.png" include/logo.h 128
+    python3 tools/mklogo.py "Assets/SchOS Small Logo.png" include/logo.h 128
 """
 
 import sys, zlib, struct

@@ -42,7 +42,7 @@ end to end.
 ## 2. What is deliberately not taken
 
 - **No ZFS storage pools / RAID-Z / vdevs.** Multi-disk redundancy is a large
-  subsystem that solves a problem Schunix does not have yet.
+  subsystem that solves a problem SchOS does not have yet.
 - **No btrfs-style rebalancing or online format conversion.** Enormous
   complexity, and it is the historical source of btrfs's worst bugs.
 - **No actual SQL.** No parser, no query planner, no relational engine. See §6 —
@@ -242,7 +242,7 @@ Phases 1-3 are roughly 3,000-4,000 lines and are the bulk of the work. Phase 1
 alone (B-tree + torture harness) is worth doing carefully and unhurriedly; every
 later phase compounds on it.
 
-This is the largest single piece of work in Schunix. It is also entirely
+This is the largest single piece of work in SchOS. It is also entirely
 ordinary filesystem engineering with excellent published references
 (Giampaolo for BeFS; the btrfs design papers; the ZFS uberblock/checksum-in-
 parent scheme) — there is no research risk here, only volume.
@@ -254,7 +254,7 @@ populate this format. Building it against v1 means building it twice.
 
 Three different things get called "the limit", and they are worth keeping apart:
 what the **on-disk format** can express, what **this implementation** can
-currently mount, and what the **rest of Schunix** can carry. The smallest one is
+currently mount, and what the **rest of SchOS** can carry. The smallest one is
 what you actually hit.
 
 ### The format
@@ -292,7 +292,7 @@ raising `SCHFS_SPACE_PAGES` to 4096 makes it 512 GiB at 64 KiB of pointers per
 mount. It is set where it is because the page-pointer vector lives inside
 `struct schfs_vol`, which the kernel holds as static storage.
 
-### The rest of Schunix
+### The rest of SchOS
 
 These are VFS and driver limits rather than SchFS ones:
 

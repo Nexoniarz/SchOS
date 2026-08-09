@@ -9,7 +9,7 @@ that can't be rebuilt (except upstream tarballs, which live in `dist/` and are
 deliberately kept out of `clean`).
 
 ```
-schunix/
+schos/
 ├─ boot/          Stage 1 MBR + stage 2 loader (splash, F8 menu, kernel load)
 ├─ kernel/        The kernel, by subsystem: arch/ core/ dev/ fs/ proc/ sys/
 ├─ include/       Headers shared by kernel, userland, and tools/mkfs
@@ -19,7 +19,7 @@ schunix/
 │                 cmd/<name>/main.c  →  sysroot/bin/<name>
 ├─ ports/         Third-party software — one directory per port.
 │                 Contains ONLY a Makefile and optional patches/.
-├─ projects/      Things that run ON Schunix rather than things that ARE it:
+├─ projects/      Things that run ON SchOS rather than things that ARE it:
 │                 the compositor, window manager, desktop, and installer.
 │                 Not part of the kernel build. See projects/README.md.
 ├─ tools/         Host-side helpers, SOURCE ONLY: mkfs.c, the SchFS test

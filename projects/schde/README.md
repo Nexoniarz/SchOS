@@ -1,4 +1,4 @@
-# SchDE — the Schunix Desktop Environment
+# SchDE — the SchOS Desktop Environment
 
 The parts you actually look at: a panel, a launcher, settings, a file
 manager, a terminal.

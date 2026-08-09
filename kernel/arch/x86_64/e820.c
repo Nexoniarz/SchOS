@@ -5,7 +5,7 @@
 // it is an assertion that exactly that much exists. Boot a machine with less
 // and kinit1() walks off the end of RAM into nothing; boot one with more and
 // every byte above 224 MB is invisible. Measured before this file existed:
-// Schunix booted at 224 MB and triple faulted at 192 MB, for no reason at all.
+// SchOS booted at 224 MB and triple faulted at 192 MB, for no reason at all.
 //
 // The firmware has known the answer the whole time. boot/stage2.S asks it with
 // INT 0x15 / E820 in real mode -- the same interface Linux's boot stub and GRUB
@@ -92,7 +92,7 @@ e820_init(void)
   // Below this the kernel image, its page tables and the DMA arena do not fit,
   // and continuing produces a failure much harder to read than this line.
   if (top < PHYSTOP_MIN) {
-    cprintf("e820: only %d MB usable; Schunix needs at least %d MB\n",
+    cprintf("e820: only %d MB usable; SchOS needs at least %d MB\n",
             (int)(top / (1024 * 1024)), (int)(PHYSTOP_MIN / (1024 * 1024)));
     // Left at the fallback deliberately rather than lowered: a machine this
     // small is going to fail, and it should fail having said why.

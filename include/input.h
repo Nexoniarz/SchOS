@@ -81,7 +81,7 @@ struct input_event {
 // EVIOCGRAB -- take/release exclusive access to a device.
 //
 // Linux's _IOW('E', 0x90, int). Spelled as the resulting constant rather than
-// built from an _IOW macro because Schunix has no ioctl-encoding macros and
+// built from an _IOW macro because SchOS has no ioctl-encoding macros and
 // inventing a set just for this would be a bigger change than the feature.
 // A non-zero argument grabs, zero releases; the argument is passed by value.
 #define EVIOCGRAB       0x40044590

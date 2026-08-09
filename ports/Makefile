@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Schunix ports — third-party software, one directory per port.
+# SchOS ports — third-party software, one directory per port.
 # All ports are permissive-licensed (MIT, BSD, 0BSD, Apache 2.0).
 #
 #   ports/musl/    libc — installs headers/libs to build/ports/musl/prefix
@@ -15,7 +15,7 @@
 # Ports that live in this directory but are deliberately not built by `make`.
 # Empty for now; the filter stays because the reason it existed will recur --
 # a port whose licence cannot be combined with Apache-2.0 can be kept here for
-# local testing but must never be built into a Schunix image.
+# local testing but must never be built into a SchOS image.
 NOTPORTS :=
 PORTS := $(filter-out $(NOTPORTS), \
            $(patsubst %/,%,$(sort $(dir $(wildcard */Makefile)))))

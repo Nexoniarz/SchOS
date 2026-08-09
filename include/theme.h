@@ -1,6 +1,6 @@
 #pragma once
 
-// Schunix visual identity — one palette, shared by everything that draws.
+// SchOS visual identity — one palette, shared by everything that draws.
 //
 // This header exists because there were three unrelated designs and the seams
 // showed. The bootloader splash was deep purple with gold text, deliberately

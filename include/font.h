@@ -1,4 +1,4 @@
-/* Schunix OS System Font - 8x16, 256 glyphs.
+/* SchOS OS System Font - 8x16, 256 glyphs.
  *
  * The upper half is CP437, the IBM PC character set: 0x82 is 'e' with an
  * acute, 0xE9 is a capital theta, 0xB0-0xDF are shading and box-drawing.

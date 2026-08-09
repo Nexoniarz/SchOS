@@ -1,7 +1,7 @@
 // Segregated Kernel -- central syscall table. ONE line per syscall.
 //
 // Format: SYSCALL(nr, linux_nr, name)
-//   nr        Schunix native syscall number
+//   nr        SchOS native syscall number
 //   linux_nr  Linux x86_64 syscall number, or NO_LINUX if none
 //   name      implemented as sys_<name>() in kernel/sys/sys_*.c
 //
@@ -120,7 +120,7 @@ SYSCALL( 60,         16, ioctl)
 // translation answered "bad syscall" before the stub could answer ENOSYS.
 // Now that they do something they need the numbers programs actually use.
 //
-// `shutdown` is deliberately not the name here: Schunix already has a native
+// `shutdown` is deliberately not the name here: SchOS already has a native
 // shutdown() that powers the machine off (syscall 32), and two syscalls
 // cannot share a sys_ function name. Linux 48 maps to sockshutdown instead.
 SYSCALL( 40,         41, socket)

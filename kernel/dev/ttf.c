@@ -200,7 +200,7 @@ load_outline(struct ttf *f, int gid, struct outline *o)
   // A negative contour count means a composite: the glyph is other glyphs
   // placed at offsets. This is not an exotic case to skip -- `i` is built from
   // a dotless i plus the dot, so skipping composites loses a letter from
-  // "Schunix", which is exactly how the gap was found.
+  // "SchOS", which is exactly how the gap was found.
   //
   // Only the translated case is handled: components with a scale or a 2x2
   // matrix are rare outside of synthesised obliques, and applying a transform

@@ -1,10 +1,10 @@
 # schinst — the installer, the installation environment, and `.sip`
 
-Getting Schunix from an ISO onto a disk.
+Getting SchOS from an ISO onto a disk.
 
 Three separate things live here:
 
-1. **The installation environment.** A Schunix that boots from the ISO into a
+1. **The installation environment.** A SchOS that boots from the ISO into a
    known state with the installer running instead of a login shell. The ISO
    already boots to userspace without a hard disk (`make iso`), so this is a
    different init and a different root, not a different kernel.
@@ -17,7 +17,7 @@ Three separate things live here:
 
 Not started. `.sip` needs its format written down before any code exists.
 
-## `.sip` — Schunix Installation Package
+## `.sip` — SchOS Installation Package
 
 The stated model is WIM, the image format Windows PE installs from, and the
 thing worth copying from WIM is that it is **file-based, not block-based**.

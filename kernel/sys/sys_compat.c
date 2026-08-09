@@ -114,8 +114,8 @@ sys_uname(void)
     struct utsname *u = (struct utsname*)user_ptr(ubuf, sizeof(*u));
     if (!u) return -EFAULT;
     memset(u, 0, sizeof(*u));
-    memmove(u->sysname,    "Schunix",  8);
-    memmove(u->nodename,   "schunix",  8);
+    memmove(u->sysname,    "SchIFT",   7);
+    memmove(u->nodename,   "schos",    6);
     memmove(u->release,    "0.1.0",    6);
     memmove(u->version,    "#1",       3);
     memmove(u->machine,    "x86_64",   7);

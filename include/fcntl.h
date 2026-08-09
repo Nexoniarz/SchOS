@@ -6,7 +6,7 @@
 // the userland is built against a libc that sends Linux flag values, and the
 // kernel reads them with these constants. They disagreed for a long time, with
 // results that looked like filesystem corruption rather than like a mistake --
-// Linux O_APPEND (0x400) landed on Schunix's O_TRUNC, so `cmd >> file`
+// Linux O_APPEND (0x400) landed on SchOS's O_TRUNC, so `cmd >> file`
 // truncated the file it was meant to extend, and Linux O_TRUNC (0x200) landed
 // on O_CREATE, so `cmd > file` left whatever was past the new end in place.
 // Neither failure pointed anywhere near a header.
@@ -29,7 +29,7 @@
 #define O_NOFOLLOW  0x020000   /* Linux O_NOFOLLOW  (0400000)  */
 #define O_CLOEXEC   0x080000   /* Linux O_CLOEXEC   (02000000) */
 
-// Schunix-only, placed above every flag Linux defines so it can never be
+// SchOS-only, placed above every flag Linux defines so it can never be
 // mistaken for one. 0x40000 was used before and collides with Linux O_NOATIME.
 #define O_EXTENT    0x8000000  /* sparse-extent hint */
 

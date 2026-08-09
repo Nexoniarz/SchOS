@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Shared definitions for all Schunix ports.
+# Shared definitions for all SchOS ports.
 # Include this at the top of each port's Makefile:  include ../mk/port.mk
 #
 # Layout contract — a port directory contains ONLY hand-written files:

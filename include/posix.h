@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Schunix — POSIX-compatibility types used by kernel syscall handlers.
+// SchOS — POSIX-compatibility types used by kernel syscall handlers.
 #pragma once
 #include "types.h"
 #include "date.h"

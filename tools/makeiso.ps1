@@ -1,4 +1,4 @@
-# Build a bootable Schunix ISO, ready for VMware or a real machine.
+# Build a bootable SchOS ISO, ready for VMware or a real machine.
 #
 # Wraps `make iso`, which builds the ramdisk-root variant and wraps it in an
 # El Torito image. The ramdisk root is the point: the ISO carries a complete
@@ -8,7 +8,7 @@
 #   tools\makeiso.ps1 -Run         build it, then boot it under QEMU to check
 #   tools\makeiso.ps1 -Clean       force a full rebuild first
 #
-# Afterwards the ISO is schunix.iso in the repository root; point a VM's optical
+# Afterwards the ISO is schos.iso in the repository root; point a VM's optical
 # drive at it and boot from CD.
 
 param(
@@ -88,8 +88,8 @@ if ($code -ne 0) {
     Fail "make iso returned $code"
 }
 
-$iso = Join-Path $root 'schunix.iso'
-if (-not (Test-Path $iso)) { Fail "schunix.iso was not produced" }
+$iso = Join-Path $root 'schos.iso'
+if (-not (Test-Path $iso)) { Fail "schos.iso was not produced" }
 
 # `make iso` leaves the tree holding objects compiled with -DRAMDISK_ROOT. A
 # following plain `make` would then fail to link, on a missing ramdisk symbol,
@@ -106,7 +106,7 @@ Write-Host "  New VM -> I will install the OS later -> Other / Other 64-bit"
 Write-Host "  CD/DVD -> Use ISO image file -> $iso, and tick Connect at power on"
 Write-Host "  Boot order: CD-ROM first (F2 at power on for the firmware setup)"
 Write-Host ""
-Write-Host "  Set the VM to BIOS, not UEFI. Schunix's loader is 16-bit real"
+Write-Host "  Set the VM to BIOS, not UEFI. SchOS's loader is 16-bit real"
 Write-Host "  mode and there is no EFI stub yet, so a UEFI-only VM will not boot."
 Write-Host ""
 Write-Host "  Processors: as many as you like. SMP works as of 2026-08-08;"

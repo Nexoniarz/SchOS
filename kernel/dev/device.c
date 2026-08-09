@@ -281,7 +281,7 @@ text_selftest(void)
   int line = f->ops->height(f) + 6;
   int y = 80;
 
-  text_draw(&s, f, 60, y + base, "Schunix text rendering", SCH_FG);
+  text_draw(&s, f, 60, y + base, "SchOS text rendering", SCH_FG);
   y += line * 2;
 
   // Deliberately not on a multiple of eight. On the old console this string
