@@ -48,7 +48,17 @@ size, and dedups across images. Most of it exists — `tools/mkschfs.c` and
 `tools/mkfs.c` already do content dedup with an `(st_dev, st_ino)` fast path.
 `mksip` should share that code.
 
-## The installer, scoped 2026-08-09
+## Order changed 2026-08-09: Schcom and SchAPI come before the installer
+
+Nexoniarz: the GUI stack is what is actually needed, the installer can wait.
+**Schcom v0 is done** — see [[schcom-v0]]. SchAPI/`libschunix` is still not
+started, and is the other half of what was asked for.
+
+`projects/` has build glue now: `make projects` builds against the sysroot libc
+and stages into `sysroot/bin`. It is not a dependency of the OS build and
+`make` never descends there.
+
+## The installer, scoped 2026-08-09 (deferred, not cancelled)
 
 **A live CD is off the list.** The ISO boots a complete system from the
 ramdisk, so it already is the live environment; an installer makes a mountable
