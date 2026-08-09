@@ -70,7 +70,24 @@ getstackpcs(addr_t *rbp, addr_t pcs[])
   int i;
 
   for(i = 0; i < 10; i++){
-    if(rbp == 0 || rbp < (addr_t*)KERNBASE || rbp == (addr_t*)0xffffffff)
+    // This walks a frame chain that may be garbage -- it runs from
+    // getcallerpcs() on every lock acquisition, and again from the trap
+    // handler, where the thing being diagnosed is often the reason the stack
+    // is unwalkable. A fault here replaces the real diagnosis with a second,
+    // more confusing one, so every dereference is checked first.
+    //
+    // The old test also compared against 0xffffffff, which on x86-64 is
+    // unreachable: it is far below KERNBASE and the check above already
+    // rejected it. The value that actually turns up is all-ones,
+    // 0xffffffffffffffff, which is *above* KERNBASE and sailed straight
+    // through -- rbp[1] then wraps to address 0x7 and page-faults. Bound rbp
+    // from above rather than naming another magic constant, so any frame
+    // pointer near the top of the address space is rejected whatever it is.
+    if(rbp == 0 || rbp < (addr_t*)KERNBASE || (addr_t)rbp > (addr_t)-16)
+      break;
+    // A frame pointer is 8-byte aligned. An unaligned one is not a frame,
+    // and following it walks off into arbitrary memory.
+    if(((addr_t)rbp & 7) != 0)
       break;
     pcs[i] = rbp[1];
     rbp = (addr_t*)rbp[0];

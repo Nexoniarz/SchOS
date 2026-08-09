@@ -41,21 +41,6 @@
 #define bzero(p, n)        memset((p), 0, (n))
 #define bcopy(src, dst, n) memmove((dst), (src), (n))
 
-// struct dirent's d_type is a BSD/glibc extension; mingw-w64 has no such
-// field. The loops below already handle DT_UNKNOWN by probing with opendir(),
-// which is the portable answer and was written for filesystems that decline to
-// report a type -- so on Windows every entry simply takes that path.
-#ifndef DT_UNKNOWN
-#define DT_UNKNOWN 0
-#define DT_DIR     4
-#define DT_REG     8
-#endif
-#ifdef _WIN32
-#define DIRENT_TYPE(dp) DT_UNKNOWN
-#else
-#define DIRENT_TYPE(dp) ((dp)->d_type)
-#endif
-
 #define stat     xv6_stat
 #define sigset_t xv6_sigset_t
 #define dirent   schfs_dirent
@@ -68,6 +53,29 @@
 #include <dirent.h>
 // After the #undef above, so this gets the host's struct stat and not xv6's.
 #include <sys/stat.h>
+
+// struct dirent's d_type is a BSD/glibc extension; mingw-w64 has no such
+// field. The loops below already handle DT_UNKNOWN by probing with opendir(),
+// which is the portable answer and was written for filesystems that decline to
+// report a type -- so on Windows every entry simply takes that path.
+//
+// This block must stay *below* <dirent.h>, not up with the other compatibility
+// shims. glibc spells these as enumerators with matching macros, so asking
+// #ifndef before the header is read always says "missing" -- and then the
+// header's own `enum { DT_UNKNOWN = 0, ... }` expands to `enum { 0 = 0, ... }`
+// and the build dies on a syntax error a long way from the cause. The header
+// cannot move up either: it has to follow the `#undef dirent` above, or it
+// would define the xv6 struct dirent instead of the host's.
+#ifndef DT_UNKNOWN
+#define DT_UNKNOWN 0
+#define DT_DIR     4
+#define DT_REG     8
+#endif
+#ifdef _WIN32
+#define DIRENT_TYPE(dp) DT_UNKNOWN
+#else
+#define DIRENT_TYPE(dp) ((dp)->d_type)
+#endif
 
 #ifndef static_assert
 #define static_assert(a, b) do { switch (0) case 0: case (a): ; } while (0)
