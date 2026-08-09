@@ -17,6 +17,28 @@ extern uint64 phystop;
 #define PHYSTOP phystop
 #endif
 
+// PHYSTOP alone describes memory as one run ending at a top address, which is
+// what a BIOS map usually looks like and what UEFI never does: OVMF drops an
+// ACPI NVS region at 0x800000, so the run containing the kernel ends at 8 MB
+// and everything above the hole was invisible. The usable regions are
+// therefore kept as a list as well, and kinit1() frees each one rather than
+// walking a single range from the kernel's end to the top.
+//
+// PHYSTOP still means what it always did -- the top of what kalloc may hand
+// out, and the bound kfree() rejects pages above -- so every existing call
+// site is unaffected.
+#define MEMREGION_MAX 32
+
+#ifndef __ASSEMBLER__
+struct memregion {
+  uint64 base;   // first byte, page aligned
+  uint64 end;    // one past the last byte, page aligned
+};
+
+extern struct memregion mem_usable[MEMREGION_MAX];
+extern int nmem_usable;
+#endif
+
 // What to assume when the firmware gives us nothing usable: the old constant,
 // so that path behaves exactly as the kernel always did.
 #define PHYSTOP_FALLBACK 0xE000000ULL

@@ -37,13 +37,47 @@ check_run(struct run *r, char *where)
   }
 }
 
+// vstart..vend is the window the kernel is willing to give away: from the end
+// of its own image to the bottom of the DMA arena. Inside that window the
+// firmware's map decides what is real -- free each usable region clipped to the
+// window, rather than walking the whole span and handing out the holes.
+//
+// The old code walked it as one range, which is what a BIOS map looks like.
+// Under UEFI it is not: OVMF puts an ACPI NVS region at 8 MB, so the run
+// containing the kernel stopped there and everything above it was lost. The
+// window still bounds things at both ends, so nothing below the kernel image
+// and nothing inside the DMA arena is ever freed, whatever the map says.
 void
 kinit1(void *vstart, void *vend)
 {
   initlock(&kmem.lock, "kmem");
   kmem.use_lock = 0;
   kmem.freelist = 0; // empty
-  freerange(vstart, vend);
+
+  // No map at all means e820_init() could not parse one; it leaves a single
+  // synthetic region behind for exactly this reason, so this is belt and
+  // braces rather than a path anything takes.
+  if(nmem_usable == 0){
+    freerange(vstart, vend);
+    return;
+  }
+
+  addr_t lo_limit = V2P((addr_t)vstart);
+  addr_t hi_limit = V2P((addr_t)vend);
+
+  for(int i = 0; i < nmem_usable; i++){
+    addr_t lo = mem_usable[i].base;
+    addr_t hi = mem_usable[i].end;
+
+    if(lo < lo_limit)
+      lo = lo_limit;
+    if(hi > hi_limit)
+      hi = hi_limit;
+    if(lo >= hi)
+      continue;
+
+    freerange(P2V(lo), P2V(hi));
+  }
 }
 
 void
