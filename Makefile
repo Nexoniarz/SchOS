@@ -291,11 +291,9 @@ CFLAGS_SYS = $(CFLAGS) -I./kernel/sys
 # -----------------------------------------------------------------------
 RAMDISK_BLOCKS ?= 6000
 
-# Inodes for the ramdisk root. The inode table is preallocated, so mkfs's
-# default of 12000 cost 1501 of those 6000 blocks -- a quarter of the image, to
-# describe about 260 files. 2000 is still an order of magnitude of headroom and
-# costs 251 blocks.
-RAMDISK_NINODES ?= 2000
+# RAMDISK_NINODES used to live here, sizing mkfs's preallocated inode table.
+# The ramdisk is a SchFS image now (see $(BUILD)/fs-ram.img) and SchFS allocates
+# object ids as it goes, so there is no table to size and nothing to tune.
 
 # Kept out of the ramdisk root.
 #
@@ -444,8 +442,12 @@ iso:
 	rm -rf $(BUILD)/kernel $(BUILD)/lib $(BUILD)/cmd
 	$(MAKE) RAMROOT=1 schos.iso
 
-schos.iso: $(BUILD)/boot/cdboot $(BUILD)/boot/stage2 $(BUILD)/kernel/kernel
-	STAGE2_SECTORS=$(STAGE2_SECTORS) sh tools/posix/mkiso.sh $@
+# The UEFI loader is a dependency now: the disc carries a second El Torito
+# entry pointing at a FAT image that holds it, so one disc boots both firmwares.
+# sysroot-install because the disc also carries the tree as a real hierarchy.
+schos.iso: $(BUILD)/boot/cdboot $(BUILD)/boot/stage2 $(BUILD)/kernel/kernel \
+           $(BUILD)/uefi/BOOTX64.EFI sysroot-install
+	STAGE2_SECTORS=$(STAGE2_SECTORS) SYSROOT=$(SYSROOT) sh tools/posix/mkiso.sh $@
 
 # Boot the ISO the way a machine booting off a disc would: no hard disk at
 # all, so a kernel that still secretly depends on one fails here rather than
@@ -525,10 +527,17 @@ $(BUILD)/kernel/kernel: $(KERNOBJS) $(BUILD)/kernel/initcode_obj $(BUILD)/kernel
 # The ramdisk root image, and the object wrapping it for the linker. Built from
 # the same staged sysroot as the main image, just capped at RAMDISK_BLOCKS --
 # mkfs's content dedup means the whole userland still fits in a few MB.
-$(BUILD)/fs-ram.img: $(MKFS) $(BUILD)/sysroot.stamp
+# Built with mkschfs, not mkfs.
+#
+# SchFS is the only root the kernel will mount -- it panics in forkret() when
+# handed anything else -- so a v1 image here produced "schfs root: no SchFS
+# volume on the root device" and made `make iso` and `make ramroot` unbootable.
+# RAMDISK_NINODES is gone with it: SchFS has no preallocated inode table, which
+# is what that knob existed to size.
+$(BUILD)/fs-ram.img: $(MKSCHFS) $(BUILD)/sysroot.stamp
 	@mkdir -p $(BUILD)
 	@rm -f $@
-	$(MKFS) $@ --size $(RAMDISK_BLOCKS) --ninodes $(RAMDISK_NINODES) \
+	$(MKSCHFS) $@ --size $(RAMDISK_BLOCKS) --label schos \
 	    $(RAMDISK_EXCLUDE_ARGS) --sysroot $(SYSROOT)
 
 $(BUILD)/kernel/ramdisk_obj: $(BUILD)/fs-ram.img

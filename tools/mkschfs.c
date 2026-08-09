@@ -464,6 +464,34 @@ nl_cmp(const void *a, const void *b)
 
 static void add_tree(uint64_t dirino, const char *hostdir);
 
+// Paths kept out of the image, sysroot-relative.
+//
+// Same rule and same spelling as mkfs.c, because the two tools build the same
+// tree and a path excluded from one must be excluded from the other. This is a
+// licensing mechanism before it is a size one: the ramdisk image is linked into
+// the kernel binary, so anything staged in sysroot/ when it is built becomes
+// part of a distributable artifact.
+#define MAXEXCLUDE 32
+static const char *excludes[MAXEXCLUDE];
+static int         nexcludes;
+// strlen(sysroot) + 1, so a host path can be turned back into the
+// sysroot-relative one the exclude patterns are written against.
+static size_t      sysroot_prefix;
+
+// Matches exactly, or as a directory prefix so that "usr/share/misc" also drops
+// "usr/share/misc/big.dat".
+static int
+is_excluded(const char *relpath)
+{
+    for (int i = 0; i < nexcludes; i++) {
+        size_t n = strlen(excludes[i]);
+        if (strncmp(relpath, excludes[i], n) == 0 &&
+            (relpath[n] == '\0' || relpath[n] == '/'))
+            return 1;
+    }
+    return 0;
+}
+
 // Returns 1 if the entry was a directory, so the caller can total up the link
 // count without walking the directory a second time.
 static int
@@ -471,6 +499,15 @@ add_entry(uint64_t dirino, const char *hostdir, const char *name)
 {
     char path[8192];
     snprintf(path, sizeof(path), "%s/%s", hostdir, name);
+
+    // Checked before the entry is dispatched, so an excluded directory is never
+    // opened and never gets an inode -- an empty directory left behind would
+    // still describe what was removed.
+    if (nexcludes && strlen(path) > sysroot_prefix &&
+        is_excluded(path + sysroot_prefix)) {
+        fprintf(stderr, "mkschfs: excluding %s\n", path + sysroot_prefix);
+        return 0;
+    }
 
     struct stat st;
     // lstat, not stat: a symlink must be stored as a symlink rather than
@@ -562,6 +599,14 @@ main(int argc, char **argv)
             nblocks = strtoull(argv[++i], NULL, 0);
         else if (strcmp(argv[i], "--label") == 0 && i + 1 < argc)
             label = argv[++i];
+        else if (strcmp(argv[i], "--exclude") == 0 && i + 1 < argc) {
+            if (nexcludes >= MAXEXCLUDE) {
+                fprintf(stderr, "mkschfs: too many --exclude paths (max %d)\n",
+                        MAXEXCLUDE);
+                return 1;
+            }
+            excludes[nexcludes++] = argv[++i];
+        }
         else if (strcmp(argv[i], "--hash-bits") == 0 && i + 1 < argc) {
             // Testing only: shrink the name hash so collisions are the norm
             // rather than a once-in-a-lifetime event. schfs_fsck takes the
@@ -583,7 +628,9 @@ main(int argc, char **argv)
     if (!out || !sysroot) {
         fprintf(stderr,
             "usage: mkschfs out.img --sysroot DIR [--size BLOCKS] [--label NAME]\n"
-            "  BLOCKS are %d-byte SchFS blocks (default 6000 = %d MB)\n",
+            "                       [--exclude PATH]...\n"
+            "  BLOCKS are %d-byte SchFS blocks (default 6000 = %d MB)\n"
+            "  --exclude omits a sysroot-relative path and its subtree\n",
             SCHFS_BLKSIZE, (int)(6000 * SCHFS_BLKSIZE / (1024 * 1024)));
         return 1;
     }
@@ -629,6 +676,10 @@ main(int argc, char **argv)
     r = schfs_inode_put(&VOL, VOL.root_objectid, &root);
     if (r != 0) die("writing the root inode", r);
     ndirs++;
+
+    // add_entry() builds host paths as "<sysroot>/<name>", so this is where the
+    // sysroot-relative part of such a path begins.
+    sysroot_prefix = strlen(sysroot) + 1;
 
     add_tree(VOL.root_objectid, sysroot);
 
