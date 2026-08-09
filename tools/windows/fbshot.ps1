@@ -1,19 +1,18 @@
-# Boot SchOS, crash it on purpose, and capture the crash screen as an image.
+# Draw on /dev/fb0 and photograph the result.
 #
-# The crash screen is the one part of the system you cannot look at by using
-# the system, so it is the one part that quietly rots. This drives it through
-# /proc/sysrq and takes a picture, which turns "does the panic screen still
-# render" into something answerable in thirty seconds.
+# bootcheck -Fb proves fbinfo *ran* and that the numbers it read back are the
+# ones the bootloader programmed. It cannot prove the pixels landed where they
+# were meant to: a framebuffer written with the wrong stride still reports
+# every byte accepted, and the only symptom is a picture that shears
+# progressively down the screen. That is a thing you have to look at.
 #
-# QEMU's monitor is on its own socket so the serial console stays free for the
-# shell. screendump writes a PPM; the PNG conversion is optional and skipped if
-# ImageMagick is not around.
-#
-#   tools/crashshot.ps1              crash the ramdisk-root build
+#   tools/fbshot.ps1              gradient through mmap
+#   tools/fbshot.ps1 -Mode bars   colour bars through write()
 
 param(
+    [ValidateSet('fill', 'bars')]
+    [string]$Mode = 'fill',
     [int]$BootSeconds = 20,
-    [string]$Out = "build/crashscreen.ppm",
     [string]$Qemu = (Find-Qemu)
 )
 
@@ -41,23 +40,20 @@ function Find-Qemu {
 }
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
+# Repo root is two levels up: this script lives in tools/windows/.
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $hda  = Join-Path $root 'schos.img'
 # The root filesystem. SchFS is the only root there is: the kernel mounts
 # device 1 in forkret() and panics if it is not a SchFS volume, so this is
 # not a choice and there is no -SchFS switch any more. It used to default to
 # build/fs.img, which stopped being bootable the moment SchFS became root.
 $hdb  = Join-Path $root 'build/schfs.img'
-$log  = Join-Path $root 'build/crashshot.log'
-$ppm  = Join-Path $root $Out
-$mon  = Join-Path $root 'build/qemu-mon.sock'
+$log  = Join-Path $root 'build/fbshot.log'
+$ppm  = Join-Path $root "build/fb-$Mode.ppm"
 
 Remove-Item -Force $log, $ppm -ErrorAction SilentlyContinue
 
-# The monitor goes to a TCP port rather than a unix socket: PowerShell can open
-# a TCP client without any extra machinery, and QEMU on Windows has no unix
-# sockets anyway.
-$monPort = 55555
+$monPort = 55556      # not crashshot's 55555, so the two can run back to back
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $Qemu
@@ -86,27 +82,15 @@ function Send-Line($text) {
 
 try {
     Start-Sleep -Seconds $BootSeconds
-
-    # Put something on the display first. The whole design of the crash screen
-    # is that it dims what was there rather than clearing it, so a blank screen
-    # underneath would prove nothing.
-    Write-Host "  > filling the screen with normal output" -ForegroundColor DarkGray
-    Send-Line 'ls /bin'
-    Start-Sleep -Seconds 3
-    Send-Line 'cat /proc/cpuinfo'
-    Start-Sleep -Seconds 2
-
-    Write-Host "  > echo c > /proc/sysrq" -ForegroundColor DarkGray
-    Send-Line 'echo c > /proc/sysrq'
-    Start-Sleep -Seconds 4
+    Write-Host "  > fbinfo $Mode" -ForegroundColor DarkGray
+    Send-Line "fbinfo $Mode"
+    Start-Sleep -Seconds 8              # 1.9 MB a pixel at a time is not fast
 
     Write-Host "==> capturing the framebuffer" -ForegroundColor Cyan
     $client = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $monPort)
-    $stream = $client.GetStream()
-    $writer = New-Object System.IO.StreamWriter($stream)
+    $writer = New-Object System.IO.StreamWriter($client.GetStream())
     $writer.AutoFlush = $true
     Start-Sleep -Milliseconds 500
-    # QEMU on Windows wants a native path here, not the one PowerShell shows.
     $writer.WriteLine("screendump $ppm")
     Start-Sleep -Seconds 2
     $writer.WriteLine('quit')
@@ -119,22 +103,13 @@ try {
 
 if (Test-Path $log) {
     $text = Get-Content $log -Raw
-    Write-Host "==> serial transcript" -ForegroundColor Cyan
-    # Only the crash report, not the whole boot.
-    $idx = $text.IndexOf('SchOS stopped')
-    if ($idx -ge 0) { Write-Host $text.Substring($idx) } else { Write-Host $text }
+    $idx = $text.IndexOf('fbinfo')
+    if ($idx -ge 0) { Write-Host $text.Substring($idx) }
 }
 
 if (Test-Path $ppm) {
-    $size = (Get-Item $ppm).Length
-    Write-Host "==> $ppm ($size bytes)" -ForegroundColor Green
-    $png = [System.IO.Path]::ChangeExtension($ppm, '.png')
-    $magick = Get-Command magick -ErrorAction SilentlyContinue
-    if ($magick) {
-        & magick $ppm $png
-        Write-Host "==> $png" -ForegroundColor Green
-    }
+    Write-Host "==> $ppm ($((Get-Item $ppm).Length) bytes)" -ForegroundColor Green
 } else {
-    Write-Host "FAIL: no screendump was produced" -ForegroundColor Red
+    Write-Host 'FAIL: no screendump was produced' -ForegroundColor Red
     exit 1
 }

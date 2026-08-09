@@ -46,7 +46,8 @@ function Find-Qemu {
 }
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
+# Repo root is two levels up: this script lives in tools/windows/.
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $hda  = Join-Path $root 'schos.img'
 # The root filesystem. SchFS is the only root there is: the kernel mounts
 # device 1 in forkret() and panics if it is not a SchFS volume, so this is

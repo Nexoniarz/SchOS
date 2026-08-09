@@ -46,9 +46,9 @@ make USE_GNU=1 TOOLPREFIX=x86_64-elf-
 ## Testing
 
 ```sh
-tools/bootcheck.ps1               # boots, drives the shell, asserts on output
-tools/bootcheck.ps1 -Tty -Ps      # plus terminal behaviour and process listing
-make schfs-check                  # SchFS unit, object and image suites
+tools/windows/bootcheck.ps1            # boots, drives the shell, asserts on output
+tools/windows/bootcheck.ps1 -Tty -Ps   # plus terminal behaviour and process listing
+make schfs-check                       # SchFS unit, object and image suites
 ```
 
 `bootcheck` is PowerShell, and PowerShell 7 (`pwsh`) runs on Linux, macOS and
@@ -67,6 +67,27 @@ not work on a Windows host** — `make` prints `ports: skipped` and uses whateve
 is already staged in `sysroot/`. Building them needs a Linux host (or any other
 Unix); do it once and the staged result serves the Windows builds.
 
+## Where the tools live
+
+`tools/` is grouped by what runs the file, so it is obvious at a glance which
+tools a given host can use:
+
+```
+tools/
+  windows/   .ps1   PowerShell (pwsh runs these on Linux and macOS too)
+  posix/     .sh    shell
+  python/    .py
+  *.c               host programs -- compiled by the build, run everywhere
+  *.pl              perl, likewise
+```
+
+The `.c` and `.pl` files stay at the top level because they are not
+host-specific: the build compiles or invokes them on every platform.
+
+A script that needs the repo root derives it from its own location, so anything
+moved between these directories has to have that adjusted — the PowerShell tools
+use `Split-Path (Split-Path $PSScriptRoot -Parent) -Parent`, two levels up.
+
 ## Known host differences, already handled
 
 Listed because they are the shape of the next such bug, not because anything is
@@ -75,7 +96,7 @@ outstanding:
 - `<sys/sysmacros.h>` is glibc/musl only. macOS and the BSDs take `major()` and
   `minor()` from `<sys/types.h>`.
 - `sha256sum` exists on Linux and Git Bash; macOS has `shasum -a 256`,
-  FreeBSD/NetBSD `sha256`, OpenBSD `cksum -a sha256`. `tools/sha256check.sh`
+  FreeBSD/NetBSD `sha256`, OpenBSD `cksum -a sha256`. `tools/posix/sha256check.sh`
   finds whichever is present.
 - `nproc` is coreutils, so absent on macOS and BSD, where it is
   `sysctl -n hw.ncpu`.
@@ -88,7 +109,7 @@ outstanding:
 Claude Code's project memory is kept in the repo and moved with:
 
 ```sh
-tools/memory-sync.sh status
-tools/memory-sync.sh export   # after a session that learned something; then commit
-tools/memory-sync.sh import   # after cloning or pulling elsewhere
+tools/posix/memory-sync.sh status
+tools/posix/memory-sync.sh export   # after a session that learned something; then commit
+tools/posix/memory-sync.sh import   # after cloning or pulling elsewhere
 ```

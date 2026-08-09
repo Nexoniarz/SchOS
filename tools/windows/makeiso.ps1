@@ -41,7 +41,8 @@ function Find-Qemu {
 }
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
+# Repo root is two levels up: this script lives in tools/windows/.
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Push-Location $root
 
 function Fail($msg) {

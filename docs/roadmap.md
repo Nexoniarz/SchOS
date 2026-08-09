@@ -281,13 +281,13 @@ into `sysroot/`, which is linked into the kernel binary for a ramdisk-root
 build. That combination is a licensing accident waiting to happen, for a test
 that was passing every time.
 
-**What replaced it:** `tools/bootcheck.ps1` with its `-Sock`, `-Evdev` and `-Ps`
-modes, plus `tools/splashshot.ps1` for the boot path. These are narrower and do
+**What replaced it:** `tools/windows/bootcheck.ps1` with its `-Sock`, `-Evdev` and `-Ps`
+modes, plus `tools/windows/splashshot.ps1` for the boot path. These are narrower and do
 not prove the whole stack composes, which is the honest cost of the removal.
 
 **The lesson worth keeping** is the shape of the test, not the program: the next
 full-stack test should be something large that we did not write, driven to a
-real pixel-level assertion rather than a log line. `tools/splashshot.ps1`'s
+real pixel-level assertion rather than a log line. `tools/windows/splashshot.ps1`'s
 colour counting exists because a log-only harness once passed on a blank screen.
 
 ### Phase 8 — The system layer: `schinit`, firmware, and a crash channel

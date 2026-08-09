@@ -26,7 +26,7 @@ BUILDROOT := $(TOPDIR)/build/ports
 # Verifying a downloaded tarball. Not `sha256sum -c -`: that command does not
 # exist on macOS or the BSDs, and each of them spells it differently. The
 # helper picks whichever of the five possibilities the host actually has.
-SHA256CHECK := $(TOPDIR)/tools/sha256check.sh
+SHA256CHECK := $(TOPDIR)/tools/posix/sha256check.sh
 
 # Port name is the directory name — no per-port boilerplate needed.
 PORT     := $(notdir $(CURDIR))

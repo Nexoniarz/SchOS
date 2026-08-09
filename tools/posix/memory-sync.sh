@@ -1,9 +1,9 @@
 #!/bin/sh
 # Move Claude Code's project memory between this repo and the local machine.
 #
-#   tools/memory-sync.sh export   memory on this machine  ->  .claude/memory/
-#   tools/memory-sync.sh import   .claude/memory/         ->  this machine
-#   tools/memory-sync.sh status   show both sides, change nothing
+#   tools/posix/memory-sync.sh export   memory on this machine  ->  .claude/memory/
+#   tools/posix/memory-sync.sh import   .claude/memory/         ->  this machine
+#   tools/posix/memory-sync.sh status   show both sides, change nothing
 #
 # Why this exists
 # ---------------
@@ -36,9 +36,9 @@ usage() {
 
 [ $# -eq 1 ] || usage
 
-# Repo root: this script lives in tools/, so the parent of its directory.
+# Repo root: this script lives in tools/posix/, so two levels up.
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo=$(CDPATH= cd -- "$script_dir/.." && pwd)
+repo=$(CDPATH= cd -- "$script_dir/../.." && pwd)
 repo_mem="$repo/.claude/memory"
 
 # The absolute path Claude Code itself sees. Under Git Bash `pwd` gives

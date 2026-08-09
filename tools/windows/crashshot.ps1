@@ -1,14 +1,9 @@
-# Boot SchOS, run the display self-test, and capture the result as an image.
+# Boot SchOS, crash it on purpose, and capture the crash screen as an image.
 #
-# The display class cannot be checked without a display: the assertion is "did
-# the right pixels reach the screen", and the only instrument for that is a
-# screendump. This drives it through `echo d > /proc/sysrq` and takes a picture.
-#
-# What the pattern proves: four solid quadrants in theme colours (a stride error
-# would slant the bands, a bpp error would change the colours), a white frame one
-# pixel inside the edge (an off-by-one in the present rectangle would clip it),
-# and the fact that every pixel was drawn into RAM before a single byte reached
-# the framebuffer -- which is what double buffering means.
+# The crash screen is the one part of the system you cannot look at by using
+# the system, so it is the one part that quietly rots. This drives it through
+# /proc/sysrq and takes a picture, which turns "does the panic screen still
+# render" into something answerable in thirty seconds.
 #
 # QEMU's monitor is on its own socket so the serial console stays free for the
 # shell. screendump writes a PPM; the PNG conversion is optional and skipped if
@@ -18,7 +13,7 @@
 
 param(
     [int]$BootSeconds = 20,
-    [string]$Out = "build/dispshot.ppm",
+    [string]$Out = "build/crashscreen.ppm",
     [string]$Qemu = (Find-Qemu)
 )
 
@@ -46,7 +41,8 @@ function Find-Qemu {
 }
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
+# Repo root is two levels up: this script lives in tools/windows/.
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $hda  = Join-Path $root 'schos.img'
 # The root filesystem. SchFS is the only root there is: the kernel mounts
 # device 1 in forkret() and panics if it is not a SchFS volume, so this is
@@ -92,13 +88,17 @@ function Send-Line($text) {
 try {
     Start-Sleep -Seconds $BootSeconds
 
-    # Show the device list first, so the transcript records what was bound.
-    Write-Host "  > listing devices" -ForegroundColor DarkGray
-    Send-Line 'cat /proc/devices'
+    # Put something on the display first. The whole design of the crash screen
+    # is that it dims what was there rather than clearing it, so a blank screen
+    # underneath would prove nothing.
+    Write-Host "  > filling the screen with normal output" -ForegroundColor DarkGray
+    Send-Line 'ls /bin'
     Start-Sleep -Seconds 3
+    Send-Line 'cat /proc/cpuinfo'
+    Start-Sleep -Seconds 2
 
-    Write-Host "  > echo d > /proc/sysrq" -ForegroundColor DarkGray
-    Send-Line 'echo d > /proc/sysrq'
+    Write-Host "  > echo c > /proc/sysrq" -ForegroundColor DarkGray
+    Send-Line 'echo c > /proc/sysrq'
     Start-Sleep -Seconds 4
 
     Write-Host "==> capturing the framebuffer" -ForegroundColor Cyan
@@ -122,7 +122,7 @@ if (Test-Path $log) {
     $text = Get-Content $log -Raw
     Write-Host "==> serial transcript" -ForegroundColor Cyan
     # Only the crash report, not the whole boot.
-    $idx = $text.IndexOf('display: presented')
+    $idx = $text.IndexOf('SchOS stopped')
     if ($idx -ge 0) { Write-Host $text.Substring($idx) } else { Write-Host $text }
 }
 

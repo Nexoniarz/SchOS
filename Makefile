@@ -366,7 +366,7 @@ iso:
 	$(MAKE) RAMROOT=1 schos.iso
 
 schos.iso: $(BUILD)/boot/cdboot $(BUILD)/boot/stage2 $(BUILD)/kernel/kernel
-	STAGE2_SECTORS=$(STAGE2_SECTORS) sh tools/mkiso.sh $@
+	STAGE2_SECTORS=$(STAGE2_SECTORS) sh tools/posix/mkiso.sh $@
 
 # Boot the ISO the way a machine booting off a disc would: no hard disk at
 # all, so a kernel that still secretly depends on one fails here rather than
@@ -644,7 +644,7 @@ schfs-fsck: $(SCHFS_FSCK)
 # the *filesystem* matches a tree that exists independently of it, so a writer
 # and reader that agree on something wrong are still caught.
 schfs-image-test: $(MKSCHFS) $(SCHFS_FSCK)
-	@sh tools/schfs_roundtrip.sh $(MKSCHFS) $(SCHFS_FSCK)
+	@sh tools/posix/schfs_roundtrip.sh $(MKSCHFS) $(SCHFS_FSCK)
 
 # Every SchFS suite. Run this after touching anything under kernel/fs/schfs.
 schfs-check: schfs-test schfs-objtest schfs-image-test
@@ -655,7 +655,7 @@ schfs-check: schfs-test schfs-objtest schfs-image-test
 # the system, which is exactly why it rots. This makes "does it still render"
 # a question with a thirty-second answer. Needs a ramroot build first.
 crashshot:
-	pwsh -File tools/crashshot.ps1
+	pwsh -File tools/windows/crashshot.ps1
 
 # Read the QR code back off a captured crash screen. End-to-end on purpose: it
 # reads the pixels that were painted, so payload construction in panic context,
@@ -663,7 +663,7 @@ crashshot:
 # text comes back. Run `make crashshot` first. Needs the same Python packages
 # as `qrcheck`.
 crashqr:
-	$(PYTHON) tools/crashqr.py
+	$(PYTHON) tools/python/crashqr.py
 
 $(MKFS): tools/mkfs.c include/fs.h include/stat.h include/param.h
 	@mkdir -p $(BUILD)/tools
@@ -773,7 +773,7 @@ LOGO_SRC = Assets/SchOS Small Logo.png
 LOGO_PX  = 128
 
 logo:
-	$(PYTHON) tools/mklogo.py "$(LOGO_SRC)" include/logo.h $(LOGO_PX)
+	$(PYTHON) tools/python/mklogo.py "$(LOGO_SRC)" include/logo.h $(LOGO_PX)
 
 # The USB vendor/product name database, from linux-usb.org.
 #
@@ -826,7 +826,7 @@ qrtest: $(QRTEST)
 #   pip install --target build/pylibs opencv-python-headless numpy segno
 #   PYTHONPATH=build/pylibs make qrcheck
 qrcheck: $(QRTEST)
-	$(PYTHON) tools/qrcheck.py
+	$(PYTHON) tools/python/qrcheck.py
 
 .PHONY: all kernel ramroot cmd ports sysroot-install qemu \
         schfs-test schfs-objtest schfs-image-test schfs-check mkschfs \

@@ -32,6 +32,43 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+/* --extract on Windows.
+ *
+ * mingw has no POSIX mkdir(path, mode), no symlink() and no link(), because
+ * Windows has no equivalent that can be created without either a privilege or
+ * a reparse point. Everything else here -- --info, --check, --ls, --stat,
+ * --cat, --tree -- is pure reading and works unchanged; it was only --extract
+ * that would not compile, which took the whole tool with it and with it
+ * `make schfs-check`.
+ *
+ * Directories map cleanly: _mkdir takes no mode, and Windows has no POSIX
+ * permission bits to apply anyway. Symlinks and hard links do not map, so they
+ * fail loudly and say why. Silently writing a regular file in their place would
+ * produce an extracted tree that differs from the image while reporting
+ * success, which is worse than not extracting at all -- the entire point of
+ * --extract is comparing the result against what produced it.
+ */
+#ifdef _WIN32
+#include <direct.h>
+#define mkdir(path, mode)  _mkdir(path)
+
+static int symlink(const char *target, const char *path)
+{
+    (void)target;
+    fprintf(stderr, "schfs_fsck: %s: cannot create a symlink on Windows\n", path);
+    errno = ENOSYS;
+    return -1;
+}
+
+static int link(const char *from, const char *to)
+{
+    (void)from;
+    fprintf(stderr, "schfs_fsck: %s: cannot create a hard link on Windows\n", to);
+    errno = ENOSYS;
+    return -1;
+}
+#endif
+
 #include "../kernel/fs/schfs/btree.c"
 #include "../kernel/fs/schfs/space.c"
 #include "../kernel/fs/schfs/vol.c"

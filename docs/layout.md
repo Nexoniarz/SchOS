@@ -26,7 +26,7 @@ schos/
 │                 suites, sign.pl, vectors.pl, and the PowerShell harnesses.
 │                 Their binaries build into build/tools/ -- this directory
 │                 used to hold both, which is the one rule this layout has.
-│                 tools/loc.ps1 counts how much of the tree is first-party.
+│                 tools/windows/loc.ps1 counts how much of the tree is first-party.
 ├─ sysroot/       Staging for the disk image. etc/ is hand-maintained;
 │                 bin/ lib/ sbin/ are populated by `make sysroot-install`.
 ├─ dist/          Upstream tarball cache. Survives `make clean`.
@@ -156,7 +156,7 @@ match or the kernel fails to link.
 
 **`STAGE2_SECTORS` now lives in exactly one place: the root `Makefile`.** It used
 to be written out by hand in five — `boot/bootasm.S`, `boot/stage2main.c`'s
-`readseg()`, the `dd ... seek=` offset, and twice more inside `tools/mkiso.sh`
+`readseg()`, the `dd ... seek=` offset, and twice more inside `tools/posix/mkiso.sh`
 (its stage2 size assertion and `-boot-load-size`). This note used to warn you to
 keep three of them in step and did not know about the other two.
 

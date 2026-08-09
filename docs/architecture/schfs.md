@@ -324,9 +324,9 @@ tools/mkschfs.c              build an image from a directory tree
 tools/schfs_fsck.c           verify, list, extract
 tools/schfs_test.c           B-tree torture harness
 tools/schfs_objtest.c        object layer: files, directories, space accounting
-tools/schfs_roundtrip.sh     end-to-end filesystem test
-tools/mutate.sh              mutation-tests the suites themselves
-tools/bootcheck.ps1          boots under QEMU and drives the shell
+tools/posix/schfs_roundtrip.sh     end-to-end filesystem test
+tools/posix/mutate.sh              mutation-tests the suites themselves
+tools/windows/bootcheck.ps1          boots under QEMU and drives the shell
 ```
 
 Everything except `kmount.c` is compiled *both* into the kernel and into the
@@ -357,7 +357,7 @@ is the least glamorous: after deleting everything, free space must be back to
 exactly what it was on an empty volume. Every other test in the suite still
 passes on a filesystem that leaks a block on every delete.
 
-`tools/mutate.sh` injects six deliberate bugs and fails if any of them goes
+`tools/posix/mutate.sh` injects six deliberate bugs and fails if any of them goes
 undetected. It is how the suites are kept honest; see the note in §9.
 
 ### Verifying on real hardware

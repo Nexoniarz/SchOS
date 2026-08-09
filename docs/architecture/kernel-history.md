@@ -483,7 +483,7 @@ the user is looking at. That single fact is most of what separates a hobby
 project from a product; every shipping system puts that behind a flag.
 
 `cons_serial_only` already existed for panic, so the fix was to start it *set*.
-Everything still goes out the UART — which is where `tools/bootcheck.ps1` reads
+Everything still goes out the UART — which is where `tools/windows/bootcheck.ps1` reads
 it from, so all five suites kept passing untouched — and `console_takeover()`
 clears it on the first `exec()`, the moment userspace genuinely starts.
 `vga_init` no longer clears the screen, so the splash survives the whole of

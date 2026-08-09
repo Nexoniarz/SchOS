@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build a bootable SchOS ISO.
 #
-#   tools/mkiso.sh [output.iso]
+#   tools/posix/mkiso.sh [output.iso]
 #
 # The disc boots through El Torito's "no emulation" mode, which is the only
 # one of the three that fits how SchOS actually loads itself.
