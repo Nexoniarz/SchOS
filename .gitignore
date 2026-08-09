@@ -22,3 +22,8 @@ dist/
 *.log
 *.ppm
 *.png.tmp
+
+# Claude Code's per-machine settings (permissions granted on this host).
+# .claude/memory/ IS tracked -- it is the project memory, and committing it is
+# how it survives a directory rename and reaches the other machines.
+.claude/settings.local.json

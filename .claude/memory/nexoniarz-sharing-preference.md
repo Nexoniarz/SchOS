@@ -1,0 +1,21 @@
+---
+name: nexoniarz-sharing-preference
+description: Does not want unfinished work shared or published anywhere
+metadata: 
+  node_type: memory
+  type: user
+  originSessionId: d1a1ea76-f919-411c-b0ef-0e1bc5064563
+  modified: 2026-08-01T17:16:58.232Z
+---
+
+Strongly does not want to share work that isn't finished. Stated while
+explaining an aversion to git ("you need to login to github or gitlab to use
+it and this is stupid... I don't like to share stuff that aren't done").
+
+**Why:** it's about publishing, not about version control — the objection was
+based on believing git requires a hosted account.
+
+**How to apply:** never push, publish, or otherwise send this work anywhere
+without being asked. Local-only git is fine and was accepted once clarified
+that `git init` needs no account and uploads nothing — but do not assume that
+extends to any remote. Ask before anything leaves the machine.
