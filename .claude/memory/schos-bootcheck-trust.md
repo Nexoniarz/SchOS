@@ -4,7 +4,7 @@ description: bootcheck silently stopped running and five of seven modes asserted
 metadata: 
   node_type: memory
   originSessionId: 9d8a2aef-bcf0-47a0-96c6-f706efab4a95
-  modified: 2026-08-09T19:17:56.770Z
+  modified: 2026-08-09T20:44:14.569Z
 ---
 
 **A green run is only green if you counted the checks.** On 2026-08-09 the
@@ -83,5 +83,27 @@ confounds each produced a confident wrong answer in one session:
    `make build/schfs.img` before every timed boot.
 3. **Ordering / host drift** — alternate the variants and run each twice.
 
-Time it from inside: `cat /proc/uptime` either side of the command. The guest's
-tick does not care what the host is doing. See [[schunix-verify-by-driving-shell]].
+Time it from inside — **and bracket the command in a single guest command line**:
+
+```sh
+cat /proc/uptime; ls /bin | wc -l; cat /proc/uptime
+```
+
+Sending the command, sleeping a fixed interval on the host, then asking for
+uptime **measures the host's sleep, not the command**. That produced a confident
+and completely fictional "2.2x speedup" for the e820 work: the two readings were
+50 s apart because the host slept 50 s, and the arm that looked faster only had
+a guest clock lagging under load. One command line, two readings, no host timing
+in the loop.
+
+4. **The guest clock drifts under TCG.** Missed timer ticks mean `/proc/uptime`
+   undercounts during heavy load, so it is trustworthy for bracketing a short
+   command and not for comparing long intervals across runs.
+
+Baselines, measured correctly 2026-08-09 with an 836 KB kernel:
+`ls /bin | wc -l` **2.9 s TCG / 1.1 s KVM**; boot to `schinit: ready` ~3.7 s TCG.
+`make qemu-kvm` is the opt-in KVM target. **KVM does not speed up boot** and
+slightly slows it: stage2 loads the kernel by PIO one sector at a time, and each
+port access is a VM exit.
+
+See [[schunix-verify-by-driving-shell]].

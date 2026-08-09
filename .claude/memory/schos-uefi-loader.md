@@ -4,7 +4,7 @@ description: "boot/uefi works under OVMF; the SCH64 entry, the GDT trap, and the
 metadata: 
   node_type: memory
   originSessionId: d4821aa9-2e49-40da-91e7-90ef9ed9997e
-  modified: 2026-08-09T20:03:43.364Z
+  modified: 2026-08-09T20:44:02.893Z
 ---
 
 **`boot/uefi/` boots.** `make uefi`, `make esp`, `make qemu-uefi`. Verified
@@ -61,12 +61,14 @@ raising the bound past a hole.
 
 Result: 1018 MB in 7 regions under OVMF, 1023 MB in 2 under BIOS.
 
-**It is also a large speedup, which was not the goal and is worth knowing.**
-Measured from inside the guest (`/proc/uptime`, fresh image each boot,
-alternating rounds): boot to prompt **14.8 s vs 21.2 s**, and a cold
-`ls /bin | wc -l` **23.6 s vs 51.2 s** — 2.2x. Both rounds agreed within
-0.3 s. So if the allocator ever looks slow again, this is the baseline to
-compare against.
+**A "2.2x speedup" was claimed for this change on 2026-08-09. It was wrong,
+and the retraction matters more than the claim did.** The measurement sent a
+command, slept a fixed 50 s on the *host*, and then read `/proc/uptime` — so it
+timed the sleep, not the command, through a guest clock that drifts under load.
+Correctly measured (see [[schos-bootcheck-trust]]), `ls /bin | wc -l` is **2.9 s
+under TCG, 1.1 s under KVM**, and the region-based allocator has no measurable
+effect on it either way. The change is still right; it simply is not a
+performance change.
 
 ## UEFI reaches userspace — 2026-08-09
 
