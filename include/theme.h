@@ -13,7 +13,7 @@
 // Boot, console and shell share SCH_BG/SCH_FG. The panic screen keeps the
 // full-bleed purple entirely to itself, which is what makes it mean something.
 //
-// Included by boot/stage2main.c (freestanding, pre-kernel), kernel/dev/vga.c,
+// Included by boot/bios/stage2main.c (freestanding, pre-kernel), kernel/dev/vga.c,
 // kernel/core/console.c and kernel/core/panic.c. Plain #defines only — no
 // types, no code — because stage2 is compiled 32-bit against a different
 // world than the kernel.

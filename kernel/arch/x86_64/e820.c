@@ -7,7 +7,7 @@
 // every byte above 224 MB is invisible. Measured before this file existed:
 // SchOS booted at 224 MB and triple faulted at 192 MB, for no reason at all.
 //
-// The firmware has known the answer the whole time. boot/stage2.S asks it with
+// The firmware has known the answer the whole time. boot/bios/stage2.S asks it with
 // INT 0x15 / E820 in real mode -- the same interface Linux's boot stub and GRUB
 // use -- and leaves the result in low memory. stage2main.c already parses it to
 // print detected RAM on the splash. The kernel simply never read it.
@@ -23,7 +23,7 @@
 uint64 phystop = PHYSTOP_FALLBACK;
 
 // Where stage2 left the map. Must match E820_COUNT_ADDR / E820_MAP_ADDR in
-// boot/stage2main.c, which are themselves relative to VBE_INFO_ADDR.
+// boot/bios/stage2main.c, which are themselves relative to VBE_INFO_ADDR.
 #define E820_COUNT_ADDR (0x30000 + 0x200)
 #define E820_MAP_ADDR   (0x30000 + 0x208)
 

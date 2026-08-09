@@ -39,7 +39,7 @@ vga_set_bg(uint32 color)
   vga_bg = color;
 }
 
-// Written by boot/stage2.S's VBE call and read by boot/stage2main.c under
+// Written by boot/bios/stage2.S's VBE call and read by boot/bios/stage2main.c under
 // the same name (VBE_INFO_ADDR) — not 0x9000, since stage2's own code now
 // runs up to nearly 0x9000 once the boot-menu/progress-bar logic is
 // included, which would otherwise clobber a mode info block placed there.
@@ -391,7 +391,7 @@ vga_text_at(int x, int y, const char *s, uint32 color)
 // --- Logo ------------------------------------------------------------------
 //
 // The boot splash's logo is drawn by the *loader*, not here -- see splash() in
-// boot/stage2main.c. It has to be, because the kernel does not reach vga_init()
+// boot/bios/stage2main.c. It has to be, because the kernel does not reach vga_init()
 // until roughly the last 300ms of a 2.8s boot: drawing it here put the logo on
 // screen for one frame before console_takeover() wiped it, which is worse than
 // not having one.

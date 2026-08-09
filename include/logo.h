@@ -7,7 +7,7 @@
 // solid logo. Whoever draws it picks the colour, so the palette stays in
 // include/theme.h and can change without regenerating anything.
 //
-// Two pixels per byte, high nibble first. Included by boot/stage2main.c
+// Two pixels per byte, high nibble first. Included by boot/bios/stage2main.c
 // as well as kernel/dev/vga.c, and stage2 must fit below the 0x10000
 // kernel-search buffer -- hence 4 bits rather than 8.
 

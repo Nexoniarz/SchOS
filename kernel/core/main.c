@@ -12,12 +12,12 @@ static void startothers(void);
 static void mpmain(void)  __attribute__((noreturn));
 extern char end[]; // first address after kernel loaded from ELF file
 
-// Set by stage2main.c (boot/stage2main.c, BOOT_VERBOSE_FLAG_ADDR) when the
+// Set by stage2main.c (boot/bios/stage2main.c, BOOT_VERBOSE_FLAG_ADDR) when the
 // user picks "Boot SchOS (verbose)" from the F8 boot menu; read once here,
 // before anything else, so subsystem init can log its own steps.
 int boot_verbose;
 
-// Must match BOOT_VERBOSE_FLAG_ADDR in boot/stage2main.c exactly: just past
+// Must match BOOT_VERBOSE_FLAG_ADDR in boot/bios/stage2main.c exactly: just past
 // the VBE info block, not 0x7000 (startothers() below uses that address for
 // the AP boot trampoline).
 #define BOOT_VERBOSE_FLAG_ADDR (0x30000 + 0x100)

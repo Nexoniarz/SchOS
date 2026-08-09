@@ -22,7 +22,7 @@
 # is that stage2main.c reads the kernel back with ATAPI instead of ATA.
 #
 # STAGE2_SECTORS comes from the environment, set by the Makefile, because this
-# same number also lives in boot/bootasm.S, boot/stage2main.c and the dd offsets
+# same number also lives in boot/bios/bootasm.S, boot/bios/stage2main.c and the dd offsets
 # in schos.img's recipe. It was previously written out by hand in three
 # separate spots in this file alone, and raising it for the boot logo is what
 # turned that from a latent hazard into a broken image.

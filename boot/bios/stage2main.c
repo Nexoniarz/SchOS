@@ -46,7 +46,7 @@ _Static_assert(0x7E00 + STAGE2_SECTORS * 512 <= 0x10000,
 // kind of thing that turns into one later.
 #define BOOT_VERBOSE_FLAG_ADDR (VBE_INFO_ADDR + 0x100)
 
-// Set by boot/cdboot.S when we were booted from optical media. One byte past
+// Set by boot/bios/cdboot.S when we were booted from optical media. One byte past
 // the verbose flag, for the same reason that one sits where it does: clear of
 // the 256-byte VBE mode info block at VBE_INFO_ADDR.
 #define BOOT_MEDIA_FLAG_ADDR   (VBE_INFO_ADDR + 0x101)

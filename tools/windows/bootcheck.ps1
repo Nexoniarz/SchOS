@@ -468,7 +468,7 @@ if ($gens.Count -ge 2 -and
 
 if ($Fb) {
     Expect 'id\s+schosfb'        'FBIOGET_FSCREENINFO identifies the device'
-    # 800x600 is what boot/stage2.S asks VBE for. Asserting the numbers rather
+    # 800x600 is what boot/bios/stage2.S asks VBE for. Asserting the numbers rather
     # than just "the ioctl returned" is the point: the old code path returned
     # success with an untouched buffer, i.e. a 0x0 screen.
     Expect '(?m)^xres\s+800'       'the reported width is the mode actually set'

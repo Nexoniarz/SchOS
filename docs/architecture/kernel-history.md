@@ -142,14 +142,14 @@ no room to add so much as a print statement.
 
 Split into two stages, the standard way real bootloaders solve this:
 
-- **Stage 1** (`boot/bootasm.S`, still the literal MBR sector, still
+- **Stage 1** (`boot/bios/bootasm.S`, still the literal MBR sector, still
   ≤510 bytes) does exactly one thing: raw IDE PIO (LBA28) reads
   `STAGE2_SECTORS` (16) sectors starting at disk sector 1 into memory at
   `0x7E00`, then jumps there. Nothing else fits, nothing else is needed.
   (Caught a real bug writing this: `outb $0x1F7,%al`-style immediates
   silently truncate to 8 bits — ports 0x1F2-0x1F7 are all > 0xFF and need
   the `%dx` register form, or you're hitting the wrong I/O port entirely.)
-- **Stage 2** (`boot/stage2.S` + `boot/stage2main.c`, loaded at `0x7E00`,
+- **Stage 2** (`boot/bios/stage2.S` + `boot/bios/stage2main.c`, loaded at `0x7E00`,
   occupies disk sectors 1-16) does everything stage 1 used to skip straight
   to, plus a boot banner (BIOS teletype, real mode, before the VBE mode
   switch — note this only reaches the video device, not serial, so it
@@ -287,7 +287,7 @@ across a long `ls`-heavy session to see what's actually climbing.
 
 ## 6. Boot speed
 
-Two cheap, real wins in `boot/stage2main.c`, no functional changes:
+Two cheap, real wins in `boot/bios/stage2main.c`, no functional changes:
 
 - `progress_tick()` (called once per 512-byte disk sector) used to trigger
   a full progress-bar redraw — border plus fill, a few thousand pixel

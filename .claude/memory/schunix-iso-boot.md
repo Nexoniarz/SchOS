@@ -18,7 +18,7 @@ protected mode before it reads the kernel. That rules out both El Torito
 emulation modes (hard-disk emulation exists only through the BIOS) and floppy
 emulation (2.88 MB cap). So:
 
-- `boot/cdboot.S` — a separate stage 1 for optical media. `tools/mkiso.sh`
+- `boot/bios/cdboot.S` — a separate stage 1 for optical media. `tools/mkiso.sh`
   passes `-boot-load-size 25`, so the BIOS loads cdboot *and* all 24 sectors of
   stage2 before anything of ours runs, putting stage2 at 0x7E00 exactly where
   `bootasm.S` would have. cdboot only records the medium and jumps.

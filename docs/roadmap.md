@@ -354,7 +354,7 @@ stops being extendable: it is 16-bit real mode, INT 10h VBE, and PIO ATA, none
 of which exist on a UEFI-only machine. The realistic shape is a *second*
 loader — an EFI application that gets the framebuffer from GOP, the memory map
 from `GetMemoryMap()`, loads the kernel off a FAT ESP, and enters at the same
-place `boot/stage2main.c` does — rather than a port of the existing one. Worth
+place `boot/bios/stage2main.c` does — rather than a port of the existing one. Worth
 noting that the splash work just done survives that transition: it is a mask, a
 palette and a layout, none of which care how the pixels were found. What does
 not survive is every assumption in `stage2main.c` about where things live in low
@@ -465,9 +465,9 @@ does not. Measured 2026-08-08: boots at 224M and above, triple faults at 192M
 and below. Nothing is actually being *used* — the requirement is entirely
 fictional.
 
-**The fix is already half-built.** `boot/stage2.S` collects a full E820 memory
+**The fix is already half-built.** `boot/bios/stage2.S` collects a full E820 memory
 map in real mode and leaves it at `VBE_INFO_ADDR + 0x200` (count) and `+ 0x208`
-(24-byte entries); `boot/stage2main.c` already parses it to print detected RAM.
+(24-byte entries); `boot/bios/stage2main.c` already parses it to print detected RAM.
 **The kernel never reads it.** So: have `main()` take the top of the highest
 usable E820 region instead of the constant, clamp it to what the direct map
 covers, and keep `PHYSTOP` only as a fallback for the case where the firmware

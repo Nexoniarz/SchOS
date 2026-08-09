@@ -155,7 +155,7 @@ blob's build location and those symbol names change; update the Makefile to
 match or the kernel fails to link.
 
 **`STAGE2_SECTORS` now lives in exactly one place: the root `Makefile`.** It used
-to be written out by hand in five — `boot/bootasm.S`, `boot/stage2main.c`'s
+to be written out by hand in five — `boot/bios/bootasm.S`, `boot/bios/stage2main.c`'s
 `readseg()`, the `dd ... seek=` offset, and twice more inside `tools/posix/mkiso.sh`
 (its stage2 size assertion and `-boot-load-size`). This note used to warn you to
 keep three of them in step and did not know about the other two.
@@ -170,6 +170,6 @@ Makefile always wins.
 
 Two things still fail the build rather than silently misbooting, and should stay
 that way: `tools/padstage2.pl` errors if stage2 overflows its budget instead of
-truncating it, and `boot/stage2main.c` static-asserts that stage2 cannot reach
+truncating it, and `boot/bios/stage2main.c` static-asserts that stage2 cannot reach
 the multiboot kernel-search buffer at `0x10000` — which puts the hard ceiling at
 65 sectors, since stage2 loads at `0x7E00`.
