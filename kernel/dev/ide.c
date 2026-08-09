@@ -23,6 +23,7 @@
 #define IDE_CMD_READ  0x20
 #define IDE_CMD_WRITE 0x30
 #define IDE_CMD_RDMUL 0xc4
+#define IDE_CMD_SETMULT 0xc6
 #define IDE_CMD_WRMUL 0xc5
 
 // idequeue points to the buf now being read/written to the disk.
@@ -69,6 +70,28 @@ ide_irq(void *arg)
   ideintr();
 }
 
+// SET MULTIPLE MODE: how many sectors the drive moves per interrupt during
+// READ/WRITE MULTIPLE. Must equal BSIZE/SECTOR_SIZE or idestart()'s single
+// insl/outsl of a whole block does not line up with the drive's bursts.
+//
+// A drive may refuse a count it cannot do (IDENTIFY word 47 carries its
+// maximum; QEMU allows 16). If it does, say so rather than continue: the
+// transfers would silently desynchronise, which reads as filesystem
+// corruption rather than as a driver problem.
+static void
+ide_set_multiple(int dev)
+{
+  int spb = BSIZE / SECTOR_SIZE;
+
+  outb(0x1f6, 0xe0 | ((dev & 1) << 4));
+  if(idewait(0) < 0)
+    return;
+  outb(0x1f2, spb);
+  outb(0x1f7, IDE_CMD_SETMULT);
+  if(idewait(1) < 0)
+    cprintf("ide%d: SET MULTIPLE MODE %d rejected; expect trouble\n", dev, spb);
+}
+
 void
 ideinit(void)
 {
@@ -94,6 +117,23 @@ ideinit(void)
       break;
     }
   }
+
+  // Tell each drive how many sectors to move per interrupt.
+  //
+  // READ/WRITE MULTIPLE transfer the drive's *multiple count* of sectors
+  // between interrupts, and that count is whatever SET MULTIPLE MODE last
+  // established -- it is not taken from the sector-count register. Nothing
+  // ever issued it here, so the count was undefined, which is the real reason
+  // idestart() carried a `sector_per_block > 7` panic: BSIZE was 1024, two
+  // sectors, and nobody had tested further.
+  //
+  // Establishing it explicitly is what lets BSIZE be a whole SchFS block. At
+  // 1024 every 4096-byte SchFS block cost four IDE requests, each with its own
+  // interrupt and sleep/wakeup, and exec() of the 800 KB toybox binary meant
+  // ~800 round trips -- about two seconds, on every command.
+  ide_set_multiple(0);
+  if(havedisk1)
+    ide_set_multiple(1);
 
   // Switch back to disk 0.
   outb(0x1f6, 0xe0 | (0<<4));
@@ -121,7 +161,10 @@ idestart(struct buf *b)
   int read_cmd = (sector_per_block == 1) ? IDE_CMD_READ :  IDE_CMD_RDMUL;
   int write_cmd = (sector_per_block == 1) ? IDE_CMD_WRITE : IDE_CMD_WRMUL;
 
-  if (sector_per_block > 7) panic("idestart");
+  // No `sector_per_block > 7` panic here any more. That limit existed because
+  // nothing had set the drive's multiple count, so anything past the tested
+  // two sectors was a guess; ideinit() issues SET MULTIPLE MODE now, and the
+  // count is whatever BSIZE says.
 
   idewait(0);
   outb(0x3f6, 0);  // generate interrupt

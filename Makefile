@@ -711,6 +711,27 @@ $(BUILD)/sysroot.stamp: sysroot-install
 	@cmp -s $@.new $@ || mv -f $@.new $@
 	@rm -f $@.new
 
+# A small block device for the USB test to read.
+#
+# bootcheck -Usb attaches this as a usb-storage device and has the driver read
+# block 1 off it, which is the only check that separates "a device answered
+# INQUIRY" from "the driver can actually transfer data".
+#
+# Its own image, not the root volume and not build/fs.img:
+#   - attaching the root volume twice (once as hdb, once over USB) broke the
+#     xHCI interrupt check as well as the storage ones;
+#   - build/fs.img is no longer built by anything, since SchFS became the root,
+#     so pointing at it meant QEMU refused to start at all;
+#   - at FSSIZE blocks it would now be ~600 MB, because BSIZE went from 1024 to
+#     4096. 16 MB is plenty to read one block from.
+USBSTICK = $(BUILD)/usbstick.img
+$(USBSTICK): $(MKFS) $(BUILD)/sysroot.stamp
+	@mkdir -p $(BUILD)
+	@rm -f $@
+	$(MKFS) $@ --size 4096 --sysroot $(SYSROOT)
+
+usbstick: $(USBSTICK)
+
 $(BUILD)/fs.img: $(MKFS) $(BUILD)/sysroot.stamp
 	@mkdir -p $(BUILD)
 	@echo "Creating SchOS File System Image..."

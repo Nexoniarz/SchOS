@@ -13,7 +13,18 @@
 #define FS_H
 
 #define ROOTINO  1     // root i-number
-#define BSIZE    1024  // block size
+// Buffer-cache block size. Matches SCHFS_BLKSIZE deliberately.
+//
+// This was 1024, inherited from xv6, while a SchFS block is 4096 -- so every
+// SchFS block cost *four* bread() calls, and each bread() is one IDE request
+// with its own interrupt, sleep and wakeup. Loading the 800 KB toybox binary
+// meant ~800 round-trips, which is why every command took about two seconds:
+// `seq 1 200`, which touches no file and prints nothing, cost the same 2.0s as
+// `cat /bin/toybox`, because both are dominated by exec() reading the same
+// binary. `ls | wc -l` cost exactly double, loading it twice.
+//
+// At 4096 a SchFS block is one request. Keep the two equal.
+#define BSIZE    4096  // block size
 
 // Permission mode bits (rwmode field)
 #define RW   3   // 11 read+write

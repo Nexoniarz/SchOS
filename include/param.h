@@ -24,5 +24,16 @@
 #define MAXPATH       128 // max path 
 #define MAXOPBLOCKS   30  // max # of blocks any FS op writes
 #define LOGSIZE      (MAXOPBLOCKS*3)  // max data blocks in on-disk log
-#define NBUF         (MAXOPBLOCKS*3)  // size of disk block cache
+// Disk block cache, in blocks. 256 * BSIZE = 1 MB.
+//
+// Was MAXOPBLOCKS*3 = 90 blocks, and at the old 1 KB BSIZE that is a 90 KB
+// cache -- smaller than the toybox binary that every single command execs. So
+// nothing was ever still resident on the next command and each one paid the
+// full read again. 1 MB holds toybox with room to spare, which is what makes
+// the *second* command fast rather than just the first.
+//
+// Sized rather than maximised: these are statically allocated in bio.c, so
+// this is memory the system always spends. 1 MB is affordable on a machine
+// with tens of megabytes; 8 MB would not be.
+#define NBUF         256
 #define FSSIZE       150000 // size of file system in blocks

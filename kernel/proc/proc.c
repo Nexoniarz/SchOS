@@ -551,6 +551,26 @@ wakeup(void *chan)
 // mksh depends on kill(getpid(), SIGCHLD) genuinely re-raising SIGCHLD
 // (its held_sigchld recovery in j_startjob); the previous sys_kill
 // silently discarded every non-fatal signal.
+// PID 1 does not die from a signal it never asked to handle.
+//
+// POSIX, and Linux in sig_task_ignored(): a signal whose disposition is the
+// default action is discarded for init rather than delivered. Without this the
+// system has a single keystroke that kills it -- Ctrl-C sends SIGINT to the
+// foreground process group, init is pgid 1, and any moment where tty_fg_pgrp
+// is 1 (before a shell claims the terminal, after one exits, or in the window
+// between the two while the key is held down) lands SIGINT on init. init has
+// no handler, so killed is set, exit() runs, and exit() panics outright on
+// initproc: "init exiting". Spamming Ctrl-C at a frozen program is exactly the
+// input that finds that window.
+//
+// Applies to SIGKILL too, which is the point: init is not killable from
+// userspace on any Unix. A handler it did install is still delivered.
+static int
+init_ignores(struct proc *p, int sig)
+{
+  return p == initproc && p->sig_handler[sig] == 0;
+}
+
 int
 sigsend(int pid, int sig)
 {
@@ -562,6 +582,10 @@ sigsend(int pid, int sig)
   acquire(&ptable.lock);
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
     if(p->pid == pid && p->state != UNUSED && p->state != ZOMBIE){
+      if(init_ignores(p, sig)){
+        release(&ptable.lock);
+        return 0;           // silently dropped, as POSIX requires
+      }
       p->pending_signals |= 1ULL << sig;
       if(p->sig_handler[sig] == 0 &&
          (sig == SIGKILL || sig == SIGTERM || sig == SIGABRT ||
@@ -607,6 +631,8 @@ sigsend_pgrp(int pgid, int sig)
     found = 1;
     if(sig == 0)
       continue;              // signal 0 is an existence probe only
+    if(init_ignores(p, sig))
+      continue;              // see init_ignores(): this is the Ctrl-C case
     p->pending_signals |= 1ULL << sig;
     if(p->sig_handler[sig] == 0 &&
        (sig == SIGKILL || sig == SIGTERM || sig == SIGABRT ||

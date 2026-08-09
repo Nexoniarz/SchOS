@@ -19,7 +19,7 @@
 param(
     [int]$BootSeconds = 20,
     [string]$Out = "build/dispshot.ppm",
-    [string]$Qemu = (Find-Qemu)
+    [string]$Qemu
 )
 
 # QEMU, on whichever host this is.
@@ -44,6 +44,8 @@ function Find-Qemu {
     }
     throw "qemu-system-x86_64 not found on PATH. Install QEMU, or pass -Qemu <path>."
 }
+
+if (-not $Qemu) { $Qemu = Find-Qemu }
 
 $ErrorActionPreference = 'Stop'
 # Repo root is two levels up: this script lives in tools/windows/.
