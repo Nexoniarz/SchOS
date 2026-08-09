@@ -1,0 +1,18 @@
+# Keep LF in the working tree, on Windows included.
+#
+# Git's autocrlf would otherwise rewrite line endings on checkout, and this
+# tree does not tolerate that: the build runs under Git Bash, and a Makefile
+# recipe or a .S file with CRLF fails in ways that point nowhere near the
+# actual cause.
+* text eol=lf
+
+# Binary, never touched.
+*.png     binary
+*.jpg     binary
+*.ttf     binary
+*.img     binary
+*.iso     binary
+*.tar.gz  binary
+*.tgz     binary
+*.zip     binary
+*.wad     binary
