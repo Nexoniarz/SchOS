@@ -383,16 +383,35 @@ esp: $(BUILD)/esp/EFI/BOOT/BOOTX64.EFI
 # simply not be there.
 OVMF_CODE = $(BUILD)/OVMF_CODE.fd
 OVMF_VARS = $(BUILD)/OVMF_VARS.fd
-QEMU_SHARE = $(dir $(shell command -v $(QEMU)))share
+# OVMF, wherever this host keeps it.
+#
+# There is no common location: QEMU's own Windows build puts it beside the
+# binary as edk2-x86_64-code.fd, Fedora ships edk2-ovmf into
+# /usr/share/edk2/ovmf/OVMF_CODE.fd, Debian and Arch each differ again. Search
+# rather than assume, and say something useful when nothing is found -- an
+# unhelpful "cp: no such file" is a poor way to learn that a package is
+# missing.
+QEMU_SHARE  = $(dir $(shell command -v $(QEMU) 2>/dev/null))share
+OVMF_CODE_CANDIDATES =     $(QEMU_SHARE)/edk2-x86_64-code.fd     /usr/share/edk2/ovmf/OVMF_CODE.fd     /usr/share/OVMF/OVMF_CODE.fd     /usr/share/ovmf/x64/OVMF_CODE.fd     /usr/share/qemu/edk2-x86_64-code.fd
+OVMF_VARS_CANDIDATES =     $(QEMU_SHARE)/edk2-i386-vars.fd     /usr/share/edk2/ovmf/OVMF_VARS.fd     /usr/share/OVMF/OVMF_VARS.fd     /usr/share/ovmf/x64/OVMF_VARS.fd     /usr/share/qemu/edk2-i386-vars.fd
+
+# Tested through the shell rather than with $(wildcard). On Windows, make is a
+# native binary using Win32 file calls while `command -v` hands back an MSYS
+# path like /c/Users/..., which $(wildcard) cannot see -- it silently returns
+# nothing and the firmware looks missing on a machine that has it.
+OVMF_CODE_SRC = $(shell for f in $(OVMF_CODE_CANDIDATES); do                   [ -f "$$f" ] && { echo "$$f"; break; }; done)
+OVMF_VARS_SRC = $(shell for f in $(OVMF_VARS_CANDIDATES); do                   [ -f "$$f" ] && { echo "$$f"; break; }; done)
 
 $(OVMF_CODE):
 	@mkdir -p $(BUILD)
-	cp "$(QEMU_SHARE)/edk2-x86_64-code.fd" $@
+	@test -n "$(OVMF_CODE_SRC)" || { 	  echo "no OVMF firmware found. Install it:"; 	  echo "  Fedora  sudo dnf install edk2-ovmf"; 	  echo "  Debian  sudo apt install ovmf"; 	  echo "  Arch    sudo pacman -S edk2-ovmf"; 	  exit 1; }
+	cp "$(OVMF_CODE_SRC)" $@
 	chmod u+w $@
 
 $(OVMF_VARS):
 	@mkdir -p $(BUILD)
-	cp "$(QEMU_SHARE)/edk2-i386-vars.fd" $@
+	@test -n "$(OVMF_VARS_SRC)" || { 	  echo "no OVMF varstore found -- install the OVMF package (see above)"; 	  exit 1; }
+	cp "$(OVMF_VARS_SRC)" $@
 	chmod u+w $@
 
 qemu-uefi: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)

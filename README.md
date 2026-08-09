@@ -81,7 +81,9 @@ Builds on **Linux, macOS, FreeBSD/OpenBSD/NetBSD and Windows** (Git Bash). The
 toolchain is clang + lld everywhere — it is a cross-compiler by construction, so
 one LLVM install targets the bare-metal kernel, the 16-bit boot code and musl
 userland from any host. See **[docs/building.md](docs/building.md)** for
-prerequisites per platform.
+prerequisites per platform, and
+**[docs/moving-to-linux.md](docs/moving-to-linux.md)** for moving a checkout
+between machines.
 
 ## Testing
 

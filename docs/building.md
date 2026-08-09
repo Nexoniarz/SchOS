@@ -104,6 +104,16 @@ outstanding:
   `Join-Path $root 'build\x'` produces a *filename containing a backslash* on a
   Unix host.
 
+## Fedora, in one command
+
+```sh
+tools/posix/setup-fedora.sh --check   # what is missing
+tools/posix/setup-fedora.sh           # install it
+```
+
+Moving an existing checkout to a Linux machine: see
+[moving-to-linux.md](moving-to-linux.md).
+
 ## Working on two machines
 
 Claude Code's project memory is kept in the repo and moved with:
