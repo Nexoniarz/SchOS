@@ -1,0 +1,9 @@
+# /etc/profile — system-wide login environment
+
+export PATH=/bin:/sbin:/usr/bin
+export HOME=/
+export TERM=vt100
+
+if [ -f /etc/kshrc ]; then
+    . /etc/kshrc
+fi

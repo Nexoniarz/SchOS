@@ -693,11 +693,14 @@ $(MKFS): tools/mkfs.c include/fs.h include/stat.h include/param.h
 # /etc/passwd and /etc/motd and should not become true of the boot
 # configuration as well.
 SCHINIT_JOBS = $(wildcard etc/schinit/*.job) etc/schinit/README
+ETC_FILES    = $(wildcard etc/*)
+ETC_PLAIN    = $(filter-out etc/schinit,$(ETC_FILES))
 
-etc-install: $(SCHINIT_JOBS)
+etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN)
 	@mkdir -p $(SYSROOT)/etc/schinit
+	@cp $(ETC_PLAIN) $(SYSROOT)/etc/
 	@cp $(SCHINIT_JOBS) $(SYSROOT)/etc/schinit/
-	@echo "installed $(words $(SCHINIT_JOBS)) schinit manifest file(s)"
+	@echo "installed $(words $(ETC_PLAIN)) /etc file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
 
 sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS)) etc-install
 ifdef WINHOST
@@ -805,7 +808,10 @@ qemu-schfs: schos.img $(BUILD)/schfs.img
 # derives from art that changes about never, and making it a build dependency
 # would put Python on the critical path of every clean build for no benefit.
 # Run this by hand after changing the art.
-LOGO_SRC = Assets/SchOS Small Logo.png
+# The mark, not the wordmark. "SchOS Text Logo.png" is the text form and would
+# be illegible scaled to LOGO_PX; the small logo this used to name is gone,
+# replaced by the full logo, which is the same mark slightly redrawn.
+LOGO_SRC = Assets/SchOS Full Logo.png
 LOGO_PX  = 128
 
 logo:
