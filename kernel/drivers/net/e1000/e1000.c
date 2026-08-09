@@ -264,7 +264,12 @@ e1000_probe(struct pci_dev *d)
 
   initlock(&e->lock, "e1000");
   pci_enable(d, 0x0006);              // memory space + bus master
-  e->regs = (volatile uint8 *)P2V(d->bar[0].base);
+  // ioremap rather than P2V: firmware may place a 64-bit BAR above the 4 GB the
+  // direct map covers. It returns the direct-map address unchanged for a low
+  // BAR, which is every BAR under SeaBIOS.
+  e->regs = (volatile uint8 *)ioremap(d->bar[0].base, d->bar[0].size);
+  if (!e->regs)
+    return -1;
 
   // Reset, then wait for it to clear. The manual asks for a delay after reset
   // before any other register is touched; polling CTRL is that delay.

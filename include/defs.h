@@ -437,6 +437,11 @@ void            console_takeover(void);
 // vm.c
 void            seginit(void);
 void            kvmalloc(void);
+// Map device registers. Returns a kernel address for `size` bytes of physical
+// MMIO at `pa`, or 0 if the window is exhausted. Use this rather than P2V for
+// anything that came out of a BAR: firmware may place a 64-bit BAR far above
+// the 4 GB the direct map covers.
+void*           ioremap(uint64 pa, uint64 size);
 pml4e_t*        setupkvm(void);
 char*           uva2ka(pml4e_t*, char*);
 addr_t          allocuvm(pml4e_t*, uint64, uint64);

@@ -111,7 +111,23 @@ find_cfg(struct pci_dev *d, int want, uint32 *out_mult)
       if (type == want && bar < 6 && d->bar[bar].base) {
         if (out_mult)   // only the notify capability has this trailing field
           *out_mult = pci_read32(d->bus, d->slot, d->func, off + 16);
-        return (volatile uint8 *)P2V(d->bar[bar].base + o);
+
+        // ioremap, not P2V. OVMF puts this device's 64-bit BAR at about 768 GB,
+        // far outside the 4 GB the direct map covers, and P2V there produces an
+        // address with nothing behind it -- the first register write took a
+        // page fault, then a double fault, then a triple fault and a reboot
+        // loop. SeaBIOS places the BAR low, which is why the BIOS path never
+        // showed it.
+        //
+        // Map at least as far as the capability's own offset reaches: the BAR
+        // size is what the device reports, and a mapping shorter than the
+        // offset we are about to add would fault just as mysteriously.
+        uint64 need = (uint64)o + PGSIZE;
+        uint64 len  = d->bar[bar].size > need ? d->bar[bar].size : need;
+        volatile uint8 *va = (volatile uint8 *)ioremap(d->bar[bar].base, len);
+        if (!va)
+          return 0;
+        return va + o;
       }
     }
     off = next;

@@ -1219,18 +1219,17 @@ xhci_probe(struct pci_dev *d)
   if(d->bar[0].base == 0)
     return -1;
 
-  // The kernel's identity map only marks 3-4 GB uncacheable, and only covers
-  // the first 4 GB at all. A BAR above that needs its own mapping, which does
-  // not exist yet -- refuse rather than read garbage from a stale mapping.
-  if(d->bar[0].base + d->bar[0].size > 0x100000000ULL){
-    cprintf("xhci: BAR0 at 0x%p is above 4 GB and cannot be mapped yet\n",
-            d->bar[0].base);
-    return -1;
-  }
-
   x = &xhcis[nxhci];
   x->pci = d;
-  x->cap = (volatile uchar*)P2V(d->bar[0].base);
+  // A BAR above 4 GB used to be refused here: the direct map covers only the
+  // first 4 GB, so there was nowhere to put it. ioremap() gives it somewhere,
+  // and returns the direct-map address unchanged when the BAR is low -- which
+  // every BAR is under SeaBIOS.
+  x->cap = (volatile uchar*)ioremap(d->bar[0].base, d->bar[0].size);
+  if(x->cap == 0){
+    cprintf("xhci: cannot map BAR0 at 0x%p\n", d->bar[0].base);
+    return -1;
+  }
   initlock(&x->lock, "xhci");
 
   // Bus mastering is not optional: every structure below is read by the
