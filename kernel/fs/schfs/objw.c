@@ -45,6 +45,7 @@ schfs_alloc_objectid(struct schfs_vol *v)
 int
 schfs_inode_put(struct schfs_vol *v, uint64_t ino, const struct schfs_inode *in)
 {
+    schfs_cache_invalidate();   /* any write can stale the read caches in obj.c */
     struct schfs_key k;
     schfs_mkkey(&k, ino, SCHFS_KEY_INODE, 0);
     return schfs_btree_insert(&v->tree, &v->ctx, &k, in, sizeof(*in));
@@ -110,6 +111,7 @@ int
 schfs_dir_add(struct schfs_vol *v, uint64_t dir, const char *name,
               unsigned namelen, uint64_t child, uint16_t type)
 {
+    schfs_cache_invalidate();   /* any write can stale the read caches in obj.c */
     if (namelen == 0 || namelen > SCHFS_NAME_MAX)
         return -1;
 
@@ -145,6 +147,7 @@ int
 schfs_dir_del(struct schfs_vol *v, uint64_t dir, const char *name,
               unsigned namelen)
 {
+    schfs_cache_invalidate();   /* any write can stale the read caches in obj.c */
     if (namelen == 0 || namelen > SCHFS_NAME_MAX)
         return -1;
 
@@ -559,6 +562,7 @@ long
 schfs_file_write(struct schfs_vol *v, uint64_t ino, uint64_t off,
                  const void *buf, unsigned n, void *dblk)
 {
+    schfs_cache_invalidate();   /* any write can stale the read caches in obj.c */
     struct schfs_inode in;
     int r = inode_load(v, ino, &in);
     if (r != 0)
@@ -635,6 +639,7 @@ int
 schfs_file_truncate(struct schfs_vol *v, uint64_t ino, uint64_t size,
                     void *dblk)
 {
+    schfs_cache_invalidate();   /* any write can stale the read caches in obj.c */
     struct schfs_inode in;
     int r = inode_load(v, ino, &in);
     if (r != 0)

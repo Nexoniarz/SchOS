@@ -184,6 +184,12 @@ int schfs_dir_iterate(struct schfs_vol *v, struct schfs_cursor *c, uint64_t dir,
 // Read from a file. Short reads at end-of-file are normal; returns the byte
 // count, or -1 on a missing object, -2 on corruption or a failed data checksum.
 // `dblk` is a caller-owned SCHFS_BLKSIZE scratch buffer for data blocks.
+/* Drops the one-entry inode and extent read caches in obj.c. Every write
+ * entry point calls this before touching anything: the caches are only safe
+ * because invalidation is blunt, and one that is merely usually right hands
+ * back another file's data. */
+void schfs_cache_invalidate(void);
+
 long schfs_file_read(struct schfs_vol *v, struct schfs_cursor *c, uint64_t ino,
                      uint64_t off, void *buf, unsigned n, void *dblk);
 
