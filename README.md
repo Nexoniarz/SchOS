@@ -105,7 +105,7 @@ make schfs-check                       # SchFS B-tree, object and image suites
 kernel/     arch/ core/ dev/ drivers/ fs/ net/ proc/ sys/
   fs/schfs/     the filesystem -- same source the host tools compile
 include/    kernel and userland headers
-boot/       bootblock and stage 2 (VBE splash, boot menu)
+boot/       bios/ (MBR, stage 2, VBE splash)  uefi/ (PE loader)
 lib/ cmd/   first-party userland runtime and programs
 ports/      third-party software built from source
 tools/      windows/ (.ps1)  posix/ (.sh)  python/ (.py)  and .c/.pl
