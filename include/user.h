@@ -95,6 +95,24 @@ int getppid(void);
 int rt_sigaction(int, void*, void*, uint64);
 int mount(const char *src, const char *tgt, const char *fstype, uint64 flags, void *data);
 
+// Directory reading. The kernel has had getdents64 since the Linux ABI landed,
+// but nothing declared it here, so first-party programs had no way to list a
+// directory at all -- which is what schinit needs to find its job files.
+//
+// Records are packed: step by d_reclen, never by sizeof, because d_name is a
+// flexible array and each record is only as long as its name needs.
+struct dirent64 {
+    uint64 d_ino;
+    int64  d_off;
+    ushort d_reclen;
+    uchar  d_type;
+    char   d_name[];
+};
+#define DT_DIR 4
+#define DT_REG 8
+
+int getdents64(int fd, void *buf, int count);
+
 // Sockets. `struct sockaddr` and the AF_*/SOCK_* constants are in socket.h;
 // include it as well as this header to use them.
 struct sockaddr;

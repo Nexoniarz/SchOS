@@ -150,6 +150,13 @@ $commands += 'kill -TERM 1'
 $commands += 'echo INIT-SURVIVED'
 $commands += 'ps | head -3'
 
+# KeepAlive. Exiting the shell must bring a new one back -- that is the
+# supervision loop doing its job, and it is the only part of schinit that
+# cannot be checked by reading its startup output.
+$commands += 'echo BEFORE-EXIT'
+$commands += 'exit'
+$commands += 'echo SHELL-RESPAWNED'
+
 if ($Fb) {
     # /dev/fb0. The geometry has to come back from the mode the bootloader
     # actually programmed -- three places in the kernel used to assume
@@ -441,6 +448,10 @@ Expect 'vga: display controller'  'the display driver found its aperture'
 # point would appear at all -- but check explicitly, so a failure names the
 # cause instead of showing up as "the shell stopped answering".
 Expect 'INIT-SURVIVED'        'init survives SIGINT, SIGKILL and SIGTERM'
+Expect 'schinit: ready \(pid 1\)' 'schinit came up as process 1'
+Expect 'job.? loaded'         'schinit read its manifests from /etc/schinit'
+Expect 'starting os\.schos\.' 'a job started by Label, not by hardcoded path'
+Expect 'SHELL-RESPAWNED'      'KeepAlive restarted the shell after it exited'
 Expect '(?m)^\s*1\s'          'pid 1 is still in the process table afterwards'
 
 Expect 'schfs: mounted'       'the kernel mounted SchFS as the root filesystem'

@@ -16,7 +16,7 @@ one group. Verified rendering correctly on 2026-08-08.
 counter-intuitive part and it is a timing fact, not a preference: the kernel does
 not reach `vga_init()` until roughly the last 300ms of a ~2.8s boot, so a
 kernel-drawn logo appeared for about one frame before `console_takeover()` wiped
-it. Drawn from `splash()` in `boot/bios/stage2main.c` it is up for the whole boot.
+it. Drawn from `splash()` in `boot/stage2main.c` it is up for the whole boot.
 `kernel/dev/vga.c` keeps the same drawing code against the same mask
 (`vga_draw_logo`, `vga_logo_centered`) for things that want the mark *after*
 boot — the crash screen, eventually `schinit`. Don't "fix" the duplication by
@@ -35,7 +35,7 @@ for the one rule. 4 bits rather than 8 because the header is included by the
 **`STAGE2_SECTORS` was encoded in five places, not the three `docs/layout.md`
 claimed.** Raising it 24 → 48 to fit the 8 KiB mask proved it: the `dd seek=25`
 offset stayed behind and the kernel got written straight over stage2's tail.
-The five were `boot/bios/bootasm.S`, `boot/bios/stage2main.c`, the `dd seek=`, and *twice*
+The five were `boot/bootasm.S`, `boot/stage2main.c`, the `dd seek=`, and *twice*
 inside `tools/mkiso.sh` (its size assertion and `-boot-load-size`). It now lives
 only in the root Makefile, which passes `-DSTAGE2_SECTORS` and exports it to
 mkiso; the `#define`s left in the boot sources are `#ifndef` fallbacks. Hard

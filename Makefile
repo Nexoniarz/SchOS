@@ -86,7 +86,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = init fbinfo shmtest socktest inputtest
+CMDS    = init schinit fbinfo shmtest socktest inputtest
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -325,7 +325,10 @@ endif
 # -----------------------------------------------------------------------
 # Top-level targets
 # -----------------------------------------------------------------------
-all: schos.img
+# usbstick.img is built here rather than on demand because bootcheck -Usb
+# cannot start QEMU without it, and a missing test image looks exactly like a
+# broken USB driver: QEMU refuses the -drive and the whole run produces nothing.
+all: schos.img $(BUILD)/usbstick.img
 
 schos.img: $(BUILD)/boot/bootblock $(BUILD)/boot/stage2 $(BUILD)/kernel/kernel $(BUILD)/schfs.img
 	dd if=/dev/zero of=schos.img count=10000
@@ -684,7 +687,19 @@ $(MKFS): tools/mkfs.c include/fs.h include/stat.h include/param.h
 # zero -- and it is stated out loud rather than silently skipped, because a
 # port that quietly does not rebuild is exactly the kind of thing that wastes
 # an afternoon later.
-sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS))
+# schinit's job manifests. Kept under etc/ in the repo and installed here,
+# because sysroot/ is generated and gitignored -- anything only ever written
+# straight into it is lost on a fresh clone, which is already true of
+# /etc/passwd and /etc/motd and should not become true of the boot
+# configuration as well.
+SCHINIT_JOBS = $(wildcard etc/schinit/*.job) etc/schinit/README
+
+etc-install: $(SCHINIT_JOBS)
+	@mkdir -p $(SYSROOT)/etc/schinit
+	@cp $(SCHINIT_JOBS) $(SYSROOT)/etc/schinit/
+	@echo "installed $(words $(SCHINIT_JOBS)) schinit manifest file(s)"
+
+sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS)) etc-install
 ifdef WINHOST
 	@echo "ports: skipped (Windows host) -- musl/mksh/toybox are used as already staged in $(SYSROOT)"
 	@test -f $(SYSROOT)/bin/sh || { echo "ports: $(SYSROOT)/bin/sh is missing and cannot be built here; build ports on a Linux host once" >&2; exit 1; }
