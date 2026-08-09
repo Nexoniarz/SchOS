@@ -55,7 +55,12 @@
 #define S_ISLNK(m)       0
 static long readlink(const char *p, char *b, unsigned long n)
 { (void)p; (void)b; (void)n; return -1; }
-#else
+#elif defined(__linux__)
+/* glibc and musl both put major()/minor() here, and glibc warns and then
+   errors if you take them from <sys/types.h> instead. Linux only: macOS and
+   the BSDs have no <sys/sysmacros.h> at all and define both in <sys/types.h>,
+   which is already included above -- including it unconditionally is a build
+   failure on every non-Linux Unix. */
 #include <sys/sysmacros.h>
 #endif
 

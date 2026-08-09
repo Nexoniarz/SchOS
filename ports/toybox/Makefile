@@ -26,7 +26,7 @@ LDFLAGS := -static -L$(MUSL)/lib -lc
 
 $(TARBALL): | $(DISTDIR)
 	curl -fsSL -o $@ $(TOYBOX_URL)
-	echo "$(TOYBOX_SHA256)  $@" | sha256sum -c -
+	sh $(SHA256CHECK) "$(TOYBOX_SHA256)" "$@"
 
 download: $(TARBALL)
 

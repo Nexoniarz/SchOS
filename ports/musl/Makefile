@@ -14,7 +14,7 @@ TARBALL := $(DISTDIR)/musl-$(MUSL_VERSION).tar.gz
 
 $(TARBALL): | $(DISTDIR)
 	curl -fsSL -o $@ $(MUSL_URL)
-	echo "$(MUSL_SHA256)  $@" | sha256sum -c -
+	sh $(SHA256CHECK) "$(MUSL_SHA256)" "$@"
 
 download: $(TARBALL)
 

@@ -6,9 +6,9 @@
 # counts only first-party code, and separates the code from the comments so the
 # number means something.
 #
-#   tools\loc.ps1              the summary table
-#   tools\loc.ps1 -PerFile     every file, largest first
-#   tools\loc.ps1 -All         include third-party trees, for comparison
+#   tools/loc.ps1              the summary table
+#   tools/loc.ps1 -PerFile     every file, largest first
+#   tools/loc.ps1 -All         include third-party trees, for comparison
 #
 # Comment detection is deliberately simple: it handles // and /* */ for C and
 # # for scripts, and does not try to understand a // inside a string literal.

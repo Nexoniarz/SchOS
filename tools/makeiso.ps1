@@ -4,9 +4,9 @@
 # El Torito image. The ramdisk root is the point: the ISO carries a complete
 # userland inside the kernel, so it boots with no hard disk attached at all.
 #
-#   tools\makeiso.ps1              build it
-#   tools\makeiso.ps1 -Run         build it, then boot it under QEMU to check
-#   tools\makeiso.ps1 -Clean       force a full rebuild first
+#   tools/makeiso.ps1              build it
+#   tools/makeiso.ps1 -Run         build it, then boot it under QEMU to check
+#   tools/makeiso.ps1 -Clean       force a full rebuild first
 #
 # Afterwards the ISO is schos.iso in the repository root; point a VM's optical
 # drive at it and boot from CD.
@@ -14,8 +14,31 @@
 param(
     [switch]$Run,
     [switch]$Clean,
-    [string]$Qemu = "$env:USERPROFILE\scoop\apps\qemu\current\qemu-system-x86_64.exe"
+    [string]$Qemu = (Find-Qemu)
 )
+
+# QEMU, on whichever host this is.
+#
+# PowerShell 7 runs on Linux, macOS and the BSDs as well as Windows, so these
+# scripts are usable from all of them -- but the old default was a hardcoded
+# scoop path under $env:USERPROFILE, which exists on exactly one of those. PATH
+# first, because a package-managed qemu is on it everywhere; the scoop location
+# is only a fallback for the Windows install that does not add itself to PATH.
+function Find-Qemu {
+    $exe = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'qemu-system-x86_64.exe' }
+           else { 'qemu-system-x86_64' }
+    $onPath = Get-Command $exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    if ($env:USERPROFILE) {
+        $scoop = Join-Path (Join-Path $env:USERPROFILE 'scoop/apps/qemu/current') $exe
+        if (Test-Path $scoop) { return $scoop }
+    }
+    foreach ($p in @('/usr/bin', '/usr/local/bin', '/opt/homebrew/bin')) {
+        $c = Join-Path $p $exe
+        if (Test-Path $c) { return $c }
+    }
+    throw "qemu-system-x86_64 not found on PATH. Install QEMU, or pass -Qemu <path>."
+}
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -117,7 +140,7 @@ Write-Host "  RAM: 64 MB is plenty. The old 224 MB floor is gone."
 if ($Run) {
     Write-Host ""
     Write-Host "==> booting the ISO under QEMU, no disk attached" -ForegroundColor Cyan
-    $log = Join-Path $root 'build\isoboot.log'
+    $log = Join-Path $root 'build/isoboot.log'
     if (Test-Path $log) { Clear-Content $log }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo

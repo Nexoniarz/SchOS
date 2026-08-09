@@ -17,8 +17,8 @@
 # the pacing below -- not superstition, just the difference between a reliable
 # check and a flaky one.
 #
-#   tools\bootcheck.ps1
-#   tools\bootcheck.ps1 -Tty -Ps
+#   tools/bootcheck.ps1
+#   tools/bootcheck.ps1 -Tty -Ps
 
 param(
     [switch]$Fb,
@@ -49,16 +49,39 @@ param(
     # else in this suite touches.
     [switch]$Ps,
     [int]$BootSeconds = 20,
-    [string]$Qemu = "$env:USERPROFILE\scoop\apps\qemu\current\qemu-system-x86_64.exe"
+    [string]$Qemu = (Find-Qemu)
 )
+
+# QEMU, on whichever host this is.
+#
+# PowerShell 7 runs on Linux, macOS and the BSDs as well as Windows, so these
+# scripts are usable from all of them -- but the old default was a hardcoded
+# scoop path under $env:USERPROFILE, which exists on exactly one of those. PATH
+# first, because a package-managed qemu is on it everywhere; the scoop location
+# is only a fallback for the Windows install that does not add itself to PATH.
+function Find-Qemu {
+    $exe = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'qemu-system-x86_64.exe' }
+           else { 'qemu-system-x86_64' }
+    $onPath = Get-Command $exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    if ($env:USERPROFILE) {
+        $scoop = Join-Path (Join-Path $env:USERPROFILE 'scoop/apps/qemu/current') $exe
+        if (Test-Path $scoop) { return $scoop }
+    }
+    foreach ($p in @('/usr/bin', '/usr/local/bin', '/opt/homebrew/bin')) {
+        $c = Join-Path $p $exe
+        if (Test-Path $c) { return $c }
+    }
+    throw "qemu-system-x86_64 not found on PATH. Install QEMU, or pass -Qemu <path>."
+}
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $hda  = Join-Path $root 'schos.img'
 # The root filesystem. SchFS is the only root there is, so this is not a
 # choice -- a kernel handed anything else on device 1 panics in forkret().
-$hdb  = Join-Path $root 'build\schfs.img'
-$log  = Join-Path $root 'build\bootcheck.log'
+$hdb  = Join-Path $root 'build/schfs.img'
+$log  = Join-Path $root 'build/bootcheck.log'
 
 Remove-Item -Force $log -ErrorAction SilentlyContinue
 
@@ -196,7 +219,7 @@ $usbDevices = if ($Usb) {
       # there, which failed three USB checks that had nothing wrong with USB.
       # It also stops the same file being attached twice, once as the root
       # disk and once as a USB device.
-      "-drive id=usbstick,file=`"$(Join-Path $root 'build\fs.img')`",format=raw,if=none"
+      "-drive id=usbstick,file=`"$(Join-Path $root 'build/fs.img')`",format=raw,if=none"
       '-device usb-storage,bus=xhci.0,drive=usbstick')
 } else { @() }
 

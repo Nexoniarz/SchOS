@@ -14,23 +14,48 @@
 # shell. screendump writes a PPM; the PNG conversion is optional and skipped if
 # ImageMagick is not around.
 #
-#   tools\crashshot.ps1              crash the ramdisk-root build
-#   tools\crashshot.ps1 -SchFS       with a SchFS volume attached
+#   tools/crashshot.ps1              crash the ramdisk-root build
 
 param(
-    [switch]$SchFS,
     [int]$BootSeconds = 20,
-    [string]$Out = "build\dispshot.ppm",
-    [string]$Qemu = "$env:USERPROFILE\scoop\apps\qemu\current\qemu-system-x86_64.exe"
+    [string]$Out = "build/dispshot.ppm",
+    [string]$Qemu = (Find-Qemu)
 )
+
+# QEMU, on whichever host this is.
+#
+# PowerShell 7 runs on Linux, macOS and the BSDs as well as Windows, so these
+# scripts are usable from all of them -- but the old default was a hardcoded
+# scoop path under $env:USERPROFILE, which exists on exactly one of those. PATH
+# first, because a package-managed qemu is on it everywhere; the scoop location
+# is only a fallback for the Windows install that does not add itself to PATH.
+function Find-Qemu {
+    $exe = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'qemu-system-x86_64.exe' }
+           else { 'qemu-system-x86_64' }
+    $onPath = Get-Command $exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    if ($env:USERPROFILE) {
+        $scoop = Join-Path (Join-Path $env:USERPROFILE 'scoop/apps/qemu/current') $exe
+        if (Test-Path $scoop) { return $scoop }
+    }
+    foreach ($p in @('/usr/bin', '/usr/local/bin', '/opt/homebrew/bin')) {
+        $c = Join-Path $p $exe
+        if (Test-Path $c) { return $c }
+    }
+    throw "qemu-system-x86_64 not found on PATH. Install QEMU, or pass -Qemu <path>."
+}
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $hda  = Join-Path $root 'schos.img'
-$hdb  = if ($SchFS) { Join-Path $root 'build\schfs.img' } else { Join-Path $root 'build\fs.img' }
-$log  = Join-Path $root 'build\crashshot.log'
+# The root filesystem. SchFS is the only root there is: the kernel mounts
+# device 1 in forkret() and panics if it is not a SchFS volume, so this is
+# not a choice and there is no -SchFS switch any more. It used to default to
+# build/fs.img, which stopped being bootable the moment SchFS became root.
+$hdb  = Join-Path $root 'build/schfs.img'
+$log  = Join-Path $root 'build/crashshot.log'
 $ppm  = Join-Path $root $Out
-$mon  = Join-Path $root 'build\qemu-mon.sock'
+$mon  = Join-Path $root 'build/qemu-mon.sock'
 
 Remove-Item -Force $log, $ppm -ErrorAction SilentlyContinue
 
