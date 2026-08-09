@@ -449,6 +449,31 @@ cmd: $(CMDBINS)
 ports:
 	$(MAKE) -C ports
 
+# projects/ -- things that run *on* SchOS rather than things that *are* SchOS.
+#
+# Deliberately not a dependency of anything above: `make` never descends here,
+# and the kernel build does not know these exist. They are ordinary programs
+# built against the sysroot's libc, exactly as toybox is, and the boundary
+# between them and the OS is syscalls and protocols rather than a shared header
+# nobody meant to share. See projects/README.md.
+#
+# Staged into $(SYSROOT) so the next image build picks them up; run
+# `make projects && make` to get them onto a disk.
+PROJECTS ?= schcom
+
+projects:
+	@test -d $(MUSLPREFIX)/include || { \
+	  echo "projects: no musl in $(MUSLPREFIX) -- run 'make ports' first" >&2; \
+	  exit 1; }
+	@for p in $(PROJECTS); do \
+	  echo "==> projects/$$p"; \
+	  $(MAKE) -C projects/$$p \
+	      CC='$(PORTCC)' \
+	      CFLAGS='-O2 -static -D__SCHOS__ -I$(MUSLPREFIX)/include -fno-stack-protector' \
+	      LDFLAGS='-static -L$(MUSLPREFIX)/lib' \
+	      DESTDIR='$(abspath $(SYSROOT))' install || exit 1; \
+	done
+
 # -----------------------------------------------------------------------
 # Bootable ISO
 #
@@ -885,6 +910,15 @@ $(BUILD)/fs.img: $(MKFS) $(BUILD)/sysroot.stamp
 # it gets worse -- because stage2 loads the kernel by PIO one sector at a time,
 # and under KVM every one of those port accesses is a VM exit, where under TCG
 # it is cheap.
+# Schcom, end to end, checked from outside the machine.
+#
+# Boots, starts the compositor and a client, and then screendumps the
+# framebuffer and asserts the pixels on the host. That last part is the whole
+# value: the compositor saying "I composited it" proves nothing, and a
+# screenshot nobody inspects proves less. Needs `make projects` first.
+schcom-test: schos.img $(BUILD)/schfs.img
+	sh tools/posix/schcom_test.sh
+
 qemu-kvm: schos.img $(BUILD)/schfs.img
 	$(QEMU) -enable-kvm -serial mon:stdio $(QEMU_DISPLAY) -cpu host \
 	    -hda schos.img -hdb $(BUILD)/schfs.img \
@@ -989,7 +1023,7 @@ qrtest: $(QRTEST)
 qrcheck: $(QRTEST)
 	$(PYTHON) tools/python/qrcheck.py
 
-.PHONY: all kernel ramroot cmd ports sysroot-install qemu qemu-kvm \
+.PHONY: all kernel ramroot cmd ports projects sysroot-install qemu qemu-kvm schcom-test \
         schfs-test schfs-objtest schfs-image-test schfs-check mkschfs \
         schfs-fsck crashshot qemu-schfs iso qemu-iso clean distclean \
         logo qrtest qrcheck crashqr usb-ids
