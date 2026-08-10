@@ -284,7 +284,7 @@ extern const struct fs_ops procfs_ops;
 int
 fs_readonly(uint dev)
 {
-  return dev == SCHFS_SNAP_DEV;
+  return SCHFS_IS_SNAP_DEV(dev);
 }
 
 static const struct fs_ops *
@@ -293,7 +293,7 @@ ops_for(uint dev)
   if (dev == SCHFS_DEV)  return &schfs_ops;
   // A mounted snapshot is the same filesystem seen through an older root, so it
   // is the same operations; they dispatch on the device themselves.
-  if (dev == SCHFS_SNAP_DEV) return &schfs_ops;
+  if (SCHFS_IS_SNAP_DEV(dev)) return &schfs_ops;
   if (dev == PROCFS_DEV) return &procfs_ops;
   return &v1_ops;
 }

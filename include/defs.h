@@ -180,9 +180,10 @@ uint64          schfs_kroot(void);
 // The read path takes a device number so the VFS can address either view; there
 // is no write path, because a snapshot that could be written to would not be
 // one. See kernel/fs/schfs/kmount.c.
+// Returns the device number of the slot the snapshot landed in, or negative.
 int             schfs_ksnap_mount(const char *name, unsigned namelen);
-void            schfs_ksnap_unmount(void);
-uint64          schfs_ksnap_root(void);
+void            schfs_ksnap_unmount(uint dev);
+uint64          schfs_ksnap_root(uint dev);
 long            schfs_kread_dev(uint dev, uint64 ino, uint64 off, void *buf,
                     unsigned n);
 int             schfs_kstat_dev(uint dev, uint64 ino, struct schfs_inode *out);

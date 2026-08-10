@@ -109,7 +109,7 @@ schfs_vfs_iload(struct inode *ip)
 static int
 readonly(const struct inode *ip)
 {
-  return ip->dev == SCHFS_SNAP_DEV;
+  return SCHFS_IS_SNAP_DEV(ip->dev);
 }
 
 static void

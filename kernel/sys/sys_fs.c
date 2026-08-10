@@ -1417,7 +1417,8 @@ addr_t sys_mount(void)
     // the first second thing to mount. `@` rather than a path because a
     // snapshot is not a device: there is no node in /dev for it and there
     // should not be, since it lives inside the volume that is already mounted.
-    int snapmount = 0;
+    int  snapmount = 0;
+    uint snapdev   = 0;
     if (source && source[0] == '@') {
         const char *nm = source + 1;
         unsigned nlen = 0;
@@ -1429,24 +1430,24 @@ addr_t sys_mount(void)
         // Distinct codes, because "resource busy" for every possible failure
         // tells the caller nothing and cost an hour of guessing once already.
         int r = schfs_ksnap_mount(nm, nlen);
-        if (r != 0) {
-            cprintf("schfs: snapshot mount '%s' failed (%d)\n", nm, r);
+        if (r < 0) {
             switch (r) {
             case -1: return -ENODEV;   /* no volume mounted to look in */
-            case -2: return -EBUSY;    /* a snapshot is already mounted */
+            case -2: return -EBUSY;    /* every snapshot slot in use */
             case -3: return -ENOMEM;   /* no scratch blocks */
             default: return -ENOENT;   /* no snapshot by that name */
             }
         }
+        snapdev  = (uint)r;
         snapmount = 1;
     }
     if (!schfs_kmounted())
         return -ENODEV;
 
-    uint64 root = snapmount ? schfs_ksnap_root() : schfs_kroot();
+    uint64 root = snapmount ? schfs_ksnap_root(snapdev) : schfs_kroot();
     if (root == 0) {
         if (snapmount)
-            schfs_ksnap_unmount();
+            schfs_ksnap_unmount(snapdev);
         return -ENODEV;
     }
 
@@ -1468,12 +1469,12 @@ addr_t sys_mount(void)
     // the only volume there could be. A snapshot is a second device, and its
     // mount point is necessarily on the live root -- there is nowhere else to
     // put it -- so the old spelling refused every snapshot mount.
-    uint fsdev = snapmount ? SCHFS_SNAP_DEV : SCHFS_DEV;
+    uint fsdev = snapmount ? snapdev : SCHFS_DEV;
     if (dev == fsdev)
         return -EBUSY;
     if (mount_add(dev, inum, fsdev, root) != 0) {
         if (snapmount)
-            schfs_ksnap_unmount();
+            schfs_ksnap_unmount(snapdev);
         return -EBUSY;
     }
     return 0;
@@ -1495,5 +1496,13 @@ addr_t sys_umount2(void)
     iput(dp);
     end_op();
 
-    return mount_del_by_root(dev, inum) == 0 ? 0 : -EINVAL;
+    if (mount_del_by_root(dev, inum) != 0)
+        return -EINVAL;
+
+    // Release the snapshot slot with the mount. Without this the table entry
+    // went away and the slot stayed taken, so a volume could be unmounted and
+    // never mounted again until reboot.
+    if (SCHFS_IS_SNAP_DEV(dev))
+        schfs_ksnap_unmount(dev);
+    return 0;
 }

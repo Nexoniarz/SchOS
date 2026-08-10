@@ -102,12 +102,21 @@ struct inode {
 
 // Device number that means "the synthetic /proc". Like SCHFS_DEV, it is
 // deliberately nowhere near a real disk's 0 or 1.
-// A mounted snapshot. Same block device, a different tree root, read-only.
-// It needs its own device number because an inode is identified by (dev, inum)
-// and a snapshot's object ids are the *same numbers* as the live tree's -- one
-// number would make the two views alias in the inode cache and hand a reader
-// whichever was cached first.
-#define SCHFS_SNAP_DEV 66
+// Mounted snapshots. Same block device, an older tree root, read-only.
+//
+// Each needs its own device number because an inode is identified by
+// (dev, inum) and a snapshot's object ids are the *same numbers* as the live
+// tree's -- one number would make the views alias in the inode cache and hand
+// a reader whichever was cached first. So a slot is a device: SCHFS_SNAP_DEV
+// through SCHFS_SNAP_DEV + SCHFS_SNAP_SLOTS - 1.
+//
+// Four rather than one because "one at a time" is an odd thing to explain and
+// the cost is two scratch pages per slot, allocated on first use. Four rather
+// than many because each is a device number and they are a fixed, small space.
+#define SCHFS_SNAP_SLOTS 4
+#define SCHFS_SNAP_DEV   66
+#define SCHFS_IS_SNAP_DEV(d) \
+    ((d) >= SCHFS_SNAP_DEV && (d) < SCHFS_SNAP_DEV + SCHFS_SNAP_SLOTS)
 
 #define PROCFS_DEV 65
 
