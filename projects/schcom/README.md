@@ -16,7 +16,9 @@ and Schcom exposes a protocol for it rather than implementing policy itself.
 commits; the result is composited and presented. Verified end to end by
 `make schcom-test`, which boots SchOS, runs the compositor and a client, then
 screendumps the framebuffer and asserts the pixels **from the host** — the
-compositor's own report that it composited something proves nothing.
+compositor's own report that it composited something proves nothing. It runs
+two overlapping clients and checks that the newer one wins in the overlap: a
+compositor that cannot order two surfaces cannot host a window manager.
 
 What exists:
 
@@ -26,6 +28,7 @@ What exists:
 - surface / attach / **commit** semantics: nothing is shown mid-draw
 - input from `/dev/input/eventN`, routed to the topmost surface
 - clients that die are cleaned up, including their shm segments
+- **multiple clients**, composited bottom-to-top in creation order
 
 What does not exist yet: damage tracking beyond "repaint everything", multiple
 outputs, subsurfaces, and any focus model beyond "topmost". Those are additions
