@@ -27,13 +27,9 @@
 #include "efi.h"
 #include "../../include/schboot.h"
 
-// Where the kernel expects to find things. These are the BIOS loader's
-// addresses and they are deliberately unchanged: the kernel should not be able
-// to tell which firmware booted it.
-#define VBE_INFO_ADDR    0x30000
-#define E820_COUNT_ADDR  (VBE_INFO_ADDR + 0x200)
-#define E820_MAP_ADDR    (VBE_INFO_ADDR + 0x208)
-#define E820_MAXENTRIES  32
+// Where the kernel expects to find things comes from schboot.h, included
+// above: the hand-off is one contract and both loaders write the same one.
+#define E820_MAXENTRIES  SCHBOOT_E820_MAX
 #define E820_USABLE      1
 #define E820_RESERVED    2
 #define E820_ACPI        3
@@ -438,7 +434,7 @@ setup_framebuffer(void)
     // block as the BIOS path leaves it, and the kernel takes exactly four
     // fields out of it -- so those four are what get written, at the offsets
     // it uses.
-    UINT8 *vbe = (UINT8 *)VBE_INFO_ADDR;
+    UINT8 *vbe = (UINT8 *)SCHBOOT_VBE_INFO;
     zero(vbe, 512);
 
     UINT32 bpp = 32;                       // GOP's 8-bit formats are 32bpp
@@ -612,8 +608,8 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
     __asm__ volatile("cli");
 
-    copy((void *)E820_MAP_ADDR, e820, nent * sizeof e820[0]);
-    *(UINT32 *)E820_COUNT_ADDR = nent;
+    copy((void *)SCHBOOT_E820_MAP, e820, nent * sizeof e820[0]);
+    *(UINT32 *)SCHBOOT_E820_COUNT = nent;
     *(UINT64 *)SCHBOOT_RSDP_ADDR = rsdp;
 
     // The page tables mboot_entry would have built. entry64low's first act is

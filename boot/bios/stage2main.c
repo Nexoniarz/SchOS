@@ -34,7 +34,7 @@ _Static_assert(0x7E00 + STAGE2_SECTORS * 512 <= 0x10000,
 // by stage2's own tail end. 0x30000 is clear of stage2, the multiboot
 // kernel-search buffer (0x10000-0x14000), and the kernel's load address
 // (0x100000).
-#define VBE_INFO_ADDR 0x30000
+#include "../../include/schboot.h"   /* the hand-off block */
 
 // Fixed low-memory scratch byte, read by kernel/core/main.c's kmain() before
 // any other init: 1 if the user picked "verbose" from the boot menu. Placed
@@ -44,21 +44,16 @@ _Static_assert(0x7E00 + STAGE2_SECTORS * 512 <= 0x10000,
 // perspective (verbose is read before startothers() runs), so it wasn't an
 // active bug, but reusing a documented-elsewhere address is exactly the
 // kind of thing that turns into one later.
-#define BOOT_VERBOSE_FLAG_ADDR (VBE_INFO_ADDR + 0x100)
 
 // Set by boot/bios/cdboot.S when we were booted from optical media. One byte past
 // the verbose flag, for the same reason that one sits where it does: clear of
-// the 256-byte VBE mode info block at VBE_INFO_ADDR.
-#define BOOT_MEDIA_FLAG_ADDR   (VBE_INFO_ADDR + 0x101)
-#define BOOT_MEDIA_CD          1
+// the 256-byte VBE mode info block at SCHBOOT_VBE_INFO.
 
 // E820 memory map, collected by stage2.S in real mode (the same firmware
 // interface GRUB and Linux's boot stub use). Count at +0x200, then 24-byte
 // entries: {uint64 base; uint64 length; uint32 type; uint32 acpi_ext}.
 // The kernel can read the same addresses later; the bootloader uses it to
 // report detected RAM like any grown-up loader does.
-#define E820_COUNT_ADDR (VBE_INFO_ADDR + 0x200)
-#define E820_MAP_ADDR   (VBE_INFO_ADDR + 0x208)
 #define E820_USABLE 1
 
 // NOT include/types.h's uint64: that's `unsigned long`, which is 4 bytes
@@ -76,8 +71,8 @@ struct e820entry {
 static uint32
 e820_usable_mb(void)
 {
-  uint32 count = *(uint32*)E820_COUNT_ADDR;
-  struct e820entry *e = (struct e820entry*)E820_MAP_ADDR;
+  uint32 count = *(uint32*)SCHBOOT_E820_COUNT;
+  struct e820entry *e = (struct e820entry*)SCHBOOT_E820_MAP;
   e820_u64 total = 0;
   if (count > 32) return 0; // garbage count: BIOS didn't fill the map
   for (uint32 i = 0; i < count; i++)
@@ -142,11 +137,11 @@ static int     g_have_fb;
 static void
 fb_init(void)
 {
-  g_stride  = *(ushort*)(VBE_INFO_ADDR + 16);
-  g_width   = *(ushort*)(VBE_INFO_ADDR + 18);
-  g_height  = *(ushort*)(VBE_INFO_ADDR + 20);
-  uchar bpp = *(uchar*)(VBE_INFO_ADDR + 25);
-  uint32 fbaddr = *(uint32*)(VBE_INFO_ADDR + 40);
+  g_stride  = *(ushort*)(SCHBOOT_VBE_INFO + 16);
+  g_width   = *(ushort*)(SCHBOOT_VBE_INFO + 18);
+  g_height  = *(ushort*)(SCHBOOT_VBE_INFO + 20);
+  uchar bpp = *(uchar*)(SCHBOOT_VBE_INFO + 25);
+  uint32 fbaddr = *(uint32*)(SCHBOOT_VBE_INFO + 40);
   g_fb = (uint8*)fbaddr;
   g_have_fb = (bpp == 32 && fbaddr && g_width && g_height);
 }
@@ -587,7 +582,7 @@ stage2main(void)
   // Sort out where the kernel is coming from before anything is drawn, so a
   // disc we cannot read says so on the splash instead of failing silently
   // several seconds later in the middle of the progress bar.
-  if (*(uchar*)BOOT_MEDIA_FLAG_ADDR == BOOT_MEDIA_CD) {
+  if (*(uchar*)SCHBOOT_MEDIA_FLAG == SCHBOOT_MEDIA_CD) {
     if (atapi_find())
       g_cd_base512 = atapi_boot_base() * (CD_SECTSIZE / SECTSIZE);
     g_from_cd = (g_atapi_io != 0 && g_cd_base512 != 0);
@@ -601,7 +596,7 @@ stage2main(void)
   if (wait_for_f8(3000000))
     verbose = boot_menu();
 
-  *(uchar*)BOOT_VERBOSE_FLAG_ADDR = verbose;
+  *(uchar*)SCHBOOT_VERBOSE_FLAG = verbose;
 
   if (g_have_fb) {
     fill_rect(0, 0, g_width, g_height, SCH_BG);
@@ -615,7 +610,7 @@ stage2main(void)
   // legible reason is the only useful thing left to do. This is drawn after
   // the clear above on purpose: an earlier version put it on the splash,
   // where it was wiped a moment later and nobody ever saw it.
-  if (*(uchar*)BOOT_MEDIA_FLAG_ADDR == BOOT_MEDIA_CD && !g_from_cd) {
+  if (*(uchar*)SCHBOOT_MEDIA_FLAG == SCHBOOT_MEDIA_CD && !g_from_cd) {
     draw_centered(g_height / 2, "No readable boot disc found.", SCH_ACCENT);
     draw_centered(g_height / 2 + 20, "The drive did not answer ATAPI.", SCH_DIM);
     for (;;)
@@ -660,7 +655,7 @@ stage2main(void)
         // broke it silently (kernel received garbage instead of the real
         // LFB address). Pin it down explicitly instead of hoping.
         {
-          uint32 fbaddr = *(uint32*)(VBE_INFO_ADDR + 40);
+          uint32 fbaddr = *(uint32*)(SCHBOOT_VBE_INFO + 40);
           uint32 entry = hdr->entry_addr;
           asm volatile("jmp *%0" : : "r"(entry), "a"(fbaddr));
         }

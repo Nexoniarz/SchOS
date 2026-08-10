@@ -40,23 +40,23 @@ vga_set_bg(uint32 color)
 }
 
 // Written by boot/bios/stage2.S's VBE call and read by boot/bios/stage2main.c under
-// the same name (VBE_INFO_ADDR) — not 0x9000, since stage2's own code now
+// the same name (SCHBOOT_VBE_INFO) — not 0x9000, since stage2's own code now
 // runs up to nearly 0x9000 once the boot-menu/progress-bar logic is
 // included, which would otherwise clobber a mode info block placed there.
-#define VBE_INFO_ADDR 0x30000
+#include "schboot.h"   /* the hand-off block */
 
 void
 vga_init(uint64 phys_addr) {
   if (phys_addr == 0) {
-    phys_addr = *(uint32*)(P2V(VBE_INFO_ADDR) + 40);
+    phys_addr = *(uint32*)(P2V(SCHBOOT_VBE_LFB));
   }
   vga_mem = (volatile uchar*)P2V(phys_addr);
   vga_phys = phys_addr;
 
-  vga_stride = *(ushort*)(P2V(VBE_INFO_ADDR) + 16);
-  vga_width  = *(ushort*)(P2V(VBE_INFO_ADDR) + 18);
-  vga_height = *(ushort*)(P2V(VBE_INFO_ADDR) + 20);
-  vga_bpp    = *(uchar*)(P2V(VBE_INFO_ADDR) + 25);
+  vga_stride = *(ushort*)(P2V(SCHBOOT_VBE_STRIDE));
+  vga_width  = *(ushort*)(P2V(SCHBOOT_VBE_WIDTH));
+  vga_height = *(ushort*)(P2V(SCHBOOT_VBE_HEIGHT));
+  vga_bpp    = *(uchar*)(P2V(SCHBOOT_VBE_BPP));
 
   if (vga_width == 0) vga_width = 800;
   if (vga_height == 0) vga_height = 600;

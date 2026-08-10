@@ -18,9 +18,7 @@
 # info block at 0x30000 that stage2.S fills in a moment from now.
 
 #define STAGE2_ADDR            0x7E00
-#define BOOT_MEDIA_FLAG_SEG    0x3000
-#define BOOT_MEDIA_FLAG_OFF    0x101
-#define BOOT_MEDIA_CD          1
+#include "../../include/schboot.h"
 
 .code16
 .global start
@@ -34,10 +32,10 @@ start:
   # "You were booted from a CD." stage2main.c reads this to decide between
   # ATA and ATAPI; without it the loader would read the kernel off whatever
   # happens to be sitting at 0x1F0, which on a CD boot is usually nothing.
-  movw    $BOOT_MEDIA_FLAG_SEG, %ax
+  movw    $SCHBOOT_MEDIA_SEG, %ax
   movw    %ax, %es
-  movw    $BOOT_MEDIA_FLAG_OFF, %di
-  movb    $BOOT_MEDIA_CD, %al
+  movw    $SCHBOOT_MEDIA_OFF, %di
+  movb    $SCHBOOT_MEDIA_CD, %al
   movb    %al, %es:(%di)
 
   # stage2.S expects zeroed segments and an inherited stack, same as it gets

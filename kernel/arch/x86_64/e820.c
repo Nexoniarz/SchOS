@@ -23,13 +23,10 @@
 // than in some new way.
 uint64 phystop = PHYSTOP_FALLBACK;
 
-// Where stage2 left the map. Must match E820_COUNT_ADDR / E820_MAP_ADDR in
-// boot/bios/stage2main.c, which are themselves relative to VBE_INFO_ADDR.
-#define E820_COUNT_ADDR (0x30000 + 0x200)
-#define E820_MAP_ADDR   (0x30000 + 0x208)
+#include "schboot.h"   /* the hand-off block */
 
 #define E820_USABLE     1
-#define E820_MAXENTRIES MEMREGION_MAX
+#define E820_MAXENTRIES SCHBOOT_E820_MAX
 
 // Every usable region, page aligned inwards and clipped to PHYSTOP_MAX.
 // kinit1() frees these; see include/memlayout.h for why a list and not just a
@@ -59,8 +56,8 @@ struct e820entry {
 void
 e820_init(void)
 {
-  uint32 count = *(uint32 *)P2V(E820_COUNT_ADDR);
-  struct e820entry *e = (struct e820entry *)P2V(E820_MAP_ADDR);
+  uint32 count = *(uint32 *)P2V(SCHBOOT_E820_COUNT);
+  struct e820entry *e = (struct e820entry *)P2V(SCHBOOT_E820_MAP);
 
   // A count of zero means the firmware declined; anything absurd means we are
   // reading something that is not a memory map. Either way the constant is the
