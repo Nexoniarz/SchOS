@@ -26,6 +26,7 @@
 
 #include "efi.h"
 #include "../../include/schboot.h"
+#include "../common/ui.h"
 
 // Where the kernel expects to find things comes from schboot.h, included
 // above: the hand-off is one contract and both loaders write the same one.
@@ -182,6 +183,22 @@ load_elf(EFI_FILE_PROTOCOL *file)
 
     UINT64 lowest = ~0ULL, highest = 0;
 
+    // Two passes' worth of information from one: the loop below both loads and
+    // reports, so the bar tracks bytes actually written rather than a segment
+    // count that says nothing about how long each takes.
+    UINT64 total = 0, done = 0;
+    for (UINT16 i = 0; i < eh.e_phnum; i++) {
+        struct elf64_phdr ph;
+        UINTN m = sizeof ph;
+        if (EFI_ERROR(file->SetPosition(file, eh.e_phoff + (UINT64)i * eh.e_phentsize)))
+            break;
+        if (EFI_ERROR(file->Read(file, &m, &ph)) || m != sizeof ph)
+            break;
+        if (ph.p_type == PT_LOAD)
+            total += ph.p_memsz;
+    }
+    ui_progress_begin("Loading SchOS", (ui_u32)(total ? total : 1));
+
     for (UINT16 i = 0; i < eh.e_phnum; i++) {
         struct elf64_phdr ph;
         n = sizeof ph;
@@ -222,6 +239,9 @@ load_elf(EFI_FILE_PROTOCOL *file)
         if (ph.p_memsz > ph.p_filesz)
             zero((void *)(UINTN)(ph.p_paddr + ph.p_filesz),
                  (UINTN)(ph.p_memsz - ph.p_filesz));
+
+        done += ph.p_memsz;
+        ui_progress_tick((ui_u32)done);
 
         if (ph.p_paddr < lowest)  lowest = ph.p_paddr;
         if (ph.p_paddr + ph.p_memsz > highest) highest = ph.p_paddr + ph.p_memsz;
@@ -446,6 +466,17 @@ setup_framebuffer(void)
     *(UINT8  *)(vbe + 25) = (UINT8)bpp;
     *(UINT32 *)(vbe + 40) = fb;
 
+    // The same UI the BIOS loader draws, on the framebuffer this one just
+    // obtained. Everything above this point is firmware-specific; nothing below
+    // it is, which is the whole reason it can be shared.
+    struct ui_fb uifb;
+    uifb.base   = (ui_u8 *)(UINTN)fb;
+    uifb.width  = info->HorizontalResolution;
+    uifb.height = info->VerticalResolution;
+    uifb.stride = stride;
+    ui_init(&uifb);
+    ui_splash("SchOS", "Starting up");
+
     print(L"schos: framebuffer "); print_hex(fb);
     print(L" "); print_hex(info->HorizontalResolution);
     print(L"x"); print_hex(info->VerticalResolution);
@@ -536,13 +567,21 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
         ST->ConOut->ClearScreen(ST->ConOut);
     print(L"SchOS UEFI loader\r\n");
 
+    // The display comes first, before the kernel is read.
+    //
+    // It used to be the other way round, which meant the resolution prompt
+    // appeared after the slowest step and the progress bar was drawn into a
+    // framebuffer that did not exist yet -- every tick was silently discarded
+    // and then the splash painted over the result. Setting the mode first also
+    // puts the menu where a person expects it: at the start.
+    UINT32 fb = setup_framebuffer();
+
     EFI_FILE_PROTOCOL *file = open_kernel(image);
     UINT64 entry = load_elf(file);
+    ui_progress_end();
     file->Close(file);
 
     print(L"schos: kernel entry "); print_hex(entry); print(L"\r\n");
-
-    UINT32 fb = setup_framebuffer();
 
     // Read while boot services still exist and the system table is guaranteed
     // valid; written to low memory further down, after the firmware has let go
