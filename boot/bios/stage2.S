@@ -499,10 +499,99 @@ start32:
   movw    %ax, %gs
 
   movl    $0x7c00, %esp
-  call    stage2main
+
+  /* ---------------------------------------------------------------------
+   * Climb into long mode here, rather than leaving it to the kernel.
+   *
+   * The kernel has always had a 32-bit multiboot entry that does this climb
+   * itself, and the UEFI loader arrives already in long mode and uses a
+   * separate 64-bit entry. Two entries meant two versions of the setup, and
+   * that is exactly where EFER.SCE went missing on one of them for months:
+   * the 32-bit path set it, the 64-bit path did not, and nothing noticed
+   * until a program tried to return from a syscall.
+   *
+   * Climbing here means both loaders hand over in the same state, through the
+   * same kernel entry, and there is one copy of these preconditions instead of
+   * two that can drift.
+   *
+   * The tables are built exactly where the UEFI loader builds them, and mean
+   * the same thing: 4 GB identity-mapped with 1 GB pages, and the same 4 GB
+   * again at 0xffff800000000000, because entry64low's first instruction is a
+   * movabs to a high address and identity alone triple faults on it.
+   * ------------------------------------------------------------------- */
+
+  /* Zero the two table pages at 0x1000-0x3000. */
+  movl    $0x1000, %edi
+  movl    $0x2000, %ecx
+  xorl    %eax, %eax
+  rep     stosb
+
+  /* pml4[0] and pml4[256] both -> the one PDPT at 0x2000. Entry 256 is
+   * 0xffff800000000000 >> 39, and its slot is at 0x1000 + 256*8 = 0x1800. */
+  movl    $(0x2000 | PTE_P | PTE_W), 0x1000
+  movl    $(0x2000 | PTE_P | PTE_W), 0x1800
+
+  /* pdpt[0..3]: four 1 GB pages covering the low 4 GB. */
+  movl    $(0x00000000 | PTE_P | PTE_W | PTE_PS), 0x2000
+  movl    $(0x40000000 | PTE_P | PTE_W | PTE_PS), 0x2008
+  movl    $(0x80000000 | PTE_P | PTE_W | PTE_PS), 0x2010
+  movl    $(0xC0000000 | PTE_P | PTE_W | PTE_PS), 0x2018
+
+  /* PAE. Long mode has no other paging format. */
+  movl    %cr4, %eax
+  bts     $5, %eax
+  movl    %eax, %cr4
+
+  movl    $0x1000, %eax
+  movl    %eax, %cr3
+
+  /* EFER: LME to enter long mode, SCE so SYSCALL works. SCE belongs here and
+   * not in the kernel, so that whichever loader ran, the kernel starts able
+   * to return from a system call. */
+  movl    $MSR_EFER, %ecx
+  rdmsr
+  bts     $0, %eax                /* SCE */
+  bts     $8, %eax                /* LME */
+  wrmsr
+
+  /* Paging on: this is the instruction that actually enters long mode. */
+  movl    %cr0, %eax
+  orl     $CR0_PG, %eax
+  movl    %eax, %cr0
+
+  lgdt    gdt64desc
+  ljmp    $0x08, $start64
 
 spin:
   jmp     spin
+
+.code64
+start64:
+  movw    $0x10, %ax
+  movw    %ax, %ds
+  movw    %ax, %es
+  movw    %ax, %ss
+  xorw    %ax, %ax
+  movw    %ax, %fs
+  movw    %ax, %gs
+
+  movq    $0x7c00, %rsp
+  call    stage2main
+
+spin64:
+  jmp     spin64
+
+/* A 64-bit GDT. The 32-bit one above got us into protected mode; long mode
+ * needs a code descriptor with the L bit, which a 32-bit descriptor cannot
+ * express. Selector 0x08 is code, 0x10 is data. */
+.p2align 3
+gdt64:
+  .quad   0
+  .quad   0x00209A0000000000      /* code: present, DPL0, executable, L=1 */
+  .quad   0x0000920000000000      /* data: present, DPL0, writable       */
+gdt64desc:
+  .word   (gdt64desc - gdt64 - 1)
+  .quad   gdt64
 
 .p2align 2
 gdt:

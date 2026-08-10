@@ -569,6 +569,20 @@ splash(void)
   draw_centered(g_height - 40, "Press F8 for boot options", SCH_DIM);
 }
 
+// Find the kernel's 64-bit entry: the SCH64 header, 8-byte aligned in the first
+// 16 KB, exactly as include/schboot.h describes it. The same bytes the UEFI
+// loader looks for, found the same way, because there is one contract.
+static uint64
+find_sch64_entry(const uchar *buf, unsigned len)
+{
+  for (unsigned off = 0; off + sizeof(struct sch64_header) <= len; off += 8) {
+    const struct sch64_header *h = (const struct sch64_header *)(buf + off);
+    if (h->magic0 == SCH64_MAGIC0 && h->magic1 == SCH64_MAGIC1)
+      return h->entry;
+  }
+  return 0;
+}
+
 void
 stage2main(void)
 {
@@ -643,21 +657,31 @@ stage2main(void)
         if (g_have_fb)
           progress_label("Starting SchOS...");
 
-        // Jump to kernel entry. NOT a normal C call: kernel/arch/x86_64/
-        // entry.S's mboot_entry reads its "argument" (the framebuffer
-        // physical address) out of EAX directly, not off the stack — a
-        // multiboot-style raw-register handoff, not cdecl. A plain
-        // `((void(*)(uint32))entry)(fbaddr)` pushes fbaddr on the stack
-        // per cdecl and leaves EAX as whatever happened to be lying around;
-        // it only ever "worked" because simpler bootmain.c code coincidentally
-        // left the right value in EAX as a side effect of its own codegen.
-        // Adding the boot-menu/progress-bar code changed that codegen and
-        // broke it silently (kernel received garbage instead of the real
-        // LFB address). Pin it down explicitly instead of hoping.
+        // Enter through the kernel's 64-bit entry, not the multiboot one.
+        //
+        // The multiboot header still says where the kernel's segments go --
+        // that part is unchanged -- but stage2 is in long mode now, and the
+        // entry named in that header is 32-bit code whose whole job is to
+        // climb into it. Using it would mean dropping back to 32 bits to redo
+        // a climb already done, and a mode switch is not a thing to do twice
+        // for no reason.
+        //
+        // So the same SCH64 header the UEFI loader looks for is found here,
+        // and both loaders hand over identically: long mode, interrupts off,
+        // CR3 mapping the low 4 GB twice, framebuffer in RBX. One entry, one
+        // set of preconditions, nothing left to drift between two copies.
         {
-          uint32 fbaddr = *(uint32*)(SCHBOOT_VBE_INFO + 40);
-          uint32 entry = hdr->entry_addr;
-          asm volatile("jmp *%0" : : "r"(entry), "a"(fbaddr));
+          uint32 fbaddr = *(uint32*)(uint64)(SCHBOOT_VBE_LFB);
+          uint64 entry64 = find_sch64_entry((const uchar*)x, 16384);
+
+          // Nothing to fall back to: the 32-bit entry cannot be reached from
+          // long mode. Halt rather than jump somewhere arbitrary.
+          if (!entry64)
+            for (;;) asm volatile("hlt");
+
+          // RBX, because that is what entry64uefi reads. Not a C call -- the
+          // kernel entry is not a function and has no prologue to match.
+          asm volatile("jmp *%0" : : "r"(entry64), "b"((uint64)fbaddr));
         }
       }
     }
