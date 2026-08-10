@@ -382,6 +382,10 @@ void            vga_putc(int, uint32);
 void            vga_clear(uint32);
 void            vga_screen_reset(void);
 void            vga_set_bg(uint32);
+// The mode actually in use. The resolution is a boot-time choice now, so no
+// caller may hardcode it.
+uint32          vga_get_width(void);
+uint32          vga_get_height(void);
 // Crash-screen primitives: the panic handler lays itself out rather than
 // printing. See kernel/core/panic.c.
 int             vga_ready(void);

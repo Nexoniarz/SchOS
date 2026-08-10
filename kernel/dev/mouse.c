@@ -66,10 +66,20 @@ mouse_move_locked(int dx, int dy)
   mouse_state.x += dx;
   mouse_state.y += dy;
 
+  // Clamp to the screen that actually exists. These were the literals 800 and
+  // 600, which was correct while that was the only mode the loader could set.
+  // It is a boot-time choice now (press R), and at 1280x800 the pointer simply
+  // stopped two thirds of the way across -- which reads as the cursor drifting
+  // away from the host's, rather than as a clamp.
+  int maxx = (int)vga_get_width();
+  int maxy = (int)vga_get_height();
+  if(maxx <= 0) maxx = 800;
+  if(maxy <= 0) maxy = 600;
+
   if(mouse_state.x < 0) mouse_state.x = 0;
   if(mouse_state.y < 0) mouse_state.y = 0;
-  if(mouse_state.x >= 800) mouse_state.x = 799;
-  if(mouse_state.y >= 600) mouse_state.y = 599;
+  if(mouse_state.x >= maxx) mouse_state.x = maxx - 1;
+  if(mouse_state.y >= maxy) mouse_state.y = maxy - 1;
 }
 
 // The same pointer, moved by something that is not the PS/2 port. USB HID

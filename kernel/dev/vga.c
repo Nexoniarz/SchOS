@@ -73,6 +73,20 @@ vga_init(uint64 phys_addr) {
   // when userspace starts and the display changes owner.
 }
 
+// The mode that was actually set. Exported because the resolution is chosen at
+// boot now (press R -- see boot/bios/stage2.S), so nothing above may assume it.
+uint32
+vga_get_width(void)
+{
+  return vga_width;
+}
+
+uint32
+vga_get_height(void)
+{
+  return vga_height;
+}
+
 void
 vga_draw_pixel(int x, int y, uint32 color)
 {
