@@ -39,6 +39,7 @@
 #define SCHFS_KEY_ATTR    4   // (ino,   ATTR,   namehash)  -> attribute value
 #define SCHFS_KEY_INDEX   5   // (idxid, INDEX,  valuehash) -> objectid
 #define SCHFS_KEY_CSUM    6   // (CSUM,  CSUM,   diskblk)   -> uint32 CRC32c
+#define SCHFS_KEY_SNAP    7   // (SNAP,  SNAP,    id)        -> struct schfs_snap
 
 // Data-block checksums live under one reserved object id, exactly as btrfs
 // keeps a checksum tree. Tree nodes carry their checksum in their parent
@@ -46,6 +47,11 @@
 // records "end-to-end checksums" would only cover metadata, which is the part
 // least likely to rot.
 #define SCHFS_CSUM_OBJECTID  1ULL
+// Snapshots live under their own reserved objectid, as ordinary records in the
+// live tree. A snapshot is nothing more than a tree root that is kept: the
+// B-tree is copy-on-write, so the blocks a root reaches are already immutable
+// as long as nothing frees them. Keeping one costs a record.
+#define SCHFS_SNAP_OBJECTID  2ULL
 
 // Object ids below this are reserved; the root directory is the first real one.
 #define SCHFS_FIRST_OBJECTID 16ULL
@@ -121,6 +127,32 @@ struct schfs_item {
 
 #define SCHFS_VERSION     1
 #define SCHFS_LABEL_MAX   32
+
+// A retained tree root.
+//
+// The root a snapshot names is a *previous* version of the live tree, and it is
+// reached exactly as the live one is -- same node format, same checksums. What
+// makes it survive is schfs_space_scan walking it too, so its blocks are never
+// handed out again.
+//
+// The record is stored in the live tree, which means creating one rewrites the
+// path to it under copy-on-write and produces a new live root. That is correct
+// and is why the snapshot names the root as it was *before* the record was
+// added: a snapshot that included its own creation would have to refer to a
+// block that does not exist yet.
+#define SCHFS_SNAP_NAME_MAX 64
+
+// Set on a volume that has at least one snapshot. See schfs_space_free.
+#define SCHFS_SPACE_RETAIN_ALL 1
+
+struct schfs_snap {
+    uint64_t root;              // block number of the retained tree root
+    uint64_t root_generation;
+    uint32_t root_crc;          // checksum of that root block
+    uint32_t pad0;
+    uint64_t created;           // generation the snapshot was taken at
+    char     name[SCHFS_SNAP_NAME_MAX];
+};
 
 struct schfs_uberblock {
     uint32_t magic;             // SCHFS_MAGIC

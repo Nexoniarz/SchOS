@@ -43,6 +43,8 @@ struct schfs_space {
     uint64_t  free_blocks;
     uint64_t  pending;                   // bits set in pend[], counted
     uint64_t  hint;                      // rotating search start
+    // SCHFS_SPACE_RETAIN_ALL while a snapshot exists -- see schfs_space_free.
+    unsigned  flags;
 };
 
 // A mounted (or under-construction) volume.
@@ -108,6 +110,15 @@ int schfs_vol_format(struct schfs_vol *v, struct schfs_bdev *dev,
 // returns, everything written since the last commit is invisible and a crash
 // discards it — which is exactly what makes the format crash-safe.
 int schfs_vol_commit(struct schfs_vol *v);
+
+// Snapshots. Create records the *committed* root; the caller commits after.
+// Lookup fills `out` for a given id. Deleting forgets the record, and the next
+// derivation stops marking what only it reached.
+int schfs_snap_create(struct schfs_vol *v, uint64_t id, const char *name,
+                      unsigned namelen);
+int schfs_snap_delete(struct schfs_vol *v, uint64_t id);
+int schfs_snap_get(struct schfs_vol *v, struct schfs_cursor *c, uint64_t id,
+                   struct schfs_snap *out);
 
 // Block allocation. Returns 0 when the volume is full.
 //

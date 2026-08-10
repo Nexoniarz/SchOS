@@ -207,6 +207,23 @@ schfs_space_alloc(struct schfs_space *s)
 void
 schfs_space_free(struct schfs_space *s, uint64_t blk)
 {
+    // A snapshot exists, so this block may still be reachable from it.
+    //
+    // Copy-on-write frees the old block whenever one is rewritten, and that is
+    // exactly the block a snapshot is holding. Freeing it would hand it out
+    // again and overwrite the data the snapshot exists to keep -- silently,
+    // with the damage only visible later when the snapshot is read.
+    //
+    // Knowing *which* freed blocks a snapshot still needs requires reference
+    // counting per extent, which is a real design and not a flag. Until that
+    // exists, the safe answer is to free nothing while a snapshot is present:
+    // the free map is derived at mount anyway, so everything genuinely
+    // unreachable is reclaimed on the next mount rather than lost. Conservative
+    // in the only direction that is safe -- it can under-report free space, and
+    // can never hand out a block that is still in use.
+    if (s->flags & SCHFS_SPACE_RETAIN_ALL)
+        return;
+
     if (blk < SCHFS_FIRST_BLOCK || blk >= s->nblocks)
         return;
     if (!bit_test(s->inuse, blk))
@@ -261,6 +278,42 @@ mark_leaf_extents(struct schfs_space *s, const void *blk)
     }
 }
 
+// Snapshot roots found while walking, so they can be walked in turn.
+//
+// Collected rather than descended into immediately: the walk keeps one block
+// buffer and a path, and re-entering it from inside itself would need a second
+// of each.
+#define SNAP_ROOTS_MAX 64
+
+struct snap_roots {
+    int      n;
+    int      overflow;
+    uint64_t nr[SNAP_ROOTS_MAX];
+    uint32_t crc[SNAP_ROOTS_MAX];
+};
+
+static void
+collect_snap_roots(struct snap_roots *sr, const void *blk)
+{
+    const struct schfs_item *it = SCHFS_ITEMS(blk);
+    int n = SCHFS_HDR(blk)->nritems;
+
+    for (int i = 0; i < n; i++) {
+        if (it[i].key.type != SCHFS_KEY_SNAP)
+            continue;
+        if (it[i].size != sizeof(struct schfs_snap))
+            continue;
+        if ((int)it[i].offset + (int)it[i].size > SCHFS_BLKSIZE)
+            continue;
+        const struct schfs_snap *sn =
+            (const struct schfs_snap *)((const char *)blk + it[i].offset);
+        if (sr->n >= SNAP_ROOTS_MAX) { sr->overflow = 1; continue; }
+        sr->nr[sr->n]  = sn->root;
+        sr->crc[sr->n] = sn->root_crc;
+        sr->n++;
+    }
+}
+
 // Walk the whole tree, marking every block it reaches.
 //
 // Iterative, with one block buffer and a path of block numbers, for the same
@@ -268,8 +321,11 @@ mark_leaf_extents(struct schfs_space *s, const void *blk)
 // the kernel stack is one block in total. Climbing re-reads the parent, so an
 // internal node is read once per child — mount-time cost that the buffer cache
 // largely absorbs, in exchange for bounded memory.
-int
-schfs_space_scan(struct schfs_vol *v)
+// Walk one root, marking everything it reaches. Snapshot records encountered
+// on the way are collected into `sr` when it is non-null.
+static int
+scan_root(struct schfs_vol *v, uint64_t root, uint32_t root_crc,
+          struct snap_roots *sr)
 {
     struct schfs_space *s = &v->space;
     void *blk = v->ctx.a;
@@ -281,10 +337,10 @@ schfs_space_scan(struct schfs_vol *v)
     } path[SCHFS_MAX_LEVEL + 1];
 
     int d = 0;
-    path[0].nr  = v->tree.root;
-    path[0].crc = v->tree.root_crc;
+    path[0].nr  = root;
+    path[0].crc = root_crc;
     path[0].idx = 0;
-    schfs_space_mark(s, v->tree.root, 1);
+    schfs_space_mark(s, root, 1);
 
     for (;;) {
         if (schfs_node_read(&v->dev, path[d].nr, path[d].crc, blk) != 0)
@@ -292,6 +348,8 @@ schfs_space_scan(struct schfs_vol *v)
 
         if (SCHFS_HDR(blk)->level == 0) {
             mark_leaf_extents(s, blk);
+            if (sr)
+                collect_snap_roots(sr, blk);
             d--;
         } else if (path[d].idx < SCHFS_HDR(blk)->nritems) {
             struct schfs_kptr *kp = &SCHFS_KPTRS(blk)[path[d].idx];
@@ -311,4 +369,44 @@ schfs_space_scan(struct schfs_vol *v)
         if (d < 0)
             return 0;
     }
+}
+
+// Walk the live tree, then every snapshot's tree.
+//
+// The snapshots have to be walked or the derivation is actively dangerous: a
+// block reachable only from a snapshot would look free, be handed out, and
+// overwrite the very data the snapshot exists to keep. Nothing would complain
+// at the time -- the corruption surfaces later, when the snapshot is read.
+//
+// The live tree is walked first because that is where the snapshot records
+// live; a snapshot's own tree may contain older snapshot records, which are
+// deliberately not followed. They name roots the live tree no longer keeps,
+// and a snapshot that was deleted should not be resurrected by an older
+// snapshot's memory of it.
+int
+schfs_space_scan(struct schfs_vol *v)
+{
+    struct snap_roots sr;
+    sr.n = 0;
+    sr.overflow = 0;
+
+    int r = scan_root(v, v->tree.root, v->tree.root_crc, &sr);
+    if (r != 0)
+        return r;
+
+    if (sr.n > 0)
+        v->space.flags |= SCHFS_SPACE_RETAIN_ALL;
+
+    for (int i = 0; i < sr.n; i++) {
+        r = scan_root(v, sr.nr[i], sr.crc[i], 0);
+        if (r != 0)
+            return r;
+    }
+
+    // Refusing is the only safe answer. Carrying on would mean deriving a free
+    // map that considers a live snapshot's blocks available.
+    if (sr.overflow)
+        return -2;
+
+    return 0;
 }

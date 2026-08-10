@@ -138,6 +138,23 @@ schfs_inode_get(struct schfs_vol *v, struct schfs_cursor *c,
     return 0;
 }
 
+int
+schfs_snap_get(struct schfs_vol *v, struct schfs_cursor *c, uint64_t id,
+               struct schfs_snap *out)
+{
+    struct schfs_key k;
+    schfs_mkkey(&k, SCHFS_SNAP_OBJECTID, SCHFS_KEY_SNAP, id);
+
+    cur_bind(c, v);
+    unsigned len = sizeof(*out);
+    int r = schfs_btree_lookup_cur(c, &k, out, &len);
+    if (r != 0)
+        return r;
+    if (len != sizeof(*out))
+        return -2;
+    return 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* Directories                                                         */
 /* ------------------------------------------------------------------ */
