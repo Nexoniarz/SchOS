@@ -20,7 +20,7 @@ void            ignore_sysret(void);
 
 // bio.c
 void            binit(void);
-struct buf*     bread(uint, uint);
+struct buf*     bread(uint, uint64);
 void            brelse(struct buf*);
 void            bwrite(struct buf*);
 

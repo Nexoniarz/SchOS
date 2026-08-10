@@ -112,10 +112,9 @@ kd_read(void *ctx, uint64_t blk, void *out)
 
   if (blk == 0)
     return -1;
-  // The buffer cache addresses blocks with a uint, which caps the volume long
-  // before the on-disk format does. Refusing out here beats truncating and
-  // reading some unrelated sector, which would surface as corruption.
-  if (blk > 0xffffffffULL / SCHFS_BPB)
+  // The buffer cache takes 64-bit block numbers now, so this no longer caps the
+  // volume; the check remains as an overflow guard on the multiply below.
+  if (blk > (~0ULL) / SCHFS_BPB)
     return -1;
 
   for (int i = 0; i < SCHFS_BPB; i++) {
@@ -133,7 +132,7 @@ kd_write(void *ctx, uint64_t blk, const void *in)
 
   if (blk == 0)
     return -1;
-  if (blk > 0xffffffffULL / SCHFS_BPB)
+  if (blk > (~0ULL) / SCHFS_BPB)
     return -1;
 
   // Straight through the buffer cache, with no log. The xv6 log exists to make
