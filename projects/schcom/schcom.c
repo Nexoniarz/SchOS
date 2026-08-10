@@ -68,7 +68,8 @@ static uint32_t fb_w, fb_h, fb_stride, fb_bpp;
 static size_t   fb_size;
 static uint8_t *back;           /* composited here, then copied out in one go */
 
-/* Pointer position, moved by EV_REL from the mouse. */
+/* Pointer position: set outright by EV_ABS from a tablet, nudged by EV_REL
+ * from a plain mouse. */
 static int32_t ptr_x, ptr_y;
 
 static void
@@ -517,6 +518,25 @@ handle_input(int fd)
 
     int repaint = 0;
 
+    /* An absolute pointer says where it is; a relative one says how far it
+     * moved. Taking the absolute value as authoritative is the whole point of
+     * usb-tablet: two pointers that accumulate deltas independently drift
+     * apart, which inside a VM shows up as the guest cursor sitting somewhere
+     * the host's is not. */
+    if (ev.type == EV_ABS) {
+        int old_x = ptr_x, old_y = ptr_y;
+        if (ev.code == ABS_X) { ptr_x = ev.value; repaint = 1; }
+        if (ev.code == ABS_Y) { ptr_y = ev.value; repaint = 1; }
+        if (ptr_x < 0) ptr_x = 0;
+        if (ptr_y < 0) ptr_y = 0;
+        if (ptr_x >= (int32_t)fb_w) ptr_x = (int32_t)fb_w - 1;
+        if (ptr_y >= (int32_t)fb_h) ptr_y = (int32_t)fb_h - 1;
+        if (repaint) {
+            damage(old_x, old_y, PTR_SIZE, PTR_SIZE);
+            damage(ptr_x, ptr_y, PTR_SIZE, PTR_SIZE);
+        }
+    }
+
     if (ev.type == EV_REL) {
         int old_x = ptr_x, old_y = ptr_y;
         if (ev.code == REL_X) { ptr_x += ev.value; repaint = 1; }
@@ -542,7 +562,8 @@ handle_input(int fd)
         if (surfaces[i].used)
             top = &surfaces[i];
 
-    if (top && (ev.type == EV_KEY || ev.type == EV_REL)) {
+    if (top && (ev.type == EV_KEY || ev.type == EV_REL ||
+                ev.type == EV_ABS)) {
         struct schcom_input msg;
         memset(&msg, 0, sizeof msg);
         msg.hdr.op      = SCHCOM_OP_INPUT;

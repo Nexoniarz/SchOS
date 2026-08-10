@@ -196,6 +196,11 @@ int             input_ioctl(struct inode*, int request, addr_t arg);
 int             input_grab(int dev, int on);
 int             input_is_grabbed(int dev);
 void            input_report(int dev, int type, int code, int value);
+// An absolute pointing device (usb-tablet). Coordinates are already in screen
+// pixels; see input_mouse_abs in kernel/dev/input.c for why this is separate
+// from the relative path.
+void            input_mouse_abs(int x, int y, int buttons);
+void            mouse_set_abs(int x, int y, int buttons);
 void            input_sync(int dev);
 int             input_ready(int dev);
 void            input_ps2_scancode(int raw, int e0);

@@ -134,6 +134,23 @@ QEMU    = qemu-system-x86_64
 # virtio-gpu wins the display class, stdvga carries the splash and text console.
 QEMU_DISPLAY = -vga std -device virtio-gpu-pci
 
+# An absolute pointing device, on an xHCI controller.
+#
+# A PS/2 mouse is relative, so inside a VM the guest cursor and the host's
+# accumulate independently and drift apart -- they are simply never in the same
+# place. usb-tablet reports where the pointer *is*, so the two coincide.
+#
+# EMPTY BY DEFAULT, and that is not an oversight. The driver binds the tablet
+# and identifies it correctly, but no reports have yet been observed arriving
+# on its interrupt endpoint -- so switching the default pointer to it would
+# replace a cursor that drifts with one that does not move. Opt in while
+# working on it:
+#
+#   make qemu QEMU_INPUT='-device qemu-xhci,id=xhci -device usb-tablet,bus=xhci.0'
+#
+# See kernel/drivers/usb/hid/usb_hid.c, tablet_report().
+QEMU_INPUT ?=
+
 # -----------------------------------------------------------------------
 # Cross-compilation: clang everywhere it can be had
 #
@@ -433,7 +450,7 @@ $(OVMF_VARS):
 	chmod u+w $@
 
 qemu-uefi: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
-	$(QEMU) -machine pc-i440fx-9.2 	    -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) 	    -drive if=pflash,format=raw,unit=1,file=$(OVMF_VARS) 	    -drive file=fat:rw:$(BUILD)/esp,index=0,media=disk 	    -drive file=$(BUILD)/schfs.img,format=raw,index=1,media=disk 	    -m 1G -smp 1 -cpu qemu64,+rdtscp -serial mon:stdio $(QEMU_DISPLAY)
+	$(QEMU) -machine pc-i440fx-9.2 	    -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) 	    -drive if=pflash,format=raw,unit=1,file=$(OVMF_VARS) 	    -drive file=fat:rw:$(BUILD)/esp,index=0,media=disk 	    -drive file=$(BUILD)/schfs.img,format=raw,index=1,media=disk 	    -m 1G -smp 1 -cpu qemu64,+rdtscp -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_INPUT)
 
 # Build the ramdisk-root variant. This is a target rather than just
 # "make RAMROOT=1" because toggling RAMROOT changes CFLAGS (-DRAMDISK_ROOT),
@@ -920,12 +937,12 @@ schcom-test: schos.img $(BUILD)/schfs.img
 	sh tools/posix/schcom_test.sh
 
 qemu-kvm: schos.img $(BUILD)/schfs.img
-	$(QEMU) -enable-kvm -serial mon:stdio $(QEMU_DISPLAY) -cpu host \
+	$(QEMU) -enable-kvm -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_INPUT) -cpu host \
 	    -hda schos.img -hdb $(BUILD)/schfs.img \
 	    -m 1G -smp 2 -machine pc-i440fx-9.2
 
 qemu: schos.img $(BUILD)/schfs.img
-	$(QEMU) -serial mon:stdio $(QEMU_DISPLAY) -cpu qemu64,+rdtscp \
+	$(QEMU) -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_INPUT) -cpu qemu64,+rdtscp \
 	    -hda schos.img -hdb $(BUILD)/schfs.img \
 	    -m 1G -smp 2 -machine pc-i440fx-9.2
 

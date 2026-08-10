@@ -49,6 +49,11 @@
 #define USB_HID_SUBCLASS_BOOT     0x01
 #define USB_HID_PROTO_KEYBOARD    0x01
 #define USB_HID_PROTO_MOUSE       0x02
+// Not a USB value: bInterfaceProtocol has no code for "absolute pointer".
+// A HID device that claims neither boot protocol is treated as a tablet, which
+// is what a VM offers so its cursor and the guest's can agree. Kept out of the
+// 0x00-0x02 range the specification defines so it cannot collide.
+#define USB_HID_PROTO_TABLET      0x80
 
 // Bus speeds.
 //

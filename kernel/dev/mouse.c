@@ -95,6 +95,34 @@ mouse_inject(int dx, int dy, int buttons)
   input_mouse(dx, dy, buttons);
 }
 
+// Put the pointer somewhere, rather than nudging it.
+//
+// The clamp is the same as the relative path's, and for the same reason: the
+// screen size is a boot-time choice now. The coordinates arrive already scaled
+// to pixels -- the HID driver does that, because it is the only place that
+// knows the device's logical range.
+void
+mouse_set_abs(int x, int y, int buttons)
+{
+  int maxx = (int)vga_get_width();
+  int maxy = (int)vga_get_height();
+  if(maxx <= 0) maxx = 800;
+  if(maxy <= 0) maxy = 600;
+
+  if(x < 0) x = 0;
+  if(y < 0) y = 0;
+  if(x >= maxx) x = maxx - 1;
+  if(y >= maxy) y = maxy - 1;
+
+  acquire(&mouse_state.lock);
+  mouse_state.buttons = buttons;
+  mouse_state.x = x;
+  mouse_state.y = y;
+  release(&mouse_state.lock);
+
+  input_mouse_abs(x, y, buttons);
+}
+
 void
 mouseintr(void)
 {

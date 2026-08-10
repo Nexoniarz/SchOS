@@ -368,6 +368,33 @@ input_key(int usage, int down)
 // One mouse report: relative motion plus the current button state. `buttons`
 // is a bitmask in the order both PS/2 and HID boot protocol use -- left,
 // right, middle -- which is why neither caller has to reorder it.
+// An absolute pointer: where it is, not how far it moved.
+//
+// A relative device can never agree with the host's cursor inside a VM -- the
+// two accumulate independently and drift apart, which is exactly the symptom
+// usb-tablet exists to remove. Reported as EV_ABS so a reader can tell the
+// difference and treat the value as authoritative rather than as a delta.
+void
+input_mouse_abs(int x, int y, int buttons)
+{
+  static int last;
+  static int lastx = -1, lasty = -1;
+  static const int btncode[3] = { BTN_LEFT, BTN_RIGHT, BTN_MIDDLE };
+  int i;
+
+  if(x != lastx){ input_report(INPUT_MOUSE, EV_ABS, ABS_X, x); lastx = x; }
+  if(y != lasty){ input_report(INPUT_MOUSE, EV_ABS, ABS_Y, y); lasty = y; }
+
+  for(i = 0; i < 3; i++){
+    int now = (buttons >> i) & 1, was = (last >> i) & 1;
+    if(now != was)
+      input_report(INPUT_MOUSE, EV_KEY, btncode[i], now);
+  }
+  last = buttons;
+
+  input_report(INPUT_MOUSE, EV_SYN, SYN_REPORT, 0);
+}
+
 void
 input_mouse(int dx, int dy, int buttons)
 {

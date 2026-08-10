@@ -39,6 +39,12 @@ struct input_event {
 #define SYN_REPORT      0
 
 // Relative axes.
+// Absolute axes, for a pointing device that reports where it *is* rather than
+// how far it moved -- a tablet, a touchscreen, or a VM's absolute pointer.
+// Same numbering as Linux, because /dev/input/eventN claims to speak evdev.
+#define ABS_X           0x00
+#define ABS_Y           0x01
+
 #define REL_X           0x00
 #define REL_Y           0x01
 #define REL_WHEEL       0x08
