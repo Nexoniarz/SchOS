@@ -337,8 +337,10 @@ reqh:
 # path, so whatever is chosen here is what the framebuffer, the console and the
 # compositor all get.
 #
-# Four seconds, then it boots on its own. A loader that waits for a keypress is
-# a machine that does not come back up after a power cut.
+# A second and a half, then it boots on its own. This was four seconds and that
+# was simply too long: it is paid on every unattended boot, and a loader that
+# adds four seconds to every start to offer a menu nobody usually wants has made
+# the common case worse to serve the rare one.
 #
 # In:  CX = default mode.  Out: CX = chosen mode.  Clobbers AX, BX, DX, SI.
 res_menu:
@@ -346,9 +348,9 @@ res_menu:
   movw    $resprompt, %si
   call    print16
 
-  # Poll for ~4s. INT 1Ah tick count runs at 18.2 Hz, so 72 ticks is four
-  # seconds and needs no calibration against CPU speed -- a delay loop would be
-  # a different length on every machine.
+  # Poll for ~1.5s. INT 1Ah tick count runs at 18.2 Hz, so 27 ticks is a second
+  # and a half and needs no calibration against CPU speed -- a delay loop would
+  # be a different length on every machine.
   movb    $0x00, %ah
   int     $0x1A               # CX:DX = ticks since midnight
   movw    %dx, %bx            # BX = starting tick, low word
@@ -358,7 +360,7 @@ res_menu:
   movb    $0x00, %ah
   int     $0x1A
   subw    %bx, %dx
-  cmpw    $72, %dx
+  cmpw    $27, %dx
   jb      .Lrwait
   movw    $restimeout, %si
   call    print16
@@ -467,7 +469,7 @@ resmodes:
   .word 0x0145                # 1280x1024  verified
 
 resprompt:
-  .asciz "Press R within 4s to choose a resolution... "
+  .asciz "Press R for resolution... "
 restimeout:
   .asciz "keeping 800x600\r\n"
 resmenu:

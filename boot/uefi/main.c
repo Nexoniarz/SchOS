@@ -261,8 +261,10 @@ load_elf(EFI_FILE_PROTOCOL *file)
 // and which index means what varies by machine. So this walks them, and the
 // menu is built from what is actually there rather than from a table.
 //
-// Four seconds, then it boots on its own. A loader that waits for a keypress
-// is a machine that does not come back up after a power cut.
+// A second and a half, then it boots on its own. This was four seconds and that
+// was too long: it is paid on every unattended boot, and adding four seconds to
+// every start to offer a menu nobody usually wants makes the common case worse
+// to serve the rare one.
 
 static void
 print_dec(UINT32 v)
@@ -330,8 +332,8 @@ choose_mode(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
 {
     UINT32 current = gop->Mode->Mode;
 
-    print(L"Press R within 4s to choose a resolution... ");
-    CHAR16 c = wait_key(4000);
+    print(L"Press R for resolution... ");
+    CHAR16 c = wait_key(1500);
     if (c != L'r' && c != L'R') {
         print(L"keeping ");
         print_dec(gop->Mode->Info->HorizontalResolution); print(L"x");
