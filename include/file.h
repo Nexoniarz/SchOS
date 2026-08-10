@@ -102,6 +102,13 @@ struct inode {
 
 // Device number that means "the synthetic /proc". Like SCHFS_DEV, it is
 // deliberately nowhere near a real disk's 0 or 1.
+// A mounted snapshot. Same block device, a different tree root, read-only.
+// It needs its own device number because an inode is identified by (dev, inum)
+// and a snapshot's object ids are the *same numbers* as the live tree's -- one
+// number would make the two views alias in the inode cache and hand a reader
+// whichever was cached first.
+#define SCHFS_SNAP_DEV 66
+
 #define PROCFS_DEV 65
 
 // table mapping major device number to

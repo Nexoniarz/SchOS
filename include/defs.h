@@ -66,6 +66,9 @@ int             getdents(struct inode*, char *out, int cap, uint64 *poff);
 // Mount table: a substitution applied during path resolution. Nothing on disk
 // records a mount, so unmounting is forgetting.
 void            mountinit(void);
+// 1 if the filesystem on this device refuses writes -- a mounted snapshot.
+// Ask before mutating, not after: the create path panics on a failed dirlink.
+int             fs_readonly(uint dev);
 int             mount_add(uint dev, uint64 inum, uint fsdev, uint64 root);
 int             mount_del_by_root(uint fsdev, uint64 root);
 struct inode*   ialloc(uint, short);
@@ -172,6 +175,23 @@ int             schfs_kdiradd(uint64 dir, const char *name, unsigned len,
 int             schfs_kdirdel(uint64 dir, const char *name, unsigned len);
 int             schfs_kfree(uint64 ino);
 uint64          schfs_kroot(void);
+
+// A snapshot mounted read-only: the same block device with an older tree root.
+// The read path takes a device number so the VFS can address either view; there
+// is no write path, because a snapshot that could be written to would not be
+// one. See kernel/fs/schfs/kmount.c.
+int             schfs_ksnap_mount(const char *name, unsigned namelen);
+void            schfs_ksnap_unmount(void);
+uint64          schfs_ksnap_root(void);
+long            schfs_kread_dev(uint dev, uint64 ino, uint64 off, void *buf,
+                    unsigned n);
+int             schfs_kstat_dev(uint dev, uint64 ino, struct schfs_inode *out);
+uint64          schfs_klookup_at_dev(uint dev, uint64 dir, const char *name,
+                    unsigned len);
+int             schfs_kreaddir_dev(uint dev, uint64 dir,
+                    int (*fn)(uint64, unsigned short, const char *,
+                              unsigned, void *),
+                    void *arg);
 
 // ramdisk.c
 uint            uptime(void);

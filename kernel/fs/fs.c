@@ -275,10 +275,25 @@ extern const struct fs_ops schfs_ops;
 // Defined in fs/procfs.c -- the synthetic /proc.
 extern const struct fs_ops procfs_ops;
 
+// Is this filesystem read-only?
+//
+// A mounted snapshot is. Callers must ask *before* they start mutating: the
+// create path allocates an inode and then panics if the dirlink fails, which is
+// a reasonable assumption about a writable filesystem and a crash on a
+// read-only one.
+int
+fs_readonly(uint dev)
+{
+  return dev == SCHFS_SNAP_DEV;
+}
+
 static const struct fs_ops *
 ops_for(uint dev)
 {
   if (dev == SCHFS_DEV)  return &schfs_ops;
+  // A mounted snapshot is the same filesystem seen through an older root, so it
+  // is the same operations; they dispatch on the device themselves.
+  if (dev == SCHFS_SNAP_DEV) return &schfs_ops;
   if (dev == PROCFS_DEV) return &procfs_ops;
   return &v1_ops;
 }
