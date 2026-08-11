@@ -71,7 +71,11 @@
 // 0x508, which is what leaves 0x600 free below.
 #define SCHBOOT_E820_COUNT    (SCHBOOT_BASE + 0x200)
 #define SCHBOOT_E820_MAP      (SCHBOOT_BASE + 0x208)
-#define SCHBOOT_E820_MAX      32
+/* 40, not 32. The map lives at SCHBOOT_E820_MAP (BASE+0x208) and the next
+ * field is SCHBOOT_RSDP_ADDR at BASE+0x600, so there are 1016 bytes and each
+ * entry is 24 -- 42 fit. Real UEFI firmware produces far more descriptors than
+ * QEMU's, and the headroom costs nothing that was being used. */
+#define SCHBOOT_E820_MAX      40
 
 // Where the loader leaves the ACPI RSDP, as a little-endian 64-bit physical
 // address. Zero means "not provided, go and look for it yourself".
