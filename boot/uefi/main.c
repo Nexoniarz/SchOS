@@ -79,9 +79,46 @@ static EFI_BOOT_SERVICES *BS;
 // Console. Enough to say what went wrong, and no more.
 // ---------------------------------------------------------------------------
 
+/* Once the splash is up, nothing may write to the console.
+ *
+ * ConOut on a graphical firmware renders text into the same framebuffer the
+ * splash is drawn in, so every diagnostic after that point is scribbled across
+ * it -- which is exactly what a screenshot showed: our mark centred, and
+ * firmware text over the top of it from the left edge.
+ *
+ * The diagnostics are worth keeping, so they go to COM1 directly instead. That
+ * is legal before ExitBootServices, costs nothing, and is where they were being
+ * read from anyway.
+ */
+static int SPLASH_UP;
+
+static void
+serial_putc(char c)
+{
+    /* Bounded, for the same reason the BIOS loader's is: a machine with no
+     * serial port reads 0xFF from the status register forever. */
+    for (int i = 0; i < 100000; i++) {
+        UINT8 st;
+        /* Through DX, not an immediate: the immediate form of in/out only
+         * encodes ports 0-255, and COM1's registers are at 0x3F8. */
+        __asm__ volatile("inb %1, %0" : "=a"(st) : "d"((UINT16)0x3FD));
+        if (st & 0x20)
+            break;
+    }
+    __asm__ volatile("outb %0, %1" : : "a"((UINT8)c), "d"((UINT16)0x3F8));
+}
+
 static void
 print(const CHAR16 *s)
 {
+    if (!s)
+        return;
+
+    if (SPLASH_UP) {
+        for (int i = 0; s[i]; i++)
+            serial_putc((char)(s[i] & 0x7F));
+        return;
+    }
     if (ST && ST->ConOut)
         ST->ConOut->OutputString(ST->ConOut, (CHAR16 *)s);
 }
@@ -474,8 +511,19 @@ setup_framebuffer(void)
     uifb.width  = info->HorizontalResolution;
     uifb.height = info->VerticalResolution;
     uifb.stride = stride;
+    // Tell the firmware its console is empty before drawing over it. ConOut
+    // keeps its own idea of what is on screen and repaints that region when it
+    // feels like it -- a screenshot showed a black band across the top third,
+    // which is its text area put back on top of the splash.
+    if (ST && ST->ConOut)
+        ST->ConOut->ClearScreen(ST->ConOut);
+
     ui_init(&uifb);
-    ui_splash("SchOS", "Starting up");
+    ui_splash(0);
+
+    // From here on, diagnostics go to COM1 rather than the console, or each one
+    // is drawn across the splash.
+    SPLASH_UP = ui_active();
 
     print(L"schos: framebuffer "); print_hex(fb);
     print(L" "); print_hex(info->HorizontalResolution);
@@ -563,8 +611,6 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     ST = systab;
     BS = systab->BootServices;
 
-    if (ST->ConOut)
-        ST->ConOut->ClearScreen(ST->ConOut);
     print(L"SchOS UEFI loader\r\n");
 
     // The display comes first, before the kernel is read.

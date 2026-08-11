@@ -542,7 +542,13 @@ qemu-iso: schos.iso
 # binary overflows the budget, rather than truncating it -- a short stage2 would
 # shift the kernel's start sector and fail in a way that looks nothing like its
 # cause.
-STAGE2_SECTORS = 48
+# 64, not 48. stage2 carries the shared UI now -- which means the 8x16 font and
+# the logo mask -- and it is 64-bit code since the long-mode climb moved here.
+# At 48 it came to 25440 bytes against a 24576 limit and the build did not stop,
+# which is worse than the overflow: the kernel is written at sector
+# 1 + STAGE2_SECTORS, so a stage2 that runs past its allocation is overwritten
+# by the very kernel it is loading.
+STAGE2_SECTORS = 64
 STAGE2_DEF     = -DSTAGE2_SECTORS=$(STAGE2_SECTORS)
 # Byte budget is computed in the recipe with shell arithmetic, not $(shell expr
 # ... \* 512): make hands the backslash through untouched, sh then treats the
@@ -569,12 +575,14 @@ $(BUILD)/boot/cdboot: boot/bios/cdboot.S
 	$(OBJCOPY) -S -O binary -j .text $(BUILD)/boot/cdboottmp.o $@
 	./tools/sign.pl $@
 
-$(BUILD)/boot/stage2: boot/bios/stage2.S boot/bios/stage2main.c include/logo.h
+$(BUILD)/boot/stage2: boot/bios/stage2.S boot/bios/stage2main.c include/logo.h \
+                      boot/common/ui.c boot/common/ui.h
 	@mkdir -p $(BUILD)/boot
 	$(CC) $(STAGE2_DEF) -fno-builtin -fno-pic -nostdinc -I./include -c boot/bios/stage2.S -o $(BUILD)/boot/stage2asm.o
 	$(CC) $(STAGE2_DEF) -fno-builtin -fno-pic -O -nostdinc -mno-red-zone -mno-sse -mcmodel=small -I./include -c boot/bios/stage2main.c -o $(BUILD)/boot/stage2main.o
+	$(CC) -fno-builtin -fno-pic -O -nostdinc -mno-red-zone -mno-sse -mcmodel=small -I./include -c boot/common/ui.c -o $(BUILD)/boot/ui.o
 	$(LD) -m elf_x86_64 -nostdlib $(LD_LOWBASE) -n -N -e stage2start -Ttext 0x7E00 \
-	    -o $(BUILD)/boot/stage2tmp.o $(BUILD)/boot/stage2asm.o $(BUILD)/boot/stage2main.o
+	    -o $(BUILD)/boot/stage2tmp.o $(BUILD)/boot/stage2asm.o $(BUILD)/boot/stage2main.o $(BUILD)/boot/ui.o
 	$(OBJCOPY) -S -O binary -j .text -j .rodata -j .data $(BUILD)/boot/stage2tmp.o $(BUILD)/boot/stage2
 	./tools/padstage2.pl $(BUILD)/boot/stage2 $(STAGE2_BYTES)
 

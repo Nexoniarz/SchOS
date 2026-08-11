@@ -50,16 +50,36 @@ void ui_fill_rect(int x, int y, int w, int h, ui_u32 colour);
 void ui_text(int x, int y, const char *s, ui_u32 colour, ui_u32 bg);
 void ui_text_centered(int y, const char *s, ui_u32 colour);
 
-/* The logo, centred horizontally, top-left at the given y. */
-void ui_logo(int y);
+/* The logo, centred horizontally, top-left at the given y, scaled to `w`
+ * pixels wide. Downscaled from the source mask -- never up, which would only
+ * make it soft. */
+void ui_logo(int y, int w);
 
-/* The splash: logo, product name, and the progress bar beneath it.
+/* The mark's width, which is also the progress bar's. One number, because the
+ * two being the same width is the whole arrangement. */
+int  ui_mark_width(void);
+
+/* The splash: the mark, and the bar beneath it.
+ *
+ * No product name: the name is *in* the mark, and setting it again underneath
+ * is the kind of thing that reads as a placeholder nobody removed.
  *
  * Laid out from the centre outwards rather than from the top down, so it looks
- * the same at 800x600 and at 1280x1024 instead of drifting up the screen as the
+ * the same at 800x600 and at 1600x1200 instead of drifting up the screen as the
  * mode grows.
  */
-void ui_splash(const char *product, const char *subtitle);
+void ui_splash(const char *subtitle);
+
+/* A menu, drawn as a panel. The caller owns the keyboard: this draws a state
+ * and returns, so the same function serves a firmware with INT 16h and one with
+ * a UEFI text-input protocol without either appearing in here.
+ */
+void ui_menu(const char *title, const char *const *items, int n, int selected,
+             const char *hint);
+
+/* A panel of label/value rows -- the system information screen. */
+void ui_panel(const char *title, const char *const *labels,
+              const char *const *values, int n, const char *hint);
 
 /* The progress bar. `total` is whatever unit the caller counts in; ticks are
  * cumulative, and the bar only ever moves forward. */
