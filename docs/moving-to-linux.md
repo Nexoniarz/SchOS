@@ -82,7 +82,7 @@ else needs it: `make`, `make schfs-check` and `make qemu` all work without.
 ## 4. Build and check
 
 ```sh
-make                    # kernel + root filesystem -> schos.img
+make                    # kernel + root filesystem
 make schfs-check        # B-tree, object and image suites -- all host-native
 make qemu               # boot it
 ```

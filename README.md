@@ -72,7 +72,7 @@ report.
 ## Quick start
 
 ```sh
-make          # kernel + bootloader + root filesystem -> schos.img
+make          # kernel + UEFI loader + root filesystem
 make qemu     # build it and boot it
 make iso      # a bootable ISO for VMware or real hardware
 ```
@@ -105,7 +105,7 @@ make schfs-check                       # SchFS B-tree, object and image suites
 kernel/     arch/ core/ dev/ drivers/ fs/ net/ proc/ sys/
   fs/schfs/     the filesystem -- same source the host tools compile
 include/    kernel and userland headers
-boot/       bios/ (MBR, stage 2, VBE splash)  uefi/ (PE loader)
+boot/       uefi/ (PE loader)  common/ (shared loader UI)
 lib/ cmd/   first-party userland runtime and programs
 ports/      third-party software built from source
 tools/      windows/ (.ps1)  posix/ (.sh)  python/ (.py)  and .c/.pl

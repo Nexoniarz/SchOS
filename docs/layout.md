@@ -52,7 +52,7 @@ schos/
 
 ```
 build/
-├─ boot/          bootblock, stage2
+├─ boot/          uefi/ loader, common/ UI
 ├─ kernel/        object files, the linked kernel, kernel.asm
 ├─ lib/           libc glue objects, initcode blob
 ├─ cmd/           linked first-party programs
@@ -114,8 +114,9 @@ compiled objects first. Switching back is the same — plain `make` after a
 `ramroot` build reuses stale objects, so run `rm -rf build/kernel build/lib
 build/cmd` first (or just `make clean`).
 
-The image costs boot time: stage2 loads the kernel by PIO one sector at a time,
-so a 6 MB ramroot kernel is visibly slower to start than the 350 KB default.
+The image costs boot time: the loader reads the kernel through the firmware's
+file protocol, so a 6 MB ramroot kernel is visibly slower to start than the
+350 KB default.
 
 **What may go in it is a licensing question, not only a size one.** The image is
 linked into the kernel binary, so anything in `sysroot/` when it is built becomes
@@ -154,22 +155,16 @@ Makefile has `--redefine-sym` lines mapping e.g.
 blob's build location and those symbol names change; update the Makefile to
 match or the kernel fails to link.
 
-**`STAGE2_SECTORS` now lives in exactly one place: the root `Makefile`.** It used
-to be written out by hand in five — `boot/bios/bootasm.S`, `boot/bios/stage2main.c`'s
-`readseg()`, the `dd ... seek=` offset, and twice more inside `tools/posix/mkiso.sh`
-(its stage2 size assertion and `-boot-load-size`). This note used to warn you to
-keep three of them in step and did not know about the other two.
+**`STAGE2_SECTORS` is gone, with the BIOS loader it sized.** It is recorded here
+because the shape of the bug outlived it: one number that four files each
+believed independently — `boot/bios/bootasm.S`, `stage2main.c`'s `readseg()`,
+the `dd ... seek=` offset, and twice inside `mkiso.sh`. Raising it from 24 to 48
+for the boot logo left the `dd seek=25` offset behind, so the kernel was written
+directly over stage 2's own tail, and nothing said so.
 
-Raising it from 24 to 48 for the boot logo demonstrated the problem: the `dd
-seek=25` offset stayed behind, so the kernel was written directly over stage2's
-own tail. Now the Makefile passes `-DSTAGE2_SECTORS` to both boot sources,
-derives the padding budget and the `seek=` offset from the same variable, and
-exports it to `mkiso.sh`. The `#define`s that remain in the two boot sources are
-`#ifndef`-guarded fallbacks so those files still read sensibly alone; the
-Makefile always wins.
-
-Two things still fail the build rather than silently misbooting, and should stay
-that way: `tools/padstage2.pl` errors if stage2 overflows its budget instead of
-truncating it, and `boot/bios/stage2main.c` static-asserts that stage2 cannot reach
-the multiboot kernel-search buffer at `0x10000` — which puts the hard ceiling at
-65 sectors, since stage2 loads at `0x7E00`.
+The fix was to derive all five from one Makefile variable. The lesson worth
+keeping is the other half: `tools/padstage2.pl` *failed the build* when stage 2
+overflowed its budget rather than truncating it, which is why the overflow to
+25440 bytes against a 24576 limit was found at all. A layout constant that
+several artifacts must agree on wants a check that stops the build, not a
+comment asking people to remember.

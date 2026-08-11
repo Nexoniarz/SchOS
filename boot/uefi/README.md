@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # UEFI loader
 
-Not written yet. This directory exists so the BIOS path could be moved into
-`boot/bios/` without pretending the split was hypothetical.
+The loader. This directory once existed only so the BIOS path could be moved
+into `boot/bios/` without pretending the split was hypothetical; it is now the
+only path there is.
 
 See `../README.md` for the hand-off contract a loader has to satisfy. The
 short version: the kernel wants long mode with paging on, its ELF segments
@@ -22,7 +23,7 @@ What this will need, in rough order:
    parses. Not a second format for the kernel to learn.
 4. `ExitBootServices` before touching the memory it described.
 5. Graphics Output Protocol for the framebuffer, filling the same
-   `VBE_INFO_ADDR` structure the BIOS path fills.
+   `VBE_INFO_ADDR` structure the kernel reads.
 
 The image goes at `EFI/BOOT/BOOTX64.EFI` on a FAT ESP, which also means the
-ISO gains an El Torito EFI entry alongside the BIOS one it already has.
+ISO carries a single El Torito EFI entry.

@@ -45,7 +45,7 @@ if (-not (Test-Path $Qemu)) { throw "QEMU not found: $Qemu  (install it, or pass
 # The two images QEMU needs. Keep in sync with the 'qemu' target in the
 # Makefile.
 #
-#   hda  the boot disk: bootblock, stage 2 and the kernel
+#   esp  the staged EFI system partition: the loader and the kernel
 #   hdb  the root filesystem, mounted as / by forkret()
 #
 # hdb was build/fs.img until SchFS became the root. Nothing builds fs.img on
@@ -53,8 +53,10 @@ if (-not (Test-Path $Qemu)) { throw "QEMU not found: $Qemu  (install it, or pass
 # longer exists -- QEMU came up with no usable disk on device 1 and the kernel
 # panicked with SCHFS_ROOT. That is the failure this script is supposed to
 # prevent, so it is worth naming.
-$hda = Join-Path $root 'schos.img'
-$hdb = Join-Path $root 'build/schfs.img'
+$esp  = Join-Path $root 'build/esp'
+$hdb  = Join-Path $root 'build/schfs.img'
+$code = Join-Path $root 'build/OVMF_CODE.fd'
+$vars = Join-Path $root 'build/OVMF_VARS.fd'
 
 if (-not $NoBuild) {
     Write-Host '==> building (native, no WSL)' -ForegroundColor Cyan
@@ -88,11 +90,16 @@ if (-not $NoBuild) {
     if ($LASTEXITCODE -ne 0) { throw "build failed (exit $LASTEXITCODE)" }
 }
 
-foreach ($img in @($hda, $hdb)) {
+foreach ($img in @($hdb, (Join-Path $esp 'EFI/BOOT/BOOTX64.EFI'))) {
     if (-not (Test-Path $img)) {
-        throw "missing image: $img  (run without -NoBuild, or: make)"
+        throw "missing: $img  (run without -NoBuild, or: make)"
     }
 }
+foreach ($f in @($code, $vars)) {
+    if (-not (Test-Path $f)) { throw "no $f -- run 'make qemu-uefi' once to fetch OVMF" }
+}
+$runVars = Join-Path $root 'build/run-OVMF_VARS.fd'
+Copy-Item -Force $vars $runVars
 
 # Guard against the exact failure this script exists to prevent: booting
 # against a stale, empty or wrong-format root disk. The first uberblock sits in
@@ -112,7 +119,9 @@ if ($buf[0] -ne 0x46 -or $buf[1] -ne 0x68 -or $buf[2] -ne 0x63 -or $buf[3] -ne 0
 }
 
 $qemuArgs = @(
-    '-drive', "file=$hda,format=raw,index=0,media=disk"
+    '-drive', "if=pflash,format=raw,unit=0,readonly=on,file=$code"
+    '-drive', "if=pflash,format=raw,unit=1,file=$runVars"
+    '-drive', "file=fat:rw:$esp,index=0,media=disk"
     '-drive', "file=$hdb,format=raw,index=1,media=disk"
     '-m', '1G'
     '-smp', '2'

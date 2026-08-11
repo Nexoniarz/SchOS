@@ -45,7 +45,20 @@ if (-not $Qemu) { $Qemu = Find-Qemu }
 $ErrorActionPreference = 'Stop'
 # Repo root is two levels up: this script lives in tools/windows/.
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$hda  = Join-Path $root 'schos.img'
+$esp  = Join-Path $root 'build/esp'
+# OVMF and the staged ESP, because there is one boot path now. The old
+# schos.img was a raw disk with the boot sector at LBA 0 -- a layout only the
+# BIOS loader could use, and it went with it.
+$code = Join-Path $root 'build/OVMF_CODE.fd'
+$vars = Join-Path $root 'build/OVMF_VARS.fd'
+foreach ($f in @($code, $vars)) {
+    if (-not (Test-Path $f)) { throw "no $f -- run 'make qemu-uefi' once to fetch OVMF" }
+}
+if (-not (Test-Path (Join-Path $esp 'EFI/BOOT/BOOTX64.EFI'))) {
+    throw "no staged ESP at $esp -- run 'make esp' first"
+}
+$runVars = Join-Path $root "build/crashshot-OVMF_VARS.fd"
+Copy-Item -Force $vars $runVars
 # The root filesystem. SchFS is the only root there is: the kernel mounts
 # device 1 in forkret() and panics if it is not a SchFS volume, so this is
 # not a choice and there is no -SchFS switch any more. It used to default to
@@ -65,7 +78,9 @@ $monPort = 55555
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $Qemu
 $psi.Arguments = @(
-    "-drive file=`"$hda`",format=raw,index=0,media=disk"
+    "-drive if=pflash,format=raw,unit=0,readonly=on,file=`"$code`""
+    "-drive if=pflash,format=raw,unit=1,file=`"$runVars`""
+    "-drive file=fat:rw:`"$esp`",index=0,media=disk"
     "-drive file=`"$hdb`",format=raw,index=1,media=disk"
     '-m 1G -smp 1 -cpu qemu64,+rdtscp -machine pc-i440fx-9.2'
     '-display none'

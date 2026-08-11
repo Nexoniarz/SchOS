@@ -17,6 +17,10 @@ LOG=$BUILD/schcom-test.log
 PPM=${1:-$BUILD/schcom.ppm}
 rm -f "$LOG" "$PPM"
 
+# The firmware varstore is written by OVMF, so this run gets its own copy
+# rather than sharing the pristine one every other run starts from.
+cp -f build/OVMF_VARS.fd build/schcom-OVMF_VARS.fd
+
 PORT=$(python3 - <<'EOF'
 import socket
 s=socket.socket(); s.bind(('127.0.0.1',0)); print(s.getsockname()[1]); s.close()
@@ -32,7 +36,11 @@ EOF
   sleep 40
 ) | timeout -k 5 120 qemu-system-x86_64 \
       -machine pc-i440fx-9.2 -cpu qemu64,+rdtscp \
-      -hda schos.img -hdb build/schfs.img -m 1G -smp 1 \
+      -drive if=pflash,format=raw,unit=0,readonly=on,file=build/OVMF_CODE.fd \
+      -drive if=pflash,format=raw,unit=1,file=build/schcom-OVMF_VARS.fd \
+      -drive file=fat:rw:build/esp,index=0,media=disk \
+      -drive file=build/schfs.img,format=raw,index=1,media=disk \
+      -m 1G -smp 1 \
       -display none -vga std \
       -monitor tcp:127.0.0.1:$PORT,server,nowait \
       -chardev stdio,id=c0,logfile="$LOG" -serial chardev:c0 \

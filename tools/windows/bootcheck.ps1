@@ -26,11 +26,8 @@ param(
     # attached, which is the only way to prove the ISO is self-contained.
     # Needs `make iso` first.
     [switch]$Iso,
-    # Boot through OVMF instead of the BIOS loader. The disk layout is
-    # deliberately the same -- the staged ESP lands on index 0 and the SchFS
-    # volume on index 1 -- so every check below runs unaltered and a difference
-    # in the transcript is a difference in the *firmware path*, not in what was
-    # asked. Needs `make esp` first.
+    # Accepted and ignored. It used to select OVMF over the BIOS loader; there
+    # is only the one path now, so it names a choice that no longer exists.
     [switch]$Uefi,
     # Terminal behaviour: pipes, isatty, SIGPIPE, and Ctrl-C. None of these
     # can be checked by looking at a screenshot, and all of them were broken
@@ -86,7 +83,6 @@ if (-not $Qemu) { $Qemu = Find-Qemu }
 $ErrorActionPreference = 'Stop'
 # Repo root is two levels up: this script lives in tools/windows/.
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$hda  = Join-Path $root 'schos.img'
 # The root filesystem. SchFS is the only root there is, so this is not a
 # choice -- a kernel handed anything else on device 1 panics in forkret().
 $hdb  = Join-Path $root 'build/schfs.img'
@@ -249,73 +245,56 @@ $commands += 'echo MARKER-DONE'
 $isoPath = Join-Path $root 'schos.iso'
 if ($Iso -and -not (Test-Path $isoPath)) { throw "no $isoPath -- run 'make iso' first" }
 
-$drives = if ($Uefi) {
-    # The varstore is written by the firmware, so each run gets its own copy.
-    # Sharing one would let a run that changed a UEFI variable -- boot order,
-    # console mode -- decide how the next run behaves, which is exactly the
-    # kind of dependency between runs that makes a suite stop being evidence.
+# OVMF is not optional any more: the BIOS loader is gone, so every run boots
+# through firmware. -Uefi is still accepted and does nothing, because it named
+# a choice that no longer exists.
+$code = Join-Path $root 'build/OVMF_CODE.fd'
+$vars = Join-Path $root 'build/OVMF_VARS.fd'
+foreach ($f in @($code, $vars)) {
+    if (-not (Test-Path $f)) { throw "no $f -- run 'make qemu-uefi' once to fetch OVMF" }
+}
+# The varstore is written by the firmware, so each run gets its own copy.
+# Sharing one would let a run that changed a UEFI variable -- boot order,
+# console mode -- decide how the next run behaves, which is exactly the kind of
+# dependency between runs that makes a suite stop being evidence.
+$runVars = Join-Path $root 'build/bootcheck-OVMF_VARS.fd'
+Copy-Item -Force $vars $runVars
+
+$firmware = @("-drive if=pflash,format=raw,unit=0,readonly=on,file=`"$code`""
+              "-drive if=pflash,format=raw,unit=1,file=`"$runVars`"")
+
+$drives = if ($Iso) {
+    # No hard disk at all, so a kernel that still secretly depends on one fails
+    # here rather than in someone's optical drive.
+    $firmware + @("-cdrom `"$isoPath`"", '-boot d')
+} else {
     $esp = Join-Path $root 'build/esp'
     if (-not (Test-Path (Join-Path $esp 'EFI/BOOT/BOOTX64.EFI'))) {
         throw "no staged ESP at $esp -- run 'make esp' first"
     }
-    $code = Join-Path $root 'build/OVMF_CODE.fd'
-    $vars = Join-Path $root 'build/OVMF_VARS.fd'
-    foreach ($f in @($code, $vars)) {
-        if (-not (Test-Path $f)) { throw "no $f -- run 'make qemu-uefi' once to fetch OVMF" }
-    }
-    $runVars = Join-Path $root 'build/bootcheck-OVMF_VARS.fd'
-    Copy-Item -Force $vars $runVars
-    @("-drive if=pflash,format=raw,unit=0,readonly=on,file=`"$code`""
-      "-drive if=pflash,format=raw,unit=1,file=`"$runVars`""
-      "-drive file=fat:rw:`"$esp`",index=0,media=disk"
-      "-drive file=`"$hdb`",format=raw,index=1,media=disk")
-} elseif ($Iso) {
-    @("-cdrom `"$isoPath`"", '-boot d')
-} else {
-    @("-drive file=`"$hda`",format=raw,index=0,media=disk"
-      "-drive file=`"$hdb`",format=raw,index=1,media=disk")
+    $firmware + @("-drive file=fat:rw:`"$esp`",index=0,media=disk"
+                  "-drive file=`"$hdb`",format=raw,index=1,media=disk")
 }
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $Qemu
+
 $usbDevices = if ($Usb) {
-    # One device of each speed class QEMU can produce: usb-storage negotiates
-    # SuperSpeed on qemu-xhci, the HID devices come up high speed. They take
-    # different paths through enumeration -- a USB3 port arrives already
-    # enabled and a USB2 port has to be reset first -- so one of each is the
-    # difference between testing the driver and testing half of it.
     @('-device qemu-xhci,id=xhci'
       '-device usb-kbd,bus=xhci.0'
-      # The mouse goes behind a hub, so the tree is a tree and not a row of
-      # root ports. That exercises the route string, the hub's own slot
-      # context, and the transaction translator -- none of which a device
-      # plugged straight into the controller touches at all.
-      # QEMU places a device under a hub by port *path*, not by a child bus:
-      # the hub sits on port 2 and the mouse on port 2.1 of the same bus.
       '-device usb-hub,id=hub,bus=xhci.0,port=2'
       '-device usb-mouse,bus=xhci.0,port=2.1'
-      # Its own small image, never $hdb. The checks below read a v1 superblock
-      # off this stick and assert on its sector count and size field, so the
-      # stick has to be a v1 image whatever the root filesystem is -- under
-      # the root $hdb is a SchFS volume and those fields are simply not
-      # there, which failed three USB checks that had nothing wrong with USB.
-      # It also stops the same file being attached twice, once as the root
-      # disk and once as a USB device.
       "-drive id=usbstick,file=`"$(Join-Path $root 'build/usbstick.img')`",format=raw,if=none"
       '-device usb-storage,bus=xhci.0,drive=usbstick')
 } else { @() }
 
-# The USB run needs the QEMU monitor, because `sendkey` is the only way to
-# press a key on an emulated USB keyboard -- typing on stdin goes to the
-# serial port and proves nothing about USB.
-# Ask the OS for a free port rather than hardcoding one. A run that dies
-# before its `finally` leaves QEMU holding the old number, and every later run
-# then fails with "Failed to find an available port" -- which looks like a
-# bug in whatever is being tested rather than in the harness.
+# A free loopback port, found by binding one and letting go. Hardcoding it made
+# two runs on one machine collide.
 $monPort = if ($Usb -or $Evdev) {
     $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-    $l.Start(); $p = $l.LocalEndpoint.Port; $l.Stop(); $p
+    $l.Start(); $mp = $l.LocalEndpoint.Port; $l.Stop(); $mp
 } else { 0 }
+
 $monitor = if ($Usb -or $Evdev) { @("-monitor tcp:127.0.0.1:$monPort,server,nowait") } else { @() }
 
 $psi.Arguments = ($drives + $usbDevices + $monitor + @(
@@ -327,9 +306,7 @@ $psi.Arguments = ($drives + $usbDevices + $monitor + @(
 $psi.RedirectStandardInput = $true
 $psi.UseShellExecute       = $false
 
-$what = if ($Uefi) { "OVMF, hdb = $(Split-Path $hdb -Leaf)" }
-        elseif ($Iso) { 'schos.iso, no hard disk' }
-        else { "hdb = $(Split-Path $hdb -Leaf)" }
+$what = if ($Iso) { 'schos.iso, no hard disk' } else { "hdb = $(Split-Path $hdb -Leaf)" }
 Write-Host "==> booting ($what)" -ForegroundColor Cyan
 $p = [System.Diagnostics.Process]::Start($psi)
 # Recorded immediately, so that a run killed one instruction later is still

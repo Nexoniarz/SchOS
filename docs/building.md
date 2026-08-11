@@ -6,7 +6,7 @@ Git Bash or MSYS2). The build is developed from both Windows and Linux, so a
 change that only works on one of them is a bug.
 
 ```sh
-make          # kernel + bootloader + root filesystem -> schos.img
+make          # kernel + UEFI loader + root filesystem
 make qemu     # build and boot it
 ```
 
