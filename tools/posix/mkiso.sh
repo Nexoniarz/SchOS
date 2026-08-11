@@ -49,8 +49,25 @@
 
 set -e
 
-BUILD=${BUILD:-build}
+# Run from anywhere: resolve the repo root from this script's own location
+# rather than trusting the caller's working directory. Everything below is
+# relative to it, and running from tools/posix/ used to fail with "missing
+# build/kernel/kernel -- run make first" on a tree that was perfectly built.
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+# An output path given on the command line means where the *caller* is, not
+# where the repo is, so it is made absolute before the cd below moves the goal
+# posts under it. Without an argument the disc lands at the repo root, which is
+# where `make iso` has always put it.
+invoked_from=$(pwd)
 OUT=${1:-schos.iso}
+case $OUT in
+    /*) ;;
+    *)  OUT=$invoked_from/$OUT ;;
+esac
+cd "$repo"
+
+BUILD=${BUILD:-build}
 STAGING="$BUILD/iso"
 SYSROOT=${SYSROOT:-sysroot}
 

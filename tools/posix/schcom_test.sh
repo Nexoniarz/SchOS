@@ -10,6 +10,14 @@
 # captures whichever QEMU considers active, which need not be the one /dev/fb0
 # maps.
 set -e
+# Run from anywhere: resolve the repo root from this script's own location
+# rather than trusting the caller's working directory. Everything below is
+# relative to it, and running from tools/posix/ used to fail with "missing
+# build/kernel/kernel -- run make first" on a tree that was perfectly built.
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+cd "$repo"
+
 BUILD=${BUILD:-build}
 mkdir -p "$BUILD"
 

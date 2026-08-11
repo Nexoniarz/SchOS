@@ -8,7 +8,22 @@
 # say -- would otherwise look exactly like a passing mutation test, which is
 # the same failure this script exists to catch.
 set -e
-cd /mnt/d/DEV/SchOS
+
+# Run from anywhere. This used to `cd /mnt/d/DEV/SchOS` -- an absolute WSL path
+# from the Windows machine this was written on, which meant the script could not
+# run on any other checkout at all.
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+cd "$repo"
+
+
+# Where the host tools land. These moved to build/tools/ in the bt/ -> tools/
+# migration and this script kept the old names; make then answered "No rule to
+# make target", which the harness reported as "rejected at compile time". Every
+# mutation looked handled and not one of them ever reached a test.
+MKSCHFS=build/tools/mkschfs
+FSCK=build/tools/schfs_fsck
+OBJT=build/tools/schfs_objtest
 
 OBJ=kernel/fs/schfs/obj.c
 OBJW=kernel/fs/schfs/objw.c
@@ -28,6 +43,16 @@ restore() {
 trap restore EXIT
 
 FAILED=0
+
+# Quote the line that says why, falling back to the last thing the suite said.
+# Two mutations used to report a bare "caught:" with nothing after it -- the
+# suite had failed, but nothing in it matched the patterns below, so the
+# evidence was an exit status and an empty string.
+why() {
+    line=$(grep -aE 'FAIL|Only in|differ|loop|error|assert' "$1" | head -1)
+    [ -n "$line" ] || line=$(grep -av '^[[:space:]]*$' "$1" | tail -1)
+    printf '%s' "$line" | sed 's/^ *//'
+}
 
 # try <description> <file> <sed-expression> [suite]
 #
@@ -50,29 +75,31 @@ try() {
     fi
 
     if [ "$suite" = obj ]; then
-        if ! make build/schfs_objtest > /tmp/mk.log 2>&1; then
+        if ! make "$OBJT" > /tmp/mk.log 2>&1; then
             echo "  rejected at compile time"
+            sed -n '$p' /tmp/mk.log | sed 's/^/    /'
             return
         fi
-        if ./build/schfs_objtest > /tmp/rt.log 2>&1; then
+        if "./$OBJT" > /tmp/rt.log 2>&1; then
             echo "  NOT CAUGHT -- the suite passed with this bug present"
             FAILED=1
         else
-            echo "  caught: $(grep -aE 'FAIL' /tmp/rt.log | head -1 | sed 's/^ *//')"
+            echo "  caught: $(why /tmp/rt.log)"
         fi
         return
     fi
 
-    if ! make build/mkschfs build/schfs_fsck > /tmp/mk.log 2>&1; then
+    if ! make "$MKSCHFS" "$FSCK" > /tmp/mk.log 2>&1; then
         echo "  rejected at compile time"
+        sed -n '$p' /tmp/mk.log | sed 's/^/    /'
         return
     fi
-    if sh tools/schfs_roundtrip.sh ./build/mkschfs ./build/schfs_fsck \
+    if sh tools/posix/schfs_roundtrip.sh "./$MKSCHFS" "./$FSCK" \
             > /tmp/rt.log 2>&1; then
         echo "  NOT CAUGHT -- the suite passed with this bug present"
         FAILED=1
     else
-        echo "  caught: $(grep -aE 'FAIL|Only in|differ|loop' /tmp/rt.log | head -1 | sed 's/^ *//')"
+        echo "  caught: $(why /tmp/rt.log)"
     fi
 }
 
