@@ -316,9 +316,19 @@ metal_text_centered(int y, const char *s)
     }
 }
 
-#define ROW_H       22
+/* Panel metrics.
+ *
+ * TITLE_H is the whole title band -- the padding above the heading, the
+ * heading itself, and the air beneath it before the rule. It was 34 while the
+ * heading alone needs 18 + 16 = 34, so the rule at TITLE_H - 6 was drawn
+ * *through* the lettering and the first row started on the heading's baseline.
+ * Derived from its parts now, so it cannot drift from them again.
+ */
+#define ROW_H       24
 #define PANEL_PAD   18
-#define TITLE_H     34
+#define TITLE_GAP   14                                  /* heading to the rule */
+#define TITLE_H     (PANEL_PAD + GLYPH_H + TITLE_GAP)   /* = 48 */
+#define ROW_LIFT    ((ROW_H - GLYPH_H) / 2)              /* highlight overhang */
 
 static void
 panel_frame(const char *title, int rows, const char *hint,
@@ -342,7 +352,8 @@ panel_frame(const char *title, int rows, const char *hint,
 
     panel(x, y, w, h);
     metal_text_centered(y + PANEL_PAD, title);
-    ui_fill_rect(x + PANEL_PAD, y + TITLE_H - 6, w - PANEL_PAD * 2, 1, METAL_EDGE);
+    ui_fill_rect(x + PANEL_PAD, y + PANEL_PAD + GLYPH_H + TITLE_GAP / 2,
+                 w - PANEL_PAD * 2, 1, METAL_EDGE);
 
     if (hint)
         ui_text_centered(y + h + 16, hint, SCH_DIM);
@@ -367,7 +378,10 @@ ui_menu(const char *title, const char *const *items, int n, int selected,
             /* The selected row is the only lit thing on the plate. Filling it
              * with the accent and putting the label in the ground colour reads
              * at a glance; an outline does not, at this size. */
-            ui_fill_rect(x + PANEL_PAD / 2, ry - 3, w - PANEL_PAD, ROW_H,
+            /* Centred on the glyph box: (ROW_H - GLYPH_H) / 2 above it, the
+             * same below. Off-by-a-few here is what makes a highlight look
+             * like it is sitting on the text rather than around it. */
+            ui_fill_rect(x + PANEL_PAD / 2, ry - ROW_LIFT, w - PANEL_PAD, ROW_H,
                          SCH_ACCENT);
             ui_text(x + PANEL_PAD, ry, items[i], PANEL_BG, SCH_BG_NONE);
         } else {
