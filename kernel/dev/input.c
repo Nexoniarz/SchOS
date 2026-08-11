@@ -233,7 +233,7 @@ input_ioctl(struct inode *ip, int request, addr_t arg)
 // desynchronise the reader permanently -- every later event would be split
 // across two reads and reassembled wrong.
 int
-inputread(struct inode *ip, uint off, char *dst, int n)
+inputread(struct inode *ip, uint64 off, char *dst, int n)
 {
   struct input_dev *d;
   int got = 0;
@@ -266,7 +266,7 @@ inputread(struct inode *ip, uint off, char *dst, int n)
 // evdev accepts writes to set keyboard LEDs. There are no LEDs to set here,
 // and a program that writes one should not see an error for it.
 int
-inputwrite(struct inode *ip, uint off, char *src, int n)
+inputwrite(struct inode *ip, uint64 off, char *src, int n)
 {
   return n;
 }

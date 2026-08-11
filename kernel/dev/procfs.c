@@ -346,7 +346,7 @@ proc_gen_global(int id, char *buf, int cap)
 }
 
 int
-procread(struct inode *ip, uint off, char *dst, int n)
+procread(struct inode *ip, uint64 off, char *dst, int n)
 {
   char buf[PROC_BUFSZ];
   int len = proc_gen_global(ip->minor, buf, PROC_BUFSZ);
@@ -422,7 +422,7 @@ proc_write_sysrq(int user_src, uint64 src, uint n)
 // rather than through the /proc filesystem. `src` is already a kernel buffer
 // here, which is why it passes user_src = 0.
 int
-procwrite(struct inode *ip, uint off, char *src, int n)
+procwrite(struct inode *ip, uint64 off, char *src, int n)
 {
   (void)off;
 

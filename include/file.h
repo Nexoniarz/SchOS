@@ -123,8 +123,8 @@ struct inode {
 // table mapping major device number to
 // device functions
 struct devsw {
-  int (*read)(struct inode*, uint, char*, int);
-  int (*write)(struct inode*, uint, char*, int);
+  int (*read)(struct inode*, uint64, char*, int);
+  int (*write)(struct inode*, uint64, char*, int);
   // Optional. Returns 0 when a read would block, which is the only thing
   // fileread needs to know to honour O_NONBLOCK without every device driver
   // growing a flags argument. A device that omits this is treated as always

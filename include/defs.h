@@ -198,8 +198,8 @@ int             schfs_kreaddir_dev(uint dev, uint64 dir,
 uint            uptime(void);
 
 // procfs.c
-int             procread(struct inode*, uint, char*, int);
-int             procwrite(struct inode*, uint, char*, int);
+int             procread(struct inode*, uint64, char*, int);
+int             procwrite(struct inode*, uint64, char*, int);
 // Shared with the /proc filesystem (kernel/fs/procfs.c): one owns the
 // namespace, the other the content.
 int             proc_gen_global(int id, char *buf, int cap);
@@ -208,8 +208,8 @@ void            procfs_mount(void);
 
 // input.c -- raw evdev event devices
 void            inputinit(void);
-int             inputread(struct inode*, uint, char*, int);
-int             inputwrite(struct inode*, uint, char*, int);
+int             inputread(struct inode*, uint64, char*, int);
+int             inputwrite(struct inode*, uint64, char*, int);
 int             inputready(struct inode*);
 void            inputclose(struct inode*);
 void            inputopen(struct inode*);
@@ -431,13 +431,13 @@ void            fbclose(struct inode*);
 // Called from sys_mmap: a mapping of /dev/fb0 is a licence to draw with no
 // further syscalls, so it is the last the kernel hears about it.
 void            fb_mapped(void);
-int             fbread(struct inode*, uint, char*, int);
-int             fbwrite(struct inode*, uint, char*, int);
+int             fbread(struct inode*, uint64, char*, int);
+int             fbwrite(struct inode*, uint64, char*, int);
 int             fb_ioctl(int request, addr_t arg);
 // dev/disk.c -- /dev/hdN, raw seekable access to a whole disk. The minor is the
 // IDE device number. Writes bypass every filesystem above them.
-int             diskread(struct inode*, uint, char*, int);
-int             diskwrite(struct inode*, uint, char*, int);
+int             diskread(struct inode*, uint64, char*, int);
+int             diskwrite(struct inode*, uint64, char*, int);
 // drivers/net/e1000 -- raw Ethernet. No protocol stack above it yet, so these
 // are the whole interface: queue a frame, take a frame, and the MAC.
 int             e1000_transmit(const void *frame, int len);

@@ -197,7 +197,7 @@ uint8 get_mouse_buttons(void) {
 }
 
 int
-mouseread(struct inode *ip, uint off, char *dst, int n)
+mouseread(struct inode *ip, uint64 off, char *dst, int n)
 {
   struct mouse_data m;
   int size = sizeof(struct mouse_data);

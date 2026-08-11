@@ -8,33 +8,33 @@
 #include "x86.h"
 #include "errno.h"
 
-extern int consoleread(struct inode*, uint, char*, int);
-extern int consolewrite(struct inode*, uint, char*, int);
-extern int mouseread(struct inode*, uint, char*, int);
+extern int consoleread(struct inode*, uint64, char*, int);
+extern int consolewrite(struct inode*, uint64, char*, int);
+extern int mouseread(struct inode*, uint64, char*, int);
 
 static uint64 rseed = 0x2A99554433221100ULL;
 
 int
-nullwrite(struct inode *ip, uint off, char *dst, int n)
+nullwrite(struct inode *ip, uint64 off, char *dst, int n)
 {
   return n;
 }
 
 int
-nullread(struct inode *ip, uint off, char *dst, int n)
+nullread(struct inode *ip, uint64 off, char *dst, int n)
 {
   return 0;
 }
 
 int
-zeroread(struct inode *ip, uint off, char *dst, int n)
+zeroread(struct inode *ip, uint64 off, char *dst, int n)
 {
   memset(dst, 0, n);
   return n;
 }
 
 int
-randomread(struct inode *ip, uint off, char *dst, int n)
+randomread(struct inode *ip, uint64 off, char *dst, int n)
 {
   for(int i = 0; i < n; i++){
     rseed = rseed * 6364136223846793005ULL + 1442695040888963407ULL;
@@ -46,19 +46,19 @@ randomread(struct inode *ip, uint off, char *dst, int n)
 // /dev/full — reads as an endless run of zero bytes, every write fails with
 // ENOSPC. Programs use it to exercise their out-of-disk-space paths.
 int
-fullwrite(struct inode *ip, uint off, char *dst, int n)
+fullwrite(struct inode *ip, uint64 off, char *dst, int n)
 {
   return -ENOSPC;
 }
 
 int
-mousewrite(struct inode *ip, uint off, char *dst, int n)
+mousewrite(struct inode *ip, uint64 off, char *dst, int n)
 {
   return n;
 }
 
 int
-memread(struct inode *ip, uint off, char *dst, int n)
+memread(struct inode *ip, uint64 off, char *dst, int n)
 {
   switch(ip->minor) {
     case 1: return consoleread(ip, off, dst, n); 
@@ -73,7 +73,7 @@ memread(struct inode *ip, uint off, char *dst, int n)
 }
 
 int
-memwrite(struct inode *ip, uint off, char *dst, int n)
+memwrite(struct inode *ip, uint64 off, char *dst, int n)
 {
   switch(ip->minor) {
     case 1: return consolewrite(ip, off, dst, n);

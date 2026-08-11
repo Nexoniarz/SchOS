@@ -655,7 +655,7 @@ consoleintr(int (*getc)(void))
 }
 
 int
-consoleread(struct inode *ip, uint off, char *dst, int n)
+consoleread(struct inode *ip, uint64 off, char *dst, int n)
 {
   uint target;
   int c;
@@ -729,7 +729,7 @@ console_input_ready(void)
 }
 
 int
-consolewrite(struct inode *ip, uint off, char *buf, int n)
+consolewrite(struct inode *ip, uint64 off, char *buf, int n)
 {
   int i;
 

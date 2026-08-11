@@ -31,14 +31,15 @@
 #include "file.h"
 #include "errno.h"
 
-// A byte offset arrives as a 32-bit `uint` from the devsw signature, so a raw
-// device is addressable to 4 GB. Larger disks need the signature widened --
-// worth doing before anyone installs onto a real one, and called out here
-// rather than discovered as silent wraparound at the 4 GB mark.
-#define DISK_MAX_BYTES 0xFFFFFFFFULL
+// The byte offset is 64-bit, all the way from struct file's off through the
+// devsw signature to bread's block number. It used to narrow to a 32-bit uint
+// at the devsw boundary, which capped a raw device at 4 GB -- and the constant
+// that documented the cap was never referenced by anything, so the failure was
+// not a refusal at 4 GB but silent wraparound past it. Nothing here may narrow
+// it again: an NVMe namespace or any modern disk is far beyond that.
 
 int
-diskread(struct inode *ip, uint off, char *dst, int n)
+diskread(struct inode *ip, uint64 off, char *dst, int n)
 {
   int dev = ip->minor;
 
@@ -49,8 +50,8 @@ diskread(struct inode *ip, uint off, char *dst, int n)
 
   int done = 0;
   while (done < n) {
-    uint64 pos   = (uint64)off + (uint64)done;
-    uint   blk   = (uint)(pos / BSIZE);
+    uint64 pos   = off + (uint64)done;
+    uint64 blk   = pos / BSIZE;
     uint   inblk = (uint)(pos % BSIZE);
     int    want  = BSIZE - (int)inblk;
     if (want > n - done)
@@ -66,7 +67,7 @@ diskread(struct inode *ip, uint off, char *dst, int n)
 }
 
 int
-diskwrite(struct inode *ip, uint off, char *src, int n)
+diskwrite(struct inode *ip, uint64 off, char *src, int n)
 {
   int dev = ip->minor;
 
@@ -77,8 +78,8 @@ diskwrite(struct inode *ip, uint off, char *src, int n)
 
   int done = 0;
   while (done < n) {
-    uint64 pos   = (uint64)off + (uint64)done;
-    uint   blk   = (uint)(pos / BSIZE);
+    uint64 pos   = off + (uint64)done;
+    uint64 blk   = pos / BSIZE;
     uint   inblk = (uint)(pos % BSIZE);
     int    want  = BSIZE - (int)inblk;
     if (want > n - done)

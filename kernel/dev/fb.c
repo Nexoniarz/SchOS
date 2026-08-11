@@ -64,7 +64,7 @@ pixel_format(struct fb_var_screeninfo *v, unsigned int bpp)
 }
 
 int
-fbread(struct inode *ip, uint off, char *dst, int n)
+fbread(struct inode *ip, uint64 off, char *dst, int n)
 {
   volatile uchar *fb = vga_fb_ptr();
   uint64 size = vga_fb_size();
@@ -98,7 +98,7 @@ fb_mapped(void)
 }
 
 int
-fbwrite(struct inode *ip, uint off, char *src, int n)
+fbwrite(struct inode *ip, uint64 off, char *src, int n)
 {
   volatile uchar *fb = vga_fb_ptr();
   uint64 size = vga_fb_size();
