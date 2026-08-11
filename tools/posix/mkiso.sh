@@ -89,9 +89,22 @@ if ! command -v mformat >/dev/null 2>&1 || ! command -v mcopy >/dev/null 2>&1; t
 fi
 
 rm -rf "$STAGING"
-mkdir -p "$STAGING/boot" "$STAGING/EFI/BOOT"
+mkdir -p "$STAGING/boot" "$STAGING/EFI/BOOT" "$STAGING/schos"
 
 cp "$EFIAPP" "$STAGING/EFI/BOOT/BOOTX64.EFI"
+# The kernel in the ISO 9660 tree as well as inside the FAT image.
+#
+# Not redundancy for its own sake: it depends on who loaded us. Booting the
+# disc directly, firmware runs the El Torito FAT image and the loader opens
+# \schos\kernel on that volume. But a chainloader -- Ventoy is the common one
+# -- ignores El Torito entirely, mounts the ISO 9660 tree and runs
+# \EFI\BOOT\BOOTX64.EFI from *there*. The loader then looks for the kernel on
+# the volume it was itself loaded from, which is now the ISO tree, and a disc
+# with the kernel only in the FAT image cannot answer.
+#
+# The symptom is precise and was reported from a real machine: the loader comes
+# up, draws its menu, and then dies with EFI_NOT_FOUND.
+cp "$KERNEL" "$STAGING/schos/kernel"
 
 # The FAT image for the UEFI El Torito entry.
 #
