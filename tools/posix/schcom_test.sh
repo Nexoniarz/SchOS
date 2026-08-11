@@ -46,7 +46,7 @@ EOF
       -machine pc-i440fx-9.2 -cpu qemu64,+rdtscp \
       -drive if=pflash,format=raw,unit=0,readonly=on,file=build/OVMF_CODE.fd \
       -drive if=pflash,format=raw,unit=1,file=build/schcom-OVMF_VARS.fd \
-      -drive file=fat:rw:build/esp,index=0,media=disk \
+      -drive file=fat:rw:build/esp,index=0,media=disk,format=raw \
       -drive file=build/schfs.img,format=raw,index=1,media=disk \
       -m 1G -smp 1 \
       -display none -vga std \

@@ -272,7 +272,7 @@ $drives = if ($Iso) {
     if (-not (Test-Path (Join-Path $esp 'EFI/BOOT/BOOTX64.EFI'))) {
         throw "no staged ESP at $esp -- run 'make esp' first"
     }
-    $firmware + @("-drive file=fat:rw:`"$esp`",index=0,media=disk"
+    $firmware + @("-drive file=fat:rw:`"$esp`",index=0,media=disk,format=raw"
                   "-drive file=`"$hdb`",format=raw,index=1,media=disk")
 }
 

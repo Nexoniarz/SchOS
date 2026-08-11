@@ -121,7 +121,7 @@ if ($buf[0] -ne 0x46 -or $buf[1] -ne 0x68 -or $buf[2] -ne 0x63 -or $buf[3] -ne 0
 $qemuArgs = @(
     '-drive', "if=pflash,format=raw,unit=0,readonly=on,file=$code"
     '-drive', "if=pflash,format=raw,unit=1,file=$runVars"
-    '-drive', "file=fat:rw:$esp,index=0,media=disk"
+    '-drive', "file=fat:rw:$esp,index=0,media=disk,format=raw"
     '-drive', "file=$hdb,format=raw,index=1,media=disk"
     '-m', '1G'
     '-smp', '2'
