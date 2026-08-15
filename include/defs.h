@@ -491,32 +491,10 @@ void            uartinit(void);
 void            uartintr(void);
 void            uartputc(int);
 
-// vga.c
-void            vga_init(uint64);
-void            vga_draw_pixel(int, int, uint32);
-void            vga_draw_char(int, int, uchar, uint32);
-void            vga_puts(int, int, char*, uint32);
-void            vga_putc(int, uint32);
-void            vga_clear(uint32);
-void            vga_screen_reset(void);
-void            vga_set_bg(uint32);
-// The mode actually in use. The resolution is a boot-time choice now, so no
-// caller may hardcode it.
-uint32          vga_get_width(void);
-uint32          vga_get_height(void);
-// Crash-screen primitives: the panic handler lays itself out rather than
-// printing. See kernel/core/panic.c.
-int             vga_ready(void);
-void            vga_dims(int *w, int *h);
-int             vga_char_w(void);
-int             vga_char_h(void);
-// Framebuffer geometry. vga.c reads the VBE mode info, so it is the only
-// thing that knows where the framebuffer is; nobody else may assume.
-uint64          vga_fb_phys(void);
-uint64          vga_fb_size(void);
-uint32          vga_fb_stride(void);
-uint32          vga_fb_bpp(void);
-volatile uchar *vga_fb_ptr(void);
+// Drawing, the text console and the framebuffer geometry are NOT declared
+// here: they live in include/gfx.h, and the display drivers that back them in
+// include/display.h. Declaring vga_fill_rect() here is what let the crash
+// screen draw on one named driver.
 
 // fb.c -- /dev/fb0, major 2.
 void            fbclose(struct inode*);
@@ -554,22 +532,17 @@ struct netif   *net_eth_netif(int i);
 struct device  *net_eth_device(int i);
 
 // registry.c
-void            platform_register_devices(void);
+// Platform devices, and the boot framebuffer. Takes the framebuffer address
+// the loader handed over, because bringing that up is the first thing it does.
+void            platform_register_devices(uint64 fb_addr);
+// drivers/gpu/vga -- the VBE framebuffer the loader programmed. Called only
+// from registry.c; everything else draws through include/gfx.h.
+void            vga_fb_init(uint64 phys_addr);
+uint64          vga_fb_phys(void);
+uint64          vga_fb_size(void);
 
 void            e820_init(void);
 int             acpi_init(void);
-void            vga_fill_rect(int x, int y, int w, int h, uint32);
-void            vga_fill_circle(int cx, int cy, int r, uint32);
-void            vga_text_at(int, int, const char*, uint32);
-void            vga_draw_logo(int x, int y, uint32 color, uint32 bg);
-void            vga_logo_centered(int cy, uint32 color, uint32 bg);
-// Cursor addressing and erasing, for the console's ANSI escape parser.
-int             vga_cols(void);
-int             vga_rows(void);
-void            vga_cursor_get(int *col, int *row);
-void            vga_cursor_set(int col, int row);
-void            vga_erase_display(int mode);
-void            vga_erase_line(int mode);
 
 // console.c / panic.c
 void            cons_panic_mode(void);

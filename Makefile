@@ -25,7 +25,7 @@ KERN_CORE = $(addprefix $(BUILD)/kernel/core/, \
 
 KERN_DEV  = $(addprefix $(BUILD)/kernel/dev/, \
               bio.o cdev.o device.o disk.o fb.o ide.o input.o irq.o kbd.o mouse.o \
-              pci.o text.o ttf.o uart.o vga.o ramdisk.o procfs.o)
+              pci.o text.o ttf.o uart.o gfx.o ramdisk.o procfs.o)
 
 # Drivers for hardware that has to be *found* rather than assumed. Anything
 # discovered by walking a bus belongs here; the fixed-address legacy devices
@@ -39,6 +39,7 @@ KERN_DEV  = $(addprefix $(BUILD)/kernel/dev/, \
 # the depth costs nothing.
 KERN_DRIVERS  = $(BUILD)/kernel/drivers/registry.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/gpu/vga/vga_pci.o
+KERN_DRIVERS += $(BUILD)/kernel/drivers/gpu/vga/vga_fb.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/gpu/virtio_gpu/virtio_gpu.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/net/e1000/e1000.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/xhci/xhci.o

@@ -121,8 +121,14 @@ existing mechanisms for keeping that true mechanically rather than by intention.
 
    | class | vtable | consumer |
    |---|---|---|
-   | `DEVCLASS_DISPLAY` | `struct display_ops` ([display.h](../include/display.h)) | the compositor, the console |
+   | `DEVCLASS_DISPLAY` | `struct display_ops` ([display.h](../include/display.h)) | the compositor |
    | `DEVCLASS_NET` | `struct netdev_ops` ([netdev.h](../include/netdev.h)) | the TCP/IP stack |
+
+   A display driver that owns a linear framebuffer also publishes it with
+   `gfx_attach_scanout()` ([gfx.h](../include/gfx.h)). That is what the text
+   console and the crash screen draw on, and it is separate from the display
+   class on purpose: the class is about *frames* — acquire, present, vblank —
+   and the crash screen has to work when nothing else in the system does.
 
    A driver that fills these in never mentions its consumer, and its consumer
    never mentions it. Getting this wrong has a characteristic shape: the e1000

@@ -1,6 +1,7 @@
 #include "param.h"
 #include "types.h"
 #include "defs.h"
+#include "gfx.h"
 #include "x86.h"
 #include "memlayout.h"
 #include "mmu.h"
@@ -429,7 +430,7 @@ copy_vma_range(pml4e_t *dstpgdir, pml4e_t *srcpgdir, uint64 va, uint64 length, i
     if (share) {
       // Point the child at the very same physical pages, whatever they are.
       //
-      // This used to special-case the framebuffer and map vga_fb_phys()
+      // This used to special-case the framebuffer and map gfx_fb_phys()
       // explicitly. Reading the parent's own PTE instead covers device memory
       // and shared memory segments with one rule, and cannot disagree with
       // what the parent actually has mapped -- which the explicit version

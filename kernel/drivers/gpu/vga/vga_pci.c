@@ -1,9 +1,14 @@
 // Display controller -- the first driver to find its hardware by asking.
 //
-// It does not draw anything: kernel/dev/vga.c already owns the framebuffer,
+// It does not draw anything: vga_fb.c in this directory owns the framebuffer,
 // and it learned where that is from the bootloader's VBE call. What this adds
 // is a second, independent answer to the same question, from the bus rather
 // than from the BIOS -- and a complaint when the two disagree.
+//
+// No `attached` hook and no per-instance state, unlike the e1000 and
+// virtio-gpu: there is exactly one framebuffer the loader programmed, however
+// many VGA-class controllers the bus turns up. A second one binding here
+// publishes the same scanout, which is the truth -- it is the same screen.
 //
 // That is worth more than it sounds. Three places in the kernel used to
 // hardcode 0xfd000000 as the framebuffer address, and the only reason nobody

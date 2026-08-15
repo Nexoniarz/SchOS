@@ -34,7 +34,7 @@ int getpid(void);
 char* sbrk(uint64);
 int sleep(int);
 int uptime(void);
-int vga_sync(void*);
+int vga_sync(void*);  // legacy no-op syscall; the name is ABI, not this layer
 int getmouse(struct mouse_data*);
 int reboot(void);
 int shutdown(void);

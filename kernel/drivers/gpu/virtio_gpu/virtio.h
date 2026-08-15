@@ -2,6 +2,12 @@
 
 // virtio 1.0 over PCI — the transport, and virtio-gpu's 2D protocol.
 //
+// Next to the driver rather than in include/, because exactly one driver reads
+// it. When a second virtio device arrives -- virtio-net and virtio-blk are the
+// obvious ones -- the *transport* half of this belongs in a shared place and
+// the 2D protocol stays here; splitting it before there is a second caller
+// would be guessing at where the seam goes.
+//
 // Written from the OASIS specification (virtio 1.1, chapters 2, 4.1 and 5.7),
 // which is a public document with no licence on what you write from it. Same
 // reasoning as kernel/drivers/xhci.c.

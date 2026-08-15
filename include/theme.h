@@ -18,7 +18,7 @@
 // types, no code — because stage2 is compiled 32-bit against a different
 // world than the kernel.
 //
-// Colours are 0xRRGGBB. vga_draw_pixel packs them for whatever depth the
+// Colours are 0xRRGGBB. gfx_draw_pixel packs them for whatever depth the
 // framebuffer actually is.
 
 // --- the product ---------------------------------------------------------

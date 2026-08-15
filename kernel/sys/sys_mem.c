@@ -1,5 +1,6 @@
 #include "types.h"
 #include "defs.h"
+#include "gfx.h"
 #include "param.h"
 #include "stat.h"
 #include "memlayout.h"
@@ -159,8 +160,8 @@ sys_mmap(void)
         // than the screen holds handed out user-writable PTEs to whatever
         // MMIO sits above the framebuffer, and any machine that put the LFB
         // somewhere else got a window onto the wrong device entirely.
-        uint64 fb   = vga_fb_phys();
-        uint64 fbsz = PGROUNDUP(vga_fb_size());
+        uint64 fb   = gfx_fb_phys();
+        uint64 fbsz = PGROUNDUP(gfx_fb_size());
         if (fb == 0 || fbsz == 0)
             return -ENODEV;
         if (length > fbsz)

@@ -1,5 +1,6 @@
 #include "types.h"
 #include "defs.h"
+#include "gfx.h"
 #include "irq.h"
 #include "x86.h"
 #include "traps.h"
@@ -71,8 +72,8 @@ mouse_move_locked(int dx, int dy)
   // It is a boot-time choice now (press R), and at 1280x800 the pointer simply
   // stopped two thirds of the way across -- which reads as the cursor drifting
   // away from the host's, rather than as a clamp.
-  int maxx = (int)vga_get_width();
-  int maxy = (int)vga_get_height();
+  int maxx = (int)gfx_width();
+  int maxy = (int)gfx_height();
   if(maxx <= 0) maxx = 800;
   if(maxy <= 0) maxy = 600;
 
@@ -104,8 +105,8 @@ mouse_inject(int dx, int dy, int buttons)
 void
 mouse_set_abs(int x, int y, int buttons)
 {
-  int maxx = (int)vga_get_width();
-  int maxy = (int)vga_get_height();
+  int maxx = (int)gfx_width();
+  int maxy = (int)gfx_height();
   if(maxx <= 0) maxx = 800;
   if(maxy <= 0) maxy = 600;
 

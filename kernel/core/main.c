@@ -74,20 +74,22 @@ kmain(uint32 fb_addr)
   if (boot_verbose) cprintf("verbose boot: uartinit done\n");
   mouseinit();
   if (boot_verbose) cprintf("verbose boot: mouseinit done\n");
-  vga_init(fb_addr);
-  if (boot_verbose) cprintf("verbose boot: vga_init done (fb=0x%x)\n", fb_addr);
-  // No splash drawing here on purpose. The loader owns the splash, logo and
-  // all, and vga_init() deliberately does not clear -- so it is still on the
-  // display right through to console_takeover(). Painting it again from here
-  // would land in the last few hundred milliseconds of boot and change nothing.
-  // After vga_init, because the display driver cross-checks the framebuffer
-  // address it finds on the bus against the one VBE reported -- and it can
-  // only do that once vga.c has read the VBE block.
   // The devices that are simply known to be on a PC rather than enumerated by
-  // any bus. Registered before pci_init() so that /proc/devices lists them
-  // first, which puts the machine's fixed furniture above whatever happened to
-  // be plugged into it.
-  platform_register_devices();
+  // any bus, and the framebuffer the loader left running. Registered before
+  // pci_init() so that /proc/devices lists them first, which puts the machine's
+  // fixed furniture above whatever happened to be plugged into it -- and
+  // because the display has to work long before any bus is walked.
+  //
+  // main() names no display driver. Whichever one owns the boot framebuffer
+  // publishes it there as this kernel's scanout, and the console and crash
+  // screen draw on that; see include/gfx.h.
+  //
+  // No splash drawing here on purpose. The loader owns the splash, logo and
+  // all, and bringing the framebuffer up deliberately does not clear it -- so
+  // it stays on the display right through to console_takeover(). Painting it
+  // again from here would land in the last few hundred milliseconds of boot
+  // and change nothing.
+  platform_register_devices(fb_addr);
   pci_init();
   if (boot_verbose) cprintf("verbose boot: pci_init done\n");
   pinit();

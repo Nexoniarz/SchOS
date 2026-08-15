@@ -13,6 +13,7 @@
 
 #include "types.h"
 #include "defs.h"
+#include "gfx.h"
 #include "param.h"
 #include "mmu.h"
 #include "proc.h"
@@ -35,7 +36,7 @@ chan(struct fb_bitfield *f, unsigned int offset, unsigned int length)
   f->msb_right = 0;
 }
 
-// Pixel layout for the depths vga_draw_pixel knows how to write. Keeping the
+// Pixel layout for the depths gfx_draw_pixel knows how to write. Keeping the
 // two in step matters: this is the kernel telling userspace how to build a
 // pixel, and if it disagrees with how the kernel builds one, every colour
 // drawn by a program is wrong in a way that looks like a hardware fault.
@@ -52,7 +53,7 @@ pixel_format(struct fb_var_screeninfo *v, unsigned int bpp)
     chan(&v->transp, 0, 0);
     break;
   case 16:
-    // RGB565, matching the packing vga_draw_pixel does for this depth.
+    // RGB565, matching the packing gfx_draw_pixel does for this depth.
     chan(&v->red, 11, 5); chan(&v->green, 5, 6); chan(&v->blue, 0, 5);
     chan(&v->transp, 0, 0);
     break;
@@ -66,8 +67,8 @@ pixel_format(struct fb_var_screeninfo *v, unsigned int bpp)
 int
 fbread(struct inode *ip, uint64 off, char *dst, int n)
 {
-  volatile uchar *fb = vga_fb_ptr();
-  uint64 size = vga_fb_size();
+  volatile uchar *fb = gfx_fb_ptr();
+  uint64 size = gfx_fb_size();
 
   if (!fb)
     return -ENODEV;
@@ -100,8 +101,8 @@ fb_mapped(void)
 int
 fbwrite(struct inode *ip, uint64 off, char *src, int n)
 {
-  volatile uchar *fb = vga_fb_ptr();
-  uint64 size = vga_fb_size();
+  volatile uchar *fb = gfx_fb_ptr();
+  uint64 size = gfx_fb_size();
 
   if (!fb)
     return -ENODEV;
@@ -137,7 +138,7 @@ fbclose(struct inode *ip)
   // indistinguishable from a bug -- and this is the only place in the system
   // that wipes the display without being asked to.
   cprintf("fb0: released by pid %d, console restored\n", myproc() ? myproc()->pid : -1);
-  vga_screen_reset();
+  gfx_screen_reset();
 }
 
 // FBIO* handling, called from sys_ioctl once it has established that the fd
@@ -151,10 +152,10 @@ fb_ioctl(int request, addr_t arg)
 {
   int w, h;
 
-  if (!vga_fb_ptr())
+  if (!gfx_fb_ptr())
     return -ENODEV;
 
-  vga_dims(&w, &h);
+  gfx_dims(&w, &h);
 
   switch (request) {
   case FBIOGET_VSCREENINFO: {
@@ -165,7 +166,7 @@ fb_ioctl(int request, addr_t arg)
     memset(v, 0, sizeof(*v));
     v->xres = v->xres_virtual = (unsigned int)w;
     v->yres = v->yres_virtual = (unsigned int)h;
-    v->bits_per_pixel = vga_fb_bpp();
+    v->bits_per_pixel = gfx_fb_bpp();
     v->activate = FB_ACTIVATE_NOW;
     pixel_format(v, v->bits_per_pixel);
     // height/width (physical millimetres) and every timing field stay zero:
@@ -180,11 +181,11 @@ fb_ioctl(int request, addr_t arg)
       return -EFAULT;
     memset(f, 0, sizeof(*f));
     safestrcpy(f->id, "schosfb", sizeof(f->id));
-    f->smem_start  = (unsigned long)vga_fb_phys();
-    f->smem_len    = (unsigned int)vga_fb_size();
+    f->smem_start  = (unsigned long)gfx_fb_phys();
+    f->smem_len    = (unsigned int)gfx_fb_size();
     f->type        = FB_TYPE_PACKED_PIXELS;
     f->visual      = FB_VISUAL_TRUECOLOR;
-    f->line_length = vga_fb_stride();
+    f->line_length = gfx_fb_stride();
     return 0;
   }
 

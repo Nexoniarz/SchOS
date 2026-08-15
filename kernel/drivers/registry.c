@@ -99,9 +99,16 @@ usb_bind_all(struct usb_dev *dev)
 // is visible in one place, which is the same reasoning as the driver arrays
 // above.
 void
-platform_register_devices(void)
+platform_register_devices(uint64 fb_addr)
 {
   struct device *d;
+
+  // The framebuffer first, before anything that might want to draw. It is a
+  // driver call, and this file is where driver names belong -- main() used to
+  // call vga_init() directly, which put one display driver's name in the
+  // kernel's startup path and would have needed editing to boot on a machine
+  // whose framebuffer came from anywhere else.
+  vga_fb_init(fb_addr);
 
   if ((d = device_add("kbd", DEVBUS_PLATFORM, DEVCLASS_INPUT, "ps2kbd")))
     device_set_desc(d, "PS/2 keyboard");

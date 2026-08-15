@@ -59,9 +59,26 @@ struct vgpu {
   void *fb;                    // the framebuffer we scan out from
   uint32 fb_bytes;
   int    ready;
+  // Which PCI device this instance drives, so attached() can match the device
+  // the bus publishes against the instance probe() set up.
+  struct pci_dev *pdev;
 };
 
-static struct vgpu gpu;
+// More than one, because two display adapters in a machine is ordinary --
+// integrated plus discrete on real hardware, two -device virtio-gpu-pci under
+// QEMU -- and this driver used to refuse the second outright.
+#define VGPU_MAX 2
+
+static struct vgpu gpus[VGPU_MAX];
+
+// The instance behind a device, or 0. Every op goes through this rather than a
+// file-static, which is what makes the second adapter possible at all. See
+// include/netdev.h and the e1000 for the same arrangement on the network side.
+static struct vgpu *
+vgpu_of(struct device *d)
+{
+  return d ? (struct vgpu *)d->priv : 0;
+}
 
 // --- MMIO accessors --------------------------------------------------------
 //
@@ -309,51 +326,61 @@ setup_scanout(struct vgpu *g)
 static void
 vgpu_mode(struct device *d, struct display_mode *m)
 {
-  m->width  = gpu.width;
-  m->height = gpu.height;
+  struct vgpu *g = vgpu_of(d);
+
+  if (!g)
+    return;
+  m->width  = g->width;
+  m->height = g->height;
   m->bpp    = 32;
-  m->stride = (uint32)gpu.width * 4;
+  m->stride = (uint32)g->width * 4;
 }
 
 static void *
 vgpu_acquire(struct device *d, uint32 *stride_out)
 {
+  struct vgpu *g = vgpu_of(d);
+
+  if (!g)
+    return 0;
   if (stride_out)
-    *stride_out = (uint32)gpu.width * 4;
+    *stride_out = (uint32)g->width * 4;
   // No separate back buffer: the guest-side framebuffer already *is* one. The
   // host cannot see it until TRANSFER_TO_HOST_2D, so drawing into it is
   // inherently off-screen -- which is the whole reason this device is better to
   // composite against than a raw VBE aperture.
-  return gpu.ready ? gpu.fb : 0;
+  return g->ready ? g->fb : 0;
 }
 
 static void
 vgpu_present(struct device *d, int x, int y, int w, int h)
 {
-  if (!gpu.ready)
+  struct vgpu *g = vgpu_of(d);
+
+  if (!g || !g->ready)
     return;
   if (x < 0) { w += x; x = 0; }
   if (y < 0) { h += y; y = 0; }
-  if (x + w > gpu.width)  w = gpu.width - x;
-  if (y + h > gpu.height) h = gpu.height - y;
+  if (x + w > g->width)  w = g->width - x;
+  if (y + h > g->height) h = g->height - y;
   if (w <= 0 || h <= 0)
     return;
 
   {
-    struct virtio_gpu_transfer_to_host_2d *t = gpu.cmd;
+    struct virtio_gpu_transfer_to_host_2d *t = g->cmd;
     hdr_init(t, VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D);
     t->r.x = x; t->r.y = y; t->r.width = w; t->r.height = h;
-    t->offset      = (uint64)y * gpu.width * 4 + (uint64)x * 4;
+    t->offset      = (uint64)y * g->width * 4 + (uint64)x * 4;
     t->resource_id = 1;
-    if (cmd(&gpu, sizeof(*t), sizeof(struct virtio_gpu_ctrl_hdr)) != 0)
+    if (cmd(g, sizeof(*t), sizeof(struct virtio_gpu_ctrl_hdr)) != 0)
       return;
   }
   {
-    struct virtio_gpu_resource_flush *f = gpu.cmd;
+    struct virtio_gpu_resource_flush *f = g->cmd;
     hdr_init(f, VIRTIO_GPU_CMD_RESOURCE_FLUSH);
     f->r.x = x; f->r.y = y; f->r.width = w; f->r.height = h;
     f->resource_id = 1;
-    cmd(&gpu, sizeof(*f), sizeof(struct virtio_gpu_ctrl_hdr));
+    cmd(g, sizeof(*f), sizeof(struct virtio_gpu_ctrl_hdr));
   }
 }
 
@@ -372,10 +399,16 @@ const struct display_ops virtio_gpu_display_ops = {
 static int
 vgpu_probe(struct pci_dev *d)
 {
-  struct vgpu *g = &gpu;
+  struct vgpu *g = 0;
 
-  if (g->ready)
-    return -1;                     // one display is enough for now
+  for (int i = 0; i < VGPU_MAX; i++)
+    if (!gpus[i].ready) {
+      g = &gpus[i];
+      break;
+    }
+  if (!g)
+    return -1;                     // every slot already drives an adapter
+  g->pdev = d;
 
   pci_enable(d, 0x0006);           // memory space + bus master
 
@@ -443,9 +476,23 @@ static const struct pci_match virtio_gpu_match[] = {
   { 0, 0, 0, 0 },
 };
 
+// Hang the instance on the device the bus has just published. probe() runs
+// before device_add(), so there is nothing to attach it to in there -- see the
+// comment on `attached` in include/pci.h.
+static void
+vgpu_attached(struct pci_dev *d, struct device *dev)
+{
+  for (int i = 0; i < VGPU_MAX; i++)
+    if (gpus[i].ready && gpus[i].pdev == d) {
+      dev->priv = &gpus[i];
+      return;
+    }
+}
+
 const struct pci_driver virtio_gpu_driver = {
   .name  = "virtio-gpu",
   .match = virtio_gpu_match,
   .ops   = &virtio_gpu_display_ops,
   .probe = vgpu_probe,
+  .attached = vgpu_attached,
 };

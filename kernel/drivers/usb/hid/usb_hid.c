@@ -14,6 +14,7 @@
 
 #include "types.h"
 #include "defs.h"
+#include "gfx.h"
 #include "param.h"
 #include "spinlock.h"
 #include "dma.h"
@@ -219,8 +220,8 @@ tablet_report(struct hid *h, const uchar *rep, int len)
   int rawx = rep[1] | (rep[2] << 8);
   int rawy = rep[3] | (rep[4] << 8);
 
-  int w = (int)vga_get_width();
-  int h_px = (int)vga_get_height();
+  int w = (int)gfx_width();
+  int h_px = (int)gfx_height();
   if(w <= 0) w = 800;
   if(h_px <= 0) h_px = 600;
 
