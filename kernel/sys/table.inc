@@ -215,6 +215,17 @@ SYSCALL(155,        137, statfs)
 SYSCALL(156,        138, fstatfs)
 SYSCALL(157,        161, chroot)
 
+// --- attributes, and the index over them (SchFS phase 5) ---
+//
+// Linux's numbers for the xattr calls, so a program that already knows how to
+// set an extended attribute needs no changes. schfs_query has no Linux
+// equivalent -- it is the one genuinely new call -- so it is native-only.
+SYSCALL(193,        188, setxattr)
+SYSCALL(194,        191, getxattr)
+SYSCALL(195,        197, removexattr)
+SYSCALL(196,   NO_LINUX, schfs_index)
+SYSCALL(197,   NO_LINUX, schfs_query)
+
 // --- memory extensions ---
 SYSCALL(136,         28, madvise)
 SYSCALL(137,   NO_LINUX, mremap)

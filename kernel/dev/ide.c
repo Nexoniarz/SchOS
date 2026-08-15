@@ -30,6 +30,11 @@
 #define IDE_CMD_WRITE_EXT 0x34
 #define IDE_CMD_RDMUL_EXT 0x29
 #define IDE_CMD_WRMUL_EXT 0x39
+// FLUSH CACHE, and the form a drive using 48-bit addressing wants. Neither
+// takes an address; the difference is only which one a given drive admits to
+// supporting, so ideflush tries the plain one and falls back.
+#define IDE_CMD_FLUSH     0xe7
+#define IDE_CMD_FLUSH_EXT 0xea
 
 // idequeue points to the buf now being read/written to the disk.
 // idequeue->qnext points to the next buf to be processed.
@@ -248,8 +253,67 @@ ideintr(void)
   // Start disk on next buf in queue.
   if(idequeue != 0)
     idestart(idequeue);
+  else
+    wakeup(&idequeue);          // ideflush waits for the channel to go quiet
 
   release(&idelock);
+}
+
+// FLUSH CACHE: do not return until the drive has committed what it has taken
+// to the medium.
+//
+// Every layer above this driver assumes a write that has returned is on the
+// disk. On a drive with a volatile write cache that is simply not true, and it
+// is the assumption SchFS's whole crash-safety argument rests on: copy-on-write
+// promises that a crash lands on either the old tree or the new one, but only
+// if the tree blocks reach the platter before the uberblock that names them.
+// The drive is otherwise free to write them in whatever order suits its head,
+// and a power cut then leaves a newest uberblock -- correctly checksummed --
+// pointing at a tree that was never written. Nothing can recover from that,
+// because nothing about it looks wrong.
+//
+// Polled rather than queued: it moves no data, so it does not fit idestart's
+// shape, and it is rare enough that the simplest correct thing wins.
+int
+ideflush(int dev)
+{
+  int r = 0;
+
+  if(dev == 0 ? !havedisk0 : !havedisk1)
+    return 0;                   // nothing there is nothing to flush
+
+  acquire(&idelock);
+
+  // The channel has to be idle. This talks straight to the registers, and
+  // issuing it underneath a queued transfer would corrupt that transfer's
+  // handshake rather than merely delay it.
+  while(idequeue != 0)
+    sleep(&idequeue, &idelock);
+
+  outb(0x3f6, 2);               // nIEN: this command answers by status, not IRQ
+  outb(0x1f6, 0xe0 | ((dev & 1) << 4));
+  if(idewait(0) < 0){
+    r = -1;
+    goto out;
+  }
+
+  outb(0x1f7, IDE_CMD_FLUSH);
+  // A drive with a full write cache can take seconds over this, which is the
+  // other reason idewait's bound is as large as it is.
+  if(idewait(1) < 0){
+    // Drives that came up in 48-bit mode may abort the 28-bit spelling. Same
+    // operation, and there is no third option, so a failure here is real.
+    outb(0x1f7, IDE_CMD_FLUSH_EXT);
+    if(idewait(1) < 0){
+      cprintf("ide%d: FLUSH CACHE failed; writes are not durable\n", dev);
+      r = -1;
+    }
+  }
+
+out:
+  outb(0x3f6, 0);               // interrupts back on for ordinary transfers
+  release(&idelock);
+  return r;
 }
 
 //PAGEBREAK!

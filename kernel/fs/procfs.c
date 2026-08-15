@@ -90,6 +90,7 @@ static const struct global_file globals[] = {
   { "pci",         11 },
   { "interrupts",  12 },
   { "devices",     13 },
+  { "fsstat",      14 },
 };
 #define NGLOBALS ((int)(sizeof(globals) / sizeof(globals[0])))
 
@@ -518,7 +519,7 @@ procfs_mount(void)
     cprintf("procfs: /proc does not exist; not mounted\n");
     return;
   }
-  if (mount_add(dp->dev, dp->inum, PROCFS_DEV, PROCFS_ROOT) < 0)
+  if (mount_add(dp->dev, dp->inum, PROCFS_DEV, PROCFS_ROOT, "/proc", "proc", "proc") < 0)
     cprintf("procfs: /proc already has something mounted on it\n");
   iput(dp);
 }

@@ -63,6 +63,16 @@ struct fs_ops {
   // position that starts at 0 and is echoed back; returns bytes written, 0 at
   // the end of the directory, or negative on error.
   int  (*getdents)(struct inode *dp, char *out, int cap, uint64 *off);
+
+  // The largest write this filesystem wants in one call, or 0 for "no limit".
+  //
+  // v1 needs one: a write has to fit in the on-disk log, so filewrite splits
+  // anything larger and each piece is its own transaction. That limit is a
+  // property of the journal, not of writing, and applying it to SchFS was
+  // actively harmful -- SchFS makes one transaction out of whatever it is
+  // handed, so chopping a 1 MB write into 6 KB pieces bought 170 commits and
+  // the flushes that go with them for nothing.
+  uint max_write;
 };
 
 // In-memory inode.
@@ -82,7 +92,12 @@ struct inode {
   short type;
   short major;
   short minor;
-  short nlink;
+  // int, not short. SchFS stores a uint32 link count and this truncated it, so
+  // a file that passed 32767 names came back with a negative one -- and iput
+  // frees an object whose count reaches zero. Signed rather than unsigned on
+  // purpose: `nlink--` on a count that is somehow already zero should land
+  // somewhere a check can see it, not wrap to four billion.
+  int nlink;
   uint64 size;
 
   uint rwmode;
@@ -95,13 +110,23 @@ struct inode {
 };
 #define I_VALID 0x2
 
-// Device number that means "the mounted SchFS volume". Real disks are 0 and 1,
-// and this is deliberately far from them so a stray value never looks like a
-// SchFS inode.
-#define SCHFS_DEV 64
+// Device numbers for filesystems that are not a raw disk. Real disks are 0..3,
+// and these are deliberately far from them so a stray value never looks like a
+// SchFS inode. Nothing on any disk records them -- they are runtime identities
+// for the inode cache, so the numbering can be rearranged freely.
+//
+// Mounted SchFS volumes: SCHFS_DEV through SCHFS_DEV + SCHFS_VOL_SLOTS - 1.
+//
+// This was a single number, because there was a single volume: kmount.c held
+// one `kvol` and every write entry point named it directly, so `mount -t schfs
+// /dev/hdb /mnt` ignored its source argument entirely and handed back whichever
+// disk the kernel had found at boot. Slot 0 is that boot volume, which is why
+// SCHFS_DEV alone still means "the root" everywhere that only ever wanted it.
+#define SCHFS_VOL_SLOTS 4
+#define SCHFS_DEV       64
+#define SCHFS_IS_VOL_DEV(d) \
+    ((d) >= SCHFS_DEV && (d) < SCHFS_DEV + SCHFS_VOL_SLOTS)
 
-// Device number that means "the synthetic /proc". Like SCHFS_DEV, it is
-// deliberately nowhere near a real disk's 0 or 1.
 // Mounted snapshots. Same block device, an older tree root, read-only.
 //
 // Each needs its own device number because an inode is identified by
@@ -114,11 +139,15 @@ struct inode {
 // the cost is two scratch pages per slot, allocated on first use. Four rather
 // than many because each is a device number and they are a fixed, small space.
 #define SCHFS_SNAP_SLOTS 4
-#define SCHFS_SNAP_DEV   66
+#define SCHFS_SNAP_DEV   96
 #define SCHFS_IS_SNAP_DEV(d) \
     ((d) >= SCHFS_SNAP_DEV && (d) < SCHFS_SNAP_DEV + SCHFS_SNAP_SLOTS)
 
-#define PROCFS_DEV 65
+// Anything SchFS answers for, live volume or snapshot.
+#define SCHFS_IS_ANY_DEV(d) (SCHFS_IS_VOL_DEV(d) || SCHFS_IS_SNAP_DEV(d))
+
+// The synthetic /proc.
+#define PROCFS_DEV 80
 
 // table mapping major device number to
 // device functions

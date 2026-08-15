@@ -120,6 +120,9 @@ struct rlimit {
 #define TIOCSCTTY   0x540E
 #define TIOCGSERIAL 0x541E
 #define FIONREAD    0x541B
+// FICLONE: share another file's data blocks with this one. The argument is a
+// file descriptor, not a pointer. Linux's value, so `cp --reflink` works.
+#define FICLONE     0x40049409
 #define TIOCEXCL    0x540C
 #define TIOCNXCL    0x540D
 
@@ -203,6 +206,17 @@ struct sysinfo {
     char   _f[8];
 };
 
+// Must match Linux's x86-64 struct statfs field for field, because the programs
+// reading it were compiled against Linux's.
+//
+// f_fsid is the trap. Linux's fsid_t is `struct { int val[2]; }` -- eight bytes
+// in total, not two eight-byte words -- and declaring it as int64[2] made this
+// struct one slot too long from f_fsid onwards. Everything after it landed in
+// the wrong place: userland read f_frsize out of f_namelen and got 255, so df
+// computed its block counts in units of 255 bytes and reported a 32 MB root
+// filesystem as 1992 KB. It went unnoticed for as long as it did because every
+// field here used to be an invented constant, so the numbers were meaningless
+// whichever slot they came from.
 struct statfs {
     int64  f_type;
     int64  f_bsize;
@@ -211,7 +225,7 @@ struct statfs {
     int64  f_bavail;
     int64  f_files;
     int64  f_ffree;
-    int64  f_fsid[2];
+    int32  f_fsid[2];
     int64  f_namelen;
     int64  f_frsize;
     int64  f_flags;

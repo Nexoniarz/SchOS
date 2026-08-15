@@ -93,6 +93,39 @@ popcount64(uint64_t v)
 /* Setup                                                               */
 /* ------------------------------------------------------------------ */
 
+// Bring an already-sized map back to "empty volume": every block free except
+// the ones that are never allocatable. Split out of schfs_space_init because
+// mounting may have to try more than one uberblock, and each candidate root
+// needs a scan starting from a clean map -- while the pages themselves were
+// taken once and must not be taken again.
+void
+schfs_space_reset(struct schfs_space *s, uint64_t nblocks)
+{
+    for (int i = 0; i < s->npages; i++) {
+        memset(s->inuse[i], 0, SCHFS_BLKSIZE);
+        memset(s->pend[i],  0, SCHFS_BLKSIZE);
+    }
+
+    s->nblocks     = nblocks;
+    s->free_blocks = nblocks - SCHFS_FIRST_BLOCK;
+    s->pending     = 0;
+    s->hint        = SCHFS_FIRST_BLOCK;
+    // Cleared, not preserved: schfs_space_scan sets RETAIN_ALL when it finds a
+    // snapshot, so carrying one candidate root's answer into the next root's
+    // scan would pin blocks for a snapshot that tree may not even have.
+    s->flags       = 0;
+
+    // The boot block and the uberblock ring are never allocatable, and neither
+    // is anything past the end of the volume: the last bitmap page covers more
+    // blocks than exist, and a stray allocation out there would be written to a
+    // sector the device does not have.
+    for (uint64_t b = 0; b < SCHFS_FIRST_BLOCK; b++)
+        bit_set(s->inuse, b);
+    for (uint64_t b = nblocks;
+         b < (uint64_t)s->npages * SCHFS_SPACE_BITS_PER_PAGE; b++)
+        bit_set(s->inuse, b);
+}
+
 int
 schfs_space_init(struct schfs_space *s, uint64_t nblocks,
                  void *(*palloc)(void))
@@ -111,30 +144,16 @@ schfs_space_init(struct schfs_space *s, uint64_t nblocks,
         void *p = palloc();
         if (p == 0)
             return -5;               /* caller frees what was taken */
-        memset(p, 0, SCHFS_BLKSIZE);
         s->inuse[i] = (uint64_t *)p;
 
         p = palloc();
         if (p == 0)
             return -5;
-        memset(p, 0, SCHFS_BLKSIZE);
         s->pend[i] = (uint64_t *)p;
         s->npages = (int)(i + 1);
     }
 
-    s->nblocks     = nblocks;
-    s->free_blocks = nblocks - SCHFS_FIRST_BLOCK;
-    s->hint        = SCHFS_FIRST_BLOCK;
-
-    // The boot block and the uberblock ring are never allocatable, and neither
-    // is anything past the end of the volume: the last bitmap page covers more
-    // blocks than exist, and a stray allocation out there would be written to a
-    // sector the device does not have.
-    for (uint64_t b = 0; b < SCHFS_FIRST_BLOCK; b++)
-        bit_set(s->inuse, b);
-    for (uint64_t b = nblocks; b < (uint64_t)npages * SCHFS_SPACE_BITS_PER_PAGE; b++)
-        bit_set(s->inuse, b);
-
+    schfs_space_reset(s, nblocks);
     return 0;
 }
 
@@ -275,6 +294,25 @@ mark_leaf_extents(struct schfs_space *s, const void *blk)
         const struct schfs_extent *e =
             (const struct schfs_extent *)((const char *)blk + it[i].offset);
         schfs_space_mark(s, e->disk_block, e->nblocks);
+    }
+
+    // Shared runs, at the length they were *allocated*.
+    //
+    // Not redundant with the loop above, and the difference matters. A file
+    // that shares a run may since have been truncated inside it, so its extent
+    // record describes a shorter run than exists -- and the tail would be
+    // derived as free while the reference record still holds it. The allocator
+    // would then hand out a block that a later release frees a second time.
+    for (int i = 0; i < n; i++) {
+        if (it[i].key.type != SCHFS_KEY_EXTREF)
+            continue;
+        if (it[i].size != sizeof(struct schfs_extref))
+            continue;
+        if ((int)it[i].offset + (int)it[i].size > SCHFS_BLKSIZE)
+            continue;
+        const struct schfs_extref *x =
+            (const struct schfs_extref *)((const char *)blk + it[i].offset);
+        schfs_space_mark(s, it[i].key.offset, x->nblocks);
     }
 }
 

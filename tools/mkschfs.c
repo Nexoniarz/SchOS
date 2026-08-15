@@ -69,6 +69,7 @@ static long readlink(const char *p, char *b, unsigned long n)
 #include "../kernel/fs/schfs/vol.c"
 #include "../kernel/fs/schfs/obj.c"
 #include "../kernel/fs/schfs/objw.c"
+#include "../kernel/fs/schfs/attr.c"
 
 /* ------------------------------------------------------------------ */
 /* File-backed block device                                            */
@@ -108,6 +109,23 @@ img_write(void *ctx, uint64_t b, const void *buf)
     if (fwrite(buf, 1, SCHFS_BLKSIZE, d->f) != SCHFS_BLKSIZE)
         return -1;
     d->writes++;
+    return 0;
+}
+
+// Make what has been written actually reach the file.
+//
+// The kernel's version of this hook drains the buffer cache and then tells the
+// drive to commit its own cache; here the equivalent stages are stdio's buffer
+// and the operating system's page cache. The image mkschfs is building is
+// normally consumed by something else the moment it exits, so this is mostly
+// belt and braces -- but the commit path calls it, and a hook that lies about
+// having flushed is exactly the bug this whole change set is about.
+static int
+img_flush(void *ctx)
+{
+    struct imgdev *d = ctx;
+    if (fflush(d->f) != 0)
+        return -1;
     return 0;
 }
 
@@ -661,12 +679,14 @@ main(int argc, char **argv)
     IMG.nblocks = nblocks;
 
     struct schfs_bdev bd;
+    memset(&bd, 0, sizeof(bd));      /* optional hooks must read as absent */
     bd.ctx    = &IMG;
     bd.bread  = img_read;
     bd.bwrite = img_write;
     bd.balloc = img_alloc;
     bd.bfree  = img_free;
     bd.balloc_run = img_alloc_run;
+    bd.bflush = img_flush;
 
     int r = schfs_vol_format(&VOL, &bd, nblocks, label, &CTX, img_palloc);
     if (r != 0) die("formatting", r);

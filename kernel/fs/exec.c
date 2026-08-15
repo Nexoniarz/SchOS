@@ -9,6 +9,8 @@
 #include "elf.h"
 #include "fcntl.h"
 #include "errno.h"
+#include "x86.h"
+#include "fsstat.h"
 
 // Binaries with entry points at 0x100000+ are musl/Linux-ABI.
 // SchOS-native binaries (init) are linked at 0x4000.
@@ -19,6 +21,8 @@ extern int linux_syscall_map_size;
 int
 exec(char *path, char **argv)
 {
+  uint64 _t0 = rdtsc();
+  fsstat.exec_calls++;
   char *s, *last;
   int i, off;
   uint64 argc, sz, sp, ustack[MAXARG+1];
@@ -228,6 +232,7 @@ exec(char *path, char **argv)
 
   switchuvm(myproc());
   freevm(oldpgdir);
+  fsstat.exec_cycles += rdtsc() - _t0;
   return 0;
 
  bad:

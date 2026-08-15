@@ -109,3 +109,12 @@ SYSCALL(setsockopt)
 SYSCALL(getsockopt)
 SYSCALL(mount)
 SYSCALL(getdents64)
+
+// Attributes and the index over them (SchFS phase 5). setxattr/getxattr/
+// removexattr are Linux's; schfs_index and schfs_query are native, because
+// asking a filesystem a question has no Linux equivalent.
+SYSCALL(setxattr)
+SYSCALL(getxattr)
+SYSCALL(removexattr)
+SYSCALL(schfs_index)
+SYSCALL(schfs_query)

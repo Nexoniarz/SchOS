@@ -216,12 +216,15 @@ filewrite(struct file *f, char *addr, int n)
     // Recycle-bin check removed here too; see the note in fileread().
     iunlock(f->ip);
 
-    int max = ((LOGSIZE-1-1-2) / 2) * 512;
+    // How much may go in one call is the filesystem's business. v1 is bounded
+    // by its log; SchFS is not bounded at all and would rather have the lot,
+    // because it makes one transaction out of whatever it is given.
+    uint max = f->ip->ops->max_write;
     int i = 0;
     while(i < n){
       int n1 = n - i;
-      if(n1 > max)
-        n1 = max;
+      if(max && (uint)n1 > max)
+        n1 = (int)max;
 
       begin_op();
       ilock(f->ip);

@@ -75,6 +75,11 @@ struct schfs_vol {
 
     int      uber_slot;         // ring slot the last commit used
     int      readonly;
+    // How many newer uberblocks schfs_vol_open had to reject before it found a
+    // root it could actually read. Zero on every healthy mount. Anything else
+    // means transactions were lost, which is a recovery the operator has to be
+    // told about rather than something to absorb quietly.
+    int      recovered;
     char     label[SCHFS_LABEL_MAX];
     uint8_t  uuid[16];
 
@@ -82,6 +87,14 @@ struct schfs_vol {
     // ctx buffers: a split reuses ctx.b and ctx.c while the value being
     // inserted is still being read from, so the value needs storage of its own.
     char     dirbuf[SCHFS_MAX_INLINE];
+
+    // Which attributes are indexed, as a packed list of (length, name), read
+    // off the disk at mount. Cached here rather than looked up because every
+    // attribute write asks the question and the answer is almost always no --
+    // a tree descent to say so would make every write pay for a feature it is
+    // not using. See kernel/fs/schfs/attr.c.
+    char     idxnames[512];
+    unsigned idxnames_len;
 };
 
 // ---------------------------------------------------------------------------
@@ -141,6 +154,12 @@ void     schfs_vol_free(struct schfs_vol *v, uint64_t blk);
 int schfs_space_init(struct schfs_space *s, uint64_t nblocks,
                      void *(*palloc)(void));
 
+// Return an already-sized map to "empty volume", reusing its pages. Mounting
+// may try several uberblocks, and each candidate root needs its scan to start
+// from a clean map -- but the pages were taken once and must not be taken
+// again, which is the one thing schfs_space_init cannot do twice.
+void schfs_space_reset(struct schfs_space *s, uint64_t nblocks);
+
 // Record a run as allocated. Idempotent, because an extent range may be shared
 // by several files.
 void schfs_space_mark(struct schfs_space *s, uint64_t blk, uint64_t n);
@@ -187,6 +206,15 @@ int schfs_dir_lookup(struct schfs_vol *v, struct schfs_cursor *c,
 // Iterate a directory's real entries in hash order. "." and ".." are not
 // stored and are not reported; callers that need them synthesise them.
 // A non-zero return from fn stops the walk and is passed back.
+// A directory entry, with the tree key's hash it was found under. The hash is
+// what a partial listing resumes from -- see schfs_dir_iterate_from.
+typedef int (*schfs_dir_fn)(uint64_t ino, uint16_t type, const char *name,
+                            unsigned namelen, uint64_t hash, void *arg);
+
+int schfs_dir_iterate_from(struct schfs_vol *v, struct schfs_cursor *c,
+                           uint64_t dir, uint64_t start_hash,
+                           schfs_dir_fn fn, void *arg);
+
 int schfs_dir_iterate(struct schfs_vol *v, struct schfs_cursor *c, uint64_t dir,
                       int (*fn)(uint64_t ino, uint16_t type, const char *name,
                                 unsigned namelen, void *arg),
@@ -243,6 +271,49 @@ int schfs_dir_empty(struct schfs_vol *v, uint64_t dir);
 // write: without it, data and tree blocks interleave, and only the merging in
 // schfs_file_write keeps the extent count down.
 int schfs_file_reserve(struct schfs_vol *v, uint64_t ino, uint64_t nblocks);
+
+// Share `src`'s data blocks with `dst` without copying them. Both remain
+// ordinary writable files; the first write to either copies only the run it
+// touches. Costs one metadata record per run, whatever the file's size.
+int schfs_file_reflink(struct schfs_vol *v, uint64_t src, uint64_t dst);
+
+// ---------------------------------------------------------------------------
+// attr.c -- attributes, the index over them, and the query that uses it
+// ---------------------------------------------------------------------------
+
+// One attribute. Returns 1 and fills the buffers if present, 0 if absent, -3 if
+// `out` is too small (the length is still reported), -2 on corruption.
+int schfs_attr_get(struct schfs_vol *v, uint64_t ino, const char *name,
+                   unsigned namelen, void *out, unsigned cap,
+                   unsigned *valuelen, uint16_t *type);
+
+// Every attribute on an object. The callback returns non-zero to stop.
+int schfs_attr_iterate(struct schfs_vol *v, struct schfs_cursor *c, uint64_t ino,
+                       int (*fn)(const char *name, unsigned namelen,
+                                 const void *val, unsigned vallen,
+                                 uint16_t type, void *arg),
+                       void *arg);
+
+// Set or replace an attribute, keeping any index in step.
+int schfs_attr_set(struct schfs_vol *v, uint64_t ino, const char *name,
+                   unsigned namelen, const void *val, unsigned vallen,
+                   uint16_t type);
+
+// Remove one. Absent is not a failure.
+int schfs_attr_del(struct schfs_vol *v, uint64_t ino, const char *name,
+                   unsigned namelen);
+
+// Start indexing an attribute. Affects values written after this only.
+int schfs_index_create(struct schfs_vol *v, const char *name, unsigned namelen);
+
+// Load the indexed-attribute list from the tree into the volume. Called at
+// mount, and after the list changes.
+int schfs_index_reload(struct schfs_vol *v);
+
+// Every object whose `name` attribute equals `val`. One tree descent, whatever
+// the size of the filesystem. Returns how many ids were written, or negative.
+int schfs_query_equal(struct schfs_vol *v, const char *name, unsigned namelen,
+                      const void *val, unsigned vallen, uint64_t *out, int cap);
 
 // Write at an arbitrary offset, allocating blocks, extent records and data
 // checksums, copying any block that a committed tree can still reach, and

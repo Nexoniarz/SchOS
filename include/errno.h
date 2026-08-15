@@ -18,6 +18,7 @@
 #define ENOMEM      12   // Out of memory
 #define EACCES      13   // Permission denied
 #define EFAULT      14   // Bad address
+#define ENOTBLK     15   // Block device required
 #define EBUSY       16   // Device or resource busy
 #define EEXIST      17   // File exists
 #define EXDEV       18   // Cross-device link
@@ -54,6 +55,7 @@
 #define EADDRNOTAVAIL   99   // Cannot assign requested address
 #define ECONNRESET     104   // Connection reset by peer
 #define EISCONN        106   // Transport endpoint is already connected
+#define ENODATA         61   // No data available -- no such attribute
 #define ENOTCONN       107   // Transport endpoint is not connected
 #define ECONNREFUSED   111   // Connection refused
 

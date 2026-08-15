@@ -31,6 +31,7 @@
 #include "proc.h"
 #include "uaccess.h"
 #include "errno.h"
+#include "fsstat.h"
 
 #define PROC_BUFSZ 2048
 
@@ -277,15 +278,66 @@ gen_loadavg(struct sbuf *sb)
   sb_puts(sb, " 1\n");
 }
 
-// df and mountpoint parse this. One root filesystem, no mount table yet.
+// df and mountpoint parse this.
+//
+// It used to be three fixed lines, which was true while there was one
+// filesystem and no way to mount a second. Now `mount -t schfs /dev/hdb /mnt`
+// works, and a mount missing from here is invisible to df -- it printed a
+// header and no row, because df looks the path up in this list before it calls
+// statfs at all.
 static void
 gen_mounts(struct sbuf *sb)
 {
+  char path[MAXPATH], source[MAXPATH], type[16];
+  uint fsdev;
+
+  sb_puts(sb, "devtmpfs /dev devtmpfs rw 0 0\n");
+
+  for (int i = 0; i < 8; i++) {
+    if (mount_get(i, path, source, type, &fsdev) != 0)
+      continue;
+    // "/" is emitted last, below, so skip it if it somehow appears here.
+    if (path[0] == '/' && path[1] == '\0')
+      continue;
+    sb_puts(sb, source[0] ? source : "none");
+    sb_puts(sb, " ");
+    sb_puts(sb, path);
+    sb_puts(sb, " ");
+    sb_puts(sb, type[0] ? type : "schfs");
+    // A mounted snapshot is genuinely read-only, and saying so is what stops
+    // anything trying to write to one and reporting a confusing EROFS later.
+    sb_puts(sb, SCHFS_IS_SNAP_DEV(fsdev) ? " ro 0 0\n" : " rw 0 0\n");
+  }
+
   // Root must be last: df keeps the last mount point that prefixes the path
   // it was asked about, so listing / first made `df /` report /proc instead.
-  sb_puts(sb, "devtmpfs /dev devtmpfs rw 0 0\n");
-  sb_puts(sb, "proc /proc proc rw 0 0\n");
   sb_puts(sb, "/dev/root / schfs rw 0 0\n");
+}
+
+// Where the time goes in the filesystem and block paths.
+//
+// Cycles, not seconds: the numbers are only ever compared against each other,
+// and converting would mean knowing the TSC frequency, which this kernel does
+// not. What matters is the ratios and the miss counts.
+static void
+gen_fsstat(struct sbuf *sb)
+{
+  sb_puts(sb, "bread_calls      "); sb_putu(sb, fsstat.bread_calls);
+  sb_puts(sb, "\nbread_miss       "); sb_putu(sb, fsstat.bread_miss);
+  sb_puts(sb, "\nbget_evict_dirty "); sb_putu(sb, fsstat.bget_evict_dirty);
+  sb_puts(sb, "\ndisk_reads       "); sb_putu(sb, fsstat.disk_reads);
+  sb_puts(sb, "\ndisk_writes      "); sb_putu(sb, fsstat.disk_writes);
+  sb_puts(sb, "\ndisk_kcycles     "); sb_putu(sb, fsstat.disk_cycles / 1000);
+  sb_puts(sb, "\nread_calls       "); sb_putu(sb, fsstat.read_calls);
+  sb_puts(sb, "\nread_bytes       "); sb_putu(sb, fsstat.read_bytes);
+  sb_puts(sb, "\nread_kcycles     "); sb_putu(sb, fsstat.read_cycles / 1000);
+  sb_puts(sb, "\ngetdents_calls   "); sb_putu(sb, fsstat.getdents_calls);
+  sb_puts(sb, "\ngetdents_walked  "); sb_putu(sb, fsstat.getdents_walked);
+  sb_puts(sb, "\ngetdents_kcycles "); sb_putu(sb, fsstat.getdents_cycles / 1000);
+  sb_puts(sb, "\ndescents         "); sb_putu(sb, fsstat.descents);
+  sb_puts(sb, "\nexec_calls       "); sb_putu(sb, fsstat.exec_calls);
+  sb_puts(sb, "\nexec_kcycles     "); sb_putu(sb, fsstat.exec_cycles / 1000);
+  sb_puts(sb, "\n");
 }
 
 static void
@@ -311,6 +363,7 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_PCI          11
 #define PROC_INTERRUPTS   12
 #define PROC_DEVICES      13
+#define PROC_FSSTAT       14
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
 //
@@ -330,6 +383,7 @@ proc_gen_global(int id, char *buf, int cap)
   case PROC_STAT:        gen_stat(&sb);        break;
   case PROC_LOADAVG:     gen_loadavg(&sb);     break;
   case PROC_MOUNTS:      gen_mounts(&sb);      break;
+  case PROC_FSSTAT:      gen_fsstat(&sb);      break;
   case PROC_FILESYSTEMS: gen_filesystems(&sb); break;
   // SchFS renders straight into the buffer rather than through sbuf, because
   // it lives in kernel/fs/schfs and must not depend on this file's helpers.

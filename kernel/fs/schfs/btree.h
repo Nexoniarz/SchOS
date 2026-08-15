@@ -40,6 +40,19 @@ struct schfs_bdev {
     // blocks from balloc. NULL means unsupported; callers then fall back to
     // allocating singly and accept the extra extent records.
     uint64_t (*balloc_run)(void *ctx, uint64_t n);
+    // Optional: make every write issued so far durable, and do not return until
+    // it is. NULL means the backing store has no volatile stage to worry about
+    // -- a memory-backed device, or a host file the tools fsync themselves.
+    //
+    // This is the one hook the format's crash-safety argument actually rests
+    // on. Copy-on-write guarantees that a tree is never half-modified, but only
+    // if the blocks a root points at reach the medium *before* the block that
+    // names that root. Nothing in the ordering of bwrite calls guarantees that:
+    // a drive with a write cache is free to complete them in any order it
+    // likes. Without a barrier between the two, a power cut lands on a newest
+    // uberblock whose tree was never written -- exactly the failure copy-on-
+    // write is supposed to make impossible.
+    int      (*bflush)(void *ctx);
 };
 
 struct schfs_btree {
@@ -93,8 +106,23 @@ struct schfs_cursor {
     void                  *blk;     // caller-owned, SCHFS_BLKSIZE bytes
     int                    depth;   // path[depth] is the leaf
     int                    valid;   // 0 once the walk has run off either end
+    // Which block `blk` currently holds, as far as this cursor knows, or 0 for
+    // "nothing yet". See cur_load: re-reading a block that is already in the
+    // buffer costs a 4 KB copy and a CRC32c over the whole 4 KB, and the code
+    // was paying both on every single access to the current record.
+    //
+    // Cleared by schfs_cursor_init rather than trusted across cursors, because
+    // the buffer belongs to the caller and the *next* caller's contents are not
+    // this cursor's business. Cross-checked against the block header on every
+    // use, so a second cursor sharing the same page cannot fool it either.
+    uint64_t               resident;
+    uint64_t               epoch;    // schfs_tree_epoch when it was loaded
     struct schfs_path_ent  path[SCHFS_MAX_LEVEL + 1];
 };
+
+// Every mutation bumps this, retiring every cursor's cached block. See
+// cur_load in btree.c.
+extern uint64_t schfs_tree_epoch;
 
 // `blk` must point at SCHFS_BLKSIZE bytes that outlive the cursor.
 void schfs_cursor_init(struct schfs_cursor *c, struct schfs_btree *t, void *blk);

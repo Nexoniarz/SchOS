@@ -40,6 +40,7 @@
 #define SCHFS_KEY_INDEX   5   // (idxid, INDEX,  valuehash) -> objectid
 #define SCHFS_KEY_CSUM    6   // (CSUM,  CSUM,   diskblk)   -> uint32 CRC32c
 #define SCHFS_KEY_SNAP    7   // (SNAP,  SNAP,    id)        -> struct schfs_snap
+#define SCHFS_KEY_EXTREF  8   // (EXTREF,EXTREF, diskblk)   -> struct schfs_extref
 
 // Data-block checksums live under one reserved object id, exactly as btrfs
 // keeps a checksum tree. Tree nodes carry their checksum in their parent
@@ -52,6 +53,16 @@
 // B-tree is copy-on-write, so the blocks a root reaches are already immutable
 // as long as nothing frees them. Keeping one costs a record.
 #define SCHFS_SNAP_OBJECTID  2ULL
+// Shared extents, keyed by the disk block a run starts at. btrfs calls this the
+// extent tree and so, in effect, is this -- one reserved object id whose records
+// say how many files point at a run.
+//
+// Only *shared* runs have a record. A run nothing has cloned has no entry at
+// all, and absence means a reference count of one. That is not a space
+// optimisation so much as a correctness one: the overwhelmingly common case
+// stays exactly as it was, so the write path pays nothing for a feature it is
+// not using, and there is no second structure to keep in step on every write.
+#define SCHFS_EXTREF_OBJECTID 3ULL
 
 // Object ids below this are reserved; the root directory is the first real one.
 #define SCHFS_FIRST_OBJECTID 16ULL
@@ -225,8 +236,23 @@ struct schfs_extent {
     // mistake this field exists to prevent. Only ever trusted together with
     // refs == 1; a shared run belongs to somebody else as well.
     uint64_t gen;
+    // Whether this run is shared, as far as *this* file knows. A hint, not the
+    // truth: the count that decides whether blocks may be released lives in the
+    // extent-reference tree (SCHFS_KEY_EXTREF), because a per-file copy cannot
+    // be decremented by the other file that shares the run.
+    //
+    // Kept because it makes the common case free: refs == 1 here means nothing
+    // has ever cloned this run, so the write path can rewrite it in place
+    // without consulting the tree at all.
     uint32_t refs;
     uint32_t pad;
+};
+
+// How many files point at a run of blocks. Present only for runs with more than
+// one reference; see SCHFS_EXTREF_OBJECTID.
+struct schfs_extref {
+    uint64_t nblocks;
+    uint64_t refs;
 };
 
 // Directory entry payload. The key's offset field holds the name hash, so a
@@ -247,6 +273,71 @@ struct schfs_dirent_rec {
 };
 
 #define SCHFS_NAME_MAX 255
+
+// ---------------------------------------------------------------------------
+// Attributes, and the index over them
+//
+// An attribute is a named value on an object -- the same thing Linux calls an
+// extended attribute, and the thing BeFS built its query interface on. Stored
+// under (ino, ATTR, namehash), packed exactly as directory entries are, and for
+// the same reason: two names can hash alike, and a filesystem that loses one of
+// them under a collision is not one to build on.
+//
+// The point of having them is the *index*. An attribute may be indexed, and an
+// indexed attribute gets a second set of records keyed by its value rather than
+// by the object -- so "every object whose `type` is `photo`" is a range scan of
+// a few keys rather than a walk of every object in the filesystem. That is the
+// whole of what "a filesystem you can query" means here, and the reason the
+// design is one B-tree with many key types: the feature is a few hundred lines
+// on machinery that already exists, rather than a second engine.
+struct schfs_attr_rec {
+    uint32_t namelen;
+    uint32_t valuelen;
+    uint16_t type;              // SCHFS_ATTR_* below; what a query compares as
+    uint16_t flags;
+    uint32_t pad;
+    /* name bytes, then value bytes; the pair padded to an 8-byte boundary */
+};
+
+// What a value *is*, so that a query can compare two of them meaningfully. A
+// string and an integer that happen to share bytes are not the same value, and
+// ordering differs between them.
+#define SCHFS_ATTR_RAW    0     // opaque bytes; only equality is meaningful
+#define SCHFS_ATTR_STRING 1
+#define SCHFS_ATTR_INT    2     // int64, little-endian
+#define SCHFS_ATTR_TIME   3     // seconds since the epoch, int64
+
+#define SCHFS_ATTR_NAME_MAX  63
+#define SCHFS_ATTR_VALUE_MAX 255
+
+// Step from one packed attribute record to the next. 8-byte aligned so the
+// uint32s of the next one are naturally aligned.
+#define SCHFS_ATTR_LEN(namelen, valuelen) \
+    ((unsigned)((sizeof(struct schfs_attr_rec) + (namelen) + (valuelen) + 7) & ~7u))
+
+// An index entry: one object that carries a given value for a given attribute.
+//
+// Keyed (indexid, INDEX, valuehash), where indexid is the hash of the attribute
+// *name*. Several objects can share a value, so the payload is a packed list of
+// these, exactly as dirents and attributes are.
+struct schfs_index_rec {
+    uint64_t objectid;
+    uint32_t valuelen;
+    uint32_t pad;
+    /* value bytes follow, so a query can reject a hash collision */
+};
+
+#define SCHFS_INDEX_LEN(valuelen) \
+    ((unsigned)((sizeof(struct schfs_index_rec) + (valuelen) + 7) & ~7u))
+
+// Which attributes are indexed. One record, under the index object id, whose
+// value is a packed list of attribute names.
+//
+// A list rather than a flag on each attribute, because the question asked at
+// every setxattr is "is *this name* indexed", and answering it from one small
+// record is a single cached lookup rather than a search.
+#define SCHFS_INDEX_OBJECTID 4ULL
+#define SCHFS_INDEX_LIST_OFF 0ULL   /* the one record's offset in the key */
 
 // Step from one packed dirent to the next. Records are 8-byte aligned so the
 // uint64 objectid of the next one is naturally aligned.
@@ -274,5 +365,8 @@ SCHFS_ASSERT_SIZE(schfs_uberblock,   SCHFS_BLKSIZE);
 SCHFS_ASSERT_SIZE(schfs_inode,       80);
 SCHFS_ASSERT_SIZE(schfs_extent,      32);
 SCHFS_ASSERT_SIZE(schfs_dirent_rec,  16);
+SCHFS_ASSERT_SIZE(schfs_extref,      16);
+SCHFS_ASSERT_SIZE(schfs_attr_rec,    16);
+SCHFS_ASSERT_SIZE(schfs_index_rec,   16);
 
 #endif /* SCHFS_H */

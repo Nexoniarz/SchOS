@@ -64,6 +64,20 @@ int geteuid(void);
 int nanosleep(void*);
 int mprotect(void*, uint64, int);
 int ioctl(int, uint64, void*);
+
+// Attributes on a file, and the index over them. Only SchFS carries these;
+// anything else answers EOPNOTSUPP.
+//
+// schfs_query returns how many object ids it wrote, or -1 if the attribute has
+// no index -- it will not fall back to walking the filesystem, because a query
+// that silently becomes a full scan is worse than one that says it cannot help.
+int setxattr(const char *path, const char *name, const void *val, int size,
+             int flags);
+int getxattr(const char *path, const char *name, void *val, int size);
+int removexattr(const char *path, const char *name);
+int schfs_index(const char *name);
+int schfs_query(const char *name, const char *value,
+                unsigned long long *out, int cap);
 char* getcwd(char*, int);
 int arch_prctl(int, uint64);
 int set_tid_address(int*);

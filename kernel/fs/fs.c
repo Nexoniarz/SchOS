@@ -268,6 +268,10 @@ static const struct fs_ops v1_ops = {
   .dirempty  = v1_dirempty,
   .ialloc    = v1_ialloc,
   .getdents  = v1_getdents,
+  // A write has to fit in the on-disk log, with room for the inode block, the
+  // bitmap block and the log header. This is the constant filewrite used to
+  // apply to every filesystem, SchFS included.
+  .max_write = ((LOGSIZE-1-1-2) / 2) * 512,
 };
 
 // Defined in fs/schfs/vfs.c, which is only linked when SchFS is built in.
@@ -290,10 +294,10 @@ fs_readonly(uint dev)
 static const struct fs_ops *
 ops_for(uint dev)
 {
-  if (dev == SCHFS_DEV)  return &schfs_ops;
-  // A mounted snapshot is the same filesystem seen through an older root, so it
-  // is the same operations; they dispatch on the device themselves.
-  if (SCHFS_IS_SNAP_DEV(dev)) return &schfs_ops;
+  // Every mounted SchFS volume, and every mounted snapshot. One table serves
+  // them all: the operations take an inode, an inode carries its device, and
+  // kmount.c turns that device into the right volume.
+  if (SCHFS_IS_ANY_DEV(dev)) return &schfs_ops;
   if (dev == PROCFS_DEV) return &procfs_ops;
   return &v1_ops;
 }
@@ -399,7 +403,10 @@ v1_istore(struct inode *ip)
   dip->type      = ip->type;
   dip->major     = ip->major;
   dip->minor     = ip->minor;
-  dip->nlink     = ip->nlink;
+  // v1's on-disk field is a short and cannot be widened without changing the
+  // format, so the narrowing is the format's, not an accident of this line.
+  // The in-memory count is an int now because SchFS needs the range.
+  dip->nlink     = (short)ip->nlink;
   dip->size      = ip->size;
   dip->rwmode    = ip->rwmode;
   dip->supermode = ip->supermode;
@@ -1529,8 +1536,26 @@ static struct {
     uint64 inum;     // the mount point directory itself
     uint   fsdev;    // device of the filesystem mounted on it
     uint64 root;     // that filesystem's root inode
+    // What userland called it. Resolution never needs these -- it works in
+    // (dev, inum) -- but /proc/mounts does, and a path cannot be recovered from
+    // an inode without walking the whole tree backwards. So the strings are
+    // kept at mount time, when the caller still has them.
+    char   path[MAXPATH];
+    char   source[MAXPATH];
+    char   type[16];
   } m[NMOUNT];
 } mtable;
+
+// Copy a string into a fixed field, always NUL-terminating.
+static void
+mstrcpy(char *dst, const char *src, int cap)
+{
+  int i = 0;
+  if (src)
+    for (; i < cap - 1 && src[i]; i++)
+      dst[i] = src[i];
+  dst[i] = '\0';
+}
 
 void
 mountinit(void)
@@ -1540,7 +1565,8 @@ mountinit(void)
 
 // Attach `fsdev`:`root` over the directory `dev`:`inum`.
 int
-mount_add(uint dev, uint64 inum, uint fsdev, uint64 root)
+mount_add(uint dev, uint64 inum, uint fsdev, uint64 root,
+          const char *path, const char *source, const char *type)
 {
   acquire(&mtable.lock);
   for (int i = 0; i < NMOUNT; i++)
@@ -1556,11 +1582,38 @@ mount_add(uint dev, uint64 inum, uint fsdev, uint64 root)
       mtable.m[i].inum  = inum;
       mtable.m[i].fsdev = fsdev;
       mtable.m[i].root  = root;
+      mstrcpy(mtable.m[i].path,   path,   MAXPATH);
+      mstrcpy(mtable.m[i].source, source, MAXPATH);
+      mstrcpy(mtable.m[i].type,   type,   16);
       release(&mtable.lock);
       return 0;
     }
   release(&mtable.lock);
   return -1;                            /* table full */
+}
+
+// Walk the mount table for /proc/mounts. Returns 0 and fills the caller's
+// buffers for entry `i`, or -1 when there is no such entry.
+//
+// An index rather than a callback because the caller formats into a growing
+// string buffer and must not hold this lock while doing it.
+int
+mount_get(int i, char *path, char *source, char *type, uint *fsdev)
+{
+  if (i < 0 || i >= NMOUNT)
+    return -1;
+  acquire(&mtable.lock);
+  if (!mtable.m[i].used) {
+    release(&mtable.lock);
+    return -1;
+  }
+  mstrcpy(path,   mtable.m[i].path,   MAXPATH);
+  mstrcpy(source, mtable.m[i].source, MAXPATH);
+  mstrcpy(type,   mtable.m[i].type,   16);
+  if (fsdev)
+    *fsdev = mtable.m[i].fsdev;
+  release(&mtable.lock);
+  return 0;
 }
 
 // Detach by naming the *mounted* filesystem's root, which is what a path to
@@ -1663,7 +1716,7 @@ namex_from(struct inode *start, char *path, int nameiparent, char *name)
   // Root is a SchFS object, not a v1 inode. ops_for(SCHFS_DEV) then routes
   // every operation on it through schfs_ops, which is the whole point: the v1
   // format code in this file is no longer reachable from `/`.
-  ip = (*spath == '/') ? iget(SCHFS_DEV, schfs_kroot()) : idup(start);
+  ip = (*spath == '/') ? iget(SCHFS_DEV, schfs_kroot(SCHFS_DEV)) : idup(start);
   // The root itself can be a mount point, and a relative walk can start on one.
   ip = mount_cross(ip);
 

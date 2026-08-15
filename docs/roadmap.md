@@ -360,6 +360,13 @@ palette and a layout, none of which care how the pixels were found. What does
 not survive is every assumption in `stage2main.c` about where things live in low
 memory (see `docs/layout.md`).
 
+### SchFS: all five phases are done (2026-08-15)
+
+Phases 1-3 were finished earlier. Phase 3¾ (the commit barrier, uberblock
+fallback, deferred writes), phase 4 (extent refcounts and reflink) and phase 5
+(attributes, the index and the query) all landed on 2026-08-15. See
+docs/architecture/schfs.md, which is the detailed record.
+
 ### SchFS beyond SchOS
 
 Three ideas parked 2026-08-08, in the order they should happen.

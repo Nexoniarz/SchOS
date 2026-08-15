@@ -73,6 +73,10 @@ static int link(const char *from, const char *to)
 #include "../kernel/fs/schfs/space.c"
 #include "../kernel/fs/schfs/vol.c"
 #include "../kernel/fs/schfs/obj.c"
+// Included for schfs_index_reload, which schfs_vol_open calls at mount. This
+// tool never writes, so the rest of attr.c is dead weight here -- but linking
+// against a filesystem whose mount path is missing a function is worse.
+#include "../kernel/fs/schfs/attr.c"
 
 /* ------------------------------------------------------------------ */
 
@@ -771,6 +775,7 @@ main(int argc, char **argv)
     IMG.nblocks = (uint64_t)sz / SCHFS_BLKSIZE;
 
     struct schfs_bdev bd;
+    memset(&bd, 0, sizeof(bd));      /* optional hooks must read as absent */
     bd.ctx    = &IMG;
     bd.bread  = img_read;
     bd.bwrite = img_write;

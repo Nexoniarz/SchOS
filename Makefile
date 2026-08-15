@@ -54,7 +54,7 @@ KERN_FS   = $(addprefix $(BUILD)/kernel/fs/, \
 # the kernel and mkschfs cannot disagree about the on-disk format: there is one
 # implementation, found and fixed on the host where a test takes a second.
 KERN_FS  += $(addprefix $(BUILD)/kernel/fs/schfs/, \
-              btree.o space.o vol.o obj.o objw.o kmount.o vfs.o)
+              btree.o space.o vol.o obj.o objw.o attr.o kmount.o vfs.o)
 
 # Sockets. Unix domain only for now; an IP stack becomes more files here
 # rather than a reshaping of what is already written.
@@ -86,7 +86,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = init schinit fbinfo shmtest socktest inputtest
+CMDS    = init schinit fbinfo shmtest socktest inputtest reflink schattr
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -719,6 +719,7 @@ SAN := $(shell echo 'int main(void){return 0;}' > /tmp/.santest.c 2>/dev/null &&
 SCHFS_SRC = kernel/fs/schfs/btree.c kernel/fs/schfs/btree.h \
             kernel/fs/schfs/space.c kernel/fs/schfs/vol.c \
             kernel/fs/schfs/obj.c kernel/fs/schfs/objw.c \
+            kernel/fs/schfs/attr.c \
             kernel/fs/schfs/schfs_int.h include/schfs.h
 
 # -iquote, not -I: include/ has its own errno.h, stat.h, fcntl.h and types.h,

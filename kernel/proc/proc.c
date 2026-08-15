@@ -493,7 +493,7 @@ forkret(void) {
     // hang and is not one.
     {
       struct inode *stale = myproc()->cwd;
-      myproc()->cwd = iget(SCHFS_DEV, schfs_kroot());
+      myproc()->cwd = iget(SCHFS_DEV, schfs_kroot(SCHFS_DEV));
       if (stale)
         iput(stale);
     }

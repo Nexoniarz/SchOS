@@ -246,7 +246,9 @@ schfs_dir_lookup(struct schfs_vol *v, struct schfs_cursor *c,
 }
 
 struct iter_ctx {
-    int (*fn)(uint64_t, uint16_t, const char *, unsigned, void *);
+    // The hash-aware form. schfs_dir_iterate's plain callback is wrapped in one
+    // of these, so there is one walk rather than two.
+    schfs_dir_fn         fn;
     void                *arg;
     struct schfs_cursor *cur;
     uint64_t             dir;
@@ -310,7 +312,7 @@ iter_item(const struct schfs_key *k, const void *val, unsigned len, void *arg)
         uint16_t type = d->type;
         memmove(name, (const char *)d + sizeof(*d), namelen);
 
-        int r = ic->fn(oid, type, name, namelen, ic->arg);
+        int r = ic->fn(oid, type, name, namelen, k->offset, ic->arg);
         if (r) {
             ic->stop = r;
             return 1;
@@ -320,13 +322,17 @@ iter_item(const struct schfs_key *k, const void *val, unsigned len, void *arg)
     return 0;
 }
 
+// Walk a directory from a given point in its key space.
+//
+// `start_hash` is where to resume: entries are keyed (dir, DIRENT, hash), so
+// seeking straight to a hash is what makes a partial listing continue in one
+// descent instead of re-walking everything before it. See schfs_vfs_getdents.
 int
-schfs_dir_iterate(struct schfs_vol *v, struct schfs_cursor *c, uint64_t dir,
-                  int (*fn)(uint64_t, uint16_t, const char *, unsigned, void *),
-                  void *arg)
+schfs_dir_iterate_from(struct schfs_vol *v, struct schfs_cursor *c, uint64_t dir,
+                       uint64_t start_hash, schfs_dir_fn fn, void *arg)
 {
     struct schfs_key start;
-    schfs_mkkey(&start, dir, SCHFS_KEY_DIRENT, 0);
+    schfs_mkkey(&start, dir, SCHFS_KEY_DIRENT, start_hash);
 
     struct iter_ctx ic;
     ic.fn = fn; ic.arg = arg; ic.cur = c; ic.dir = dir; ic.stop = 0;
@@ -336,6 +342,31 @@ schfs_dir_iterate(struct schfs_vol *v, struct schfs_cursor *c, uint64_t dir,
     if (r == -2)
         return -2;
     return ic.stop == 1 ? 0 : ic.stop;
+}
+
+// The plain form, for callers that want the whole directory and do not care
+// where in the key space an entry sat.
+struct plain_ctx {
+    int (*fn)(uint64_t, uint16_t, const char *, unsigned, void *);
+    void *arg;
+};
+
+static int
+plain_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
+            uint64_t hash, void *arg)
+{
+    struct plain_ctx *p = arg;
+    (void)hash;
+    return p->fn(ino, type, name, namelen, p->arg);
+}
+
+int
+schfs_dir_iterate(struct schfs_vol *v, struct schfs_cursor *c, uint64_t dir,
+                  int (*fn)(uint64_t, uint16_t, const char *, unsigned, void *),
+                  void *arg)
+{
+    struct plain_ctx p = { fn, arg };
+    return schfs_dir_iterate_from(v, c, dir, 0, plain_entry, &p);
 }
 
 /* ------------------------------------------------------------------ */
@@ -375,6 +406,11 @@ static struct {
 void
 schfs_cache_invalidate(void)
 {
+    // Retires every cursor's resident block as well as the two caches below:
+    // an in-place rewrite leaves a stale copy that is indistinguishable from
+    // the real thing by inspection, so the only safe signal is "something
+    // changed". See cur_load in btree.c.
+    schfs_tree_epoch++;
     for (unsigned i = 0; i < INO_CACHE_N; i++)
         ino_cache[i].valid = 0;
     ext_cache.valid = 0;

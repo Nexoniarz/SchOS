@@ -259,6 +259,7 @@ static void
 mkdev(struct schfs_bdev *bd, struct memdev *d)
 {
     memset(d, 0, sizeof(*d));
+    memset(bd, 0, sizeof(*bd));      /* optional hooks must read as absent */
     d->next = SCHFS_UBER_START + 1;
     d->fail_after = -1;
     bd->ctx    = d;

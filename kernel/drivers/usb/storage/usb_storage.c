@@ -53,6 +53,10 @@ struct csw {
 #define SCSI_READ_CAPACITY10  0x25
 #define SCSI_READ10           0x28
 #define SCSI_WRITE10          0x2A
+// SYNCHRONIZE CACHE(10): commit the device's write cache to the medium. The
+// SCSI spelling of ATA's FLUSH CACHE, and needed for the same reason -- see
+// ideflush() and the barrier in schfs_vol_commit.
+#define SCSI_SYNC_CACHE10     0x35
 
 #define SECTOR_SIZE 512
 
@@ -263,6 +267,39 @@ usb_storage_rw(struct buf *b)
     memmove(b->data, ums.xfer, BSIZE);
   b->flags |= B_VALID;
   b->flags &= ~B_DIRTY;
+}
+
+// Make everything written so far durable. Returns 0, or -1 if the stick would
+// not confirm it.
+//
+// A whole-device sync with no LBA range, which is what the callers want: the
+// filesystem's barrier is "everything before this point", not "these blocks".
+//
+// Cheap sticks routinely reject this command outright. That is reported rather
+// than ignored, because the caller is about to write an uberblock on the
+// strength of it -- and a barrier that silently does nothing is worse than no
+// barrier at all, since it makes an unsafe volume look safe.
+int
+usb_storage_flush(void)
+{
+  uint8 cdb[10];
+  int r;
+
+  if(!ums.present)
+    return 0;
+
+  memset(cdb, 0, sizeof(cdb));
+  cdb[0] = SCSI_SYNC_CACHE10;   // LBA 0, count 0: the entire medium
+
+  acquiresleep(&ums.lock);
+  r = bot_command(cdb, sizeof(cdb), 0, 0, 0);
+  releasesleep(&ums.lock);
+
+  if(r < 0){
+    cprintf("usb-storage: SYNCHRONIZE CACHE failed; writes are not durable\n");
+    return -1;
+  }
+  return 0;
 }
 
 // Read block 1 through the ordinary buffer cache and report what is there.

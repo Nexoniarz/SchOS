@@ -13,6 +13,18 @@ inb(ushort port)
   return data;
 }
 
+// Cycle counter. Not a clock -- it does not convert to time without knowing the
+// frequency, and it is not synchronised across cores -- but for "which of these
+// two paths costs more" it is exactly the right instrument, and the only one
+// with fine enough resolution to see inside a single syscall.
+static inline uint64
+rdtsc(void)
+{
+  uint lo, hi;
+  asm volatile("rdtsc" : "=a" (lo), "=d" (hi));
+  return ((uint64)hi << 32) | lo;
+}
+
 static inline void
 insl(int port, void *addr, int cnt)
 {
