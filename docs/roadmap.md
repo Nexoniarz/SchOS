@@ -127,8 +127,18 @@ TCP/IP, so they are the right thing to build the socket layer's shape around.
       addresses and the MAC filter in one exchange. That check came before any
       protocol stack on purpose -- a stack on an unproven driver fails in ways
       indistinguishable from its own bugs
-- [ ] ARP, IPv4, ICMP, UDP, then TCP. **Not written from scratch** -- decided
-      2026-08-08. Writing TCP is the one part of this where doing it yourself is
+- [x] ARP, IPv4, ICMP, UDP, then TCP -- **done 2026-08-15, lwIP 2.2.0.**
+      Fetched by `ports/lwip` and compiled into the kernel; the port layer is
+      `kernel/net/lwip/` (about 400 lines: a lock, a clock, and the e1000
+      netif). NO_SYS=1, so lwIP has no threads of its own and one kernel thread
+      (`kernel/net/net.c`, started by `netinit`) polls the NIC and runs its
+      timers. DHCP obtains an address at boot.
+      **Verified end to end**: `nettest 10.0.2.2 9000` opens a TCP connection
+      out of the guest, and the listener on the host receives
+      `HELLO-FROM-SCHOS` while the guest receives the host's reply -- so the
+      handshake, both data directions and the close all work, not just the
+      driver. `kthread_create` was added for this and is generally useful.
+- [ ] Was: not written from scratch -- decided 2026-08-08. Writing TCP is the one part of this where doing it yourself is
       a bad trade: it is not the packet format that is hard, it is congestion
       control, retransmission, window management and twenty years of accumulated
       corner cases that only appear against a real peer.
@@ -140,7 +150,11 @@ TCP/IP, so they are the right thing to build the socket layer's shape around.
       FreeBSD's `sys/netinet` is not a library -- it reaches into mbufs,
       epoch(9), netisr, VNET and uma(9), so taking it means porting FreeBSD's
       kernel infrastructure first. See docs/licensing.md §3.
-- [ ] `AF_INET` on top of the same socket layer
+- [x] `AF_INET` on top of the same socket layer -- done, exactly as planned:
+      `socknew` dispatches on the domain, `kernel/net/inet.c` implements the
+      AF_INET side on lwIP's raw API, and no syscall changed shape. TCP and UDP
+      both work; `recvfrom`'s source address and a proper sleep/wakeup instead
+      of the current tick-poll are the two things still owed.
 
 ### Phase 3 — GPU
 

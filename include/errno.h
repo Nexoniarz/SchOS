@@ -56,6 +56,7 @@
 #define ECONNRESET     104   // Connection reset by peer
 #define EISCONN        106   // Transport endpoint is already connected
 #define ENODATA         61   // No data available -- no such attribute
+#define ENOBUFS        105   // No buffer space available
 #define ENOTCONN       107   // Transport endpoint is not connected
 #define ECONNREFUSED   111   // Connection refused
 

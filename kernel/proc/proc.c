@@ -118,6 +118,7 @@ found:
   p->syscall_map = 0;
   p->map_size = 0;
   p->mmap_next = 0;
+  p->kfn = 0;
 
   memset(p->ofile_flags, 0, sizeof(p->ofile_flags));
 
@@ -459,6 +460,19 @@ forkret(void) {
   static int first = 1;
   release(&ptable.lock);
 
+  // A kernel thread starts here and never leaves. It shares the scheduler's
+  // rotation with everything else, so it can hold sleeplocks and block on the
+  // disk exactly as a syscall would -- which is the whole reason it is a
+  // process rather than a timer callback.
+  //
+  // Ahead of the first-boot block below on purpose: a kernel thread is only
+  // ever created long after the root filesystem is mounted, so it must not be
+  // the one that runs that setup.
+  if (myproc()->kfn) {
+    myproc()->kfn();
+    panic("kthread returned");
+  }
+
   if (first) {
     first = 0;
     iinit();
@@ -498,6 +512,43 @@ forkret(void) {
         iput(stale);
     }
   }
+}
+
+// Start a kernel thread: a process that runs `fn` in kernel mode and never
+// returns to userland.
+//
+// It gets a page directory of its own with only the kernel mapped, because the
+// scheduler calls switchuvm() for every process it runs and that panics on a
+// null pgdir. Sharing kpgdir directly would work equally well; a private one
+// costs a page and keeps the "every proc owns its pgdir" invariant intact.
+//
+// No files, no cwd, no parent: it is not in the process tree, cannot be waited
+// for and must never exit. Returns the pid, or -1.
+int
+kthread_create(void (*fn)(void), const char *name)
+{
+  struct proc *p;
+
+  if ((p = allocproc()) == 0)
+    return -1;
+
+  if ((p->pgdir = setupkvm()) == 0) {
+    kfree(p->kstack);
+    p->kstack = 0;
+    p->state = UNUSED;
+    return -1;
+  }
+
+  p->sz     = PGSIZE;      // never used; 0 upsets code that treats it as a size
+  p->parent = 0;
+  p->cwd    = 0;
+  p->kfn    = fn;
+  safestrcpy(p->name, name, sizeof(p->name));
+
+  acquire(&ptable.lock);
+  p->state = RUNNABLE;
+  release(&ptable.lock);
+  return p->pid;
 }
 
 void

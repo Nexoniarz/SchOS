@@ -171,6 +171,16 @@ struct proc {
   // means symlink support in procfs, which is worth doing with the rest of the
   // VFS work rather than on its own.
   char exe[64];
+
+  // A kernel thread's entry point, or 0 for an ordinary process.
+  //
+  // Set by kthread_create and dispatched by forkret. A kernel thread has a
+  // page directory with only the kernel mapped and never returns to user mode,
+  // so it has no trapframe worth speaking of and no user stack -- it simply
+  // runs `kfn` forever inside the scheduler's ordinary rotation, which is what
+  // makes it able to sleep and to be preempted like anything else.
+  void (*kfn)(void);
+
   uint64 signal_mask;
   uint64 pending_signals;
   int alarm_ticks;

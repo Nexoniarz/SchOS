@@ -139,6 +139,12 @@ kmain(uint32 fb_addr)
   if (boot_verbose) cprintf("verbose boot: kinit2 done\n");
   sinit();
   if (boot_verbose) cprintf("verbose boot: sinit done\n");
+  // The TCP/IP stack, after sinit because it starts a kernel thread and
+  // kthread_create needs the process table to be usable. It returns
+  // immediately: everything it does happens in that thread, which cannot run
+  // until mpmain() below enters the scheduler.
+  netinit();
+  if (boot_verbose) cprintf("verbose boot: netinit done\n");
   mpmain();
 }
 

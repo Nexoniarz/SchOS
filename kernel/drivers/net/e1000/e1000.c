@@ -387,6 +387,14 @@ put_be16(uint8 *p, uint16 v)
   p[1] = (uint8)v;
 }
 
+// Is there a NIC at all? Asked by netinit() before it starts a thread whose
+// entire job would be to poll a device that is not there.
+int
+e1000_present(void)
+{
+  return nic.ready;
+}
+
 const unsigned char *
 e1000_mac(void)
 {

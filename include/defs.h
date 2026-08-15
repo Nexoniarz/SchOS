@@ -379,9 +379,30 @@ int             sock_hup(struct socket*);
 int             sock_shutdown(struct socket*, int how);
 int             sockpair(struct socket **a, struct socket **b);
 const char*     sockname(struct socket*);
+// AF_INET addressing. Separate from sockbind/sockconnect because the families
+// do not name the same kind of thing; `addr` and `port` are network order.
+int             sockbind_in(struct socket*, uint addr, ushort port);
+int             sockconnect_in(struct socket*, uint addr, ushort port);
+int             sock_domain(struct socket*);
+
+// net/inet.c -- AF_INET on lwIP's raw API. Called only from net/unix.c, which
+// is where the per-domain dispatch lives.
+void*           inet_new(int type);
+int             inet_bind(void *h, uint addr, ushort port);
+int             inet_listen(void *h, int backlog);
+void*           inet_accept(void *h);
+int             inet_connect(void *h, uint addr, ushort port);
+int             inet_read(void *h, char *buf, int n);
+int             inet_write(void *h, char *buf, int n);
+int             inet_readable(void *h);
+int             inet_hup(void *h);
+void            inet_close(void *h);
 
 // proc.c
 void            exit(int status);
+// Start a kernel thread: a process that runs `fn` in kernel mode forever. It
+// has no files, no cwd and no parent, and must never return. Returns the pid.
+int             kthread_create(void (*fn)(void), const char *name);
 int             fork(void);
 int             growproc(int64);
 int             kill(int);
@@ -504,6 +525,20 @@ int             diskwrite(struct inode*, uint64, char*, int);
 int             e1000_transmit(const void *frame, int len);
 int             e1000_receive(void *out, int cap);
 const unsigned char *e1000_mac(void);
+int             e1000_present(void);
+
+// net/net.c -- the TCP/IP stack (lwIP). netinit starts the network thread;
+// net_is_up reports whether an address has been obtained.
+void            netinit(void);
+int             net_is_up(void);
+
+// net/lwip/ -- the port layer and the interface, called only from net.c.
+void            lwip_sys_init(void);
+void            lwip_sys_lock(void);
+void            lwip_sys_unlock(void);
+int             net_e1000_attach(void);
+int             net_e1000_poll(void);
+struct netif   *net_e1000_netif(void);
 void            e1000_selftest(void);
 
 // registry.c

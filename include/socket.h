@@ -10,14 +10,14 @@
 // client that starts later. A socket with a name in the filesystem is
 // exactly the missing piece.
 //
-// AF_INET is deliberately absent. The socket layer is being built around the
-// local case first because that is the one the GUI needs and the one whose
-// semantics are simplest; a network stack plugs in underneath the same
-// syscalls later rather than reshaping them.
+// AF_INET arrived later, and exactly as planned: underneath the same syscalls
+// rather than reshaping them. A socket carries its domain and every entry point
+// dispatches on it -- kernel/net/unix.c for AF_UNIX, kernel/net/inet.c (lwIP)
+// for AF_INET.
 
 #define AF_UNIX         1
 #define AF_LOCAL        1
-#define AF_INET         2       // recognised so it can be refused honestly
+#define AF_INET         2
 
 #define SOCK_STREAM     1
 #define SOCK_DGRAM      2
@@ -38,6 +38,17 @@ struct sockaddr_un {
 struct sockaddr {
   uint16 sa_family;
   char   sa_data[UNIX_PATH_MAX];
+};
+
+// The AF_INET address. Same layout as Linux's, so a musl-linked program's
+// struct lines up byte for byte. sin_port and sin_addr are network byte order
+// and stay that way: lwIP wants them so, and converting on the way in and out
+// again would be two swaps that cancel.
+struct sockaddr_in {
+  uint16 sin_family;
+  uint16 sin_port;
+  uint32 sin_addr;
+  char   sin_zero[8];
 };
 
 #ifdef _KERNEL_SOCKET_INTERNALS
@@ -61,6 +72,12 @@ struct socket {
   int   ref;
   int   type;
   int   state;
+  int   domain;                 // AF_UNIX or AF_INET
+
+  // For AF_INET: the lwIP-backed socket in kernel/net/inet.c. Opaque here so
+  // that socket.h does not have to drag lwIP's headers into every file that
+  // wants a struct socket.
+  void *inet;
 
   char  name[UNIX_PATH_MAX];    // the bound path, for a listener
 

@@ -108,6 +108,21 @@ sockclose(struct socket *s)
   if(s == 0)
     return;
 
+  // An AF_INET socket's state lives in inet.c behind the lwIP lock, so its
+  // teardown happens there. The table entry below is freed either way.
+  if(s->domain == AF_INET){
+    acquire(&stab.lock);
+    int last = (--s->ref <= 0);
+    if(last)
+      s->state = SS_FREE;
+    release(&stab.lock);
+    if(last && s->inet){
+      inet_close(s->inet);
+      s->inet = 0;
+    }
+    return;
+  }
+
   acquire(&stab.lock);
   if(--s->ref > 0){
     release(&stab.lock);
@@ -161,6 +176,8 @@ sockread(struct socket *s, char *addr, int n)
 
   if(n < 0)
     return -EINVAL;
+  if(s->domain == AF_INET)
+    return inet_read(s->inet, addr, n);
 
   acquire(&stab.lock);
   while(s->nread == s->nwrite && !s->peer_closed){
@@ -192,6 +209,8 @@ sockwrite(struct socket *s, char *addr, int n)
 
   if(n < 0)
     return -EINVAL;
+  if(s->domain == AF_INET)
+    return inet_write(s->inet, addr, n);
 
   acquire(&stab.lock);
 
@@ -239,14 +258,30 @@ socknew(int domain, int type)
 {
   struct socket *s;
 
-  if(domain != AF_UNIX)
+  if(domain != AF_UNIX && domain != AF_INET)
     return 0;
-  if(type != SOCK_STREAM)
+  // AF_UNIX is stream-only here; AF_INET has datagrams too, and inet_new is
+  // what decides whether it can serve the type asked for.
+  if(domain == AF_UNIX && type != SOCK_STREAM)
     return 0;
 
   acquire(&stab.lock);
   s = alloc_locked(type);
+  if(s)
+    s->domain = domain;
   release(&stab.lock);
+  if(s == 0)
+    return 0;
+
+  if(domain == AF_INET){
+    // Outside the table lock: inet_new takes the lwIP lock, which is a
+    // sleeplock, and sleeping while holding a spinlock is a panic.
+    s->inet = inet_new(type);
+    if(s->inet == 0){
+      sockclose(s);
+      return 0;
+    }
+  }
   return s;
 }
 
@@ -305,6 +340,9 @@ sockbind(struct socket *s, const char *path)
 int
 socklisten(struct socket *s, int backlog)
 {
+  if(s->domain == AF_INET)
+    return inet_listen(s->inet, backlog);
+
   (void)backlog;                // the queue is a fixed NBACKLOG either way
 
   acquire(&stab.lock);
@@ -324,6 +362,28 @@ sockaccept(struct socket *s)
 {
   struct socket *c;
   int i;
+
+  if(s->domain == AF_INET){
+    // The connection lwIP hands back needs a table entry of its own, because
+    // everything above this layer works in `struct socket` and knows nothing
+    // about lwIP.
+    void *h = inet_accept(s->inet);
+    if(h == 0)
+      return 0;
+    acquire(&stab.lock);
+    c = alloc_locked(s->type);
+    if(c){
+      c->domain = AF_INET;
+      c->state  = SS_CONNECTED;
+    }
+    release(&stab.lock);
+    if(c == 0){
+      inet_close(h);
+      return 0;
+    }
+    c->inet = h;
+    return c;
+  }
 
   acquire(&stab.lock);
   if(s->state != SS_LISTENING){
@@ -426,6 +486,8 @@ sock_shutdown(struct socket *s, int how)
 int
 sockreadable(struct socket *s)
 {
+  if(s->domain == AF_INET)
+    return inet_readable(s->inet);
   if(s->state == SS_LISTENING)
     return s->nqueue > 0;
   return s->nread != s->nwrite || s->peer_closed;
@@ -435,7 +497,58 @@ sockreadable(struct socket *s)
 int
 sock_hup(struct socket *s)
 {
+  if(s->domain == AF_INET)
+    return inet_hup(s->inet);
+
   if(s->state == SS_LISTENING)
     return 0;
   return s->peer == 0 && s->nread == s->nwrite;
+}
+
+/* ------------------------------------------------------------------ */
+/* AF_INET addressing                                                  */
+/*                                                                     */
+/* Separate entry points rather than an overloaded sockbind, because   */
+/* the two families do not name the same kind of thing: one takes a    */
+/* path, the other an address and a port. The syscall layer picks by   */
+/* the family in the sockaddr the caller passed.                       */
+/* ------------------------------------------------------------------ */
+
+int
+sockbind_in(struct socket *s, uint addr, ushort port)
+{
+  if(s->domain != AF_INET)
+    return -EAFNOSUPPORT;
+
+  int r = inet_bind(s->inet, addr, port);
+  if(r == 0){
+    acquire(&stab.lock);
+    s->state = SS_BOUND;
+    release(&stab.lock);
+  }
+  return r;
+}
+
+int
+sockconnect_in(struct socket *s, uint addr, ushort port)
+{
+  if(s->domain != AF_INET)
+    return -EAFNOSUPPORT;
+
+  int r = inet_connect(s->inet, addr, port);
+  if(r == 0){
+    acquire(&stab.lock);
+    s->state = SS_CONNECTED;
+    release(&stab.lock);
+  }
+  return r;
+}
+
+// Which family a socket belongs to. An accessor because kernel/sys/sys_net.c is
+// the translation layer and deliberately does not see inside struct socket --
+// it works in descriptors and user addresses, not in the socket's guts.
+int
+sock_domain(struct socket *s)
+{
+  return s ? s->domain : 0;
 }

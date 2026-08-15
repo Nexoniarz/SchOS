@@ -4,10 +4,12 @@
 // between a syscall's user-supplied `struct sockaddr` and the path string the
 // socket layer actually wants, plus the file-descriptor bookkeeping.
 //
-// Only AF_UNIX is answered. AF_INET is recognised and refused with
+// Two families now. AF_UNIX is answered by kernel/net/unix.c, AF_INET by
+// kernel/net/inet.c on top of lwIP; the socket layer dispatches on the domain
+// the socket was created with, so this file's only extra job is to read the
+// right shape of sockaddr out of user memory. AF_INET6 is still refused with
 // EAFNOSUPPORT rather than EINVAL, because a program that probes for IPv6 and
-// falls back to IPv4 needs to be able to tell "this address family does not
-// exist here" from "you passed nonsense".
+// falls back to IPv4 needs to tell "not here" from "you passed nonsense".
 
 #include "types.h"
 #include "defs.h"
@@ -112,14 +114,16 @@ SYSCALL_DEFINE(socket)
     argint(1, &type);
     argint(2, &protocol);
 
-    if (domain != AF_UNIX)
+    if (domain != AF_UNIX && domain != AF_INET)
         return -EAFNOSUPPORT;
 
     // SOCK_CLOEXEC / SOCK_NONBLOCK ride in the high bits of `type`. Neither
     // is honoured yet, but masking them off means a musl program that always
     // sets SOCK_CLOEXEC still gets a socket instead of EINVAL.
     type &= 0xFF;
-    if (type != SOCK_STREAM)
+    if (domain == AF_UNIX && type != SOCK_STREAM)
+        return -EPROTOTYPE;
+    if (domain == AF_INET && type != SOCK_STREAM && type != SOCK_DGRAM)
         return -EPROTOTYPE;
     if (protocol != 0)
         return -EPROTONOSUPPORT;
@@ -134,6 +138,36 @@ SYSCALL_DEFINE(socket)
     return fd;
 }
 
+// Pull an address and port out of a user `struct sockaddr_in`.
+//
+// Both come back in network byte order and stay that way: lwIP wants them that
+// way, so converting here and back again would be two swaps that cancel.
+static int
+fetch_sin(addr_t uaddr, int ulen, uint *addr, ushort *port)
+{
+    struct sockaddr_in sa;
+
+    if (ulen < (int)sizeof(sa))
+        return -EINVAL;
+    if (copy_from_user(&sa, uaddr, sizeof(sa)) < 0)
+        return -EFAULT;
+    if (sa.sin_family != AF_INET)
+        return -EAFNOSUPPORT;
+
+    *addr = sa.sin_addr;
+    *port = sa.sin_port;
+    return 0;
+}
+
+// Network byte order to host, for a port. The kernel is little-endian and the
+// wire is big-endian; lwIP's own ntohs is not reachable from here without
+// dragging its headers into the syscall layer.
+static ushort
+port_from_net(ushort p)
+{
+    return (ushort)(((p & 0xFF) << 8) | ((p >> 8) & 0xFF));
+}
+
 SYSCALL_DEFINE(bind)
 {
     struct socket *s;
@@ -145,6 +179,14 @@ SYSCALL_DEFINE(bind)
         return r;
     argaddr(1, &uaddr);
     argint(2, &ulen);
+
+    if (sock_domain(s) == AF_INET) {
+        uint   ip;
+        ushort port;
+        if ((r = fetch_sin(uaddr, ulen, &ip, &port)) < 0)
+            return r;
+        return sockbind_in(s, ip, port_from_net(port));
+    }
 
     if ((r = fetch_sun_path(uaddr, ulen, path)) < 0)
         return r;
@@ -173,6 +215,14 @@ SYSCALL_DEFINE(connect)
         return r;
     argaddr(1, &uaddr);
     argint(2, &ulen);
+
+    if (sock_domain(s) == AF_INET) {
+        uint   ip;
+        ushort port;
+        if ((r = fetch_sin(uaddr, ulen, &ip, &port)) < 0)
+            return r;
+        return sockconnect_in(s, ip, port_from_net(port));
+    }
 
     if ((r = fetch_sun_path(uaddr, ulen, path)) < 0)
         return r;
