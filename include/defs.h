@@ -531,6 +531,7 @@ int             e1000_present(void);
 // net_is_up reports whether an address has been obtained.
 void            netinit(void);
 int             net_is_up(void);
+int             net_info(char *buf, int cap);
 
 // net/lwip/ -- the port layer and the interface, called only from net.c.
 void            lwip_sys_init(void);
@@ -538,6 +539,7 @@ void            lwip_sys_lock(void);
 void            lwip_sys_unlock(void);
 int             net_e1000_attach(void);
 int             net_e1000_poll(void);
+void            net_e1000_counts(uint64 *rx, uint64 *tx);
 struct netif   *net_e1000_netif(void);
 void            e1000_selftest(void);
 

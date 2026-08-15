@@ -113,6 +113,139 @@ net_thread(void)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* /proc/netif                                                         */
+/* ------------------------------------------------------------------ */
+//
+// Named netif rather than net, and that is deliberate: on Linux /proc/net is a
+// *directory* of a dozen files, and putting a plain file there would mean
+// anything reaching for the familiar /proc/net/dev got ENOTDIR from a path that
+// looks like it exists. This is one interface's state, so it is named for what
+// it holds and leaves the Linux name free for the day there is a directory to
+// put under it.
+//
+// No snprintf in the kernel, so this appends by hand in the same style as
+// kernel/dev/pci.c.
+
+static int
+put_str(char *out, const char *s)
+{
+    int n = 0;
+    while (s[n]) { out[n] = s[n]; n++; }
+    return n;
+}
+
+static int
+put_u(char *out, uint64 v)
+{
+    char tmp[24];
+    int  i = 0, n = 0;
+
+    if (v == 0) { out[0] = '0'; return 1; }
+    while (v && i < (int)sizeof(tmp)) { tmp[i++] = '0' + (char)(v % 10); v /= 10; }
+    while (i--) out[n++] = tmp[i];
+    return n;
+}
+
+static int
+put_ip4(char *out, const ip4_addr_t *a)
+{
+    int n = 0;
+    n += put_u(out + n, ip4_addr1(a)); out[n++] = '.';
+    n += put_u(out + n, ip4_addr2(a)); out[n++] = '.';
+    n += put_u(out + n, ip4_addr3(a)); out[n++] = '.';
+    n += put_u(out + n, ip4_addr4(a));
+    return n;
+}
+
+static int
+put_mac(char *out, const unsigned char *m)
+{
+    static const char d[] = "0123456789abcdef";
+    int n = 0;
+    for (int i = 0; i < 6; i++) {
+        if (i) out[n++] = ':';
+        out[n++] = d[m[i] >> 4];
+        out[n++] = d[m[i] & 0xF];
+    }
+    return n;
+}
+
+// One "name value" pair per line, which is the shape /proc/schfs and
+// /proc/fsstat already use here -- a reader that can scan one can scan all of
+// them.
+static int
+put_field(char *out, const char *name)
+{
+    int n = put_str(out, name);
+    while (n < 12)
+        out[n++] = ' ';
+    return n;
+}
+
+int
+net_info(char *buf, int cap)
+{
+    int len = 0;
+
+    if (cap < 512)
+        return 0;
+
+    if (!net_started) {
+        len += put_field(buf + len, "state");
+        len += put_str(buf + len, e1000_present() ? "down\n" : "no interface\n");
+        return len;
+    }
+
+    struct netif *nif = net_e1000_netif();
+
+    lwip_sys_lock();
+
+    len += put_field(buf + len, "interface");
+    buf[len++] = nif->name[0];
+    buf[len++] = nif->name[1];
+    len += put_u(buf + len, nif->num);
+    buf[len++] = '\n';
+
+    len += put_field(buf + len, "mac");
+    len += put_mac(buf + len, nif->hwaddr);
+    buf[len++] = '\n';
+
+    len += put_field(buf + len, "state");
+    len += put_str(buf + len, net_bound ? "up\n" : "no address\n");
+
+    len += put_field(buf + len, "address");
+    len += put_ip4(buf + len, netif_ip4_addr(nif));
+    buf[len++] = '\n';
+
+    len += put_field(buf + len, "netmask");
+    len += put_ip4(buf + len, netif_ip4_netmask(nif));
+    buf[len++] = '\n';
+
+    len += put_field(buf + len, "gateway");
+    len += put_ip4(buf + len, netif_ip4_gw(nif));
+    buf[len++] = '\n';
+
+    len += put_field(buf + len, "mtu");
+    len += put_u(buf + len, nif->mtu);
+    buf[len++] = '\n';
+
+    lwip_sys_unlock();
+
+    uint64 rx, tx;
+    net_e1000_counts(&rx, &tx);
+
+    len += put_field(buf + len, "rx_frames");
+    len += put_u(buf + len, rx);
+    buf[len++] = '\n';
+
+    len += put_field(buf + len, "tx_frames");
+    len += put_u(buf + len, tx);
+    buf[len++] = '\n';
+
+    return len;
+}
+
 // Start the stack. Called from main() once processes exist.
 void
 netinit(void)

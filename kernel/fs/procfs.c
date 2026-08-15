@@ -91,6 +91,7 @@ static const struct global_file globals[] = {
   { "interrupts",  12 },
   { "devices",     13 },
   { "fsstat",      14 },
+  { "netif",       15 },
 };
 #define NGLOBALS ((int)(sizeof(globals) / sizeof(globals[0])))
 

@@ -24,6 +24,19 @@
 
 static struct netif e1000_netif;
 
+// Frames in and out, for /proc/netif. Counted here rather than in the driver
+// because this is the seam lwIP actually uses: a frame the driver received and
+// this file dropped never reached the stack, and a counter kept one layer down
+// would say otherwise. Only the network thread touches them, so no lock.
+static uint64 rx_frames, tx_frames;
+
+void
+net_e1000_counts(uint64 *rx, uint64 *tx)
+{
+    *rx = rx_frames;
+    *tx = tx_frames;
+}
+
 // One staging buffer, not one per call: a frame is 1518 bytes and the kernel
 // stack is 4096 in total, so a local of this size on a path that is several
 // frames deep is exactly the overflow the kstack canary exists to catch.
@@ -56,6 +69,7 @@ e1000_linkoutput(struct netif *netif, struct pbuf *p)
     if (e1000_transmit(txframe, off) != 0)
         return ERR_WOULDBLOCK;
 
+    tx_frames++;
     return ERR_OK;
 }
 
@@ -131,6 +145,7 @@ net_e1000_poll(void)
         if (e1000_netif.input(p, &e1000_netif) != ERR_OK)
             pbuf_free(p);
 
+        rx_frames++;
         moved++;
     }
     return moved;

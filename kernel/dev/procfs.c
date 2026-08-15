@@ -364,6 +364,7 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_INTERRUPTS   12
 #define PROC_DEVICES      13
 #define PROC_FSSTAT       14
+#define PROC_NETIF        15
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
 //
@@ -393,6 +394,10 @@ proc_gen_global(int id, char *buf, int cap)
   case PROC_PCI:         sb.len = pci_info(buf, PROC_BUFSZ); break;
   // Likewise irq.c: it owns the table, so it renders it.
   case PROC_INTERRUPTS:  sb.len = irq_info(buf, PROC_BUFSZ); break;
+  // And likewise net.c, which is the only file here allowed to include lwIP's
+  // headers -- reaching into the stack from this one would put them on every
+  // kernel file's include path.
+  case PROC_NETIF:       sb.len = net_info(buf, PROC_BUFSZ); break;
   case PROC_DEVICES:     gen_devices(&sb);     break;
   default:               return 0;
   }
