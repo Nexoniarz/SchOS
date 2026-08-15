@@ -552,3 +552,38 @@ sock_domain(struct socket *s)
 {
   return s ? s->domain : 0;
 }
+
+// recvfrom and sendto, which differ from read and write only in carrying an
+// address. Both live here rather than in sys_net.c for the same reason as
+// sock_domain: the syscall layer must not know which side of the socket union
+// is live.
+//
+// `port` comes back in host byte order, matching what sockbind_in and
+// sockconnect_in take. The syscall layer converts on the way out, in the one
+// place that also builds the sockaddr.
+int
+sockrecvfrom(struct socket *s, char *buf, int n, uint *addr, ushort *port)
+{
+  if(n < 0)
+    return -EINVAL;
+  if(s->domain == AF_INET)
+    return inet_recvfrom(s->inet, buf, n, addr, port);
+
+  // A Unix socket has no address of this shape. Saying so by leaving the
+  // caller's address untouched, rather than inventing one, is what lets
+  // recvfrom report an address length of zero -- which is exactly what a
+  // program reading from an unnamed peer expects.
+  return sockread(s, buf, n);
+}
+
+int
+socksendto(struct socket *s, char *buf, int n, uint addr, ushort port)
+{
+  if(n < 0)
+    return -EINVAL;
+  if(s->domain == AF_INET)
+    return inet_sendto(s->inet, buf, n, addr, port);
+  if(addr)
+    return -EAFNOSUPPORT;      // an AF_INET destination on an AF_UNIX socket
+  return sockwrite(s, buf, n);
+}

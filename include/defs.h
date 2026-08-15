@@ -381,6 +381,10 @@ int             sockpair(struct socket **a, struct socket **b);
 const char*     sockname(struct socket*);
 // AF_INET addressing. Separate from sockbind/sockconnect because the families
 // do not name the same kind of thing; `addr` and `port` are network order.
+int             sockrecvfrom(struct socket*, char *buf, int n,
+                             uint *addr, ushort *port);
+int             socksendto(struct socket*, char *buf, int n,
+                           uint addr, ushort port);
 int             sockbind_in(struct socket*, uint addr, ushort port);
 int             sockconnect_in(struct socket*, uint addr, ushort port);
 int             sock_domain(struct socket*);
@@ -395,6 +399,10 @@ void*           inet_accept(void *h);
 int             inet_connect(void *h, uint addr, ushort port);
 int             inet_read(void *h, char *buf, int n);
 int             inet_write(void *h, char *buf, int n);
+int             inet_recvfrom(void *h, char *buf, int n,
+                              uint *addr, ushort *port);
+int             inet_sendto(void *h, char *buf, int n,
+                            uint addr, ushort port);
 int             inet_readable(void *h);
 int             inet_hup(void *h);
 void            inet_close(void *h);

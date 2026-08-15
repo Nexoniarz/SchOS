@@ -248,11 +248,17 @@ if ($Net) {
     $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
     $l.Start(); $script:netPort = $l.LocalEndpoint.Port; $l.Stop()
 
+    # A second port for UDP. Bound the same way, and separately: a free TCP
+    # port says nothing about the UDP port of the same number.
+    $u = [System.Net.Sockets.UdpClient]::new(0)
+    $script:netUdpPort = $u.Client.LocalEndPoint.Port; $u.Close()
+
     # The interface first, so a failure below reads as "the address never
     # arrived" rather than "TCP is broken" -- two very different bugs that look
     # identical from a failed connect.
     $commands += 'cat /proc/netif'
     $commands += "nettest 10.0.2.2 $netPort"
+    $commands += "nettest -u 10.0.2.2 $netUdpPort"
 }
 if ($Ps) {
     $commands += 'ls /proc'
@@ -366,6 +372,34 @@ $netJob = if ($Net) {
         try { $s.Write($reply, 0, $reply.Length); $s.Flush() } catch { }
         $c.Close()
         $l.Stop()
+        return $got
+    }
+} else { $null }
+
+# The UDP responder. A separate job because it is a separate exchange, and
+# because a datagram socket has nothing to accept: it waits for one datagram
+# and answers the address it came from, which is precisely what the guest is
+# being asked to report back.
+$netUdpJob = if ($Net) {
+    Start-Job -ArgumentList $netUdpPort -ScriptBlock {
+        param($port)
+        $u = [System.Net.Sockets.UdpClient]::new($port)
+        $u.Client.ReceiveTimeout = 900000
+        $ep = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
+        $got = ''
+        try {
+            $data = $u.Receive([ref]$ep)
+            $got  = [Text.Encoding]::ASCII.GetString($data)
+            $reply = [Text.Encoding]::ASCII.GetBytes("HELLO-UDP-FROM-HOST`n")
+            $u.Send($reply, $reply.Length, $ep) | Out-Null
+            # A second datagram, so the guest can show that it reads them one
+            # at a time. Two sends rather than one long one: the boundary is
+            # the property being tested, and it only exists if it was put there
+            # by the sender.
+            $second = [Text.Encoding]::ASCII.GetBytes("SECOND-DATAGRAM`n")
+            $u.Send($second, $second.Length, $ep) | Out-Null
+        } catch { }
+        $u.Close()
         return $got
     }
 } else { $null }
@@ -571,10 +605,16 @@ try {
 # is still sitting in accept, and the second case is a failure to report rather
 # than one to wait out.
 $netFromGuest = ''
+$netUdpFromGuest = ''
 if ($Net -and $netJob) {
     Wait-Job $netJob -Timeout 20 | Out-Null
     $netFromGuest = (Receive-Job $netJob) -join ''
     Remove-Job $netJob -Force -ErrorAction SilentlyContinue
+}
+if ($Net -and $netUdpJob) {
+    Wait-Job $netUdpJob -Timeout 20 | Out-Null
+    $netUdpFromGuest = (Receive-Job $netUdpJob) -join ''
+    Remove-Job $netUdpJob -Force -ErrorAction SilentlyContinue
 }
 
 if (-not (Test-Path $log)) { throw "no serial log produced at $log" }
@@ -760,6 +800,23 @@ if ($Net) {
     ExpectThat ($netFromGuest -match 'HELLO-FROM-SCHOS') `
         'the listener on this host received what the guest sent' `
         "the listener read '$($netFromGuest -replace '\s+', ' ')'"
+
+    # UDP, and specifically the source address. recvfrom filling that in is the
+    # thing being checked: over a stream the source is known before any byte
+    # arrives, so a kernel writing nothing at all would still look right there.
+    Expect 'nettest: udp OK'            'a UDP datagram went out and one came back'
+    Expect 'HELLO-UDP-FROM-HOST'        'the datagram carried the host''s bytes'
+    Expect "nettest: udp source 10\.0\.2\.2:$netUdpPort" `
+                                        'recvfrom reported the real sender, address and port'
+    ExpectThat ($netUdpFromGuest -match 'HELLO-UDP-FROM-SCHOS') `
+        'the responder on this host received the guest''s datagram' `
+        "the responder read '$($netUdpFromGuest -replace '\s+', ' ')'"
+    # Message boundaries. The responder sends two datagrams of 20 and 16 bytes;
+    # a kernel that treated UDP as a byte stream would hand the first read all
+    # 36 at once, which is why the counts are asserted and not just the text.
+    Expect 'nettest: udp received 20 bytes'  'the first read returned exactly one datagram'
+    Expect 'nettest: udp second 16 bytes'    'and the second read returned the next one, whole'
+    Expect 'SECOND-DATAGRAM'                 'the second datagram arrived intact'
 }
 
 if ($Ps) {

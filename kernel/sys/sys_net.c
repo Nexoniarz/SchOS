@@ -317,47 +317,104 @@ SYSCALL_DEFINE(socketpair)
     return 0;
 }
 
-// send/recv with no flags are read/write. Implementing them here rather than
-// leaving them ENOSYS costs four lines and saves every ported program from
-// having to be rewritten to use write().
+// Host byte order to network, for a port on its way back to userland. The
+// inverse of port_from_net above, and the same two lines: a sockaddr always
+// carries the port big-endian, whichever direction it is travelling.
+static ushort
+port_to_net(ushort p)
+{
+    return (ushort)(((p & 0xFF) << 8) | ((p >> 8) & 0xFF));
+}
+
+// send/recv with no flags are read/write, and sendto/recvfrom are those plus an
+// address. Implementing them here rather than leaving them ENOSYS saves every
+// ported program from being rewritten to use read() and write().
 SYSCALL_DEFINE(sendto)
 {
     struct socket *s;
-    addr_t ubuf;
-    int len, flags, r;
+    addr_t ubuf, uaddr;
+    int len, flags, ulen, r;
+    uint   ip   = 0;
+    ushort port = 0;
 
     if ((r = argsock(0, &s)) < 0)
         return r;
     argaddr(1, &ubuf);
     argint(2, &len);
     argint(3, &flags);
+    argaddr(4, &uaddr);
+    argint(5, &ulen);
 
     if (len < 0)
         return -EINVAL;
     char *p = (char *)user_ptr(ubuf, (uint64)len);
     if (len && !p)
         return -EFAULT;
-    return sockwrite(s, p, len);
+
+    // A null address is send(), not an error: the socket already knows where
+    // it is pointed, which for TCP is the only possibility anyway.
+    if (uaddr) {
+        if ((r = fetch_sin(uaddr, ulen, &ip, &port)) < 0)
+            return r;
+        port = port_from_net(port);
+    }
+    return socksendto(s, p, len, ip, port);
 }
 
 SYSCALL_DEFINE(recvfrom)
 {
     struct socket *s;
-    addr_t ubuf;
+    addr_t ubuf, uaddr, ulenp;
     int len, flags, r;
+    uint   ip   = 0;
+    ushort port = 0;
 
     if ((r = argsock(0, &s)) < 0)
         return r;
     argaddr(1, &ubuf);
     argint(2, &len);
     argint(3, &flags);
+    argaddr(4, &uaddr);
+    argaddr(5, &ulenp);
 
     if (len < 0)
         return -EINVAL;
     char *p = (char *)user_ptr(ubuf, (uint64)len);
     if (len && !p)
         return -EFAULT;
-    return sockread(s, p, len);
+
+    r = sockrecvfrom(s, p, len, &ip, &port);
+    if (r < 0 || uaddr == 0)
+        return r;
+
+    // The address is reported only for the family that has one to report. A
+    // Unix socket leaves ip at zero, and the honest answer there is a length of
+    // zero rather than a sockaddr full of nothing that a caller would read as
+    // 0.0.0.0:0 and believe.
+    int alen = 0;
+    if (sock_domain(s) == AF_INET) {
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_addr   = ip;
+        sa.sin_port   = port_to_net(port);
+        alen = (int)sizeof(sa);
+
+        // Truncated rather than refused if the caller's buffer is smaller,
+        // which is what accept() and getsockname() do everywhere: the length
+        // written back tells them what they got.
+        int cap = alen;
+        if (ulenp && get_user(cap, ulenp) < 0)
+            return -EFAULT;
+        if (cap > alen)
+            cap = alen;
+        if (cap > 0 && copy_to_user(uaddr, &sa, (uint64)cap) < 0)
+            return -EFAULT;
+    }
+
+    if (ulenp && copy_to_user(ulenp, &alen, sizeof(alen)) < 0)
+        return -EFAULT;
+    return r;
 }
 
 // shutdown(2). Half-close is not modelled -- there is one buffer per
