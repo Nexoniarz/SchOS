@@ -387,6 +387,7 @@ int             sock_domain(struct socket*);
 
 // net/inet.c -- AF_INET on lwIP's raw API. Called only from net/unix.c, which
 // is where the per-domain dispatch lives.
+void            inet_init(void);
 void*           inet_new(int type);
 int             inet_bind(void *h, uint addr, ushort port);
 int             inet_listen(void *h, int backlog);

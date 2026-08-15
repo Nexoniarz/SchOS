@@ -252,6 +252,12 @@ netinit(void)
 {
     if (net_started)
         return;
+    // Before the check below, not after: the lock it initialises has to be
+    // valid on a machine with no NIC too. Nothing can reach a wait there --
+    // inet_new refuses while the stack is down -- but a lock whose validity
+    // depends on that reasoning holding forever is not worth the two lines
+    // saved.
+    inet_init();
     if (!e1000_present()) {
         // Silent: a machine without an e1000 is not misconfigured, and this
         // runs on every boot.
