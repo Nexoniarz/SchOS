@@ -257,6 +257,11 @@ if ($Net) {
     # arrived" rather than "TCP is broken" -- two very different bugs that look
     # identical from a failed connect.
     $commands += 'cat /proc/netif'
+    # The raw driver path, underneath lwIP: an ARP request built by hand and
+    # the reply read back off the receive ring. It lives on the netdev class
+    # now rather than inside the e1000, so this is also the check that moving
+    # it did not break it.
+    $commands += 'echo n > /proc/sysrq'
     $commands += "nettest 10.0.2.2 $netPort"
     $commands += "nettest -u 10.0.2.2 $netUdpPort"
 }
@@ -782,7 +787,12 @@ if ($Net) {
     # 10.0.2.15 is the address QEMU's user-mode networking hands out, so this
     # is DHCP genuinely completing -- discover, offer, request, ack -- and not
     # a hardcoded guess: nothing in the guest knows that number in advance.
-    Expect 'net: 10\.0\.2\.15/'         'DHCP obtained an address from SLIRP'
+    Expect 'net: eth\d 10\.0\.2\.15/'   'DHCP obtained an address from SLIRP'
+    # The interface is named for the device, and the device names the driver
+    # that claimed it. Together they say the stack went through the netdev
+    # class rather than calling a driver it was compiled to know about.
+    Expect '(?m)^interface\s+eth\d'     '/proc/netif names the bound interface'
+    Expect '(?m)^driver\s+e1000'        'and the driver behind it'
     Expect '(?m)^state\s+up'            '/proc/netif reports the interface up'
     Expect '(?m)^address\s+10\.0\.2\.15' '/proc/netif reports the address it was given'
     Expect '(?m)^gateway\s+10\.0\.2\.2' '/proc/netif reports the gateway'
@@ -790,6 +800,7 @@ if ($Net) {
     # zero here means the counters are wrong rather than the network.
     Expect '(?m)^rx_frames\s+[1-9]'     'frames arrived and reached the stack'
     Expect '(?m)^tx_frames\s+[1-9]'     'frames were transmitted'
+    Expect 'netdev: ARP reply'          'the raw driver path carries a frame both ways'
 
     # And now real traffic. Each of these is a different part of the exchange,
     # so a failure says which one: the handshake, the guest's receive path, and

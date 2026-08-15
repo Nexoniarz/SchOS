@@ -13,6 +13,7 @@ struct stat;
 struct superblock;
 struct trapframe;
 struct dirent;
+struct device;
 
 // entryother.S / syscall.S
 void            syscall_entry(void);
@@ -529,12 +530,10 @@ int             fb_ioctl(int request, addr_t arg);
 // IDE device number. Writes bypass every filesystem above them.
 int             diskread(struct inode*, uint64, char*, int);
 int             diskwrite(struct inode*, uint64, char*, int);
-// drivers/net/e1000 -- raw Ethernet. No protocol stack above it yet, so these
-// are the whole interface: queue a frame, take a frame, and the MAC.
-int             e1000_transmit(const void *frame, int len);
-int             e1000_receive(void *out, int cap);
-const unsigned char *e1000_mac(void);
-int             e1000_present(void);
+// Network *drivers* are not declared here at all. They are reached through the
+// netdev class in include/netdev.h -- a driver publishes a vtable and nothing
+// above it ever learns its name. Declaring e1000_transmit() here was what let
+// the protocol stack call it directly.
 
 // net/net.c -- the TCP/IP stack (lwIP). netinit starts the network thread;
 // net_is_up reports whether an address has been obtained.
@@ -542,15 +541,17 @@ void            netinit(void);
 int             net_is_up(void);
 int             net_info(char *buf, int cap);
 
-// net/lwip/ -- the port layer and the interface, called only from net.c.
+// net/lwip/ -- the port layer and the Ethernet interfaces, called only from
+// net.c. One netif per bound network device; the index is that interface's.
 void            lwip_sys_init(void);
 void            lwip_sys_lock(void);
 void            lwip_sys_unlock(void);
-int             net_e1000_attach(void);
-int             net_e1000_poll(void);
-void            net_e1000_counts(uint64 *rx, uint64 *tx);
-struct netif   *net_e1000_netif(void);
-void            e1000_selftest(void);
+int             net_eth_attach(struct device *);
+int             net_eth_poll(void);
+int             net_eth_count(void);
+void            net_eth_counts(int i, uint64 *rx, uint64 *tx);
+struct netif   *net_eth_netif(int i);
+struct device  *net_eth_device(int i);
 
 // registry.c
 void            platform_register_devices(void);

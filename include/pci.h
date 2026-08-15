@@ -107,4 +107,13 @@ struct pci_driver {
     // Return 0 to claim the device. A driver that returns non-zero leaves it
     // unclaimed for anything else that matches.
     int (*probe)(struct pci_dev *);
+    // Called right after the device is published, for a driver that supports
+    // more than one instance and needs to say which of its own is which.
+    // Optional -- a single-instance driver has nothing to attach.
+    //
+    // It exists because probe() runs *before* device_add(), so a driver has
+    // nowhere to put its per-instance pointer at the point it would want to.
+    // Without this the second card of the same model is either refused or
+    // silently shares the first one's registers.
+    void (*attached)(struct pci_dev *, struct device *);
 };

@@ -37,3 +37,9 @@
 // with tens of megabytes; 8 MB would not be.
 #define NBUF         256
 #define FSSIZE       150000 // size of file system in blocks
+
+// Network interfaces the stack will attach. Two is already an ordinary machine
+// -- a laptop with Ethernet plus a virtual adapter -- and each one costs a
+// struct netif, so the limit is about keeping a fixed array honest rather than
+// about memory.
+#define NETIF_MAX      4

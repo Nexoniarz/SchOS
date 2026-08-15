@@ -386,6 +386,11 @@ pci_bind(const struct pci_driver *drv)
           dev->product = d->device;
           dev->b = d->bus; dev->s = d->slot; dev->f = d->func;
           pci_describe(d, dev->desc, sizeof(dev->desc));
+          // Now, and only now, can a multi-instance driver say which of its
+          // own this device is: the object it would hang that on did not
+          // exist until the line above.
+          if (drv->attached)
+            drv->attached(d, dev);
         }
       }
       break;

@@ -21,6 +21,7 @@
 #include "x86.h"
 #include "device.h"
 #include "display.h"
+#include "netdev.h"
 #include "param.h"
 #include "memlayout.h"
 #include "mmu.h"
@@ -444,7 +445,7 @@ proc_sysrq_cmd(char cmd)
     display_selftest();
     break;
   case 'n':
-    e1000_selftest();
+    netdev_selftest();
     break;
   case 't':
     text_selftest();

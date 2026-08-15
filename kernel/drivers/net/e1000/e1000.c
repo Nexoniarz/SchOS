@@ -1,10 +1,11 @@
 // Intel 8254x gigabit Ethernet, written from Intel's public datasheet (317453).
 //
-// The first network device. There is no IP stack yet, so what this provides is
-// the layer under one: a MAC address, a transmit path, and a receive ring that
-// fills with frames. That is deliberately the right order -- an IP stack
-// written before a driver has nothing to be tested against, and every bug in it
-// looks like a driver bug.
+// What it provides the rest of the system is a struct netdev_ops and nothing
+// else: a station address, a transmit path and a receive ring. It does not
+// know that lwIP exists, and lwIP does not know that it does -- see
+// include/netdev.h for why that boundary is where it is. Adding a second NIC
+// means writing another driver that fills in the same four function pointers,
+// and touching no file outside its own directory.
 //
 // Bring-up follows the manual's initialisation sequence (section 14.3-14.5):
 // reset, read the MAC out of EEPROM, clear the multicast table, set up the
@@ -24,6 +25,7 @@
 #include "memlayout.h"
 #include "pci.h"
 #include "device.h"
+#include "netdev.h"
 #include "dma.h"
 #include "irq.h"
 #include "e1000.h"
@@ -42,10 +44,29 @@ struct e1000 {
   int   ready;
   uint64 rx_packets, tx_packets, rx_dropped;
 
+  // Which PCI device this instance drives. Kept so that attached() can match
+  // the device the bus just published against the instance probe() set up --
+  // the two calls are separate, and nothing else connects them.
+  struct pci_dev *pdev;
+
   struct spinlock lock;
 };
 
-static struct e1000 nic;
+// More than one, because a machine really can have two of the same card and
+// this driver used to refuse the second outright. Four is the same limit the
+// stack puts on interfaces; each unused entry costs a few dozen bytes, and the
+// rings behind a used one come from the DMA arena at probe time.
+#define E1000_MAX_NICS 4
+
+static struct e1000 nics[E1000_MAX_NICS];
+
+// The instance behind a device, or 0. Every op goes through this rather than a
+// file-static pointer, which is what makes two cards possible at all.
+static struct e1000 *
+nic_of(struct device *dev)
+{
+  return dev ? (struct e1000 *)dev->priv : 0;
+}
 
 static inline uint32 rd(struct e1000 *e, int off) { return *(volatile uint32 *)(e->regs + off); }
 static inline void   wr(struct e1000 *e, int off, uint32 v) { *(volatile uint32 *)(e->regs + off) = v; }
@@ -156,12 +177,13 @@ rings_setup(struct e1000 *e)
 // Copies into the descriptor's own buffer rather than mapping the caller's.
 // A zero-copy path wants the caller to guarantee the memory stays put and is
 // physically contiguous, which nothing above this can promise yet.
-int
-e1000_transmit(const void *frame, int len)
+//
+static int
+e1000_transmit(struct device *dev, const void *frame, int len)
 {
-  struct e1000 *e = &nic;
+  struct e1000 *e = nic_of(dev);
 
-  if (!e->ready || len <= 0 || len > E1000_BUFSZ)
+  if (!e || !e->ready || len <= 0 || len > E1000_BUFSZ)
     return -1;
 
   acquire(&e->lock);
@@ -190,12 +212,12 @@ e1000_transmit(const void *frame, int len)
 // wakes a nonexistent protocol stack is harder to reason about than one that is
 // asked. The interrupt handler below exists to keep the cause register clear
 // and to count; when an IP stack arrives, this is where the hand-off changes.
-int
-e1000_receive(void *out, int cap)
+static int
+e1000_receive(struct device *dev, void *out, int cap)
 {
-  struct e1000 *e = &nic;
+  struct e1000 *e = nic_of(dev);
 
-  if (!e->ready)
+  if (!e || !e->ready)
     return 0;
 
   acquire(&e->lock);
@@ -231,37 +253,24 @@ e1000_intr(void *arg)
   (void)cause;
 }
 
-int
-e1000_info(char *buf, int cap)
-{
-  struct e1000 *e = &nic;
-  int n = 0;
-
-  if (!e->ready)
-    return 0;
-
-  static const char hex[] = "0123456789abcdef";
-  n += 0;
-  for (int i = 0; i < 6 && n + 3 < cap; i++) {
-    buf[n++] = hex[e->mac[i] >> 4];
-    buf[n++] = hex[e->mac[i] & 0xF];
-    if (i < 5)
-      buf[n++] = ':';
-  }
-  if (n < cap) buf[n++] = '\n';
-  return n;
-}
-
 static int
 e1000_probe(struct pci_dev *d)
 {
-  struct e1000 *e = &nic;
+  struct e1000 *e = 0;
 
-  if (e->ready)
+  // A free slot, rather than "the one instance, if it is still free". The old
+  // spelling is why a machine with two of these cards drove only the first.
+  for (int i = 0; i < E1000_MAX_NICS; i++)
+    if (!nics[i].ready) {
+      e = &nics[i];
+      break;
+    }
+  if (!e)
     return -1;
   if (!d->bar[0].base)
     return -1;
 
+  e->pdev = d;
   initlock(&e->lock, "e1000");
   pci_enable(d, 0x0006);              // memory space + bus master
   // ioremap rather than P2V: firmware may place a 64-bit BAR above the 4 GB the
@@ -353,117 +362,45 @@ static const struct pci_match e1000_match[] = {
 };
 #undef M
 
+static const unsigned char *
+e1000_mac_op(struct device *dev)
+{
+  struct e1000 *e = nic_of(dev);
+  return (e && e->ready) ? e->mac : 0;
+}
+
+static int
+e1000_link_up(struct device *dev)
+{
+  struct e1000 *e = nic_of(dev);
+  return e && e->ready && (rd(e, E1000_STATUS) & E1000_STATUS_LU) != 0;
+}
+
+// Hang the instance on the device the bus has just published. See the comment
+// on `attached` in include/pci.h for why this cannot happen inside probe().
+static void
+e1000_attached(struct pci_dev *d, struct device *dev)
+{
+  for (int i = 0; i < E1000_MAX_NICS; i++)
+    if (nics[i].ready && nics[i].pdev == d) {
+      dev->priv = &nics[i];
+      return;
+    }
+}
+
+// The whole of what the network stack sees of this driver.
+static const struct netdev_ops e1000_netdev_ops = {
+  .transmit = e1000_transmit,
+  .receive  = e1000_receive,
+  .mac      = e1000_mac_op,
+  .link_up  = e1000_link_up,
+};
+
 const struct pci_driver e1000_driver = {
   .name    = "e1000",
   .devname = "eth",
   .match = e1000_match,
-  .ops   = 0,                 // no class vtable yet; there is no net class
+  .ops   = &e1000_netdev_ops,
   .probe = e1000_probe,
+  .attached = e1000_attached,
 };
-
-// --- self-test: does this thing actually move packets? ---------------------
-//
-// The transmit and receive paths were written together and neither had ever
-// carried a frame. That is exactly the state in which a driver looks finished
-// and is not: the rings are set up, the registers read back plausibly, and the
-// first thing to discover otherwise would have been a protocol stack failing
-// for reasons indistinguishable from its own bugs.
-//
-// So: build an ARP request by hand, send it, and wait for the reply. It proves
-// the whole path at once -- descriptor format, DD handshake, tail bookkeeping,
-// DMA addresses, the receive ring handback, and the MAC filter -- because an
-// ARP reply is addressed to *us* and will not arrive if the filter is wrong.
-//
-// Under QEMU's user-mode networking the guest is 10.0.2.15 and the gateway is
-// 10.0.2.2. SLIRP is silent until spoken to, which is why this has to transmit
-// before it can expect to receive.
-//
-// `echo n > /proc/sysrq`.
-
-static void
-put_be16(uint8 *p, uint16 v)
-{
-  p[0] = (uint8)(v >> 8);
-  p[1] = (uint8)v;
-}
-
-// Is there a NIC at all? Asked by netinit() before it starts a thread whose
-// entire job would be to poll a device that is not there.
-int
-e1000_present(void)
-{
-  return nic.ready;
-}
-
-const unsigned char *
-e1000_mac(void)
-{
-  return nic.mac;
-}
-
-void
-e1000_selftest(void)
-{
-  struct e1000 *e = &nic;
-  uint8 frame[42];
-  uint8 reply[E1000_BUFSZ];
-
-  if (!e->ready) {
-    cprintf("e1000: no device\n");
-    return;
-  }
-
-  static const uint8 me[4]  = { 10, 0, 2, 15 };   // QEMU SLIRP guest address
-  static const uint8 them[4] = { 10, 0, 2, 2 };   // and its gateway
-
-  memset(frame, 0, sizeof(frame));
-  for (int i = 0; i < 6; i++)
-    frame[i] = 0xFF;                              // broadcast
-  for (int i = 0; i < 6; i++)
-    frame[6 + i] = e->mac[i];
-  put_be16(&frame[12], 0x0806);                   // ARP
-
-  put_be16(&frame[14], 1);                        // Ethernet
-  put_be16(&frame[16], 0x0800);                   // IPv4
-  frame[18] = 6;                                  // hardware address length
-  frame[19] = 4;                                  // protocol address length
-  put_be16(&frame[20], 1);                        // request
-  for (int i = 0; i < 6; i++)
-    frame[22 + i] = e->mac[i];                    // sender hardware address
-  for (int i = 0; i < 4; i++)
-    frame[28 + i] = me[i];                        // sender protocol address
-  // target hardware address stays zero -- that is what is being asked
-  for (int i = 0; i < 4; i++)
-    frame[38 + i] = them[i];
-
-  cprintf("e1000: asking who has %d.%d.%d.%d\n", them[0], them[1], them[2], them[3]);
-  if (e1000_transmit(frame, sizeof(frame)) != 0) {
-    cprintf("e1000: transmit ring full\n");
-    return;
-  }
-
-  // Bounded poll. There is no interrupt path to sleep on yet and this runs from
-  // a sysrq write, so spinning briefly is the honest way to wait.
-  for (int spin = 0; spin < 20000000; spin++) {
-    int n = e1000_receive(reply, sizeof(reply));
-    if (n <= 0)
-      continue;
-
-    cprintf("e1000: %d bytes from %x:%x:%x:%x:%x:%x type %x\n",
-            n, reply[6], reply[7], reply[8], reply[9], reply[10], reply[11],
-            ((uint32)reply[12] << 8) | reply[13]);
-
-    if (n >= 42 && reply[12] == 0x08 && reply[13] == 0x06 &&
-        reply[20] == 0 && reply[21] == 2) {
-      cprintf("e1000: ARP reply -- %d.%d.%d.%d is at %x:%x:%x:%x:%x:%x\n",
-              reply[28], reply[29], reply[30], reply[31],
-              reply[22], reply[23], reply[24], reply[25],
-              reply[26], reply[27]);
-      cprintf("e1000: self-test passed, %d tx %d rx\n",
-              (int)e->tx_packets, (int)e->rx_packets);
-      return;
-    }
-  }
-  cprintf("e1000: no reply -- %d tx, %d rx\n",
-          (int)e->tx_packets, (int)e->rx_packets);
-}

@@ -116,10 +116,35 @@ existing mechanisms for keeping that true mechanically rather than by intention.
 
 2. Declare it in `kernel/drivers/registry.c` and add it to the array.
 3. Add the object to `KERN_DRIVERS` in the `Makefile`.
+4. Fill in the **class vtable** for what it is, and point `.ops` at it. That is
+   the whole of what the rest of the kernel sees:
+
+   | class | vtable | consumer |
+   |---|---|---|
+   | `DEVCLASS_DISPLAY` | `struct display_ops` ([display.h](../include/display.h)) | the compositor, the console |
+   | `DEVCLASS_NET` | `struct netdev_ops` ([netdev.h](../include/netdev.h)) | the TCP/IP stack |
+
+   A driver that fills these in never mentions its consumer, and its consumer
+   never mentions it. Getting this wrong has a characteristic shape: the e1000
+   shipped with `.ops = 0` and the network stack called `e1000_transmit()`
+   directly, so `kernel/net/` was full of one driver's name and the second NIC
+   driver would have had to edit the protocol stack to add itself.
+
+Private headers go **next to the driver**, not in `include/`. The build adds
+the driver's own directory to the include path, so `e1000.h` — a register map
+that exactly one file has any use for — lives in `kernel/drivers/net/e1000/`.
+`include/` is for headers the rest of the kernel needs.
 
 Registration in the device model is automatic — `pci_bind()` and
 `usb_bind_all()` publish whatever they claim, so a driver cannot forget to. Set
 `devclass` on a USB driver, or the device lands in `other`.
+
+A driver that can drive **more than one card at once** keeps its instances in
+an array and implements `.attached`, which the bus calls once the `struct
+device` exists; hang the instance on `dev->priv` there and read it back in
+every op. It cannot be done inside `probe()`, because the device is published
+afterwards. Skipping this is how a driver ends up refusing the second card, as
+the e1000 did until it was asked to drive two.
 
 The best source for a new driver is the **specification**, not another kernel:
 xHCI, AHCI, virtio, NVMe and the Intel datasheets are public documents with no

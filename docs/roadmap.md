@@ -167,9 +167,21 @@ TCP/IP, so they are the right thing to build the socket layer's shape around.
       to them, and both ends are asserted -- one side alone cannot tell a
       working stack from one that completes a handshake and drops every byte.
       45 [ok] with it on.
+- [x] The **netdev class**, 2026-08-15. The stack reached straight into the
+      e1000: `net.c` called `e1000_present()`, the lwIP glue was called
+      `netif_e1000.c`, and a second NIC driver would have meant editing the
+      protocol stack to add itself. A driver now publishes a
+      `struct netdev_ops` (include/netdev.h) and nothing above it learns its
+      name; lwIP gets one netif per bound device, `/proc/netif` lists them all,
+      and the e1000 drives up to four cards rather than refusing the second.
+      Verified with two NICs attached: `eth0` and `eth1`, each with its own MAC
+      and its own DHCP lease.
 - [ ] `accept()` does not report the peer's address, and there is no
       `getsockname`/`getpeername`. Nothing has needed them yet; a server that
       wants to log who connected will.
+- [ ] No routing table. With two interfaces up, the first is the default route
+      and the second is reachable only by an address on its own subnet. That is
+      a rule rather than an accident, but it is not routing.
 - [ ] Receive is still polled. The network thread looks at the NIC every timer
       tick when the link is idle, so an arriving frame waits up to 10 ms before
       anything sees it. Waking that thread from the e1000 interrupt is the real
