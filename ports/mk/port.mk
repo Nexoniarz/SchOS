@@ -39,6 +39,11 @@ PREFIX   := $(PORTDIR)/prefix
 # fixed location so ports don't need to know where musl's own source lives.
 MUSL     := $(BUILDROOT)/musl/prefix
 
+# ncurses is the second library other ports link against, so its prefix is
+# fixed for the same reason musl's is. Unlike every other port it installs
+# nothing into sysroot/ -- a static library is not a file the OS ships.
+NCURSES  := $(BUILDROOT)/ncurses/prefix
+
 CC      := clang
 # FS register belongs to the kernel; never let the compiler touch %fs directly.
 CFLAGS_BT := -fno-stack-protector
