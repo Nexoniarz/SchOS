@@ -53,8 +53,10 @@ download: $(TARBALL)
 
 $(SRCDIR): $(TARBALL)
 	mkdir -p $(PORTDIR)
+	rm -rf $@ $(PORTDIR)/fastfetch-$(FF_VERSION)
 	tar -xzf $< -C $(PORTDIR)
 	mv $(PORTDIR)/fastfetch-$(FF_VERSION) $@
+	touch $@
 
 extract: $(SRCDIR)
 

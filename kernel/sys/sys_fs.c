@@ -726,8 +726,8 @@ bad_unlink: iunlockput(dp); end_op(); return -1;
 
 addr_t sys_exec(void)
 {
-    char *path, *argv[MAXARG];
-    addr_t uargv, uarg;
+    char *path, *argv[MAXARG], *envp[MAXENV];
+    addr_t uargv, uenvp, uarg;
     if (argstr(0, &path) < 0 || argaddr(1, &uargv) < 0) return -EFAULT;
     memset(argv, 0, sizeof(argv));
     for (int i = 0; ; i++) {
@@ -736,7 +736,24 @@ addr_t sys_exec(void)
         if (!uarg) { argv[i] = 0; break; }
         if (fetchstr(uarg, &argv[i]) < 0) return -EFAULT;
     }
-    return exec(path, argv);
+
+    // The third argument. This is Linux's execve(2), so musl has been passing
+    // an environment here all along -- it was simply never read, and every
+    // program on the system started with an empty one.
+    //
+    // A null envp is legal and means exactly that. It is also what the
+    // first-party exec() wrapper passes, so old callers keep their old
+    // behaviour without knowing about this.
+    memset(envp, 0, sizeof(envp));
+    if (argaddr(2, &uenvp) == 0 && uenvp) {
+        for (int i = 0; ; i++) {
+            if (i >= NELEM(envp)) return -E2BIG;
+            if (fetchaddr(uenvp + sizeof(addr_t) * i, &uarg) < 0) return -EFAULT;
+            if (!uarg) { envp[i] = 0; break; }
+            if (fetchstr(uarg, &envp[i]) < 0) return -EFAULT;
+        }
+    }
+    return exec(path, argv, envp);
 }
 
 // ftruncate/truncate both grow and shrink. Growing used to be quietly dropped

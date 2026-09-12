@@ -1,10 +1,22 @@
 # The interactive shell on the system console.
 
 Label         = os.schos.console-shell
-Program       = /bin/sh
-Args          = sh
+# zsh, not /bin/sh. mksh stays as /bin/sh and is what schinit falls back to
+# when no manifest loads -- so if zsh ever fails to start, the recovery shell
+# is a different program rather than the same broken one. See ports/zsh.
+Program       = /bin/zsh
+Args          = -zsh
 RunAtLoad     = yes
 KeepAlive     = yes
+
+# The environment this job's shell starts with. Until schinit grew an
+# Environment key, every process on SchOS started with an empty environment --
+# the kernel built one and exec threw it away. $TERM is the one that matters
+# most: a line editor with no TERM cannot ask terminfo how to move a cursor.
+Environment = TERM=linux
+Environment = PATH=/bin:/usr/bin
+Environment = HOME=/root
+Environment = SHELL=/bin/zsh
 
 # This job reads the console, so it has to own it: schinit puts every job in
 # its own session, and a session with no controlling terminal is not delivered

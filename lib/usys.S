@@ -22,7 +22,15 @@ SYSCALL(read)
 SYSCALL(write)
 SYSCALL(close)
 SYSCALL(kill)
-SYSCALL(exec)
+/* The raw stub is execve: three arguments, the Linux shape. exec() is a C
+   wrapper in glue.c that passes a null environment, so the 2-argument callers
+   in cmd/ cannot leave %rdx holding whatever happened to be there. */
+.global execve
+execve:
+    mov $SYS_exec, %rax
+    mov %rcx, %r10
+    syscall
+    ret
 SYSCALL(open)
 SYSCALL(mknod)
 SYSCALL(unlink)

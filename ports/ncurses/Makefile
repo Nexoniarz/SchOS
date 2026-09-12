@@ -82,8 +82,10 @@ download: $(TARBALL)
 
 $(SRCDIR): $(TARBALL)
 	mkdir -p $(PORTDIR)
+	rm -rf $@ $(PORTDIR)/ncurses-$(NC_VERSION)
 	tar -xzf $< -C $(PORTDIR)
 	mv $(PORTDIR)/ncurses-$(NC_VERSION) $@
+	touch $@
 
 extract: $(SRCDIR)
 
@@ -106,7 +108,18 @@ $(PREFIX)/lib/libncursesw.a: $(BUILDDIR)/config.status
 	$(MAKE) -C $(BUILDDIR)
 	$(MAKE) -C $(BUILDDIR) install
 
-build install: $(PREFIX)/lib/libncursesw.a
+build: $(PREFIX)/lib/libncursesw.a
+
+# The acceptance test. It is the one thing this port puts in sysroot/, and it
+# earns the space: the build proving the library compiles says nothing about
+# whether terminfo works on a SchOS console, which is a different question
+# with a different answer. sysroot/bin already carries socktest, nettest and
+# shmtest for the same reason.
+$(SYSROOT)/bin/tinfotest: tinfotest.c $(PREFIX)/lib/libncursesw.a | $(SYSROOT)/bin
+	$(HOSTCC_NC) $(NC_CPPFLAGS) -isystem $(PREFIX)/include $(NC_CFLAGS) 	    $(NC_LDFLAGS) -L$(PREFIX)/lib -o $@ $< -lncursesw $(NC_LIBS)
+	chmod 755 $@
+
+install: $(PREFIX)/lib/libncursesw.a $(SYSROOT)/bin/tinfotest
 
 clean:
 	rm -rf $(PORTDIR)

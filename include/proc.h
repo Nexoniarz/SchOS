@@ -3,7 +3,18 @@
 #include "types.h"
 #include "traps.h"
 
-#define NVMA 64
+// Simultaneous mmap() regions per process.
+//
+// 64 was enough for every first-party program and for toybox, and not enough
+// for zsh: musl's allocator takes a fresh mapping per size class and does not
+// release them eagerly, so compinit -- which reads twelve hundred completion
+// functions -- ran out of slots and reported "fatal error: out of memory" on
+// a machine with a gigabyte free. The slots were the limit, not the memory.
+//
+// The table is inline in struct proc, so this is NPROC * NVMA * sizeof(struct
+// vma) of kernel memory, always resident. At 256 that is about 1 MB total,
+// which is worth it to stop a shell dying on a machine that has 1000 MB spare.
+#define NVMA 256
 
 struct vma {
   uint64 addr;

@@ -22,3 +22,15 @@ __stack_chk_fail(void)
     _xv6_exit();
     for (;;);
 }
+
+// exec() without an environment.
+//
+// The syscall is execve, three arguments, because that is what Linux numbers
+// 59 and what musl calls. The two-argument spelling stays because most of
+// cmd/ has no environment to pass and should not have to say so -- but it
+// says so *here*, explicitly, rather than leaving %rdx to chance.
+int
+exec(char *path, char **argv)
+{
+    return execve(path, argv, 0);
+}

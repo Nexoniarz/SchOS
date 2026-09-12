@@ -1,0 +1,14 @@
+# /etc/zsh/zshenv — read by every zsh, interactive or not, before anything else.
+#
+# Only things that must be true for a non-interactive shell as well. schinit
+# sets the console shell's environment from its job manifest, but a zsh started
+# any other way (a script, an ssh session one day) gets no such help.
+
+: ${TERM:=linux}
+: ${HOME:=/root}
+: ${PATH:=/bin:/usr/bin}
+export TERM HOME PATH
+
+# Where zsh's own functions live. Set here rather than compiled in so a second
+# version can be installed beside this one without either moving.
+fpath=(/usr/share/zsh/5.9/functions $fpath)

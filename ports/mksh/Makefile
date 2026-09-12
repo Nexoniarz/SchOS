@@ -20,8 +20,10 @@ download: $(TARBALL)
 
 $(SRCDIR): $(TARBALL)
 	mkdir -p $(PORTDIR)
+	rm -rf $@ $(PORTDIR)/mksh
 	tar -xzf $< -C $(PORTDIR)
 	mv $(PORTDIR)/mksh $@
+	touch $@
 
 # Order-only (|) on $(SRCDIR): the extracted tarball never changes, so a
 # directory mtime should not trigger a rebuild of an already-built shell.

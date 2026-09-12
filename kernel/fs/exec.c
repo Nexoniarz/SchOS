@@ -18,20 +18,39 @@
 extern int linux_syscall_map[];
 extern int linux_syscall_map_size;
 
+// envp may be null, which means "no environment" -- the same thing this
+// function used to do unconditionally.
 int
-exec(char *path, char **argv)
+exec(char *path, char **argv, char **envp)
 {
   uint64 _t0 = rdtsc();
   fsstat.exec_calls++;
   char *s, *last;
   int i, off;
-  uint64 argc, sz, sp, ustack[MAXARG+1];
+  uint64 argc, envc, sz, sp;
   struct elfhdr elf;
   struct inode *ip;
   struct proghdr ph;
   pml4e_t *pgdir, *oldpgdir;
-  uint64 stack_slots[MAXARG + 32];
   int slot;
+
+  // The three pointer arrays live on the heap, not on the kernel stack.
+  //
+  // Together they are about 1.8 KB, and KSTACKSIZE is 4096 -- with the call
+  // chain under this function running exec -> loaduvm -> readi -> SchFS ->
+  // btree, there is not 1.8 KB to spare. Putting them here overflowed the
+  // stack on the first exec after the environment was added, and the canary
+  // in param.h caught it on pid 1 before it could corrupt anything.
+  //
+  // One page holds all three with room over.
+  uint64 *scratch = (uint64*)kalloc();
+  if(!scratch)
+    return -1;
+  uint64 *ustack      = scratch;                      /* MAXARG+1  */
+  uint64 *estack      = ustack + MAXARG + 1;          /* MAXENV+1  */
+  uint64 *stack_slots = estack + MAXENV + 1;          /* the rest   */
+  _Static_assert((MAXARG + 1 + MAXENV + 1 + MAXARG + MAXENV + 32) * 8 <= 4096,
+                 "exec scratch does not fit in one page");
   uint64 max_sz = 0;
   uint64 rand_va = 0;
 
@@ -97,6 +116,19 @@ exec(char *path, char **argv)
     ustack[argc] = sp;
   }
 
+  // The environment, copied the same way and for the same reason: these
+  // strings live in the *old* address space, which is still mapped, and will
+  // not be once the new pgdir is installed.
+  for(envc = 0; envp && envp[envc]; envc++) {
+    if(envc >= MAXENV)
+      goto bad;
+    sp -= strlen(envp[envc]) + 1;
+    sp &= ~7;
+    if(copyout(pgdir, sp, envp[envc], strlen(envp[envc]) + 1) < 0)
+      goto bad;
+    estack[envc] = sp;
+  }
+
   // Push 16 pseudo-random bytes for AT_RANDOM.
   {
     uint8 randbuf[16];
@@ -117,13 +149,20 @@ exec(char *path, char **argv)
   }
   stack_slots[slot++] = 0;    // end of argv
 
-  stack_slots[slot++] = 0;    // end of envp (no environment)
+  // The environment used to be a single zero here, with the comment "(no
+  // environment)". Nothing on SchOS had one: not a shell, not a musl program
+  // that had just called execve with a perfectly good envp, not anything. So
+  // $TERM was unset, $PATH was whatever each program invented, and a variable
+  // exported in a shell did not survive the exec that was supposed to carry it.
+  for(i = 0; i < envc; i++)
+    stack_slots[slot++] = estack[i];
+  stack_slots[slot++] = 0;    // end of envp
 
   // Auxiliary vector — musl reads these for page size, clock, etc.
   stack_slots[slot++] = 6;    // AT_PAGESZ
   stack_slots[slot++] = 4096;
   stack_slots[slot++] = 17;   // AT_CLKTCK
-  stack_slots[slot++] = 100;
+  stack_slots[slot++] = USER_HZ;   // what times() is scaled to, not a literal
   stack_slots[slot++] = 23;   // AT_SECURE = 0 (not setuid)
   stack_slots[slot++] = 0;
   stack_slots[slot++] = 11;   // AT_UID
@@ -232,10 +271,12 @@ exec(char *path, char **argv)
 
   switchuvm(myproc());
   freevm(oldpgdir);
+  kfree((char*)scratch);
   fsstat.exec_cycles += rdtsc() - _t0;
   return 0;
 
  bad:
+  kfree((char*)scratch);
   if(pgdir)
     freevm(pgdir);
   if(ip){

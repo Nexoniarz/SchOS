@@ -51,6 +51,32 @@ Built from ports/mksh. Supplies /bin/sh. The MirOS Licence is permissive and
 requires the copyright notice be retained.
 
 --------------------------------------------------------------------------------
+zsh 5.9                                                       MIT-like
+--------------------------------------------------------------------------------
+Copyright (c) 1992-2017 Paul Falstad, Richard Coleman, Zoltan Hidvegi,
+Andrew Main, Peter Stephenson, Sven Wischnowsky, and others
+
+Built from ports/zsh. Installed as /bin/zsh and used as the interactive shell;
+/bin/sh remains mksh.
+
+zsh's LICENCE notes that a few shell functions are licensed under the GNU
+General Public Licence and states that, since no core function is affected,
+those files may simply be omitted. They are. ports/zsh/Makefile removes four
+files after extraction -- completions for darcs, qdbus, osc and zypper -- and
+refuses to install if any of them is still present. No GPL-licensed file is
+shipped in a SchOS image.
+
+--------------------------------------------------------------------------------
+ncurses 6.4                                                   MIT License
+--------------------------------------------------------------------------------
+Copyright 2018-2022 Thomas E. Dickey
+Copyright 1998-2018 Free Software Foundation, Inc.
+
+Built from ports/ncurses. Linked into zsh so that its line editor can drive a
+terminal, and into sysroot/bin/tinfotest. Built with --disable-database and
+compiled-in fallbacks, so no terminfo files are installed.
+
+--------------------------------------------------------------------------------
 lwIP 2.2.0                                                    BSD 3-Clause
 --------------------------------------------------------------------------------
 Copyright (c) 2001, 2002 Swedish Institute of Computer Science

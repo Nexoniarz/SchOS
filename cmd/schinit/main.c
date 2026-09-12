@@ -104,11 +104,21 @@ outn(int v)
 // Jobs
 // ---------------------------------------------------------------------------
 
+#define MAXENVV 16      // Environment lines honoured per job
+
 struct job {
     char label[MAXLABEL];
     char program[MAXPATH];
     char *argv[MAXARGS + 1];
     char argstore[MAXLINE];
+
+    // Environment, one "KEY=VALUE" per Environment line, repeatable. Stored
+    // as pointers into envstore so the job owns its own strings -- the parse
+    // buffer is gone by the time anything execs.
+    char *envp[MAXENVV + 1];
+    char  envstore[MAXLINE * 2];
+    int   envlen;
+    int   envn;
 
     char stdin_path[MAXPATH];
     char stdout_path[MAXPATH];
@@ -192,6 +202,27 @@ split_args(struct job *j, const char *value)
 // into sock_path rather than treated as a job key.
 // ---------------------------------------------------------------------------
 
+// One "KEY=VALUE" onto the job's environment. Repeatable, so a manifest reads
+//
+//     Environment = TERM=linux
+//     Environment = PATH=/bin:/usr/bin
+//
+// rather than inventing a separator that a value might contain.
+static void
+add_env(struct job *j, const char *kv)
+{
+    if (j->envn >= MAXENVV)
+        return;
+    int n = slen(kv);
+    if (j->envlen + n + 1 > (int)sizeof(j->envstore))
+        return;
+    char *dst = j->envstore + j->envlen;
+    scopy(dst, kv, n + 1);
+    j->envp[j->envn++] = dst;
+    j->envp[j->envn] = 0;
+    j->envlen += n + 1;
+}
+
 static char *
 trim(char *s)
 {
@@ -267,6 +298,7 @@ load_job(const char *path)
         else if (sieq(key, "Disabled"))       j->disabled = truthy(val);
         else if (sieq(key, "ThrottleInterval")) j->throttle = parse_int(val);
         else if (sieq(key, "ControllingTerminal")) j->own_tty = truthy(val);
+        else if (sieq(key, "Environment"))    add_env(j, val);
         else if (sieq(key, "StandardIn"))     scopy(j->stdin_path, val, MAXPATH);
         else if (sieq(key, "StandardOut"))    scopy(j->stdout_path, val, MAXPATH);
         else if (sieq(key, "StandardError"))  scopy(j->stderr_path, val, MAXPATH);
@@ -379,7 +411,7 @@ start_job(struct job *j)
         // exec.c enables the Linux ABI automatically for musl binaries. Do NOT
         // call enable_linux_abi() here: it would renumber the syscalls this
         // child still has to make.
-        exec(j->program, j->argv);
+        execve(j->program, j->argv, j->envn ? j->envp : 0);
 
         out("schinit: cannot exec "); out(j->program);
         out(" for "); out(j->label); out("\n");

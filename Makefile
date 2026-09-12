@@ -899,8 +899,9 @@ $(MKFS): tools/mkfs.c include/fs.h include/stat.h include/param.h
 # /etc/passwd and /etc/motd and should not become true of the boot
 # configuration as well.
 SCHINIT_JOBS = $(wildcard etc/schinit/*.job) etc/schinit/README
+ETC_ZSH      = $(wildcard etc/zsh/*)
 ETC_FILES    = $(wildcard etc/*)
-ETC_PLAIN    = $(filter-out etc/schinit,$(ETC_FILES))
+ETC_PLAIN    = $(filter-out etc/schinit etc/zsh,$(ETC_FILES))
 
 # The mark as characters, for anything that draws a logo into a terminal --
 # fastfetch takes it with --file-raw. Installed from docs/branding rather than
@@ -912,12 +913,13 @@ ETC_PLAIN    = $(filter-out etc/schinit,$(ETC_FILES))
 # anything with more room.
 LOGO_ASCII = docs/branding/Ascii/ascii_50.txt
 
-etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(LOGO_ASCII)
-	@mkdir -p $(SYSROOT)/etc/schinit $(SYSROOT)/usr/share/schos
+etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(ETC_ZSH) $(LOGO_ASCII)
+	@mkdir -p $(SYSROOT)/etc/schinit $(SYSROOT)/etc/zsh $(SYSROOT)/usr/share/schos
 	@cp $(ETC_PLAIN) $(SYSROOT)/etc/
 	@cp $(SCHINIT_JOBS) $(SYSROOT)/etc/schinit/
+	@cp $(ETC_ZSH) $(SYSROOT)/etc/zsh/
 	@cp $(LOGO_ASCII) $(SYSROOT)/usr/share/schos/logo.txt
-	@echo "installed $(words $(ETC_PLAIN)) /etc file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
+	@echo "installed $(words $(ETC_PLAIN)) /etc file(s), $(words $(ETC_ZSH)) zsh file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
 
 # The mount points. Created here rather than by init, because a mkdir on a
 # fresh SchFS is a whole transaction -- a copy-on-write rewrite of the path to
@@ -927,7 +929,7 @@ etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(LOGO_ASCII)
 #
 # Not committed as empty directories with a .gitkeep, because /sys and /run are
 # not mounted over and the marker file would be visible in them.
-SYSROOT_DIRS = dev proc sys run tmp
+SYSROOT_DIRS = dev proc sys run tmp root
 
 sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS)) etc-install
 	@mkdir -p $(addprefix $(SYSROOT)/, $(SYSROOT_DIRS))

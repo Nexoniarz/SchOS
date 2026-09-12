@@ -95,7 +95,11 @@ sys_mmap(void)
     for (int i = 0; i < NVMA; i++) {
         if (!myproc()->vma[i].used) { v = &myproc()->vma[i]; break; }
     }
-    if (!v) return -1;
+    // -ENOMEM, not -1. A bare -1 reaches musl as -EPERM, so a process that
+    // had simply used all NVMA slots was told "operation not permitted" --
+    // which sends you looking for a permission model this system does not
+    // have. malloc() turns either into NULL, but only one of them is a clue.
+    if (!v) return -ENOMEM;
 
     // Ignore non-zero hint addresses (not MAP_FIXED); always pick a fresh VA.
     // Bump-allocated: each mapping gets its own disjoint, exactly-length-sized

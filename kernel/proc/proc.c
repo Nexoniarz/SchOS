@@ -383,9 +383,20 @@ waitpid(int pid, int *status, int options)
       }
     }
 
-    if(!havekids || myproc()->killed){
+    // Two different failures, and they used to share one bare -1.
+    //
+    // musl reads a return in [-4095, -1] as -errno, so -1 arrived in
+    // userspace as EPERM: "operation not permitted". zsh's compinit calls
+    // wait, got that, printed "wait failed: operation not permitted", and
+    // abandoned the rest of /etc/zsh/zshrc -- which looked like a broken
+    // config file rather than a wait() that could not say what went wrong.
+    if(!havekids){
       release(&ptable.lock);
-      return -1;
+      return -ECHILD;          // nothing to wait for, which is not an error
+    }
+    if(myproc()->killed){
+      release(&ptable.lock);
+      return -EINTR;           // a signal arrived while waiting
     }
 
     if (options & 1) { // WNOHANG

@@ -6,6 +6,7 @@
 #   ports/mksh/    MirBSD Korn Shell — installed as sysroot/bin/sh
 #   ports/toybox/  core utilities — installed as sysroot/bin/<applet>
 #   ports/ncurses/ terminfo + screen library — link-time only, ships nothing
+#   ports/zsh/     the Z shell — installed as sysroot/bin/zsh, beside /bin/sh
 #
 # A port directory holds only a Makefile and optional patches/. Everything
 # generated lives in build/ports/<name>/ — see mk/port.mk for the contract.
@@ -29,6 +30,7 @@ mksh:      musl
 toybox:    musl
 fastfetch: musl
 ncurses:   musl
+zsh:       musl ncurses
 
 $(PORTS):
 	$(MAKE) -C $@
