@@ -22,6 +22,32 @@
 #define SOCK_STREAM     1
 #define SOCK_DGRAM      2
 
+// Flags ORed into socket()'s and accept4()'s `type`/`flags` argument. Linux's
+// values, because a musl program passes Linux's constants.
+#define SOCK_NONBLOCK   0x800      // O_NONBLOCK
+#define SOCK_CLOEXEC    0x80000    // O_CLOEXEC
+
+// setsockopt/getsockopt levels and names, Linux's numbering.
+//
+// Only what is listed here is accepted; anything else is answered with
+// ENOPROTOOPT rather than a success it did not earn. See the comment above
+// sys_setsockopt for why that is worth the risk of failing a caller that never
+// checked before.
+#define SOL_SOCKET      1
+#define IPPROTO_ICMP    1
+#define IPPROTO_TCP     6
+
+#define SO_REUSEADDR    2
+#define SO_TYPE         3
+#define SO_ERROR        4
+#define SO_BROADCAST    6
+#define SO_SNDBUF       7
+#define SO_RCVBUF       8
+#define SO_KEEPALIVE    9
+#define SO_ACCEPTCONN   30
+
+#define TCP_NODELAY     1
+
 #define UNIX_PATH_MAX   108
 
 #define SHUT_RD         0
@@ -93,6 +119,15 @@ struct socket {
   // Connections waiting to be accepted, on a listener.
   struct socket *queue[NBACKLOG];
   int   nqueue;
+
+  // Socket options that are genuinely honoured. Kept here rather than only in
+  // lwIP's pcb because getsockopt has to answer for an AF_UNIX socket too, and
+  // because a flag set before bind() has to survive until there is a pcb to
+  // apply it to.
+  int   o_reuseaddr;
+  int   o_keepalive;
+  int   o_broadcast;
+  int   o_nodelay;
 };
 
 #endif

@@ -134,6 +134,12 @@ SYSCALL(189,         48, sockshutdown)
 SYSCALL(190,         53, socketpair)
 SYSCALL(191,         54, setsockopt)
 SYSCALL(192,         55, getsockopt)
+// accept4() differs from accept() only by a flags argument carrying
+// SOCK_CLOEXEC/SOCK_NONBLOCK. It was an alias for accept, which silently
+// dropped both -- and it cannot be an alias now that they are honoured: accept
+// takes three arguments, so reading a fourth register from an accept() caller
+// reads whatever it last left there and invents a flag out of stack litter.
+SYSCALL(198,        288, accept4)
 
 // --- time ---
 SYSCALL( 28,         37, alarm)
@@ -288,6 +294,3 @@ SYSCALL_ALIAS( 289, signalfd4)
 SYSCALL_ALIAS( 290, eventfd2)
 SYSCALL_ALIAS( 295, readv)
 SYSCALL_ALIAS( 296, writev)
-// accept4() differs from accept() only in a flags argument naming
-// SOCK_CLOEXEC/SOCK_NONBLOCK, neither of which is honoured yet.
-SYSCALL_ALIAS( 288, accept)

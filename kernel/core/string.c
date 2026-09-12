@@ -70,6 +70,18 @@ strncmp(const char *p, const char *q, uint n)
   return (uchar)*p - (uchar)*q;
 }
 
+// Added when lwIP's DNS resolver started needing it: with LWIP_HAVE_LOOPIF on,
+// dns.c short-circuits the name "localhost" with a strcmp. The kernel had only
+// strncmp until then, deliberately -- see the note in kernel/net/lwip/shim/
+// string.h about not growing that shim into a libc.
+int
+strcmp(const char *p, const char *q)
+{
+  while(*p && *p == *q)
+    p++, q++;
+  return (uchar)*p - (uchar)*q;
+}
+
 char*
 strncpy(char *s, const char *t, int n)
 {

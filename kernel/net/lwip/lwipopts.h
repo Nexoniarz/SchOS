@@ -49,6 +49,18 @@
 #define LWIP_ETHERNET               1
 #define LWIP_ICMP                   1
 #define LWIP_RAW                    1
+
+// A loopback interface, so 127.0.0.1 is a real destination rather than an
+// address with no route. lwip_init() creates it; nothing else has to.
+//
+// LWIP_NETIF_LOOPBACK is the other half and is easy to miss: without it a
+// packet addressed to an interface's *own* address goes out of the wire and
+// never comes back. With NO_SYS=1 there is no thread to drain the loopback
+// queue either, so netif_poll_all() is called from the network thread -- see
+// kernel/net/net.c.
+#define LWIP_HAVE_LOOPIF            1
+#define LWIP_NETIF_LOOPBACK         1
+#define LWIP_LOOPBACK_MAX_PBUFS     8
 #define LWIP_UDP                    1
 #define LWIP_TCP                    1
 #define LWIP_DHCP                   1

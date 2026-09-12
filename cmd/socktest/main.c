@@ -150,7 +150,23 @@ test_errors(void)
           "connect() to a name nobody bound fails");
     close(s);
 
-    check(socket(AF_INET, SOCK_STREAM, 0) < 0, "AF_INET is refused, not faked");
+    // This used to assert that AF_INET was *refused*, which was true when this
+    // file was written and stopped being true the day AF_INET landed. It kept
+    // passing anyway, and the reason is worth keeping: socktest runs seconds
+    // after boot, DHCP had not bound yet, and inet_new() refused every socket
+    // until it did -- reported as ENFILE. So the check saw "< 0" and called it
+    // a pass for a reason that had nothing to do with what it was testing.
+    //
+    // Two lessons, both already written down elsewhere in this tree and both
+    // learned again here: a test that asserts a *failure* has to say which
+    // failure, and a green suite is not evidence until something has checked
+    // that it can go red.
+    //
+    // What is left are the refusals that are unconditionally true, whatever the
+    // link is doing.
+    check(socket(99, SOCK_STREAM, 0) < 0, "an unknown address family is refused");
+    check(socket(AF_INET, SOCK_STREAM, 99) < 0,
+          "AF_INET with a nonsense protocol is refused");
     check(socket(AF_UNIX, SOCK_DGRAM, 0) < 0, "SOCK_DGRAM is refused, not faked");
 
     // read/write on a plain file descriptor must not be mistaken for a socket,
@@ -283,6 +299,109 @@ test_big(void)
     check(ok, "and in the right order");
 }
 
+
+// ---------------------------------------------------------------------------
+// Socket options.
+//
+// Both calls used to succeed unconditionally: setsockopt was `return 0;` and
+// getsockopt wrote a zero for whatever was asked. So the only check that proves
+// anything is a *round trip* -- set a value, read it back, and see the value
+// rather than a zero -- plus one option that must be refused. A stub passes
+// "does setsockopt return 0"; it cannot pass both of these at once.
+// ---------------------------------------------------------------------------
+
+#define T_SOL_SOCKET   1
+#define T_SO_REUSEADDR 2
+#define T_SO_TYPE      3
+#define T_SO_RCVBUF    8
+#define T_SO_NOSUCH    0x7ffe        // not an option Linux defines either
+
+static void
+test_sockopt(void)
+{
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int val, len;
+
+    puts_("-- socket options\n");
+    if (fd < 0) { check(0, "socket()"); return; }
+
+    // SO_TYPE must report what this socket actually is, not zero.
+    val = -1; len = sizeof(val);
+    check(getsockopt(fd, T_SOL_SOCKET, T_SO_TYPE, &val, &len) == 0 &&
+          val == SOCK_STREAM, "getsockopt SO_TYPE says SOCK_STREAM");
+
+    // The round trip. A stub that ignores the set and zeroes the get fails here.
+    val = 1;
+    check(setsockopt(fd, T_SOL_SOCKET, T_SO_REUSEADDR, &val, sizeof(val)) == 0,
+          "setsockopt SO_REUSEADDR accepted");
+    val = -1; len = sizeof(val);
+    check(getsockopt(fd, T_SOL_SOCKET, T_SO_REUSEADDR, &val, &len) == 0 &&
+          val == 1, "getsockopt SO_REUSEADDR reads back 1");
+
+    // And back off again, so the answer is not just "always non-zero".
+    val = 0;
+    setsockopt(fd, T_SOL_SOCKET, T_SO_REUSEADDR, &val, sizeof(val));
+    val = -1; len = sizeof(val);
+    check(getsockopt(fd, T_SOL_SOCKET, T_SO_REUSEADDR, &val, &len) == 0 &&
+          val == 0, "and reads back 0 once cleared");
+
+    // A real buffer size, not zero.
+    val = -1; len = sizeof(val);
+    check(getsockopt(fd, T_SOL_SOCKET, T_SO_RCVBUF, &val, &len) == 0 && val > 0,
+          "getsockopt SO_RCVBUF is a real size");
+
+    // The refusal. This is the half that a permissive stub cannot fake.
+    val = 1;
+    check(setsockopt(fd, T_SOL_SOCKET, T_SO_NOSUCH, &val, sizeof(val)) < 0,
+          "setsockopt of an unknown option is refused");
+    len = sizeof(val);
+    check(getsockopt(fd, T_SOL_SOCKET, T_SO_NOSUCH, &val, &len) < 0,
+          "getsockopt of an unknown option is refused");
+
+    close(fd);
+}
+
+// ---------------------------------------------------------------------------
+// SOCK_NONBLOCK, end to end.
+//
+// Checking that socket() accepts the flag proves nothing -- it was accepted
+// before, and discarded. What proves it is a read that *returns* on a socket
+// with nothing in it, where a blocking socket would sleep forever.
+// ---------------------------------------------------------------------------
+
+#define T_SOCK_NONBLOCK 0x800
+#define T_F_GETFL       3
+#define T_O_NONBLOCK    04000
+
+static void
+test_nonblock(void)
+{
+    int sv[2];
+    char c;
+
+    puts_("-- SOCK_NONBLOCK\n");
+
+    if (socketpair(AF_UNIX, SOCK_STREAM | T_SOCK_NONBLOCK, 0, sv) < 0) {
+        check(0, "socketpair(SOCK_NONBLOCK)");
+        return;
+    }
+
+    check((fcntl(sv[0], T_F_GETFL, 0) & T_O_NONBLOCK) != 0,
+          "fcntl(F_GETFL) reports O_NONBLOCK");
+
+    // Nothing has been written, so a blocking read would never return. If this
+    // test hangs, the flag was dropped -- which is exactly what it used to be.
+    check(read(sv[0], &c, 1) < 0, "read on an empty non-blocking socket returns");
+
+    // And it still carries data, so the flag did not break the socket.
+    write(sv[1], "x", 1);
+    c = 0;
+    check(read(sv[0], &c, 1) == 1 && c == 'x', "and still delivers a byte");
+
+    close(sv[0]);
+    close(sv[1]);
+}
+
 int
 main(void)
 {
@@ -293,6 +412,8 @@ main(void)
     test_eof();
     test_socketpair();
     test_big();
+    test_sockopt();
+    test_nonblock();
 
     if (failures == 0)
         puts_("socktest: ALL CHECKS PASSED\n");

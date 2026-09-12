@@ -62,6 +62,9 @@
 #include "lwip/opt.h"
 #include "lwip/tcp.h"
 #include "lwip/udp.h"
+#include "lwip/raw.h"
+#include "lwip/icmp.h"
+#include "lwip/prot/ip4.h"
 #include "lwip/ip_addr.h"
 #include "lwip/pbuf.h"
 
@@ -84,9 +87,11 @@ struct dgram {
 struct inet_sock {
   int    inuse;
   int    type;               // SOCK_STREAM or SOCK_DGRAM
+  int    proto;              // 0, or IPPROTO_ICMP for a ping socket
 
   struct tcp_pcb *tpcb;
   struct udp_pcb *upcb;
+  struct raw_pcb *rpcb;      // SOCK_DGRAM + IPPROTO_ICMP
 
   // Receive ring. lwIP hands over pbufs from the network thread; a reader
   // drains bytes. Full means the sender is told to back off, which for TCP is
@@ -399,6 +404,77 @@ inet_udp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p,
   net_wake();
 }
 
+// ICMP, for ping sockets.
+//
+// Linux calls these "ping sockets": SOCK_DGRAM with IPPROTO_ICMP, giving an
+// unprivileged process the one thing raw sockets were used for. The contract is
+// that the caller reads and writes the ICMP message alone, and the kernel deals
+// with the IP header -- which is why this strips it on the way in, where
+// lwIP's raw layer hands over a pbuf that starts at the IP header.
+//
+// **Only echo replies are eaten.** raw_input runs before lwIP's own
+// icmp_input, so a callback that returned 1 for everything would swallow the
+// echo *requests* too and this machine would silently stop answering pings
+// from outside. Returning 0 leaves the packet for lwIP, which is exactly what
+// should happen to every ICMP message we did not ask for.
+//
+// No matching against the echo id: a reply goes to every open ICMP socket.
+// Linux rewrites the id per socket and filters on it, which matters when two
+// processes ping at once; with one ping at a time the difference is invisible,
+// and a socket that sees a reply to somebody else's request will read a
+// sequence number it never sent and ignore it.
+static u8_t
+inet_icmp_recv_cb(void *arg, struct raw_pcb *pcb, struct pbuf *p,
+                  const ip_addr_t *addr)
+{
+  struct inet_sock *is = arg;
+  (void)pcb;
+
+  if (is == 0 || p == NULL)
+    return 0;
+
+  // The IP header is variable length: IHL counts 32-bit words.
+  if (p->tot_len < sizeof(struct ip_hdr))
+    return 0;
+  struct ip_hdr *ih = (struct ip_hdr *)p->payload;
+  u16_t hlen = (u16_t)(IPH_HL(ih) * 4);
+  if (hlen < sizeof(struct ip_hdr) || p->tot_len < hlen + 8)
+    return 0;
+
+  // Type 0 is ICMP Echo Reply. Everything else -- including the requests this
+  // host must keep answering -- is left for lwIP.
+  u8_t type;
+  if (pbuf_copy_partial(p, &type, 1, hlen) != 1 || type != 0)
+    return 0;
+
+  u16_t icmplen = (u16_t)(p->tot_len - hlen);
+
+  if (icmplen <= rx_space(is) && dq_used(is) < NDGRAM) {
+    struct dgram *d = &is->dq[is->dhead % NDGRAM];
+    d->addr = addr ? ip4_addr_get_u32(ip_2_ip4(addr)) : 0;
+    d->port = 0;                       // ICMP has no ports
+    d->len  = icmplen;
+    is->dhead++;
+
+    // Copy the ICMP message out, skipping the IP header, across whatever pbuf
+    // chain it arrived in.
+    u16_t off = hlen;
+    while (off < p->tot_len) {
+      char tmp[64];
+      u16_t want = (u16_t)(p->tot_len - off);
+      if (want > sizeof(tmp)) want = sizeof(tmp);
+      if (pbuf_copy_partial(p, tmp, want, off) != want)
+        break;
+      rx_put(is, tmp, want);
+      off = (u16_t)(off + want);
+    }
+  }
+
+  pbuf_free(p);
+  net_wake();
+  return 1;                            // eaten
+}
+
 /* ------------------------------------------------------------------ */
 /* Allocation                                                          */
 /* ------------------------------------------------------------------ */
@@ -422,11 +498,13 @@ inet_alloc(int type)
 /* ------------------------------------------------------------------ */
 
 void *
-inet_new(int type)
+inet_new(int type, int proto)
 {
   if (type != SOCK_STREAM && type != SOCK_DGRAM)
     return 0;
-  if (!net_is_up())
+  // Ready, not *up*: see net_is_ready() in kernel/net/net.c. Requiring an
+  // address here made every socket() fail until DHCP answered.
+  if (!net_is_ready())
     return 0;
 
   lwip_sys_lock();
@@ -435,8 +513,21 @@ inet_new(int type)
     lwip_sys_unlock();
     return 0;
   }
+  is->proto = proto;
 
-  if (type == SOCK_STREAM) {
+  if (proto == IPPROTO_ICMP) {
+    // A ping socket. raw_new registers for one IP protocol number; the
+    // callback below filters to echo replies so lwIP keeps answering the
+    // requests this host receives. See inet_icmp_recv_cb.
+    is->rpcb = raw_new(IP_PROTO_ICMP);
+    if (is->rpcb == 0) {
+      is->inuse = 0;
+      lwip_sys_unlock();
+      return 0;
+    }
+    raw_recv(is->rpcb, inet_icmp_recv_cb, is);
+    raw_bind(is->rpcb, IP_ANY_TYPE);
+  } else if (type == SOCK_STREAM) {
     is->tpcb = tcp_new();
     if (is->tpcb == 0) {
       is->inuse = 0;
@@ -478,6 +569,58 @@ inet_bind(void *h, uint32 addr, uint16 port)
   if (e == ERR_USE)
     return -EADDRINUSE;
   return e == ERR_OK ? 0 : -EINVAL;
+}
+
+// Apply a socket option to the lwIP pcb behind this handle.
+//
+// Only the four that lwIP can genuinely honour. Everything else is refused by
+// the caller (kernel/sys/sys_net.c) before it reaches here, so this never has
+// to pretend.
+//
+// Called with the option already recorded on the struct socket, so a flag set
+// before bind() is not lost: lwIP's pcb exists from inet_new() onwards, which
+// is early enough for all four, but recording it there as well means
+// getsockopt has one answer and not two.
+int
+inet_setopt(void *h, int level, int name, int val)
+{
+  struct inet_sock *is = h;
+
+  lwip_sys_lock();
+  if (level == SOL_SOCKET) {
+    struct ip_pcb *p = (is->type == SOCK_STREAM) ? (struct ip_pcb *)is->tpcb
+                                                 : (struct ip_pcb *)is->upcb;
+    if (p == 0) { lwip_sys_unlock(); return -EINVAL; }
+    switch (name) {
+    case SO_REUSEADDR:
+      if (val) ip_set_option(p, SOF_REUSEADDR);
+      else     ip_reset_option(p, SOF_REUSEADDR);
+      break;
+    case SO_KEEPALIVE:
+      if (val) ip_set_option(p, SOF_KEEPALIVE);
+      else     ip_reset_option(p, SOF_KEEPALIVE);
+      break;
+    case SO_BROADCAST:
+      if (val) ip_set_option(p, SOF_BROADCAST);
+      else     ip_reset_option(p, SOF_BROADCAST);
+      break;
+    default:
+      lwip_sys_unlock();
+      return -ENOPROTOOPT;
+    }
+  } else if (level == IPPROTO_TCP && name == TCP_NODELAY) {
+    if (is->type != SOCK_STREAM || is->tpcb == 0) {
+      lwip_sys_unlock();
+      return -EINVAL;
+    }
+    if (val) tcp_nagle_disable(is->tpcb);
+    else     tcp_nagle_enable(is->tpcb);
+  } else {
+    lwip_sys_unlock();
+    return -ENOPROTOOPT;
+  }
+  lwip_sys_unlock();
+  return 0;
 }
 
 int
@@ -653,6 +796,38 @@ inet_sendto(void *h, char *buf, int n, uint addr, ushort port)
   if (n <= 0)
     return 0;
 
+  // ICMP. The caller hands over the ICMP message alone -- header, checksum and
+  // payload -- and lwIP puts the IP header on the front, which is what makes
+  // this a ping socket rather than a raw one.
+  //
+  // PBUF_IP rather than PBUF_TRANSPORT for the headroom: the IP header is what
+  // goes in front here, and asking for transport headroom would have lwIP
+  // reallocate to make room for it.
+  if (is->proto == IPPROTO_ICMP) {
+    if (is->rpcb == 0)
+      return -ENOTCONN;
+    if (addr == 0)
+      return -EDESTADDRREQ;
+
+    lwip_sys_lock();
+    struct pbuf *p = pbuf_alloc(PBUF_IP, (u16_t)n, PBUF_RAM);
+    if (p == 0) {
+      lwip_sys_unlock();
+      return -ENOBUFS;
+    }
+    pbuf_take(p, buf, (u16_t)n);
+
+    ip_addr_t ip;
+    ip_addr_set_ip4_u32(&ip, addr);
+    err_t e = raw_sendto(is->rpcb, p, &ip);
+
+    pbuf_free(p);
+    lwip_sys_unlock();
+    if (e == ERR_OK)
+      return n;
+    return e == ERR_RTE ? -ENETUNREACH : -EIO;
+  }
+
   if (is->type == SOCK_DGRAM) {
     lwip_sys_lock();
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)n, PBUF_RAM);
@@ -792,6 +967,11 @@ inet_close(void *h)
     udp_recv(is->upcb, 0, 0);
     udp_remove(is->upcb);
     is->upcb = 0;
+  }
+  if (is->rpcb) {
+    raw_recv(is->rpcb, 0, 0);
+    raw_remove(is->rpcb);
+    is->rpcb = 0;
   }
   is->inuse = 0;
   lwip_sys_unlock();

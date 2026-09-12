@@ -159,6 +159,88 @@ sockdup(struct socket *s)
   release(&stab.lock);
 }
 
+// ---------------------------------------------------------------------------
+// Socket options
+//
+// Only the options that are genuinely honoured appear here; everything else is
+// answered ENOPROTOOPT by the switch's default. That is deliberate and it is a
+// change of policy: both calls used to succeed unconditionally, which is the
+// worst of the three possible answers. A caller told "no" adapts; a caller told
+// "yes" falsely proceeds on the strength of it -- setting SO_RCVTIMEO and then
+// blocking forever in a read it believes will time out.
+//
+// The flags are recorded here as well as pushed into lwIP so that getsockopt
+// has one answer rather than two, and so that an AF_UNIX socket -- which has no
+// pcb and for which none of these mean anything -- can still give back what was
+// set, as POSIX requires.
+int
+sockopt_set(struct socket *s, int level, int name, int val)
+{
+  int r = 0;
+
+  acquire(&stab.lock);
+  if (level == SOL_SOCKET) {
+    switch (name) {
+    case SO_REUSEADDR: s->o_reuseaddr = !!val; break;
+    case SO_KEEPALIVE: s->o_keepalive = !!val; break;
+    case SO_BROADCAST: s->o_broadcast = !!val; break;
+    // Accepted and left at the size we have. Not the same lie as before:
+    // Linux is explicitly free to clamp these, and sockopt_get below reports
+    // the real figure rather than the requested one.
+    case SO_SNDBUF:
+    case SO_RCVBUF:    release(&stab.lock); return 0;
+    default:           release(&stab.lock); return -ENOPROTOOPT;
+    }
+  } else if (level == IPPROTO_TCP && name == TCP_NODELAY) {
+    if (s->type != SOCK_STREAM) { release(&stab.lock); return -EINVAL; }
+    s->o_nodelay = !!val;
+  } else {
+    release(&stab.lock);
+    return -ENOPROTOOPT;
+  }
+  int inet = (s->domain == AF_INET);
+  void *h  = s->inet;
+  release(&stab.lock);
+
+  // Outside the table lock: inet_setopt takes the lwIP lock, which is a
+  // sleeplock, and the same ordering rule the rest of this file follows.
+  if (inet && h)
+    r = inet_setopt(h, level, name, val);
+  return r;
+}
+
+int
+sockopt_get(struct socket *s, int level, int name, int *out)
+{
+  int r = 0;
+
+  acquire(&stab.lock);
+  if (level == IPPROTO_TCP && name == TCP_NODELAY) {
+    *out = s->o_nodelay;
+  } else if (level != SOL_SOCKET) {
+    r = -ENOPROTOOPT;
+  } else {
+    switch (name) {
+    case SO_TYPE:       *out = s->type; break;
+    case SO_ACCEPTCONN: *out = (s->state == SS_LISTENING); break;
+    case SO_REUSEADDR:  *out = s->o_reuseaddr; break;
+    case SO_KEEPALIVE:  *out = s->o_keepalive; break;
+    case SO_BROADCAST:  *out = s->o_broadcast; break;
+    // The real buffer, not a number somebody asked for.
+    case SO_SNDBUF:
+    case SO_RCVBUF:     *out = SOCKBUF; break;
+    // An honest zero rather than the blanket one it replaces: connect() here
+    // is blocking and reports failure as its own return value, so there is no
+    // deferred error for SO_ERROR to carry. It becomes a real field the day a
+    // non-blocking connect exists.
+    case SO_ERROR:      *out = 0; break;
+    default:            r = -ENOPROTOOPT; break;
+    }
+  }
+  release(&stab.lock);
+  return r;
+}
+
 const char *
 sockname(struct socket *s)
 {
@@ -254,7 +336,7 @@ sockwrite(struct socket *s, char *addr, int n)
 // ---------------------------------------------------------------------------
 
 struct socket *
-socknew(int domain, int type)
+socknew(int domain, int type, int proto)
 {
   struct socket *s;
 
@@ -276,7 +358,7 @@ socknew(int domain, int type)
   if(domain == AF_INET){
     // Outside the table lock: inet_new takes the lwIP lock, which is a
     // sleeplock, and sleeping while holding a spinlock is a panic.
-    s->inet = inet_new(type);
+    s->inet = inet_new(type, proto);
     if(s->inet == 0){
       sockclose(s);
       return 0;

@@ -25,6 +25,7 @@ int    memcmp(const void *, const void *, unsigned long);
 void  *memmove(void *, const void *, unsigned long);
 void  *memset(void *, int, unsigned long);
 int    strlen(const char *);
+int    strcmp(const char *, const char *);
 int    strncmp(const char *, const char *, unsigned long);
 char  *strncpy(char *, const char *, int);
 

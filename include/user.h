@@ -134,6 +134,7 @@ int socket(int domain, int type, int protocol);
 int bind(int fd, const struct sockaddr *addr, int addrlen);
 int listen(int fd, int backlog);
 int accept(int fd, struct sockaddr *addr, int *addrlen);
+int accept4(int fd, struct sockaddr *addr, int *addrlen, int flags);
 int connect(int fd, const struct sockaddr *addr, int addrlen);
 int socketpair(int domain, int type, int protocol, int sv[2]);
 int sendto(int fd, const void *buf, int len, int flags, const struct sockaddr*, int);

@@ -55,10 +55,27 @@ static int net_started;
 // something true to say rather than reporting 0.0.0.0 forever.
 static int net_bound;
 
+// Set once lwIP is initialised and this thread is running its timers. Distinct
+// from net_bound, and the distinction is not academic: inet_new() used to
+// require an *address* before it would hand out a socket, so every AF_INET
+// socket() failed until DHCP answered -- reported as ENFILE, which sends you to
+// look at the file table. It is also simply wrong for 127.0.0.1, which needs no
+// lease and no NIC.
+//
+// Creating a socket is not the same as having somewhere to send: a bind or a
+// connect with no route fails on its own, with an error that says so.
+static int net_ready;
+
 int
 net_is_up(void)
 {
     return net_bound;
+}
+
+int
+net_is_ready(void)
+{
+    return net_ready;
 }
 
 static void
@@ -69,6 +86,9 @@ net_thread(void)
     // before there is a process context means doing it somewhere that cannot
     // sleep if the allocator ever needs to.
     lwip_sys_init();
+    // From here a socket can be created: the pools exist and the timers are
+    // about to run. An address may still be minutes away, or never arrive.
+    net_ready = 1;
 
     lwip_sys_lock();
     lwip_init();
@@ -111,6 +131,10 @@ net_thread(void)
         lwip_sys_lock();
         moved = net_eth_poll();
         sys_check_timeouts();
+        // Loopback has no driver and no interrupt: a packet sent to 127.0.0.1
+        // sits on the loopif's queue until something drains it. With NO_SYS=1
+        // that something is this thread.
+        netif_poll_all();
 
         // Report each address once, when it first arrives. Anyone who has spent
         // an evening wondering whether the guest has an address at all wants
