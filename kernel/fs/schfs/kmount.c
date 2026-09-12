@@ -106,7 +106,16 @@ struct schfs_mount {
   struct sleeplock lock;
 
   // The explicit transaction bracket, per volume for the same reason.
+  //
+  // The pid is carried alongside the pointer, and both must match, because a
+  // `struct proc *` alone does not identify a process: ptable slots are
+  // recycled, so an exited owner's pointer compares equal to whichever
+  // unrelated process next lands in that slot. tx_mine() would then be true for
+  // a process that holds nothing, klock() would skip the lock entirely, and two
+  // callers would share one volume's scratch pages. A recycled slot always
+  // carries a new pid, so the pair is unambiguous.
   struct proc      *tx_owner;
+  int               tx_owner_pid;
   int               tx_depth;
   int               tx_dirty;
 };
@@ -124,13 +133,27 @@ static int               ksnap_home[SCHFS_SNAP_SLOTS];   // which volume slot
 static char             *ksnapcurblk[SCHFS_SNAP_SLOTS];
 static char             *ksnapdatablk[SCHFS_SNAP_SLOTS];
 
-// Seconds, for inode timestamps. The kernel has no wall clock wired up, so this
-// matches what fs.c does for the v1 filesystem rather than inventing a second,
-// differently-wrong answer.
+// Seconds since the epoch, for inode timestamps.
+//
+// This used to return uptime(), with a comment saying the kernel had no wall
+// clock. It has had one since time_init() started reading the RTC at boot, and
+// the stale comment outlived the condition it described -- which is how every
+// file created after boot ended up stamped 1970.
+//
+// Two errors, not one, and the second is the less obvious: uptime() counts
+// 10 ms *ticks*, and they were being used as *seconds*. A node created 60 ticks
+// (0.6 s) into boot therefore read back as 00:01:00, so the timestamps were not
+// merely offset, they ran a hundred times too fast.
+//
+// wallclock() is the one source (kernel/core/time.c), so this cannot disagree
+// with gettimeofday about what time it is -- which was the whole reason that
+// function exists.
 static uint64_t
 know(void)
 {
-  return (uint64_t)uptime();
+  uint64 sec;
+  wallclock(&sec, 0);
+  return (uint64_t)sec;
 }
 
 // Explicit transaction brackets.
@@ -220,7 +243,9 @@ writable_for(uint dev)
 static int
 tx_mine(struct schfs_mount *m)
 {
-  return m->tx_owner != 0 && m->tx_owner == myproc();
+  struct proc *p = myproc();
+  return m->tx_owner != 0 && p != 0 &&
+         m->tx_owner == p && m->tx_owner_pid == p->pid;
 }
 
 // Take a volume's lock unless this process already holds it through a bracket.
@@ -243,6 +268,26 @@ kunlock(uint dev)
     releasesleep(&m->lock);
 }
 
+// The bracket's state, for /proc/fsstat. A wedged filesystem looks exactly like
+// a slow one from userland -- every path hangs in acquiresleep with no way to
+// tell whether anything owns the lock. This says so.
+//
+// Read without the lock on purpose: the one time it matters is when the lock
+// cannot be taken, and a reporting path that blocks on the thing it is
+// reporting on is useless.
+void
+schfs_lockinfo(int slot, int *locked, int *owner_pid, int *depth)
+{
+  if (slot < 0 || slot >= SCHFS_VOL_SLOTS) {
+    *locked = *owner_pid = *depth = -1;
+    return;
+  }
+  struct schfs_mount *m = &kmnt[slot];
+  *locked    = m->mounted ? m->lock.locked : -1;
+  *owner_pid = m->tx_owner_pid;
+  *depth     = m->tx_depth;
+}
+
 void
 schfs_ktx_open(uint dev)
 {
@@ -253,9 +298,10 @@ schfs_ktx_open(uint dev)
     return;
   }
   acquiresleep(&m->lock);
-  m->tx_owner = myproc();
-  m->tx_depth = 1;
-  m->tx_dirty = 0;
+  m->tx_owner     = myproc();
+  m->tx_owner_pid = myproc() ? myproc()->pid : 0;
+  m->tx_depth     = 1;
+  m->tx_dirty     = 0;
 }
 
 int
@@ -271,8 +317,9 @@ schfs_ktx_close(uint dev)
 
   if (m->tx_dirty)
     r = schfs_vol_commit(&m->vol);
-  m->tx_dirty = 0;
-  m->tx_owner = 0;
+  m->tx_dirty     = 0;
+  m->tx_owner     = 0;
+  m->tx_owner_pid = 0;
   releasesleep(&m->lock);
   return r;
 }
@@ -460,6 +507,15 @@ kmount_slot(int slot, uint bdev)
   if (r == -5) {
     cprintf("schfs: no memory for the allocation map of device %d\n", bdev);
     return -ENOMEM;
+  }
+  if (r == -3) {
+    // Refused on purpose, and the wording matters: the volume is fine, this
+    // driver is the thing that is out of date. Older uberblocks may well be
+    // readable, and mounting one would quietly roll the filesystem back to
+    // before the upgrade -- so it is not offered.
+    cprintf("schfs: device %d was written by a newer SchFS than this one "
+            "understands; refusing rather than mounting a stale root\n", bdev);
+    return -ENOTSUP;
   }
   if (r != 0) {
     cprintf("schfs: device %d has a SchFS uberblock but an unreadable tree\n",

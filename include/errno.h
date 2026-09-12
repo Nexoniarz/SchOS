@@ -57,6 +57,9 @@
 #define EISCONN        106   // Transport endpoint is already connected
 #define ENODATA         61   // No data available -- no such attribute
 #define ENOBUFS        105   // No buffer space available
+#define ENOTSUP         95   // Operation not supported
+#define ENETDOWN       100   // Network is down
+#define ENETUNREACH    101   // Network is unreachable
 #define ENOTCONN       107   // Transport endpoint is not connected
 #define ECONNREFUSED   111   // Connection refused
 

@@ -34,24 +34,66 @@ uber_crc(struct schfs_uberblock *u)
     return c;
 }
 
-static int
-uber_valid(struct schfs_uberblock *u)
+// What this uberblock is, which is not the same question as whether it is good.
+//
+// This used to be one predicate returning "valid" or not, and a version
+// mismatch answered the same as a failed checksum. That conflates two states
+// the caller has to treat in opposite ways:
+//
+//   A damaged uberblock means TRY THE NEXT ONE. That is what the ring is for,
+//   and falling back to an older generation is exactly right -- it is crash
+//   recovery, and the older root is a consistent filesystem.
+//
+//   An uberblock this driver is too old to understand means STOP. Falling back
+//   mounts a *stale* filesystem: every commit made since the volume was
+//   upgraded is silently discarded, and the mount succeeds, so nobody finds
+//   out. That is data loss reported as success, which is the worst outcome
+//   available here.
+//
+// The order of the checks is the order of the questions. Is it ours (magic);
+// is it intact (crc); can we read it (version, features); does it make sense
+// (root in range). Compatibility is asked before sanity on purpose -- the
+// fields a sanity check reads are only meaningfully placed if the format is
+// one we know.
+enum uber_state {
+    UBER_BAD = 0,       // not SchFS, or damaged -- keep looking
+    UBER_OK,            // ours, and fully usable
+    UBER_RO,            // ours, sound, but carries ro_compat bits we lack
+    UBER_TOO_NEW,       // ours, sound, and beyond this driver -- stop the scan
+};
+
+static enum uber_state
+uber_check(struct schfs_uberblock *u)
 {
     if (u->magic != SCHFS_MAGIC)
-        return 0;
-    if (u->version != SCHFS_VERSION)
-        return 0;
-    // A volume made with a different block size would otherwise be read with
-    // every offset wrong, which looks exactly like corruption.
-    if (u->blocksize != SCHFS_BLKSIZE)
-        return 0;
+        return UBER_BAD;
     if (uber_crc(u) != u->crc)
-        return 0;
+        return UBER_BAD;
+
+    // From here the block is certainly ours and certainly landed intact, so
+    // anything wrong with it is a statement about the *format*, not the media.
+    if (u->version > SCHFS_VERSION)
+        return UBER_TOO_NEW;
+    // A different block size is not damage either: every offset would be read
+    // wrong, which is precisely what an incompatible format means.
+    if (u->blocksize != SCHFS_BLKSIZE)
+        return UBER_TOO_NEW;
+    if (u->feature_incompat & ~SCHFS_FEAT_INCOMPAT_SUPP)
+        return UBER_TOO_NEW;
+
     // Self-consistency: a root inside the ring or past the end of the device is
     // a corrupt uberblock that happens to checksum, not a usable one.
     if (u->root < SCHFS_FIRST_BLOCK || u->root >= u->total_blocks)
-        return 0;
-    return 1;
+        return UBER_BAD;
+
+    // Read-only is a real mount, so it is decided last -- after everything that
+    // would have refused outright.
+    if (u->feature_ro_compat & ~SCHFS_FEAT_RO_COMPAT_SUPP)
+        return UBER_RO;
+
+    // feature_compat is deliberately not consulted. Unknown bits there are
+    // unknown on purpose; that is what the class means.
+    return UBER_OK;
 }
 
 static void
@@ -89,6 +131,8 @@ schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
     int      seen      = 0;         // valid uberblocks found, at any generation
     uint64_t ceiling   = ~0ULL;     // consider only generations below this
     int      spaced    = 0;         // the allocation map is built and owned
+    uint64_t too_new   = 0;         // newest generation this driver cannot read
+    int      ro_forced = 0;         // the adopted root carries ro_compat bits
 
     v->dev = *dev;
     v->ctx = *x;
@@ -116,8 +160,19 @@ schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
                     io_errors++;    // count each slot once, on the first sweep
                 continue;           // an unreadable slot is not fatal: try the rest
             }
-            if (!uber_valid(u))
-                continue;
+            {
+                enum uber_state st = uber_check(u);
+                if (st == UBER_TOO_NEW) {
+                    // Recorded, not mounted, and not skipped past. Counted on
+                    // the first sweep only, like io_errors: later sweeps walk
+                    // the same slots with a lower ceiling.
+                    if (ceiling == ~0ULL && u->generation > too_new)
+                        too_new = u->generation;
+                    continue;
+                }
+                if (st == UBER_BAD)
+                    continue;
+            }
             if (u->generation >= ceiling)
                 continue;           // already tried, and rejected
             if (best_slot < 0 || u->generation > best_gen) {
@@ -130,6 +185,15 @@ schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
 
         if (best_slot < 0)
             break;                  // nothing older left to try
+
+        // Refuse rather than mount something older than a root we could not
+        // read. The candidate below is a perfectly good filesystem; it is just
+        // not the *current* one, and mounting it would discard every commit
+        // made since the volume was written by a newer driver -- silently, and
+        // with the mount reporting success.
+        if (too_new > best_gen)
+            return -3;
+
         ceiling = best_gen;         // next round considers strictly older ones
 
         // Re-read the winner rather than keeping a copy of it.
@@ -140,8 +204,14 @@ schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
         // very first boot. Re-reading costs one block read per candidate.
         if (v->dev.bread(v->dev.ctx, SCHFS_UBER_START + best_slot, u) != 0)
             goto next;
-        if (!uber_valid(u))
-            goto next;              /* changed under us, or a flaky device */
+        {
+            enum uber_state st = uber_check(u);
+            if (st == UBER_TOO_NEW)
+                return -3;          /* rewritten under us by a newer driver */
+            if (st == UBER_BAD)
+                goto next;          /* changed under us, or a flaky device */
+            ro_forced = (st == UBER_RO);
+        }
 
         vol_from_uber(v, u, best_slot);
         v->readonly = 1;            // until an allocation map exists, below
@@ -178,7 +248,11 @@ schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
             if (schfs_space_scan(v) != 0)
                 goto next;
             v->free_blocks = v->space.free_blocks;
-            v->readonly    = 0;
+            // A volume carrying ro_compat bits we do not implement stays
+            // read-only even though the map is now good: writing would leave
+            // whatever structure those bits describe stale, and stale is worse
+            // than absent because nothing would notice.
+            v->readonly    = ro_forced;
         }
         // Which attributes are indexed, so attr.c can answer without a lookup
         // on every write. A volume with no indexes -- every volume until
@@ -194,6 +268,8 @@ schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
     // Nothing usable. Distinguish "not a SchFS volume" from "a SchFS volume
     // that cannot be read", because the first is an ordinary answer to a probe
     // and the second is a damaged disk somebody needs to hear about.
+    if (too_new)
+        return -3;
     if (io_errors == SCHFS_UBER_COUNT)
         return -2;
     return seen ? -2 : -1;

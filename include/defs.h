@@ -181,6 +181,7 @@ int             schfs_kreaddir_from_dev(uint dev, uint64 dir, uint64 start_hash,
                               unsigned, uint64, void *),
                     void *arg);
 uint64          schfs_kroot(uint dev);
+void            schfs_lockinfo(int slot, int *locked, int *owner_pid, int *depth);
 int             schfs_kinfo(char *buf, int cap);
 
 // Write side. Each is one transaction and is durable by the time it returns,
@@ -366,7 +367,7 @@ int             pipewrite(struct pipe*, char*, int);
 // net/unix.c
 struct socket;
 void            sockinit(void);
-struct socket*  socknew(int domain, int type);
+struct socket*  socknew(int domain, int type, int proto);
 void            sockclose(struct socket*);
 void            sockdup(struct socket*);
 int             sockread(struct socket*, char*, int);
@@ -389,13 +390,19 @@ int             socksendto(struct socket*, char *buf, int n,
 int             sockbind_in(struct socket*, uint addr, ushort port);
 int             sockconnect_in(struct socket*, uint addr, ushort port);
 int             sock_domain(struct socket*);
+// Socket options. The syscall layer does the user-memory marshalling and these
+// do the work, because struct socket's fields live in kernel/net/unix.c and the
+// syscall layer deliberately cannot see them.
+int             sockopt_set(struct socket*, int level, int name, int val);
+int             sockopt_get(struct socket*, int level, int name, int *out);
 
 // net/inet.c -- AF_INET on lwIP's raw API. Called only from net/unix.c, which
 // is where the per-domain dispatch lives.
 void            inet_init(void);
-void*           inet_new(int type);
+void*           inet_new(int type, int proto);
 int             inet_bind(void *h, uint addr, ushort port);
 int             inet_listen(void *h, int backlog);
+int             inet_setopt(void *h, int level, int name, int val);
 void*           inet_accept(void *h);
 int             inet_connect(void *h, uint addr, ushort port);
 int             inet_read(void *h, char *buf, int n);
@@ -464,6 +471,7 @@ void*           memset(void*, int, uint64);
 char*           safestrcpy(char*, const char*, int);
 int             strlen(const char*);
 int             strnlen(const char*, int);
+int             strcmp(const char*, const char*);
 int             strncmp(const char*, const char*, uint64);
 char*           strncpy(char*, const char*, int);
 
@@ -517,6 +525,7 @@ int             diskwrite(struct inode*, uint64, char*, int);
 // net_is_up reports whether an address has been obtained.
 void            netinit(void);
 int             net_is_up(void);
+int             net_is_ready(void);
 int             net_info(char *buf, int cap);
 
 // net/lwip/ -- the port layer and the Ethernet interfaces, called only from

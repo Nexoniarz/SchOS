@@ -791,6 +791,14 @@ main(int argc, char **argv)
                 "volume, or never successfully written\n", imgpath);
         return 1;
     }
+    if (r == -3) {
+        fprintf(stderr, "schfs_fsck: %s: written by a newer SchFS than this "
+                "tool understands (this tool: version %d)\n",
+                imgpath, SCHFS_VERSION);
+        fprintf(stderr, "schfs_fsck: refusing -- older uberblocks may be "
+                "readable, but they are a stale filesystem\n");
+        return 1;
+    }
     if (r != 0) {
         fprintf(stderr, "schfs_fsck: %s: newest uberblock names an unreadable "
                 "tree root\n", imgpath);
