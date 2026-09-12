@@ -145,6 +145,38 @@ net_is_ready(void)
     return net_ready;
 }
 
+// An interface's address and netmask, in network byte order, for callers that
+// have no business including lwIP's headers -- kernel/net/netlink.c is the one
+// that needs them. Zero when nothing is bound yet, which is a real answer: an
+// interface without a lease has no address to report.
+uint
+netif_addr4(struct netif *nif)
+{
+    return nif ? ip4_addr_get_u32(netif_ip4_addr(nif)) : 0;
+}
+
+uint
+netif_mask4(struct netif *nif)
+{
+    return nif ? ip4_addr_get_u32(netif_ip4_netmask(nif)) : 0;
+}
+
+// Network to host and back, for a 32-bit quantity. The kernel is little-endian
+// and the wire is big-endian; lwIP's own macros are not reachable outside the
+// files that include its headers.
+uint
+ntohl_u32(uint v)
+{
+    return ((v & 0xFF) << 24) | ((v & 0xFF00) << 8) |
+           ((v >> 8) & 0xFF00) | ((v >> 24) & 0xFF);
+}
+
+uint
+htonl_u32(uint v)
+{
+    return ntohl_u32(v);
+}
+
 static void
 net_thread(void)
 {

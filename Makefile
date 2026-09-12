@@ -60,7 +60,7 @@ KERN_FS  += $(addprefix $(BUILD)/kernel/fs/schfs/, \
 # Sockets. Unix domain only for now; an IP stack becomes more files here
 # rather than a reshaping of what is already written.
 KERN_NET  = $(addprefix $(BUILD)/kernel/net/, \
-              unix.o net.o inet.o)
+              unix.o net.o inet.o netlink.o)
 
 # lwIP: the TCP/IP stack, BSD-3-clause, unpacked by ports/lwip into
 # build/ports/lwip/src. It is compiled straight into the kernel rather than

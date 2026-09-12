@@ -18,9 +18,16 @@
 #define AF_UNIX         1
 #define AF_LOCAL        1
 #define AF_INET         2
+// Linux's number, because a musl program passes Linux's constant. getifaddrs()
+// is implemented over this, which is why it exists here: enumerating interfaces
+// is something every networked program does and nothing else offers.
+#define AF_NETLINK      16
+#define PF_NETLINK      AF_NETLINK
+#define NETLINK_ROUTE   0
 
 #define SOCK_STREAM     1
 #define SOCK_DGRAM      2
+#define SOCK_RAW        3
 
 // Flags ORed into socket()'s and accept4()'s `type`/`flags` argument. Linux's
 // values, because a musl program passes Linux's constants.
@@ -76,6 +83,80 @@ struct sockaddr_in {
   uint32 sin_addr;
   char   sin_zero[8];
 };
+
+// ---------------------------------------------------------------------------
+// rtnetlink, enough of it for getifaddrs(3)
+//
+// Every structure below is Linux's, byte for byte, because musl parses what it
+// is handed with Linux's own headers. They are not ours to design.
+//
+// What musl actually does (src/network/netlink.c) is the whole specification
+// this has to meet: open PF_NETLINK/SOCK_RAW/NETLINK_ROUTE, send an
+// nlmsghdr+rtgenmsg asking RTM_GETLINK with NLM_F_DUMP, read replies until
+// NLMSG_DONE, then do it again for RTM_GETADDR on the same socket.
+// ---------------------------------------------------------------------------
+
+struct nlmsghdr {
+  uint32 nlmsg_len;
+  uint16 nlmsg_type;
+  uint16 nlmsg_flags;
+  uint32 nlmsg_seq;
+  uint32 nlmsg_pid;
+};
+
+struct rtgenmsg { uchar rtgen_family; };
+
+struct ifinfomsg {
+  uchar  ifi_family;
+  uchar  __ifi_pad;
+  uint16 ifi_type;              // ARPHRD_*
+  int32  ifi_index;
+  uint32 ifi_flags;             // IFF_*
+  uint32 ifi_change;
+};
+
+struct ifaddrmsg {
+  uchar  ifa_family;
+  uchar  ifa_prefixlen;
+  uchar  ifa_flags;
+  uchar  ifa_scope;
+  uint32 ifa_index;
+};
+
+struct rtattr {
+  uint16 rta_len;
+  uint16 rta_type;
+};
+
+#define NLMSG_ERROR     2
+#define NLMSG_DONE      3
+#define NLM_F_REQUEST   0x001
+#define NLM_F_MULTI     0x002
+#define NLM_F_DUMP      0x300
+
+#define RTM_NEWLINK     16
+#define RTM_GETLINK     18
+#define RTM_NEWADDR     20
+#define RTM_GETADDR     22
+
+#define IFLA_ADDRESS     1
+#define IFLA_IFNAME      3
+#define IFA_ADDRESS      1
+#define IFA_LOCAL        2
+#define IFA_LABEL        3
+
+#define ARPHRD_ETHER     1
+#define ARPHRD_LOOPBACK  772
+
+#define IFF_UP           0x1
+#define IFF_LOOPBACK     0x8
+#define IFF_RUNNING      0x40
+#define IFF_BROADCAST    0x2
+#define IFF_MULTICAST    0x1000
+
+// Both are four-byte aligned on every architecture Linux supports.
+#define NLMSG_ALIGN(n)  (((n) + 3) & ~3)
+#define RTA_ALIGN(n)    (((n) + 3) & ~3)
 
 #ifdef _KERNEL_SOCKET_INTERNALS
 

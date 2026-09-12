@@ -539,6 +539,13 @@ int             net_eth_poll(void);
 int             net_eth_count(void);
 void            net_eth_counts(int i, uint64 *rx, uint64 *tx);
 struct netif   *net_eth_netif(int i);
+uint            netif_addr4(struct netif *);
+uint            netif_mask4(struct netif *);
+uint            ntohl_u32(uint);
+uint            htonl_u32(uint);
+// rtnetlink: turn one request into a whole dump. See kernel/net/netlink.c.
+int             netlink_request(const char *req, uint reqlen,
+                                char *out, uint outcap);
 struct device  *net_eth_device(int i);
 
 // registry.c

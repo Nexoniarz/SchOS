@@ -261,6 +261,25 @@ sockread(struct socket *s, char *addr, int n)
   if(s->domain == AF_INET)
     return inet_read(s->inet, addr, n);
 
+  // Netlink never blocks: the answer was generated when the request was sent,
+  // so an empty buffer means the caller has already drained this dump rather
+  // than that more is coming. Blocking here would hang a getifaddrs() that
+  // asked one question too many.
+  if(s->domain == AF_NETLINK){
+    acquire(&stab.lock);
+    uint have = s->nwrite - s->nread;
+    if(have == 0){
+      release(&stab.lock);
+      return -EAGAIN;
+    }
+    if((uint)n > have)
+      n = (int)have;
+    memmove(addr, s->data + s->nread, (uint)n);
+    s->nread += (uint)n;
+    release(&stab.lock);
+    return n;
+  }
+
   acquire(&stab.lock);
   while(s->nread == s->nwrite && !s->peer_closed){
     if(myproc()->killed || s->state == SS_FREE){
@@ -293,6 +312,20 @@ sockwrite(struct socket *s, char *addr, int n)
     return -EINVAL;
   if(s->domain == AF_INET)
     return inet_write(s->inet, addr, n);
+
+  // A netlink request is answered immediately, into this socket's own buffer
+  // rather than a peer's -- there is no peer. Doing the work here is what lets
+  // the read that follows never block, which matters because musl reads with
+  // MSG_DONTWAIT and treats a short read as the end of the dump.
+  if(s->domain == AF_NETLINK){
+    acquire(&stab.lock);
+    s->nread = s->nwrite = 0;
+    int got = netlink_request(addr, (uint)n, s->data, SOCKBUF);
+    if(got > 0)
+      s->nwrite = (uint)got;
+    release(&stab.lock);
+    return n;                    /* the request was consumed whole */
+  }
 
   acquire(&stab.lock);
 
@@ -340,12 +373,22 @@ socknew(int domain, int type, int proto)
 {
   struct socket *s;
 
-  if(domain != AF_UNIX && domain != AF_INET)
+  if(domain != AF_UNIX && domain != AF_INET && domain != AF_NETLINK)
     return 0;
   // AF_UNIX is stream-only here; AF_INET has datagrams too, and inet_new is
   // what decides whether it can serve the type asked for.
   if(domain == AF_UNIX && type != SOCK_STREAM)
     return 0;
+  // AF_NETLINK carries whole messages and musl asks for SOCK_RAW; SOCK_DGRAM is
+  // accepted too because Linux does. NETLINK_ROUTE is the only protocol served
+  // -- see kernel/net/netlink.c, which answers RTM_GETLINK and RTM_GETADDR and
+  // nothing else.
+  if(domain == AF_NETLINK){
+    if(type != SOCK_RAW && type != SOCK_DGRAM)
+      return 0;
+    if(proto != NETLINK_ROUTE)
+      return 0;
+  }
 
   acquire(&stab.lock);
   s = alloc_locked(type);

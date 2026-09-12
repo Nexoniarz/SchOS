@@ -131,7 +131,7 @@ SYSCALL_DEFINE(socket)
     argint(1, &type);
     argint(2, &protocol);
 
-    if (domain != AF_UNIX && domain != AF_INET)
+    if (domain != AF_UNIX && domain != AF_INET && domain != AF_NETLINK)
         return -EAFNOSUPPORT;
 
     // SOCK_CLOEXEC / SOCK_NONBLOCK ride in the high bits of `type`. Split them
@@ -144,6 +144,11 @@ SYSCALL_DEFINE(socket)
     if (domain == AF_UNIX && type != SOCK_STREAM)
         return -EPROTOTYPE;
     if (domain == AF_INET && type != SOCK_STREAM && type != SOCK_DGRAM)
+        return -EPROTOTYPE;
+    // AF_NETLINK takes SOCK_RAW or SOCK_DGRAM and its own protocol numbering;
+    // socknew checks both, because which protocols exist is the socket layer's
+    // business rather than this one's.
+    if (domain == AF_NETLINK && type != SOCK_RAW && type != SOCK_DGRAM)
         return -EPROTOTYPE;
 
     // Protocol 0 means "the default for this type". The one non-default we
