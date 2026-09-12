@@ -5,11 +5,48 @@ Three files and a folder of marks. No build step, no dependencies, no
 framework — open `index.html` and it works, including from a `file://` URL.
 
 ```
-index.html    the page
+index.html    the front page
+docs.html     the documentation reader
 style.css     the palette, transcribed from include/theme.h
-app.js        two behaviours: the boot log types, sections fade in
-Assets/       shift.svg (the logo), uberblock.svg (SchFS), guru.svg (PSOGM)
+app.js        the front page: the boot log types, sections fade in
+docs.js       the Markdown renderer and the doc index
+Assets/       shift.svg (logo), uberblock.svg (SchFS), guru.svg (PSOGM),
+              pride.svg
 ```
+
+## The docs reader
+
+`docs.html` renders the Markdown in `docs/` in the site's own theme, with the
+index down the left and a table of contents down the right. Links between
+documents are rewritten to stay inside the reader, so `../history/schfs.md`
+in an architecture page navigates rather than downloads.
+
+The parser is about 150 lines in `docs.js` and handles what `docs/` actually
+uses: headings, fenced code, tables, lists, quotes, rules and inline marks.
+A Markdown library would be larger than everything else here put together.
+Every document is escaped before a single tag is emitted — the only HTML that
+reaches the page is HTML `docs.js` wrote.
+
+**This one page needs a server.** Browsers refuse `fetch()` on `file://` for
+the same reason they refuse it cross-origin, so opening `docs.html` from a
+file gives a panel explaining that instead of the docs. Everything else works
+from a file. To read them locally:
+
+```sh
+cd /home/nexoniarz/Dokumenty/Projects/SchOS
+python3 -m http.server 8000
+# then http://localhost:8000/docs/Website/docs.html
+```
+
+Adding a document means adding one line to the `DOCS` array in `docs.js`. The
+reader will only load a path that appears there.
+
+## The flag
+
+`Assets/pride.svg` is in the top bar and in the footer, on both pages, and it
+is not seasonal. Support with an end date is marketing; this is a project that
+belongs to whoever writes it. It is also deliberately small — the site is
+about an operating system, and the flag is a statement, not a subject.
 
 ## The rules it follows
 

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs — SchOS</title>
+<meta name="description" content="The SchOS documentation: architecture, guides, plans and the history of the bugs worth remembering.">
+<link rel="icon" href="Assets/shift.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="reading">
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="index.html">
+      <img src="Assets/shift.svg" alt="">
+      SchOS
+    </a>
+    <a class="pride" href="#pride-note" title="SchOS stands with the LGBTQIAP+ community — every month of the year">
+      <img src="Assets/pride.svg" alt="Progress Pride flag">
+    </a>
+    <nav>
+      <a href="index.html">Home</a>
+      <a href="docs.html" class="on">Docs</a>
+    </nav>
+  </div>
+</header>
+
+<div class="docshell">
+  <aside class="sidebar" aria-label="Documentation index">
+    <div class="sticky">
+      <nav id="docnav"></nav>
+    </div>
+  </aside>
+
+  <main>
+    <article id="doc" class="prose" aria-live="polite">
+      <p class="loading">Loading…</p>
+    </article>
+  </main>
+
+  <aside class="rail" aria-label="On this page">
+    <div class="sticky">
+      <nav id="toc" hidden></nav>
+    </div>
+  </aside>
+</div>
+
+<footer>
+  <div class="wrap">
+    <span>SchOS — kernel <b>SchIFT</b>, filesystem <b>SchFS</b>.</span>
+    <span class="mono">Apache-2.0, with the xv6-derived core under MIT.</span>
+    <span class="pride-note" id="pride-note">
+      <img src="Assets/pride.svg" alt="">
+      Built by, and for, people of every orientation and gender identity.
+      The flag stays up all year.
+    </span>
+  </div>
+</footer>
+
+<script src="docs.js"></script>
+</body>
+</html>

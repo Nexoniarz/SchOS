@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 18" width="28" height="18" role="img" aria-labelledby="pride-title">
+  <title id="pride-title">Progress Pride flag</title>
+  <desc>The six-stripe rainbow with the Progress chevron: white, pink and light
+  blue for trans people, brown and black for queer people of colour and for
+  those lost to AIDS. It sits in the top bar every day of the year, which is
+  the whole point of it.</desc>
+
+  <!-- the six -->
+  <rect width="28" height="3" y="0"  fill="#E40303"/>
+  <rect width="28" height="3" y="3"  fill="#FF8C00"/>
+  <rect width="28" height="3" y="6"  fill="#FFED00"/>
+  <rect width="28" height="3" y="9"  fill="#008026"/>
+  <rect width="28" height="3" y="12" fill="#24408E"/>
+  <rect width="28" height="3" y="15" fill="#732982"/>
+
+  <!-- the chevron: nested, outermost first, so each one leaves a band -->
+  <polygon points="0,0 0,18 13,9" fill="#FFFFFF"/>
+  <polygon points="0,0 0,18 11,9" fill="#FFAFC8"/>
+  <polygon points="0,0 0,18 9,9"  fill="#74D7EE"/>
+  <polygon points="0,0 0,18 7,9"  fill="#613915"/>
+  <polygon points="0,0 0,18 5,9"  fill="#000000"/>
+</svg>
