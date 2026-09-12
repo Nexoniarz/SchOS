@@ -47,6 +47,7 @@ schos/
 │                 can be re-fetched sparsely. Copying from it is governed by
 │                 the per-file licence check in docs/licensing.md §3 --
 │                 NetBSD is not uniformly licensed.
+├─ shell.nix      NixOS development shell: the whole toolchain in one file
 ├─ docs/          architecture/ what it is   plan/    what's next
 │                 guides/      how to work   history/ why it's like this
 └─ build/         ALL generated output (see below)

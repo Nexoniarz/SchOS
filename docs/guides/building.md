@@ -22,6 +22,25 @@ make qemu     # build and boot it
 | `curl`, `tar` | fetching ports | Git Bash | present | present | present |
 | `xorriso` **or** `mkisofs` | `make iso` only | `scoop install cdrtools` | `xorriso` | `brew install xorriso` | `pkg install xorriso` |
 
+On NixOS, `nix-shell` supplies every row above — see below.
+
+## NixOS
+
+```sh
+nix-shell        # then: make, make qemu, make iso
+```
+
+`shell.nix` in the repository root declares the lot. Worth using rather than
+assembling it by hand, for one specific reason: **`make` falls back to the GNU
+toolchain for the kernel but the UEFI loader genuinely cannot be built without
+clang and `lld-link`.** A machine with only gcc therefore produces a kernel that
+builds and a loader that silently stays whatever it already was — which left a
+stale boot splash on this tree for half a day before anyone looked at the
+screen rather than the build output.
+
+PowerShell is the one thing the shell does not supply, and `tools/windows/`
+needs it. See the note at the end of this file.
+
 A host C compiler (`cc`) is also needed, for the tools that build the disk
 images. On Windows that must be **mingw-w64's gcc**, not clang: clang defaults
 to an MSVC target there, and `tools/mkfs.c` needs `<unistd.h>` and `<dirent.h>`,
