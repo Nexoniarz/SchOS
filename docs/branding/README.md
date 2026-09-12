@@ -128,6 +128,25 @@ No screenshots of marks. No re-exports of re-exports: go back to the SVG.
 **SVG is the source of truth for every mark.** A raster is something generated
 from it, never edited.
 
+## The mark as characters
+
+`Ascii/ascii_{50,68,100,150}.txt` — Shift rendered in text at four widths, named
+for the column count they fit in.
+
+`make` installs the 50-column one as `/usr/share/schos/logo.txt`, because 50 is
+what leaves room for an info block beside it on an 80-column console:
+
+```sh
+fastfetch --file-raw /usr/share/schos/logo.txt
+```
+
+Installed from here rather than copied into `sysroot/` by hand, so there is one
+source and the build keeps them in step.
+
+These are a *rendering* of the mark, not a second mark. If Shift changes they
+are regenerated from it; they are not edited to taste, or the two drift and the
+text one wins by being the one people see in a terminal.
+
 ## What is in here, and why a raster is committed
 
 ```

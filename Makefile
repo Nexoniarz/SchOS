@@ -901,10 +901,21 @@ SCHINIT_JOBS = $(wildcard etc/schinit/*.job) etc/schinit/README
 ETC_FILES    = $(wildcard etc/*)
 ETC_PLAIN    = $(filter-out etc/schinit,$(ETC_FILES))
 
-etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN)
-	@mkdir -p $(SYSROOT)/etc/schinit
+# The mark as characters, for anything that draws a logo into a terminal --
+# fastfetch takes it with --file-raw. Installed from docs/branding rather than
+# copied into sysroot by hand, so there is one source and `make` keeps them in
+# step; see docs/branding/README.md.
+#
+# The 50-column one, because that is what fits beside an info block on an
+# 80-column console. The wider renderings are in the same directory for
+# anything with more room.
+LOGO_ASCII = docs/branding/Ascii/ascii_50.txt
+
+etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(LOGO_ASCII)
+	@mkdir -p $(SYSROOT)/etc/schinit $(SYSROOT)/usr/share/schos
 	@cp $(ETC_PLAIN) $(SYSROOT)/etc/
 	@cp $(SCHINIT_JOBS) $(SYSROOT)/etc/schinit/
+	@cp $(LOGO_ASCII) $(SYSROOT)/usr/share/schos/logo.txt
 	@echo "installed $(words $(ETC_PLAIN)) /etc file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
 
 sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS)) etc-install

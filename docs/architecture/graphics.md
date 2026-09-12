@@ -129,6 +129,23 @@ what makes an OS look like a hobby project. Everything still goes out the UART.
 The console still uses the 8×16 cell grid. Porting it onto the text layer and
 deleting the grid is open work.
 
+Two things the ANSI parser got wrong until a large program nobody here wrote
+exercised it properly:
+
+**`ESC[m` with no parameters is a reset**, and `sgr()` iterated its parameter
+list — which is empty in that case, so the loop body never ran and the reset was
+dropped. ECMA-48 says an omitted parameter takes its default and SGR's default
+is 0. Programs emit the bare form constantly, so every colour set became
+permanent; with a *background* colour that meant the whole console went
+white-on-white and stayed there, which reads as a corrupted framebuffer rather
+than a missing branch.
+
+**OSC sequences must be consumed even when they are ignored.** `ESC ]` was not a
+state, so the payload printed as text and a hyperlinked path arrived as
+`Disk (]8;;file:///\]8;;\)`. There is no window title to set here and no
+hyperlink to follow, but discarding the body is not optional — the alternative
+is printing somebody's URL into the middle of their output.
+
 ### Input
 
 Keys reach both `/dev/input/eventN` and the tty line discipline, which is
