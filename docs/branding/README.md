@@ -164,6 +164,24 @@ If either is edited, edit both.
 
 ---
 
+## Where each mark is actually drawn
+
+| | |
+|---|---|
+| Loader splash | Shift, from `include/logo.h`, shaded per row by `metal()` in `boot/common/ui.c` — silver, not accent. |
+| Kernel console / early boot | Shift, same mask, composited flat in a theme colour by `gfx_draw_logo`. |
+| PSOGM | Guru, drawn from primitives by `draw_guru()` in `kernel/core/panic.c`. Never a bitmap: it scales with the display and costs nothing in the kernel image. |
+| Serial crash report | `:(`, as text. Guru cannot be drawn in ASCII, and a mood marker in a log is not the icon. |
+| SchFS | **Nowhere yet.** `uberblock.svg` has no consumer; it is waiting for `projects/schfs-linux/` to have a README worth heading. |
+
+One trap, since it has already been stepped in: `boot/common/ui.c` includes
+`logo.h`, `theme.h` and `font.h`, and the Makefile rule for the loader did not
+list them. A new logo therefore did not rebuild the loader — `make` reported
+nothing to do and the splash kept drawing a mask compiled months earlier. The
+kernel half never showed the problem because those objects are built with
+`-MD -MP` and track their own headers. **Changing anything in here means the
+loader must actually relink**, and that needs `clang` and `lld-link`.
+
 ## What this does not cover
 
 - **No trademark position.** These are marks the project uses, not marks anyone

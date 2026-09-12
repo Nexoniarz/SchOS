@@ -471,8 +471,15 @@ kernel: $(BUILD)/kernel/kernel
 # -----------------------------------------------------------------------
 UEFI_CFLAGS = --target=x86_64-unknown-windows -ffreestanding -fshort-wchar               -mno-red-zone -fno-stack-protector -Wall -Wextra -O1               -I./include
 
+# The three headers at the end are the ones boot/common/ui.c actually includes,
+# and leaving them out meant a new logo did not rebuild the loader: the splash
+# kept drawing whatever mask was compiled in months earlier, `make` reported
+# nothing to do, and the only symptom was a boot screen that disagreed with the
+# kernel about what the logo is. The kernel half never showed it because those
+# objects are built with -MD -MP and pick up header changes on their own.
 $(BUILD)/uefi/BOOTX64.EFI: boot/uefi/main.c boot/uefi/efi.h include/schboot.h \
-                           boot/common/ui.c boot/common/ui.h
+                           boot/common/ui.c boot/common/ui.h \
+                           include/logo.h include/theme.h include/font.h
 	@mkdir -p $(BUILD)/uefi
 	clang $(UEFI_CFLAGS) -c boot/uefi/main.c -o $(BUILD)/uefi/main.obj
 	clang $(UEFI_CFLAGS) -c boot/common/ui.c -o $(BUILD)/uefi/ui.obj
