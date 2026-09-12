@@ -178,3 +178,11 @@ work there. See docs/layout.md.
 Licence questions -- what may be copied in, what may never be, and how to check
 a NetBSD file's clause before using it -- are worked through in
 docs/licensing.md.
+
+fastfetch                                                     MIT
+https://github.com/fastfetch-cli/fastfetch
+Copyright (c) 2022 Linus Dierheimer and contributors
+
+  Built from source by ports/fastfetch and installed as /bin/fastfetch.
+  Unpatched: see the note at the top of that Makefile about why what it
+  cannot detect becomes work in the kernel rather than a patch here.
