@@ -576,3 +576,18 @@ body.reading footer { margin-top: auto; }
 .top nav a.on { color: var(--fg); }
 
 .readerlink { margin-top: 2rem; }
+
+/* A footer note that is a paragraph rather than a credit line. Same width
+   discipline as body text: these are read, not scanned. */
+footer .note {
+  flex-basis: 100%;
+  max-width: 54rem;
+  color: var(--dim);
+  font-size: 0.82rem;
+  line-height: 1.7;
+}
+footer .note b { color: var(--fg); font-weight: 700; }
+footer .note a { color: var(--accent); }
+
+/* The two notes sit below the identity line, not beside it. */
+footer .wrap { row-gap: 1.5rem; }
