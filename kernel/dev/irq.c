@@ -6,6 +6,7 @@
 #include "traps.h"
 #include "spinlock.h"
 #include "irq.h"
+#include "x86.h"
 
 struct irq_action {
   irq_handler_t fn;
@@ -134,6 +135,62 @@ irq_unregister(int irq, irq_handler_t fn, void *arg)
   release(&irqlock);
 }
 
+// Notice a line that is firing far faster than any real device would, and say
+// so once.
+//
+// A level-triggered PCI interrupt that nobody acknowledges re-fires the instant
+// EOI is signalled, so the line runs at whatever rate the CPU can take traps --
+// tens of thousands per second. That starves everything else on the machine,
+// and it does so silently: the symptom appears wherever the missing CPU time
+// hurts first, which is nowhere near the device at fault.
+//
+// It cost a long afternoon to find one of these. virtio-gpu shared IRQ 11 with
+// the e1000 and registered no handler, so the line storm at ~72 kHz and took
+// 83% of CPU0. What that looked like from userspace was a clock running seven
+// times slow -- uptime, `time`, and ping's interval all wrong together, which
+// reads as a timekeeping bug and sends you into the timer code. The timer was
+// fine the whole time. This is the message that would have said so.
+//
+// The rate is measured against the TSC, deliberately: `ticks` is the first
+// casualty of a storm, so a storm detector that counted ticks would go quiet
+// exactly when it was needed.
+#define STORM_SAMPLE 4096          // dispatches between rate checks
+#define STORM_HZ     20000         // per second; no real device sustains this
+
+static void
+storm_check(int irq)
+{
+  static uint64 sample_tsc[NIRQ];
+  static uint   sample_n[NIRQ];
+  static uchar  reported[NIRQ];
+
+  if(reported[irq] || !tsc_hz)
+    return;
+  if(++sample_n[irq] < STORM_SAMPLE)
+    return;
+
+  uint64 now = rdtsc(), prev = sample_tsc[irq];
+  sample_n[irq] = 0;
+  sample_tsc[irq] = now;
+  if(!prev)
+    return;                        // first sample: no interval to divide by
+
+  uint64 elapsed = now - prev;
+  if(elapsed == 0)
+    return;
+  uint64 rate = (uint64)STORM_SAMPLE * tsc_hz / elapsed;
+  if(rate < STORM_HZ)
+    return;
+
+  reported[irq] = 1;
+  cprintf("irq %d: %d interrupts/second -- a device on this line is not "
+          "acknowledging it.\n", irq, (int)rate);
+  for(int i = 0; i < line[irq].n; i++)
+    cprintf("irq %d:   handler '%s' is attached\n", irq, line[irq].act[i].name);
+  if(line[irq].n == 0)
+    cprintf("irq %d:   no handler is attached at all\n", irq);
+}
+
 void
 irq_dispatch(int irq)
 {
@@ -145,6 +202,7 @@ irq_dispatch(int irq)
   n = line[irq].n;
   if(n == 0){
     line[irq].unhandled++;
+    storm_check(irq);
     return;
   }
 
@@ -154,6 +212,7 @@ irq_dispatch(int irq)
     line[irq].act[i].count++;
     line[irq].act[i].fn(line[irq].act[i].arg);
   }
+  storm_check(irq);
 }
 
 // ---------------------------------------------------------------------------

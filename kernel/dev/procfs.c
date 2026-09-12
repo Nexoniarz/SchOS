@@ -130,11 +130,12 @@ gen_meminfo(struct sbuf *sb)
 static void
 gen_uptime(struct sbuf *sb)
 {
-  uint t = uptime();            // timer ticks, 100 Hz
-  sb_putu(sb, t / 100);
+  uint t = uptime();            // timer ticks, HZ of them per second
+  uint frac = (t % HZ) * 100 / HZ;   // hundredths, whatever HZ happens to be
+  sb_putu(sb, t / HZ);
   sb_putc(sb, '.');
-  sb_putu(sb, (t % 100) / 10);
-  sb_putu(sb, (t % 100) % 10);
+  sb_putu(sb, frac / 10);
+  sb_putu(sb, frac % 10);
   sb_puts(sb, " 0.00\n");       // idle time: not tracked
 }
 
@@ -214,7 +215,8 @@ gen_version(struct sbuf *sb)
 static void
 gen_stat(struct sbuf *sb)
 {
-  uint t = uptime();
+  // USER_HZ, like times() -- everything that parses /proc/stat divides by 100.
+  uint t = (uint)((uint64)uptime() * USER_HZ / HZ);
   sb_puts(sb, "cpu  ");
   sb_putu(sb, t); sb_puts(sb, " 0 0 0 0 0 0 0 0 0\n");
   // Online, for the same reason as cpuinfo: top and friends count the cpuN

@@ -113,6 +113,11 @@ struct rlimit {
 #define TCSETS      0x5402
 #define TCSETSW     0x5403
 #define TCSETSF     0x5404
+#define TCFLSH      0x540B
+// TCFLSH queue selectors. Not a pointer -- these are the argument itself.
+#define TCIFLUSH    0
+#define TCOFLUSH    1
+#define TCIOFLUSH   2
 #define TIOCGPGRP   0x540F
 #define TIOCSPGRP   0x5410
 #define TIOCGWINSZ  0x5413

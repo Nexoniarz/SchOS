@@ -395,8 +395,8 @@ addr_t sys_getrusage(void)
     acquire(&tickslock);
     uint xt = ticks;
     release(&tickslock);
-    ru->ru_utime.tv_sec  = (long)(xt / 100);
-    ru->ru_utime.tv_usec = (long)((xt % 100) * 10000);
+    ru->ru_utime.tv_sec  = (long)(xt / HZ);
+    ru->ru_utime.tv_usec = (long)((xt % HZ) * (1000000 / HZ));
     return 0;
 }
 
@@ -411,7 +411,11 @@ addr_t sys_times(void)
     acquire(&tickslock);
     uint xt = ticks;
     release(&tickslock);
-    return (addr_t)xt; // return clock ticks since boot
+    // Scaled to USER_HZ, not returned raw. musl answers sysconf(_SC_CLK_TCK)
+    // with 100 unconditionally, so a shell's `time` builtin divides whatever
+    // this returns by 100 -- handing it the internal tick count is only right
+    // while HZ happens to equal 100, and silently wrong the day it does not.
+    return (addr_t)((uint64)xt * USER_HZ / HZ);
 }
 
 addr_t sys_sysinfo(void)
@@ -424,7 +428,7 @@ addr_t sys_sysinfo(void)
     acquire(&tickslock);
     uint xt = ticks;
     release(&tickslock);
-    si->uptime    = (long)(xt / 100);
+    si->uptime    = (long)(xt / HZ);
     // Real values: PHYSTOP is the top of usable physical memory and the page
     // allocator knows exactly how much of it is still on the free list. These
     // used to be the constants 256MB/128MB, invented and always wrong.

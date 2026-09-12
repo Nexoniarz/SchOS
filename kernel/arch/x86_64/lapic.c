@@ -49,6 +49,85 @@ lapicw(int index, int value)
   lapic[ID];  // wait for write to finish, by reading
 }
 
+// ---------------------------------------------------------------------
+// Timer calibration
+// ---------------------------------------------------------------------
+// The LAPIC timer counts down at the APIC bus frequency, and nothing in the
+// architecture tells you what that frequency is. xv6 loaded TICR with
+// 10000000 and hoped; its own comment admitted the gap -- "if xv6 cared more
+// about precise timekeeping, TICR would be calibrated using an external time
+// source." That value yields the intended 100 Hz only if the bus happens to
+// run at exactly 1 GHz.
+//
+// Under KVM it does not, and the error is not subtle. The kernel believed
+// ticks arrived 100 times a second while they were arriving roughly 18 times
+// a second, so every number derived from ticks was wrong by that same factor,
+// in the same direction, everywhere at once: uptime ran slow, `time` reported
+// three seconds for twenty, ping's one-second interval stretched to six. It
+// read as three unrelated bugs in three unrelated programs. It was this line.
+//
+// So measure it. The 8254 PIT is exactly the external time source the comment
+// asked for: its input clock is fixed at 1193182 Hz by the hardware, it is
+// always present, and channel 2 is the one whose gate software can raise and
+// whose output software can poll -- a stopwatch that needs no interrupt, which
+// matters because this runs before the IDT is ready to take one.
+#define PIT_HZ    1193182   // 8254 input clock, fixed by definition
+#define PIT_CH2   0x42
+#define PIT_CMD   0x43
+#define PIT_GATE  0x61      // bit 0: ch2 gate, bit 1: speaker, bit 5: ch2 output
+
+uint   lapic_timer_hz;      // measured LAPIC timer counts per second
+uint64 tsc_hz;              // measured TSC cycles per second
+
+static void
+calibrate_timers(void)
+{
+  // 50 ms: long enough that the port I/O around the measurement is noise,
+  // short enough that nobody notices it in boot time. The count fits in the
+  // 16 bits the PIT has (59659), which is the real upper bound here.
+  const uint us = 50000;
+  uint count = (uint)(((uint64)PIT_HZ * us) / 1000000);
+
+  // Channel 2, mode 0 (interrupt on terminal count), lobyte then hibyte.
+  // Gate high so it counts; the speaker bit stays clear so the box is silent.
+  outb(PIT_GATE, (inb(PIT_GATE) & ~0x02) | 0x01);
+  outb(PIT_CMD, 0xB0);
+  outb(PIT_CH2, count & 0xFF);
+  outb(PIT_CH2, (count >> 8) & 0xFF);
+
+  // A free-running LAPIC counter for the duration: one-shot, masked, started
+  // at the largest count there is so it cannot wrap inside 50 ms.
+  lapicw(TDCR, X1);
+  lapicw(TIMER, MASKED);
+  lapicw(TICR, 0xFFFFFFFF);
+
+  uint64 tsc0 = rdtsc();
+  uint   lap0 = lapic[TCCR];
+
+  while (!(inb(PIT_GATE) & 0x20))   // ch2 output rises at terminal count
+    ;
+
+  uint   lap1 = lapic[TCCR];
+  uint64 tsc1 = rdtsc();
+
+  lapicw(TICR, 0);                  // stop counting
+
+  // TCCR counts down, so elapsed counts are start minus end.
+  lapic_timer_hz = (uint)(((uint64)(lap0 - lap1) * 1000000) / us);
+  tsc_hz         = ((tsc1 - tsc0) * 1000000) / us;
+
+  // If the measurement came back implausible -- no LAPIC, a hypervisor that
+  // stops the counter, a PIT that never raises its output -- fall back to the
+  // old assumption rather than dividing by zero and taking the machine down.
+  // Wrong-but-running beats a triple fault, and the printed value says which
+  // case this is.
+  if (lapic_timer_hz < HZ * 1000u) {
+    cprintf("cpu0: lapic calibration implausible (%u Hz), assuming 1 GHz bus\n",
+            lapic_timer_hz);
+    lapic_timer_hz = 1000000000u;   // the 1 GHz that TICR=10000000 implied
+  }
+}
+
 void
 lapicinit(void)
 {
@@ -58,13 +137,19 @@ lapicinit(void)
   // Enable local APIC; set spurious interrupt vector.
   lapicw(SVR, ENABLE | (T_IRQ0 + IRQ_SPURIOUS));
 
-  // The timer repeatedly counts down at bus frequency
-  // from lapic[TICR] and then issues an interrupt.
-  // If xv6 cared more about precise timekeeping,
-  // TICR would be calibrated using an external time source.
+  // The timer counts down at the APIC bus frequency and interrupts at zero.
+  // What that frequency *is*, calibrate_timers() had to go and measure --
+  // see the comment above it for why loading a constant here does not work.
+  if (lapic_timer_hz == 0) {
+    calibrate_timers();
+    cprintf("cpu0: lapic timer %u Hz, tsc %u MHz, tick = %u counts at %d Hz\n",
+            lapic_timer_hz, (uint)(tsc_hz / 1000000),
+            lapic_timer_hz / HZ, HZ);
+  }
+
   lapicw(TDCR, X1);
   lapicw(TIMER, PERIODIC | (T_IRQ0 + IRQ_TIMER));
-  lapicw(TICR, 10000000);
+  lapicw(TICR, lapic_timer_hz / HZ);
 
   // Disable logical interrupt lines.
   lapicw(LINT0, MASKED);
@@ -132,10 +217,36 @@ lapiceoi(void)
 }
 
 // Spin for a given number of microseconds.
-// On real hardware would want to tune this dynamically.
+//
+// This was an empty function body -- xv6's stub, carrying a comment saying
+// real hardware would want to tune it dynamically. Nothing ever did, so every
+// microdelay() in the tree returned immediately: the xHCI reset sequence, the
+// USB hub power-on wait, the UART drain. Those delays are written into the
+// specifications because the hardware genuinely needs the time, and a port
+// that "works anyway" is one that is racing and winning.
+//
+// The TSC is the right clock for this: calibrate_timers() measured it in the
+// same pass as the LAPIC, and unlike the LAPIC timer it is not already busy
+// driving the tick.
 void
 microdelay(int us)
 {
+  if (us <= 0)
+    return;
+
+  // Before calibration (early boot, and the AP trampoline) there is no
+  // measured frequency to work from. Spin on a rough count instead: the
+  // figure is wrong, but being approximately late is the entire point of the
+  // call, and being instantly early is what broke it.
+  if (tsc_hz == 0) {
+    for (volatile int i = 0; i < us * 100; i++)
+      ;
+    return;
+  }
+
+  uint64 end = rdtsc() + ((uint64)us * tsc_hz) / 1000000;
+  while (rdtsc() < end)
+    asm volatile("pause");
 }
 
 #define CMOS_PORT    0x70

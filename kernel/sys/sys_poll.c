@@ -91,7 +91,10 @@ sys_poll(void)
     if (nfds > 0 && copy_from_user(fds, ufds, nfds * sizeof(struct pollfd)) < 0)
         return -EFAULT;
 
-    int timeout_ticks = timeout_ms < 0 ? -1 : (timeout_ms + 9) / 10;
+    // Rounded up: a caller asking for any wait at all must not get zero ticks,
+    // which poll() below treats as "return immediately".
+    int timeout_ticks = timeout_ms < 0 ? -1
+                      : (timeout_ms + MSEC_PER_TICK - 1) / MSEC_PER_TICK;
     int r = do_poll(fds, nfds, timeout_ticks);
 
     if (r >= 0 && nfds > 0 &&
@@ -123,7 +126,7 @@ sys_ppoll(void)
         int64 ts[2]; // {tv_sec, tv_nsec}
         if (copy_from_user(ts, utsp, sizeof(ts)) < 0)
             return -EFAULT;
-        timeout_ticks = (int)(ts[0] * 100 + ts[1] / 10000000);
+        timeout_ticks = (int)(ts[0] * HZ + ts[1] / NSEC_PER_TICK);
     }
 
     int r = do_poll(fds, nfds, timeout_ticks);
@@ -178,7 +181,7 @@ sys_select(void)
         int64 tv[2]; // {tv_sec, tv_usec}
         if (copy_from_user(tv, utv, sizeof(tv)) < 0)
             return -EFAULT;
-        timeout_ticks = (int)(tv[0] * 100 + tv[1] / 10000);
+        timeout_ticks = (int)(tv[0] * HZ + tv[1] / USEC_PER_TICK);
     }
 
     for (;;) {
@@ -252,7 +255,7 @@ sys_pselect6(void)
         int64 ts[2];
         if (copy_from_user(ts, utsp, sizeof(ts)) < 0)
             return -EFAULT;
-        timeout_ticks = (int)(ts[0] * 100 + ts[1] / 10000000);
+        timeout_ticks = (int)(ts[0] * HZ + ts[1] / NSEC_PER_TICK);
     }
 
     for (;;) {

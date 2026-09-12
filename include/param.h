@@ -1,5 +1,27 @@
 #pragma once
 
+// The timer interrupt rate the kernel is built around. Everything that turns
+// ticks into a duration divides by this. It used to be the literal 100 written
+// out at each site, which made it look like a fact about the hardware; it is
+// not. It is a target, and kernel/arch/x86_64/lapic.c calibrates the LAPIC
+// timer against the PIT to actually hit it.
+#define HZ           100  // timer interrupts per second
+
+// The tick rate the *user-space ABI* is defined in, which is a different thing
+// from HZ and must not follow it. glibc and musl both answer sysconf(_SC_CLK_TCK)
+// with a hardcoded 100, so times() and /proc/stat are read as hundredths of a
+// second no matter what the kernel's internal rate is. Linux calls this USER_HZ
+// and scales at the syscall boundary; so does SchOS, in the two places below.
+#define USER_HZ      100
+
+// Converting a POSIX timespec/timeval into ticks. These used to appear as the
+// bare literals 10000000 and 10000 at each call site, where they looked like
+// magic numbers rather than what they are: the length of one tick, expressed
+// in the units the caller happens to be using.
+#define NSEC_PER_TICK (1000000000 / HZ)
+#define USEC_PER_TICK (1000000 / HZ)
+#define MSEC_PER_TICK (1000 / HZ)
+
 #define NPROC        128  // maximum number of processes
 #define KSTACKSIZE  4096  // size of per-process kernel stack (increased for x64)
 #define KSTACK_CANARY 0xDEADC0DEDEADC0DEULL  // sentinel at kstack[0], see kstack_check_canary()

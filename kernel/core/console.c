@@ -567,6 +567,23 @@ cons_set_termios(const struct termios *in)
   wakeup(&input.r);
 }
 
+// Discard everything typed but not yet consumed: completed lines waiting in
+// the buffer and the partial line still being edited. TCFLSH (tcflush) is the
+// caller, and a line editor issues one whenever it takes the terminal back --
+// after an interrupt, or when a command that read from the tty exits. Without
+// it the keys pressed while the last command ran arrive at the next prompt.
+//
+// A pending EOF goes too: end of input is buffer state like any other, and
+// leaving it set would end the *next* read instead of the one it was typed at.
+void
+cons_flush_input(void)
+{
+  acquire(&input.lock);
+  input.e = input.w = input.r;
+  input.eof = 0;
+  release(&input.lock);
+}
+
 static void
 echo(int c)
 {

@@ -91,7 +91,7 @@ time_init(void)
   // Subtract the uptime so far, so boot_epoch is the moment of boot rather than
   // the moment this function ran. It is only a fraction of a second, but it
   // keeps boot_epoch meaning exactly what its name says.
-  uint64 up = ticks / 100;
+  uint64 up = ticks / HZ;
   boot_epoch = now > up ? now - up : now;
 
   cprintf("time: %d-%d-%d %d:%d:%d UTC from the hardware clock\n",
@@ -110,7 +110,7 @@ wallclock(uint64 *sec, uint64 *usec)
   release(&tickslock);
 
   if (sec)
-    *sec = boot_epoch + xticks / 100;
+    *sec = boot_epoch + xticks / HZ;
   if (usec)
-    *usec = (uint64)(xticks % 100) * 10000;
+    *usec = (uint64)(xticks % HZ) * (1000000 / HZ);
 }

@@ -141,6 +141,7 @@ ifneq (,$(filter FreeBSD OpenBSD NetBSD DragonFly,$(UNAME_S)))
   BSDHOST := 1
 endif
 
+SMP ?= 2
 QEMU    = qemu-system-x86_64
 
 # Hardware virtualisation, when the host has it.
@@ -610,7 +611,7 @@ schos.iso: $(BUILD)/kernel/kernel $(BUILD)/uefi/BOOTX64.EFI sysroot-install
 qemu-iso: schos.iso
 	$(QEMU) -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_ACCEL) $(QEMU_NET) \
 	    -cdrom schos.iso -boot d \
-	    -m 1G -smp 2 -machine pc-i440fx-9.2
+	    -m 1G -smp $(SMP) -machine pc-i440fx-9.2
 
 # -----------------------------------------------------------------------
 # Kernel binary
@@ -1033,11 +1034,11 @@ OVMF_DRIVES = -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) \
 # host has no /dev/kvm rather than to quietly get a slow machine.
 qemu-kvm: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 	$(QEMU) -enable-kvm -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_INPUT) $(QEMU_NET) -cpu host \
-	    $(OVMF_DRIVES) -m 1G -smp 2 -machine pc-i440fx-9.2
+	    $(OVMF_DRIVES) -m 1G -smp $(SMP) -machine pc-i440fx-9.2
 
 qemu: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 	$(QEMU) -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_INPUT) $(QEMU_ACCEL) $(QEMU_NET) \
-	    $(OVMF_DRIVES) -m 1G -smp 2 -machine pc-i440fx-9.2
+	    $(OVMF_DRIVES) -m 1G -smp $(SMP) -machine pc-i440fx-9.2
 
 # The root filesystem. Built from the staged sysroot; the kernel mounts it as
 # / in forkret().
@@ -1057,7 +1058,7 @@ $(BUILD)/schfs.img: $(MKSCHFS) $(BUILD)/sysroot.stamp
 # Once up:  cat /proc/schfs
 qemu-schfs: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 	$(QEMU) -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_ACCEL) $(QEMU_NET) \
-	    $(OVMF_DRIVES) -m 1G -smp 2 -machine pc-i440fx-9.2
+	    $(OVMF_DRIVES) -m 1G -smp $(SMP) -machine pc-i440fx-9.2
 
 # -----------------------------------------------------------------------
 # Misc

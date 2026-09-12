@@ -95,8 +95,8 @@ input_report(int dev, int type, int code, int value)
     d->r++;
 
   e = &d->ev[d->w % NEVENT];
-  e->time.tv_sec  = ticks / 100;
-  e->time.tv_usec = (ticks % 100) * 10000;
+  e->time.tv_sec  = ticks / HZ;
+  e->time.tv_usec = (ticks % HZ) * USEC_PER_TICK;
   e->type  = (uint16)type;
   e->code  = (uint16)code;
   e->value = (int32)value;

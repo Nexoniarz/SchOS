@@ -41,6 +41,9 @@ extern int      tty_fg_pgrp;
 // ICRNL, INLCR, IGNCR, ISTRIP and VMIN.
 void            cons_get_termios(struct termios *);
 void            cons_set_termios(const struct termios *);
+void            cons_flush_input(void);
+extern uint     lapic_timer_hz;   // measured, kernel/arch/x86_64/lapic.c
+extern uint64   tsc_hz;
 void            cprintf(char*, ...);
 
 // A log line: the serial port only, never the display.

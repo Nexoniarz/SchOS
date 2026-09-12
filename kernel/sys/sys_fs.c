@@ -15,6 +15,7 @@
 #include "uaccess.h"
 #include "errno.h"
 #include "schfs.h"      /* SCHFS_BLKSIZE, SCHFS_NAME_MAX — statfs reports them */
+#include "gfx.h"        /* gfx_cols/gfx_rows — TIOCGWINSZ reports them */
 
 // -----------------------------------------------------------------------
 // Linux-ABI-compatible struct stat (x86_64 "struct stat" from
@@ -1042,10 +1043,41 @@ addr_t sys_ioctl(void)
     if (request == TIOCGWINSZ) {
         struct winsize *ws = (struct winsize*)user_ptr(argp, sizeof(*ws));
         if (!ws) return -EFAULT;
-        ws->ws_row = 24; ws->ws_col = 80; ws->ws_xpixel = ws->ws_ypixel = 0;
+        // The console's real geometry, not a VT100's.
+        //
+        // This used to answer 24x80 unconditionally -- the size of a terminal
+        // SchOS has never drawn. Every program that lays out a screen asks
+        // this one question first: a line editor to decide where to wrap, `ls`
+        // to pick a column count, fastfetch to place its logo beside the text.
+        // At 1024x768 with the 8x16 font the console is 128x48, so all of them
+        // were formatting for a screen a third the area of the real one, and
+        // each looked like a separate bug in a separate program.
+        int cols = gfx_cols(), rows = gfx_rows();
+        // Serial-only boot, with no framebuffer attached: 80x24 is then a
+        // stated default rather than a wrong measurement.
+        ws->ws_col = cols > 0 ? (uint16)cols : 80;
+        ws->ws_row = rows > 0 ? (uint16)rows : 24;
+        ws->ws_xpixel = (uint16)gfx_width();
+        ws->ws_ypixel = (uint16)gfx_height();
         return 0;
     }
+    // The console's size is a property of the framebuffer, so a request to
+    // change it cannot be honoured -- but it is not an error either: programs
+    // set it to propagate a size they already learned. Accept and ignore.
     if (request == TIOCSWINSZ) return 0;
+    // TCFLSH discards buffered input, output, or both. Unlike every other
+    // request here the argument is the queue selector *by value*, not a
+    // pointer -- passing it to user_ptr would fault on a legitimate call.
+    //
+    // Output needs no action: the console writes straight to the framebuffer
+    // and has no queue to drop. Input does, and answering 0 without draining
+    // it -- which is what the catch-all below did -- is how a keystroke typed
+    // during a command survives the flush and lands in the next prompt.
+    if (request == TCFLSH) {
+        if (argp == TCIFLUSH || argp == TCIOFLUSH)
+            cons_flush_input();
+        return 0;
+    }
     // Controlling-terminal foreground process group.
     //
     // TIOCGPGRP used to answer with myproc()->pid, which happened to agree with

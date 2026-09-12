@@ -16,7 +16,7 @@ sys_alarm(void)
     int seconds;
     if (argint(0, &seconds) < 0)
         return -1;
-    myproc()->alarm_ticks = seconds * 100;
+    myproc()->alarm_ticks = seconds * HZ;
     return 0;
 }
 
@@ -48,7 +48,7 @@ sys_nanosleep(void)
     if (sec > 0) {
         acquire(&tickslock);
         uint t0 = ticks;
-        while (ticks - t0 < (uint)(sec * 100)) {
+        while (ticks - t0 < (uint)(sec * HZ)) {
             if (myproc()->killed) { release(&tickslock); return -EINTR; }
             sleep(&ticks, &tickslock);
         }
@@ -89,8 +89,8 @@ sys_setitimer(void)
     if (which == 0 && newp) {
         struct itimerval iv;
         if (copy_from_user(&iv, newp, sizeof(iv)) == 0)
-            myproc()->alarm_ticks = (int)(iv.it_value.tv_sec * 100 +
-                                      iv.it_value.tv_usec / 10000);
+            myproc()->alarm_ticks = (int)(iv.it_value.tv_sec * HZ +
+                                      iv.it_value.tv_usec / USEC_PER_TICK);
     }
     return 0;
 }
@@ -129,7 +129,7 @@ sys_clock_nanosleep(void)
     if (sec > 0) {
         acquire(&tickslock);
         uint t0 = ticks;
-        while (ticks - t0 < (uint)(sec * 100)) {
+        while (ticks - t0 < (uint)(sec * HZ)) {
             if (myproc()->killed) { release(&tickslock); return -EINTR; }
             sleep(&ticks, &tickslock);
         }

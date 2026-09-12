@@ -257,7 +257,7 @@ gather(char *reason, addr_t *pcs, int npcs)
   {
     char *p = put_dec(f->value, e, (uint64)ticks);
     p = put_str(p, e, " ticks (about ");
-    p = put_dec(p, e, (uint64)ticks / 100);
+    p = put_dec(p, e, (uint64)ticks / HZ);
     put_str(p, e, " s)");
   }
 
