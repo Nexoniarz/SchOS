@@ -1,11 +1,3 @@
-
-
-
-
-
-
-
-
                              rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrnJ
                            rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrxJJJ
                          jrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrJJJJ
@@ -29,9 +21,3 @@
         wmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmkkkh
         dddddddddddddddddddddddddddddddddddbkk
         dddddddddddddddddddddddddddddddddddbh
-
-
-
-
-
-

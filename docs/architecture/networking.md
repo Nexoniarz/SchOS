@@ -140,6 +140,13 @@ cannot run until the scheduler is entered.
 DHCP obtains an address at boot. `/proc/netif` reports each interface's address,
 netmask, gateway, MAC and frame counts, taken at the lwIP seam.
 
+The lease announcement goes to the **serial line only**, through `klog()` rather
+than `cprintf()`. A lease arrives seconds *after* the shell prompt does, so on
+the display it lands in the middle of whatever the user is doing — which is the
+same rule that makes `cons_serial_only` start set: the display is the product,
+the serial line is the diagnostics. Someone who wants to know their address
+reads `/proc/netif`.
+
 > It is `/proc/netif` and not `/proc/net` deliberately: on Linux `/proc/net` is a
 > directory of many files, and a single file by that name would be a lie about a
 > well-known path.

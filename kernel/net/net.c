@@ -246,7 +246,11 @@ net_thread(void)
             const ip4_addr_t *a  = netif_ip4_addr(nif);
             const ip4_addr_t *m  = netif_ip4_netmask(nif);
             const ip4_addr_t *gw = netif_ip4_gw(nif);
-            cprintf("net: %s %d.%d.%d.%d/%d.%d.%d.%d via %d.%d.%d.%d\n",
+            // klog, not cprintf: a lease arrives seconds after the shell
+            // prompt does, so on the display this lands in the middle of
+            // whatever the user is doing. /proc/netif is where a person looks
+            // for an address; the serial line is where the log belongs.
+            klog("net: %s %d.%d.%d.%d/%d.%d.%d.%d via %d.%d.%d.%d\n",
                     net_eth_device(i)->name,
                     ip4_addr1(a),  ip4_addr2(a),  ip4_addr3(a),  ip4_addr4(a),
                     ip4_addr1(m),  ip4_addr2(m),  ip4_addr3(m),  ip4_addr4(m),

@@ -42,6 +42,36 @@ extern int      tty_fg_pgrp;
 void            cons_get_termios(struct termios *);
 void            cons_set_termios(const struct termios *);
 void            cprintf(char*, ...);
+
+// A log line: the serial port only, never the display.
+//
+// console_takeover() hands the framebuffer to userspace on the first exec, and
+// after that the screen belongs to whoever is using the machine. A kernel
+// message arriving then is not information they asked for -- it lands in the
+// middle of their shell, or their editor, or a compositor's output. The DHCP
+// lease is what made this necessary: it turns up seconds after the prompt does,
+// so the first thing anyone sees after booting is the kernel talking over them.
+//
+// The same rule the boot path already follows, and the reason cons_serial_only
+// starts set: the display is the product, the serial line is the diagnostics.
+// klog is that rule for messages that cannot be timed to happen before
+// userspace starts.
+//
+// A macro rather than a function because cprintf's varargs cannot be forwarded
+// -- there is no vcprintf, and adding one to duplicate the formatter would cost
+// more than it buys. cprintf holds cons.lock for the whole message, so the flag
+// cannot be seen half-changed by another CPU printing at the same time.
+//
+// Nothing is lost: serial is where bootcheck reads from and where you want
+// these when something is wrong, and anything a *user* should see belongs in a
+// file they can read -- /proc/netif, for the example above.
+extern int cons_serial_only;
+#define klog(...) do {                       \
+    int _klog_was = cons_serial_only;        \
+    cons_serial_only = 1;                    \
+    cprintf(__VA_ARGS__);                    \
+    cons_serial_only = _klog_was;            \
+  } while (0)
 void            consoleintr(int(*)(void));
 void            panic(char*) __attribute__((noreturn));
 
