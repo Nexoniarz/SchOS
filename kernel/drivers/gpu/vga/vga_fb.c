@@ -136,7 +136,7 @@ vga_disp_acquire(struct device *d, uint32 *stride_out)
   // At 800x600x32 this is 1.9 MB of a 4 MB arena meant for device rings, which
   // is tolerable only because nothing else large lives there yet. The real fix
   // is a contiguous page allocator, or reserving this at boot from the memory
-  // map -- which is work that belongs with the E820 change in docs/roadmap.md
+  // map -- which is work that belongs with the E820 change in docs/architecture/boot.md
   // §3b, since that is what stops the kernel pretending 224 MB exists.
   //
   // Allocated on first use rather than at boot on purpose: a machine that never

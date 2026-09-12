@@ -146,7 +146,7 @@ mpinit(void)
   // interrupt assignments. So ncpu is 1 on QEMU no matter what, and SMP is
   // silently never exercised there.
   //
-  // See docs/roadmap.md "Known broken" -- this is half of the SMP bug, and the
+  // See docs/architecture/boot.md -- this is half of the SMP bug, and the
   // reason the other half (AP startup triple-faulting) cannot be reproduced
   // under QEMU until the MADT is parsed.
   cprintf("Seems we are SMP, ncpu = %d\n",ncpu);

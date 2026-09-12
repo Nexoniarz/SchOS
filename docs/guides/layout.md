@@ -1,5 +1,7 @@
 # Repository layout
 
+Where everything is, and how to add to it.
+
 One rule holds the whole thing together:
 
 > **A directory contains either hand-written source or generated output. Never both.**
@@ -39,12 +41,14 @@ schos/
 │                 ever been read, so a sparse checkout is ~100 MB:
 │                   git clone --filter=blob:none --sparse <url> Refrence/freebsd-src
 │                   git -C Refrence/freebsd-src sparse-checkout set │                       sys/dev sys/net sys/netinet
-├─ src-trunk/     A NetBSD checkout, kept as reference material and a parts
-│                 bin. NOT built, NOT installed, and it must never reach an
-│                 image. Copying from it is governed by the per-file licence
-│                 check in docs/architecture/schapi.md §5 — NetBSD is not
-│                 uniformly licensed.
-├─ docs/          Design docs
+├─ src-trunk/     A NetBSD checkout, when present -- reference material and a
+│                 parts bin. NOT built, NOT installed, must never reach an
+│                 image. Currently absent; it was deleted for disk space and
+│                 can be re-fetched sparsely. Copying from it is governed by
+│                 the per-file licence check in docs/licensing.md §3 --
+│                 NetBSD is not uniformly licensed.
+├─ docs/          architecture/ what it is   plan/    what's next
+│                 guides/      how to work   history/ why it's like this
 └─ build/         ALL generated output (see below)
 ```
 
@@ -147,6 +151,9 @@ used to say only "increase FSSIZE in param.h", which is a constant that has
 nothing to do with the ramdisk root and sends you to the wrong file.
 
 ## Two things that will bite you
+
+The second is about a bootloader that no longer exists. It is kept because the
+*shape* of the bug outlived the code.
 
 **`ld -r -b binary` derives symbol names from the input file's path.** The
 kernel embeds two blobs this way (`initcode`, `entryother`), and the root

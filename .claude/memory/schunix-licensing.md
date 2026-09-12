@@ -44,7 +44,7 @@ add to `NOTICE`, done. Reading Linux to understand hardware is fine;
 translating a driver function-by-function produces a derivative work whatever
 the identifiers say. Best source of all is the public specification — xHCI,
 virtio, AHCI, NVMe, e1000 — which carries no licence on what you write from
-it. Recorded in `docs/roadmap.md` §1. See [[schunix-roadmap-and-projects]].
+it. Recorded in `docs/plan/roadmap.md` §1. See [[schunix-roadmap-and-projects]].
 
 
 ## fs.c is third-party, and was unattributed until 2026-08-09

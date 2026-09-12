@@ -9,7 +9,7 @@ metadata:
 ---
 
 Built 2026-08-08. `include/device.h` + `kernel/dev/device.c`, readable at
-`/proc/devices`. Written up in `docs/drivers.md`. Supersedes the two separate
+`/proc/devices`. Written up in `docs/architecture/devices.md`. Supersedes the two separate
 arrays in `kernel/drivers/registry.c` as the answer to "what is attached".
 
 **Bus is provenance, class is capability** — keep them separate. `bus` is

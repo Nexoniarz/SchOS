@@ -49,7 +49,7 @@ the other way, and nothing here is a dependency of the kernel build.
 ## Status
 
 All four are scoped and none is started. What each is waiting on is written
-in its own README, and the ordering is in `docs/roadmap.md`.
+in its own README, and the ordering is in `docs/plan/roadmap.md`.
 
 The short version: Schcom cannot start until the kernel has **unix domain
 sockets** (for the client protocol and for passing buffer handles) and **raw

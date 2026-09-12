@@ -12,7 +12,7 @@
 //
 // (Licensing points the same way. The BSD stacks are BSD-2/3-clause, which is
 // compatible with Apache-2.0 -- Linux's drivers are GPL-2.0-only, which is
-// not. See docs/roadmap.md.)
+// not. See docs/guides/adding-a-driver.md.)
 //
 // Enumeration polls the event ring instead of using interrupts. That is not
 // laziness: pci_bind_all() runs from kmain() with interrupts disabled and no

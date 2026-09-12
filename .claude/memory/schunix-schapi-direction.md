@@ -12,7 +12,7 @@ metadata:
 attached". It is aimed at being a **system**: NeXTSTEP/macOS-shaped layering,
 with POSIX/Unix kept complete but demoted from identity to *personality*, and a
 native higher-level API called **SchAPI** above it. Written up in
-`docs/architecture/schapi.md`.
+`docs/plan/schapi.md`.
 
 The architecture is borrowed from macOS; the compatibility policy is borrowed
 from **Windows** (nothing is ever removed after 1.0). Those are two different

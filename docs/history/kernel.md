@@ -1,18 +1,36 @@
-# Kernel history — what broke, and what the fix actually was
+# Kernel history
 
-Not a design document. This is the record of bugs that were expensive to find
-and whose causes are not visible from the code that fixed them, plus the few
-subsystem write-ups (bootloader, boot speed, naming) that have nowhere better
-to live.
+Bugs that were expensive to find and whose causes are not visible from the code
+that fixed them, plus a few subsystem write-ups that have nowhere better to live.
 
-It is worth keeping because every entry here is a thing that looked like a
-different problem than it was.
+**Every entry here is a thing that looked like a different problem than it was.**
+What each subsystem *is* today is [../architecture/](../architecture/); this is
+only how it got that way.
+
+| | |
+|---|---|
+| [1](#1-fixed-boot-didnt-reliably-reach-a-working-shell) | Boot did not reliably reach a working shell — ten bugs behind one symptom |
+| [2](#2-naming-standardization) · [3](#3-coreutils) | Naming, and where the userland comes from. Not bugs. |
+| [4](#4-two-stage-bootloader--psogm-splash) | The two-stage BIOS bootloader. **Since removed** — kept for the bugs. |
+| [5](#5-at-syscalls-ignoredrejected-real-dirfds) | `*at()` ignored real dirfds, and `ls -l` hung |
+| [6](#6-boot-speed) | Boot speed, in the loader |
+| [7](#7-at-syscalls-real-signal-delivery-and-mksh-job-control) | Real signal delivery, and mksh's job control |
+| [8](#8-two-abi-assumptions-that-only-gcc-was-keeping-true) | Two ABI assumptions only GCC was keeping true |
+| [9](#9-the-boot-looked-like-a-hobby-os-and-two-things-were-why) | The boot looked like a hobby OS |
+| [10](#10-a-full-screen-program-typed-the-whole-session-into-the-shell) | A full-screen program typed the session into the shell |
+| [11](#11-ps-and-top-and-why-they-never-worked) | `ps` and `top`, and why they never worked |
+| [12](#12-a-test-program-crashed-at-random-and-had-been-typing-its-own-launch-command) | A program crashed at random, typing its own launch command |
+
+The SMP bring-up bugs are not here — they are summarised in
+[../architecture/boot.md](../architecture/boot.md#4-smp), because the lesson
+(`__thread` is wrong for per-CPU data) is load-bearing on the current code
+rather than merely historical.
 
 > **Where the old design plan went.** Sections 1-6 of this file used to hold a
 > "Segregated Kernel" design: a Ring 0 Alpha / Ring 0 Beta split with driver
 > modules isolated by CR3 switching, from an `IDEA.txt` that no longer exists.
 > None of it was ever implemented, and it is superseded by
-> [schapi.md](schapi.md) — a macOS-shaped system answers driver isolation with
+> [../plan/schapi.md](../plan/schapi.md) — a macOS-shaped system answers driver isolation with
 > userspace drivers and a personality boundary, not a bespoke in-kernel ring
 > split. It also referenced a Zig toolchain that is now clang/LLVM. Removed
 > rather than left to be mistaken for a plan.
@@ -134,6 +152,12 @@ binary once per applet name into `sysroot/bin/` rather than symlinking
 shared inode, but needed no mkfs changes).
 
 ## 4. Two-stage bootloader + PSOGM splash
+
+> **This describes the BIOS loader, which no longer exists** — see
+> [`boot/README.md`](../../boot/README.md) for why it was removed and what
+> replaced it. The section is kept because four of the bugs in it are about
+> things that are still true: extended scancodes, register hand-off across a
+> mode switch, and layout constants that several artifacts must agree on.
 
 `boot/` used to be a single BIOS boot sector doing everything (VBE mode
 set, A20, GDT, protected-mode switch, multiboot kernel scan/load) — silent,
@@ -307,10 +331,18 @@ Two cheap, real wins in `boot/bios/stage2main.c`, no functional changes:
   or not the menu is wanted, so it's the most direct lever available
   without giving up the feature entirely.
 
-## 7. `*at()` syscalls, real signal delivery, and mksh job control (in progress)
+## 7. `*at()` syscalls, real signal delivery, and mksh job control
+
+> **Resolved since this was written.** Process groups and sessions are real
+> (`pgid`/`sid` in `struct proc`, `setpgid`/`setsid`/`getpgid`/`getsid`, and
+> signal delivery to a whole group), which was the first of the three suspects
+> listed at the end. mksh's job control works. The investigation is kept in full
+> because the signal-delivery mechanism described below is still exactly how the
+> kernel does it, and because the reasoning about *why SIGCHLD was left enabled
+> while broken* is the transferable part.
 
 `ls -l`/`ls -la` hanging outright turned out to be the same root cause
-described in section 11 above (dirfd-relative path resolution) — fixed
+described in §5 above (dirfd-relative path resolution) — fixed
 and verified extensively (plain `ls`, `ls -l`, `ls -la`, `ls -lR`, piped
 output, all confirmed working repeatedly).
 

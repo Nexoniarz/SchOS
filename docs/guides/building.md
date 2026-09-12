@@ -112,7 +112,7 @@ tools/posix/setup-fedora.sh           # install it
 ```
 
 Moving an existing checkout to a Linux machine: see
-[moving-to-linux.md](moving-to-linux.md).
+[../history/moving-to-linux.md](../history/moving-to-linux.md).
 
 ## Working on two machines
 

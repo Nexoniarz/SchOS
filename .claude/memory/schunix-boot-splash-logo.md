@@ -32,7 +32,7 @@ stays in [[schunix-console-tty]]'s `include/theme.h`; the loader composites it i
 for the one rule. 4 bits rather than 8 because the header is included by the
 *bootloader*, where size is a boot constraint.
 
-**`STAGE2_SECTORS` was encoded in five places, not the three `docs/layout.md`
+**`STAGE2_SECTORS` was encoded in five places, not the three `docs/guides/layout.md`
 claimed.** Raising it 24 → 48 to fit the 8 KiB mask proved it: the `dd seek=25`
 offset stayed behind and the kernel got written straight over stage2's tail.
 The five were `boot/bootasm.S`, `boot/stage2main.c`, the `dd seek=`, and *twice*

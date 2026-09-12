@@ -1,5 +1,12 @@
 # SchWM — the SchOS Window Manager
 
+> **Superseded.** In Wayland the compositor *is* the window manager — there is
+> no protocol by which a second process places another's windows. This directory
+> is to be deleted, and what it argues for survives as a module boundary inside
+> Schcom rather than a process boundary.
+>
+> See [`docs/plan/wayland.md`](../../docs/plan/wayland.md).
+
 Policy. Where windows go, which one has focus, what happens when you drag a
 title bar, how alt-tab behaves, what a window looks like at its edges.
 

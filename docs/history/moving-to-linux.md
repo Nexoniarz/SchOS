@@ -1,8 +1,23 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Moving the project to a Linux machine
 
-Written for the move to `/home/nexoniarz/Documents/SchOS` on Fedora 44. Nothing
-here is Fedora-specific except the package names.
+**This move happened.** The tree lives on Fedora now, and the checkout is at
+`/home/nexoniarz/Dokumenty/Projects/SchOS` rather than the path written below.
+
+It is kept in `history/` rather than `guides/` because most of it is a
+one-time procedure that has been performed — but three parts recur and are
+worth knowing before the next machine:
+
+- **what is and is not in the repo** (§1), which decides what a `git clone`
+  gives you versus an `rsync`
+- **the memory key is derived from the absolute path** (§2), so it differs per
+  machine and `memory-sync.sh` exists for exactly that
+- **the two things that behave differently on Linux** (§4) — `make ports` works,
+  and the SchFS round-trip test actually runs, because it needs symlinks and
+  hard links that Git Bash cannot create
+
+Nothing here is Fedora-specific except the package names. For building on any
+host, see [../guides/building.md](../guides/building.md).
 
 ## 1. Copy the repo
 
@@ -12,8 +27,8 @@ Copy the whole directory, `.git` included. Everything that matters is committed
 
 ```sh
 # whatever transport suits: a USB stick, rsync, scp
-rsync -a /path/to/SchOS/ /home/nexoniarz/Documents/SchOS/
-cd /home/nexoniarz/Documents/SchOS
+rsync -a /path/to/SchOS/ /home/nexoniarz/Dokumenty/Projects/SchOS/
+cd /home/nexoniarz/Dokumenty/Projects/SchOS
 git log --oneline | head -3     # should show the same commits
 git status                      # should be clean
 ```
@@ -44,7 +59,7 @@ absolute path, so it differs per machine:
 | | |
 |---|---|
 | `D:\DEV\SchOS` | `D--DEV-SchOS` |
-| `/home/nexoniarz/Documents/SchOS` | `-home-nexoniarz-Documents-SchOS` |
+| `/home/nexoniarz/Dokumenty/Projects/SchOS` | `-home-nexoniarz-Dokumenty-Projects-SchOS` |
 
 One command puts it where this machine looks:
 
@@ -71,7 +86,7 @@ tools/posix/setup-fedora.sh           # install it
 ```
 
 That covers clang, lld, llvm, make, gcc, perl, python3, qemu-system-x86,
-edk2-ovmf, xorriso and mtools. See [building.md](building.md) for what each is
+edk2-ovmf, xorriso and mtools. See [../guides/building.md](../guides/building.md) for what each is
 for and for the other supported hosts.
 
 **PowerShell is the one thing dnf cannot supply.** `tools/windows/bootcheck.ps1`

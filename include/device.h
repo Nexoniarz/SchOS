@@ -18,7 +18,7 @@
 //   places, as it once was here.
 //
 //   *A boundary for drivers that are not compiled in.* Drivers the user
-//   installs (see docs/drivers.md) have to attach somewhere that is not "an
+//   installs (see docs/architecture/devices.md) have to attach somewhere that is not "an
 //   array in registry.c", because that array is fixed at link time.
 //
 // The shape is deliberately the one NeXTSTEP/macOS uses rather than Linux's:

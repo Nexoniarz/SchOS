@@ -4,7 +4,7 @@
 
 **A 64-bit operating system, written from the metal up.**
 
-SMP · copy-on-write filesystem · PCI, USB and virtio drivers · TrueType text · Linux syscall ABI
+SMP · copy-on-write filesystem · TCP/IP · PCI, USB and virtio drivers · TrueType text · Linux syscall ABI
 
 </div>
 
@@ -57,6 +57,10 @@ generation counter advancing as writes commit.
 displays, **xHCI** USB with HID, hub and mass-storage class drivers, IDE, PS/2,
 serial. `/dev/fb0` speaks the Linux fbdev interface.
 
+**Networking** — ARP, IPv4, ICMP, UDP, TCP and DHCP, on lwIP behind a
+driver-agnostic interface class. Verified end to end from the host, both
+directions, rather than by inspection.
+
 **Userland** — musl, toybox and mksh, built from source. `ls`, `cat`, `ps`,
 `top`, `wc`, `cp`, `mount` and the rest behave the way you expect, because they
 are the real programs.
@@ -80,9 +84,9 @@ make iso      # a bootable ISO for VMware or real hardware
 Builds on **Linux, macOS, FreeBSD/OpenBSD/NetBSD and Windows** (Git Bash). The
 toolchain is clang + lld everywhere — it is a cross-compiler by construction, so
 one LLVM install targets the bare-metal kernel, the 16-bit boot code and musl
-userland from any host. See **[docs/building.md](docs/building.md)** for
+userland from any host. See **[docs/guides/building.md](docs/guides/building.md)** for
 prerequisites per platform, and
-**[docs/moving-to-linux.md](docs/moving-to-linux.md)** for moving a checkout
+**[docs/history/moving-to-linux.md](docs/history/moving-to-linux.md)** for moving a checkout
 between machines.
 
 ## Testing
@@ -109,8 +113,13 @@ boot/       uefi/ (PE loader)  common/ (shared loader UI)
 lib/ cmd/   first-party userland runtime and programs
 ports/      third-party software built from source
 tools/      windows/ (.ps1)  posix/ (.sh)  python/ (.py)  and .c/.pl
-docs/       architecture, roadmap, licensing, building
+docs/       architecture/ (what it is)  plan/ (what's next)
+            guides/ (how to work on it)  history/ (why it's like this)
 ```
+
+**[docs/README.md](docs/README.md)** is the index. If you are reading the tree
+for the first time, [docs/architecture/README.md](docs/architecture/README.md)
+is the system layer by layer.
 
 One rule worth knowing: **the kernel and the host tools compile the same SchFS
 source**. `mkschfs` cannot disagree with the kernel about the on-disk format,
@@ -122,9 +131,16 @@ Another: **syscalls are declared in exactly one place**,
 
 ## Not there yet
 
-- No TCP/IP. The decision is made — port lwIP rather than write one — but it is
-  not done. The e1000 driver works; nothing speaks to it yet.
-- No compositor, window manager or desktop. That is the next large piece.
+- **No desktop.** Schcom composites and routes input; the plan is now to put it
+  on Wayland and delete the homegrown protocol. See
+  [docs/plan/wayland.md](docs/plan/wayland.md).
+- **No descriptor passing.** No `sendmsg`/`recvmsg`, so no `SCM_RIGHTS` — which
+  is what the GUI work stops at. [docs/plan/foundations.md](docs/plan/foundations.md).
+- **No dynamic linking.** `exec` handles static `ET_EXEC` only.
+- **No page cache**, so writable `MAP_SHARED` of a file is refused rather than
+  faked.
+- **A USB disk cannot be booted from** — the root device is compiled in rather
+  than selectable.
 - SchFS has no Linux driver yet; the plan is on-disk format version first, then
   FUSE, then a kernel module.
 - CFF/OpenType outlines and TrueType hinting are deliberately out of scope.

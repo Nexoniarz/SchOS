@@ -19,7 +19,7 @@ Fedora 44, Ryzen 5 7000-series, RTX 4050, 16 GB DDR5. The GPU is irrelevant to
 the build — QEMU runs headless for tests.
 
 `tools/posix/setup-fedora.sh` installs the toolchain (`--check` to only report).
-`docs/moving-to-linux.md` is the procedure. Memory moves with
+`docs/history/moving-to-linux.md` is the procedure. Memory moves with
 [[schos-memory-sync]]: `import` after arriving, `export` and commit after a
 session that learned something.
 

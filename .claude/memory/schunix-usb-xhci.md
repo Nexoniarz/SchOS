@@ -115,4 +115,4 @@ drains the event ring by hand — that is what separates "no event" from
 "event, no interrupt". `echo s > /proc/sysrq` reads block 1 off the USB disk
 through the buffer cache.
 
-**Still not done:** hubs. See `docs/roadmap.md` phase 1.
+**Still not done:** hubs. See `docs/plan/roadmap.md` phase 1.

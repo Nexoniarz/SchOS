@@ -24,7 +24,7 @@ carries the attribution and says which option was taken.
 `make usb-ids`. Fetching per build would break offline builds, make the same
 source produce different images on different days, and put a third-party web
 server on the critical path of `make` — and `dist/` exists precisely so a
-rebuild never needs the network (stated in `docs/layout.md`). The file is
+rebuild never needs the network (stated in `docs/guides/layout.md`). The file is
 committed and carries its own version and date, so what shipped is always
 knowable. The update target validates the download (`grep -q "^# Version:"`)
 before replacing the cached copy, so a truncated file or an error page cannot

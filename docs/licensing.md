@@ -68,7 +68,7 @@ specification rather than ported.
 ## 3. NetBSD in particular
 
 `src-trunk/` is a NetBSD checkout kept as reference material and a parts bin
-(see [architecture/schapi.md](architecture/schapi.md) §5). NetBSD is **not
+(see [plan/schapi.md](plan/schapi.md) §5). NetBSD is **not
 uniformly licensed**, and the difference matters per file:
 
 | Template | Status |
@@ -142,7 +142,7 @@ the FreeBSD Foundation and Juniper Networks -- all BSD-2 or BSD-3.
 
 So if BSD networking code is taken, it must come from **FreeBSD, not NetBSD**,
 and the specific reason is TCP. This reverses the earlier assumption in
-`docs/roadmap.md` that NetBSD was the intended starting point; NetBSD remains
+`docs/plan/roadmap.md` that NetBSD was the intended starting point; NetBSD remains
 the better-written reference to *read*, but FreeBSD is the one that can be
 copied from.
 
@@ -159,7 +159,7 @@ FreeBSD's `sys/netinet` is not a library -- `tcp_input.c` alone is 122 KB and
 reaches into mbufs, `epoch(9)`, netisr, VNET, `uma(9)`, sockbufs, inpcb hash
 tables and FreeBSD's locking. Taking it means porting FreeBSD's kernel
 infrastructure first and finding the TCP somewhere underneath, which is the same
-conclusion `docs/roadmap.md` §1 already reached about `sys/dev/usb`.
+conclusion `docs/guides/adding-a-driver.md` already reached about `sys/dev/usb`.
 
 lwIP was written for the case SchOS is in: a small operating system with a raw
 Ethernet driver and no infrastructure to speak of. Its port layer is a handful
@@ -225,7 +225,7 @@ has since been removed. It is worth recording *why* it was safe: it was never in
 `PORTS`, and its 33 MB of data was excluded from the ramdisk. It is equally
 worth recording that the safety depended on two separate opt-outs staying
 correct, which is a lot of standing risk for a test that had stopped finding
-bugs. See `docs/roadmap.md` Phase 7.
+bugs. See `docs/guides/testing.md`.
 
 ---
 

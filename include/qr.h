@@ -6,7 +6,7 @@
 // A panic report is worth nothing if it cannot leave the machine, and at panic
 // time there is no network, no filesystem write that can be trusted, and often
 // no second machine on the desk. A phone camera is a working out-of-band
-// channel that needs no drivers on our side at all. See docs/roadmap.md Phase 8.
+// channel that needs no drivers on our side at all. See docs/architecture/graphics.md.
 //
 // Deliberately small, in three ways:
 //

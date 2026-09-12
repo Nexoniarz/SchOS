@@ -5,7 +5,7 @@
 // From Intel's public "PCI/PCI-X Family of Gigabit Ethernet Controllers
 // Software Developer's Manual" (317453). A public document with no licence on
 // what you write from it, which is why this is written rather than ported: see
-// docs/licensing.md and docs/roadmap.md §1.
+// docs/licensing.md and docs/guides/adding-a-driver.md.
 //
 // QEMU's `-device e1000` is an 82540EM and implements enough of the manual to
 // be worth targeting; it is also what the default `-net nic` gives you.

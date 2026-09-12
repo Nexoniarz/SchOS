@@ -43,7 +43,7 @@ machine with only virtio-gpu boots blind until the kernel is up.
 
 `Refrence/freebsd-src` (spelled that way on disk) is a full FreeBSD checkout,
 re-cloned 2026-08-08 after the NetBSD one was deleted for space. Never built,
-never in an image; recorded in `docs/layout.md` and `docs/licensing.md` §4.
+never in an image; recorded in `docs/guides/layout.md` and `docs/licensing.md` §4.
 
 **It is 2.1 GB** — measured, and the same reason the NetBSD one was deleted.
 Only `sys/dev`, `sys/net` and `sys/netinet` have ever been read, so a sparse

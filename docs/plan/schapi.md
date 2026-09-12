@@ -76,7 +76,7 @@ Rules that follow, and they are not negotiable if the promise is to hold:
    `libschos` still presents the same surface.
 
 This *reconciles* with the existing decision to adopt Linux syscall numbering
-(`docs/roadmap.md`, and the reason musl/toybox/mksh work at all). Linux
+(`roadmap.md`, and the reason musl/toybox/mksh work at all). Linux
 numbering does not go away — it becomes the **Linux personality's** entry path,
 which is exactly what it already is in practice. It is a compatibility surface
 that happens to be entered via `syscall`, and it is frozen because *Linux*

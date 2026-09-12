@@ -28,7 +28,7 @@ appear against a real peer.
 The NetBSD clause belongs to **WIDE**, not Berkeley, so the 1999 rescission does
 not reach it. Checked FreeBSD's file directly from `raw.githubusercontent.com`;
 zero matches for "All advertising materials". Checked lwIP's `COPYING`; likewise
-zero. This **reverses** the older assumption in `docs/roadmap.md` that NetBSD
+zero. This **reverses** the older assumption in `docs/plan/roadmap.md` that NetBSD
 was the intended starting point.
 
 ## The porting evidence, which matters more
@@ -37,7 +37,7 @@ FreeBSD's `sys/netinet` is not a library. `tcp_input.c` alone is 122 KB and
 reaches into mbufs, `epoch(9)`, netisr, VNET, `uma(9)`, sockbufs, inpcb hash
 tables and FreeBSD's locking. Taking it means porting FreeBSD's kernel
 infrastructure first and finding the TCP underneath — the same conclusion
-`docs/roadmap.md` §1 already reached about `sys/dev/usb`.
+`docs/plan/roadmap.md` §1 already reached about `sys/dev/usb`.
 
 **lwIP was written for the situation Schunix is actually in:** a small OS with a
 raw Ethernet driver and no infrastructure. Port layer is a handful of files, no

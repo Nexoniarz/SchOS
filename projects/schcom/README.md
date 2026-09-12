@@ -54,7 +54,7 @@ make schcom-test     # boots it and checks the pixels
 | Framebuffer geometry via the fbdev ioctls | done |
 | Unix domain sockets | done |
 | Raw input events — key down/up with modifiers | done |
-| `SCM_RIGHTS` | done, and **not yet used** — see below |
+| `SCM_RIGHTS` | **not implemented** — there is no `sendmsg`/`recvmsg` at all |
 | Mode setting and double buffering | partial — virtio-gpu binds, no modeset API yet |
 
 ## Design notes
@@ -75,15 +75,24 @@ make schcom-test     # boots it and checks the pixels
 
 ## On Wayland
 
+> **Decided: Schcom moves onto Wayland**, replacing the protocol below while
+> keeping the architecture. See [`docs/plan/wayland.md`](../../docs/plan/wayland.md).
+
+
 The protocol is deliberately Wayland-shaped — surfaces rather than windows,
 buffers attached and made visible only on commit, and the compositor telling
 clients when to draw. Wayland is **MIT-licensed**, so it can be linked against
-without any conflict with Apache-2.0 (see `docs/architecture/licensing.md`), and
+without any conflict with Apache-2.0 (see `docs/licensing.md`), and
 supporting it later is intended.
 
 The one place v0 knowingly diverges: a buffer handle is a System V shared memory
 id passed as an integer, where Wayland passes a file descriptor over
-`SCM_RIGHTS`. The kernel supports `SCM_RIGHTS` already; an integer simply needs
-no ancillary-data handling on either side. `struct schcom_surface` carries a
-`handle_kind` field precisely so that switching is a new value rather than a
-protocol break.
+`SCM_RIGHTS`. `struct schcom_surface` carries a `handle_kind` field precisely so
+that switching would be a new value rather than a protocol break.
+
+**That field cannot save us, and this README used to claim `SCM_RIGHTS` was
+done.** It is not — there is no `sendmsg`/`recvmsg` in the kernel at all. And
+Wayland's `wl_shm_create_pool` passes a descriptor with no alternative form, so
+*our* protocol being flexible is not the flexibility that is needed. Adding
+descriptor passing is item 1 of
+[`docs/plan/foundations.md`](../../docs/plan/foundations.md).

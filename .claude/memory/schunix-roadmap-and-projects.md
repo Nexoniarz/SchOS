@@ -8,7 +8,7 @@ metadata:
   modified: 2026-08-09T20:20:11.342Z
 ---
 
-**Set out 2026-08-04.** Recorded in `docs/roadmap.md`; the naming and the
+**Set out 2026-08-04.** Recorded in `docs/plan/roadmap.md`; the naming and the
 split are Nexoniarz's.
 
 Order asked for: USB → GPU → OTF/TTF → network + sockets → GUI → installer.

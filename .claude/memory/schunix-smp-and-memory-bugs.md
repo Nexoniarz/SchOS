@@ -8,7 +8,7 @@ metadata:
   modified: 2026-08-08T19:21:20.756Z
 ---
 
-Both of Nexoniarz's 2026-08-08 reports are **fixed**. `docs/roadmap.md` §3b has
+Both of Nexoniarz's 2026-08-08 reports are **fixed**. `docs/plan/roadmap.md` §3b has
 the full write-up.
 
 ## SMP works

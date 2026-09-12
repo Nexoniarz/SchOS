@@ -42,5 +42,5 @@ undistributable, not just the image. See [[schunix-ramdisk-root-sizing]] and
   faulting `rip` to get a function name, then use the fault offset to identify
   the exact field. "Null pointer plus 24" alone is nearly useless.
 
-Both lessons are written up in `docs/roadmap.md` Phase 7 and
-`docs/architecture/kernel-history.md` §10 and §12, with the program genericised.
+Both lessons are written up in `docs/plan/roadmap.md` Phase 7 and
+`docs/history/kernel.md` §10 and §12, with the program genericised.

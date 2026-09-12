@@ -133,7 +133,7 @@ trap(struct trapframe *tf)
     // General-purpose register dump. This used to be followed by ~25 lines
     // that walked musl's mallocng group/meta structures out of rax/rdi and
     // dumped the user stack -- scaffolding for the boot-crash investigation
-    // recorded in docs/architecture/kernel-history.md section 1. That
+    // recorded in docs/history/kernel.md section 1. That
     // investigation is closed and the underlying kernel bugs are fixed, so
     // the allocator-specific part is gone; the registers stay, since they are
     // useful for any fault.

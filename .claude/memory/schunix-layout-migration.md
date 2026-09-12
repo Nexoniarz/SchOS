@@ -11,7 +11,7 @@ metadata:
 Restructured Schunix's tree on 2026-08-01. `bt/` became `ports/` (third-party
 only, Makefile + patches, nothing else), first-party userland split into `lib/`
 (runtime glue) and `cmd/<name>/main.c` (programs), tarballs to `dist/`, and all
-generated output to `build/`. Documented in `docs/layout.md`. Verified: full
+generated output to `build/`. Documented in `docs/guides/layout.md`. Verified: full
 build passes and the image boots to `init: ready (pid 1)`.
 
 **Two traps that bit during this and will bite again:**

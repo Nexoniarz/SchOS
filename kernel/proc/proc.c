@@ -298,8 +298,8 @@ exit(int status)
   // this, sigsuspend() can never return for the right reason and the
   // parent hangs unconditionally). Signal delivery itself is verified
   // working (handler invocation + sigreturn round-trip is clean); mksh's
-  // own job-control bookkeeping has further gaps (see docs/architecture/
-  // kernel-history.md) that this alone doesn't fully resolve, but
+  // own job-control bookkeeping had further gaps (see docs/history/kernel.md
+  // §7) that this alone did not resolve, but
   // disabling it guarantees no progress, whereas leaving it enabled at
   // least allows the cases that don't hit those gaps to work.
   if (myproc()->parent)

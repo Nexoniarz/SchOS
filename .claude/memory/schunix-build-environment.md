@@ -32,7 +32,7 @@ the Makefile says so out loud rather than skipping silently. Everything is a
 no-op on Linux, so a Linux/VM build still works identically.
 
 **Five latent bugs the move exposed**, all real, none Windows-specific — see
-`docs/architecture/kernel-history.md` §8 for the two hardest:
+`docs/history/kernel.md` §8 for the two hardest:
 
 1. `kernel.ld` named no `.ltext`/`.ldata`/`.lbss` — with `-mcmodel=large`, LLVM
    and GCC 13+ put nearly everything there, and orphan placement put them past
