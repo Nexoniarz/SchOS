@@ -121,6 +121,22 @@ linked into the kernel binary for a `ramroot` build.
 
 ---
 
+## The suite is currently red
+
+`make schfs-check` **exits non-zero at baseline**, and has for some time. Two
+separate causes, both in the harness rather than the filesystem, both itemised
+in [../plan/1.0.md](../plan/1.0.md):
+
+- AddressSanitizer reports 2121728 bytes leaked in 518 allocations, all from the
+  test's own page allocator, which never frees.
+- UndefinedBehaviorSanitizer reports 31 misaligned reads, from casting pointers
+  into tree leaves where records are not 8-aligned.
+
+Worth knowing before you run it, and worth fixing rather than living with: the
+assertions still pass, so it is tempting to read the `[ok]` lines and ignore the
+exit code — which is exactly how a suite stops being a check and becomes a
+decoration.
+
 ## What is not tested
 
 - **No automated test runs on real hardware.** Everything above is QEMU.
