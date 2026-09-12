@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <title>Guru — the PSOGM face</title>
+  <desc>The crash-screen face. Chamfered corners quote the old SchOS letterforms.
+  Drawn here for reference only: kernel/core/panic.c builds it from primitives
+  rather than from a bitmap, so it scales with the display and costs nothing in
+  the kernel image.</desc>
+
+  <path fill="#7C5CFF" d="M58 24 L142 24 L176 58 L176 142 L142 176 L58 176 L24 142 L24 58 Z"/>
+  <path fill="#2B0F52" d="M74 82 h16 v22 h-16 Z"/>
+  <path fill="#2B0F52" d="M110 82 h16 v22 h-16 Z"/>
+  <path fill="#2B0F52" d="M72 128 h56 v11 h-56 Z"/>
+</svg>

@@ -107,7 +107,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = init schinit fbinfo shmtest socktest inputtest nettest reflink schattr
+CMDS    = init schinit fbinfo shmtest socktest inputtest nettest reflink schattr ping
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -1045,7 +1045,7 @@ qemu-schfs: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 # The mark, not the wordmark. "SchOS Text Logo.png" is the text form and would
 # be illegible scaled to LOGO_PX; the small logo this used to name is gone,
 # replaced by the full logo, which is the same mark slightly redrawn.
-LOGO_SRC = Assets/SchOS Full Logo.png
+LOGO_SRC = Assets/SchOS Shift Mask.png
 LOGO_PX  = 128
 
 logo:
