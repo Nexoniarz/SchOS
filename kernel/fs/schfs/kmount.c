@@ -447,6 +447,15 @@ kd_palloc(void)
   return kalloc();
 }
 
+// The other half of kd_palloc, and the reason unmount stopped leaking: the
+// allocation map is up to SCHFS_SPACE_PAGES pages of kalloc'd memory, and
+// nothing ever gave it back. A mount/unmount cycle leaked the lot.
+static void
+kd_pfree(void *p)
+{
+  kfree((char *)p);
+}
+
 // Mount the SchFS volume on block device `bdev` into slot `slot`.
 //
 // Never panics: a disk that is not SchFS, or is an unreadable SchFS, simply
@@ -495,7 +504,7 @@ kmount_slot(int slot, uint bdev)
   // Opening with a page allocator also builds the allocation bitmap, by walking
   // the tree — the only mount-time cost SchFS has, and what buys it a mount
   // that cannot disagree with the filesystem it just adopted.
-  int r = schfs_vol_open(&m->vol, &bd, &cx, kd_palloc);
+  int r = schfs_vol_open(&m->vol, &bd, &cx, kd_palloc, kd_pfree);
   if (r == -1)
     return -EINVAL;              /* not a SchFS volume at all */
   if (r == -4) {
@@ -594,6 +603,10 @@ schfs_kumount(uint dev)
 
   acquiresleep(&m->lock);
   bflush(m->kdev.dev);
+  // Give the allocation map back. It is rebuilt from the tree on every mount,
+  // so there is nothing in it worth keeping -- and at 8 KiB per GiB of volume,
+  // keeping it was the largest thing this kernel leaked.
+  schfs_space_release(&m->vol.space);
   m->mounted = 0;
   releasesleep(&m->lock);
   return 0;

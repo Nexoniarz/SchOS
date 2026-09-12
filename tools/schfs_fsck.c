@@ -113,6 +113,7 @@ static void     img_nofree(void *ctx, uint64_t b) { (void)ctx; (void)b; }
 // Pages for the allocation map --check derives. Nothing is written back; this
 // is a check on the map, not a use of it.
 static void *img_palloc(void) { return calloc(1, SCHFS_BLKSIZE); }
+static void  img_pfree(void *p) { free(p); }
 
 static struct schfs_vol VOL;
 static char CURBLK[SCHFS_BLKSIZE];
@@ -367,7 +368,7 @@ do_check(void)
     // stored, so nothing else would ever notice if the scan and the writer
     // disagreed — right up until a mounted volume handed out a block that was
     // still in use.
-    if (schfs_space_init(&VOL.space, VOL.total_blocks, img_palloc) != 0) {
+    if (schfs_space_init(&VOL.space, VOL.total_blocks, img_palloc, img_pfree) != 0) {
         fprintf(stderr, "  FAIL: could not build an allocation map\n");
         return 1;
     }
@@ -785,7 +786,7 @@ main(int argc, char **argv)
 
     // No page allocator: this tool never writes, and a volume without an
     // allocation map cannot allocate even by accident.
-    int r = schfs_vol_open(&VOL, &bd, &CTX, NULL);
+    int r = schfs_vol_open(&VOL, &bd, &CTX, NULL, NULL);
     if (r == -1) {
         fprintf(stderr, "schfs_fsck: %s: no valid uberblock -- not a SchFS "
                 "volume, or never successfully written\n", imgpath);

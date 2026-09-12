@@ -168,6 +168,12 @@ img_palloc(void)
     return calloc(1, SCHFS_BLKSIZE);
 }
 
+static void
+img_pfree(void *p)
+{
+    free(p);
+}
+
 /* ------------------------------------------------------------------ */
 /* Content dedup                                                       */
 /*                                                                     */
@@ -688,7 +694,7 @@ main(int argc, char **argv)
     bd.balloc_run = img_alloc_run;
     bd.bflush = img_flush;
 
-    int r = schfs_vol_format(&VOL, &bd, nblocks, label, &CTX, img_palloc);
+    int r = schfs_vol_format(&VOL, &bd, nblocks, label, &CTX, img_palloc, img_pfree);
     if (r != 0) die("formatting", r);
 
     // The root directory is an object like any other; nothing points at it

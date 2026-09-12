@@ -45,9 +45,21 @@ struct schfs_space {
     uint64_t  hint;                      // rotating search start
     // SCHFS_SPACE_RETAIN_ALL while a snapshot exists -- see schfs_space_free.
     unsigned  flags;
+    // How to give the pages back. Carried here rather than passed to the
+    // release call so that a map can only ever be freed by the allocator that
+    // filled it: the kernel's pages come from kalloc and a host tool's from
+    // calloc, and the two are not interchangeable.
+    void    (*pfree)(void *);
 };
 
 // A mounted (or under-construction) volume.
+//
+// MUST BE ZEROED before its first use. schfs_vol_open and schfs_vol_format both
+// release any allocation map the volume is already holding before building a
+// new one -- that is what stops a re-open leaking the old map -- and on a first
+// use they are reading whatever the struct was born with. Every volume in the
+// tree is static storage, so this costs nothing; a stack-allocated one would
+// have to be memset first.
 //
 // NOT copyable: tree.dev points at this struct's own dev field, so a copy
 // leaves the tree talking to whichever struct it was built in. Open into the
@@ -112,12 +124,14 @@ struct schfs_vol {
 // yields pages for the allocation bitmap and may be NULL for a read-only mount,
 // which then cannot allocate at all.
 int schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
-                   struct schfs_ctx *x, void *(*palloc)(void));
+                   struct schfs_ctx *x, void *(*palloc)(void),
+                   void (*pfree)(void *));
 
 // Lay down an empty volume: one empty tree and one uberblock.
 int schfs_vol_format(struct schfs_vol *v, struct schfs_bdev *dev,
                      uint64_t total_blocks, const char *label,
-                     struct schfs_ctx *x, void *(*palloc)(void));
+                     struct schfs_ctx *x, void *(*palloc)(void),
+                     void (*pfree)(void *));
 
 // Publish the current tree by writing the next slot in the ring. Until this
 // returns, everything written since the last commit is invisible and a crash
@@ -152,7 +166,19 @@ void     schfs_vol_free(struct schfs_vol *v, uint64_t blk);
 // volume is too small to hold anything, -4 if it is larger than this build can
 // map (see SCHFS_MAX_BLOCKS), -5 if palloc ran out.
 int schfs_space_init(struct schfs_space *s, uint64_t nblocks,
-                     void *(*palloc)(void));
+                     void *(*palloc)(void), void (*pfree)(void *));
+
+// Hand every page back and zero the map. Safe on a map that was never
+// initialised and safe to call twice, so an error path need not work out how
+// far initialisation got.
+//
+// This exists because there was no way to give the pages back at all. The
+// kernel leaked the whole map on every unmount -- up to 2 MB a time -- and
+// schfs_objtest leaked one map per volume it opened, which ran AddressSanitizer
+// up to 2 MB across 518 allocations and made the whole SchFS suite exit
+// non-zero. A real leak in the filesystem would have arrived as noise inside
+// that.
+void schfs_space_release(struct schfs_space *s);
 
 // Return an already-sized map to "empty volume", reusing its pages. Mounting
 // may try several uberblocks, and each candidate root needs its scan to start

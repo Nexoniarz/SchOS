@@ -126,11 +126,26 @@ schfs_space_reset(struct schfs_space *s, uint64_t nblocks)
         bit_set(s->inuse, b);
 }
 
+void
+schfs_space_release(struct schfs_space *s)
+{
+    if (s->pfree) {
+        for (int i = 0; i < s->npages; i++) {
+            if (s->inuse[i]) s->pfree(s->inuse[i]);
+            if (s->pend[i])  s->pfree(s->pend[i]);
+        }
+    }
+    // Zeroed rather than merely emptied, so calling this twice is harmless and
+    // a released map cannot be mistaken for a sized one.
+    memset(s, 0, sizeof(*s));
+}
+
 int
 schfs_space_init(struct schfs_space *s, uint64_t nblocks,
-                 void *(*palloc)(void))
+                 void *(*palloc)(void), void (*pfree)(void *))
 {
     memset(s, 0, sizeof(*s));
+    s->pfree = pfree;
 
     if (nblocks <= SCHFS_FIRST_BLOCK)
         return -3;
@@ -141,16 +156,26 @@ schfs_space_init(struct schfs_space *s, uint64_t nblocks,
                     / SCHFS_SPACE_BITS_PER_PAGE;
 
     for (uint64_t i = 0; i < npages; i++) {
+        // npages is raised as soon as inuse[i] is ours, not after both pages
+        // are. It used to be raised after, which meant a failure on the second
+        // allocation left the first one owned by nobody: outside the count, so
+        // unreachable to any cleanup, and never freed. The comment here said
+        // "caller frees what was taken" and there was nothing the caller could
+        // call.
         void *p = palloc();
-        if (p == 0)
-            return -5;               /* caller frees what was taken */
+        if (p == 0) {
+            schfs_space_release(s);
+            return -5;
+        }
         s->inuse[i] = (uint64_t *)p;
+        s->npages   = (int)(i + 1);
 
         p = palloc();
-        if (p == 0)
+        if (p == 0) {
+            schfs_space_release(s);
             return -5;
+        }
         s->pend[i] = (uint64_t *)p;
-        s->npages = (int)(i + 1);
     }
 
     schfs_space_reset(s, nblocks);

@@ -124,7 +124,8 @@ vol_from_uber(struct schfs_vol *v, struct schfs_uberblock *u, int slot)
 
 int
 schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
-               struct schfs_ctx *x, void *(*palloc)(void))
+               struct schfs_ctx *x, void *(*palloc)(void),
+               void (*pfree)(void *))
 {
     struct schfs_uberblock *u = (struct schfs_uberblock *)x->a;
     int      io_errors = 0;
@@ -238,7 +239,16 @@ schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
                 // Sizing failures are the caller's problem, not this root's:
                 // a volume too large to map or a machine out of pages will
                 // fail identically on every slot in the ring.
-                int sr = schfs_space_init(&v->space, v->total_blocks, palloc);
+                // A volume that has been opened before still holds the
+                // previous map, and schfs_space_init memsets it away -- so
+                // without this every re-open leaks one. schfs_objtest reopens
+                // the same volume nine times.
+                //
+                // Safe on a first open because a struct schfs_vol must be
+                // zeroed before first use, which is what release reads: a
+                // zeroed map has no pfree and no pages, so it does nothing.
+                schfs_space_release(&v->space);
+                int sr = schfs_space_init(&v->space, v->total_blocks, palloc, pfree);
                 if (sr != 0)
                     return sr;
                 spaced = 1;
@@ -350,11 +360,16 @@ schfs_vol_commit(struct schfs_vol *v)
 int
 schfs_vol_format(struct schfs_vol *v, struct schfs_bdev *dev,
                  uint64_t total_blocks, const char *label,
-                 struct schfs_ctx *x, void *(*palloc)(void))
+                 struct schfs_ctx *x, void *(*palloc)(void),
+                 void (*pfree)(void *))
 {
     if (total_blocks <= SCHFS_FIRST_BLOCK)
         return -3;
 
+    // Same reasoning as the release in schfs_vol_open: formatting over a
+    // volume that was previously open would otherwise drop its map on the
+    // floor, and the memset below is what makes it unrecoverable.
+    schfs_space_release(&v->space);
     memset(v, 0, sizeof(*v));
     v->dev           = *dev;
     v->ctx           = *x;
@@ -365,7 +380,7 @@ schfs_vol_format(struct schfs_vol *v, struct schfs_bdev *dev,
     // Nothing is allocated on a fresh volume beyond the boot block and the
     // ring, so the map starts empty rather than being scanned into existence.
     {
-        int sr = schfs_space_init(&v->space, total_blocks, palloc);
+        int sr = schfs_space_init(&v->space, total_blocks, palloc, pfree);
         if (sr != 0)
             return sr;
     }
