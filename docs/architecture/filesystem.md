@@ -132,6 +132,47 @@ Three things worth knowing:
   length until it is generated, and generating every one on every `stat()` to
   fill in a number almost nothing reads would be absurd.
 
+## devtmpfs
+
+`/dev` is generated, not stored. `kernel/fs/devfs.c`, behind the same `fs_ops`
+vtable, mounted by init with `mount("dev", "/dev", "devtmpfs", 0, 0)`.
+
+It used to be twenty `mknod()` calls in `cmd/schinit`, which was wrong twice
+over:
+
+**The cost.** Every node was a real inode on the root filesystem, and SchFS
+commits each mutation as its own transaction group — a copy-on-write rewrite of
+the path to the root, then an uberblock behind a cache flush. Measured at
+**2600 ms of a first boot**, spent before init printed its first line. On later
+boots the nodes already existed and the same code took 0 ms, so the cost was
+invisible to anyone not building fresh images — which is to say, invisible to
+everyone except whoever works on the system.
+
+**The duplication, which matters more.** Major and minor numbers are the
+kernel's: they are what `devsw[]` in `kernel/dev/cdev.c` dispatches on. init
+held a second copy of that mapping and nothing checked the two agreed. Adding a
+character device meant editing a userspace program, and a wrong minor there
+produced a node that opened successfully and did nothing.
+
+The table now sits next to the thing it describes. The namespace is all devfs
+provides — reads and writes never reach it, because `fileread`/`filewrite` see
+`T_DEV` and dispatch through `devsw` themselves.
+
+It is read-only: `dirlink` and `ialloc` answer `EROFS` rather than pretending.
+A node exists because the kernel has the device, or it does not exist.
+
+### What is there
+
+`console`, `null`, `keyboard`, `zero`, `full`, `random`, `urandom`, `tty`,
+`stdin`, `stdout`, `stderr`, `fb0`, `mouse`, `hda`, `hdb`, and `input/event0`
+and `input/event1` in one subdirectory. Minors under major 1 follow Linux's
+mem-major layout where it costs nothing.
+
+The raw disks are created whether or not a drive is present: opening one with
+nothing behind it fails with `ENXIO`, which is a better answer than a missing
+path — and with no node at all, `echo x > /dev/hdb` silently creates an ordinary
+file of that name and appears to work.
+
 ### What is there
 
 Per-process directories, plus the global files: `meminfo`, `uptime`, `cpuinfo`,

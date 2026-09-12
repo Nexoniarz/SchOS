@@ -49,7 +49,7 @@ KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/storage/usb_storage.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/hub/usb_hub.o
 
 KERN_FS   = $(addprefix $(BUILD)/kernel/fs/, \
-              exec.o file.o fs.o log.o pipe.o procfs.o)
+              exec.o file.o fs.o log.o pipe.o procfs.o devfs.o)
 
 # SchFS. Every one of these is the very same source the host tools compile, so
 # the kernel and mkschfs cannot disagree about the on-disk format: there is one
@@ -918,7 +918,18 @@ etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(LOGO_ASCII)
 	@cp $(LOGO_ASCII) $(SYSROOT)/usr/share/schos/logo.txt
 	@echo "installed $(words $(ETC_PLAIN)) /etc file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
 
+# The mount points. Created here rather than by init, because a mkdir on a
+# fresh SchFS is a whole transaction -- a copy-on-write rewrite of the path to
+# the root and an uberblock behind a cache flush -- and four of them were most
+# of what remained of a 2.6 second first boot. Making them at image-build time
+# costs nothing at all.
+#
+# Not committed as empty directories with a .gitkeep, because /sys and /run are
+# not mounted over and the marker file would be visible in them.
+SYSROOT_DIRS = dev proc sys run tmp
+
 sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS)) etc-install
+	@mkdir -p $(addprefix $(SYSROOT)/, $(SYSROOT_DIRS))
 ifdef WINHOST
 	@echo "ports: skipped (Windows host) -- musl/mksh/toybox are used as already staged in $(SYSROOT)"
 	@test -f $(SYSROOT)/bin/sh || { echo "ports: $(SYSROOT)/bin/sh is missing and cannot be built here; build ports on a Linux host once" >&2; exit 1; }

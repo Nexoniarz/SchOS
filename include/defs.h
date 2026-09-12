@@ -296,6 +296,7 @@ int             procwrite(struct inode*, uint64, char*, int);
 int             proc_gen_global(int id, char *buf, int cap);
 int             proc_write_sysrq(int user_src, uint64 src, uint n);
 void            procfs_mount(void);
+void            devfs_mount(void);
 
 // input.c -- raw evdev event devices
 void            inputinit(void);

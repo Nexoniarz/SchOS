@@ -149,6 +149,9 @@ struct inode {
 // The synthetic /proc.
 #define PROCFS_DEV 80
 
+// The synthetic /dev. See kernel/fs/devfs.c.
+#define DEVFS_DEV  81
+
 // table mapping major device number to
 // device functions
 struct devsw {

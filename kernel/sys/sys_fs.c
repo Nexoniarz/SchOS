@@ -1508,6 +1508,13 @@ addr_t sys_mount(void)
         return 0;
     }
 
+    // devtmpfs: the same, and the one init actually needs. /dev used to be
+    // twenty mknod() calls; see the note at the top of kernel/fs/devfs.c.
+    if (strncmp(fstype, "devtmpfs", 9) == 0 || strncmp(fstype, "dev", 4) == 0) {
+        devfs_mount();
+        return 0;
+    }
+
     // Only SchFS. Checking the name still matters: a caller that asked for
     // something else should be told no rather than quietly handed this.
     if (strncmp(fstype, "schfs", 6) != 0)

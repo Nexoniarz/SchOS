@@ -410,75 +410,56 @@ job_by_pid(int pid)
 static void
 bootstrap(void)
 {
-    // Console first, as fd 0/1/2, so every message below has somewhere to go.
-    if (open("console", O_RDWR) < 0) {
-        mknod("console", 1, 1);
-        open("console", O_RDWR);
+    // /dev before the console, because the console now lives in it.
+    //
+    // The old order was the other way round -- open a console first so every
+    // message below had somewhere to go -- and the fallback below is what keeps
+    // that guarantee. If the mount fails there is no /dev/console and no way to
+    // say so, so the original path stays: a node called `console` in the root
+    // directory, which is where this used to put one.
+    //
+    // /dev is a filesystem now, not a pile of nodes. Every major and minor it
+    // contains is the kernel's -- devsw[] in kernel/dev/cdev.c is what they
+    // dispatch on -- and this program used to hold a second copy of that
+    // mapping with nothing checking the two agreed.
+    //
+    // It was also slow in a way that only showed on a fresh image: each mknod
+    // was one SchFS transaction, and the twenty of them cost 2600 ms of the
+    // first boot before this program printed its first line. On a second boot
+    // the nodes already existed and the same code took 0 ms, so the cost was
+    // invisible to anyone not building images -- which is to say, invisible to
+    // everyone except whoever works on this.
+    mkdir("/dev");
+    mount("dev", "/dev", "devtmpfs", 0, 0);
+
+    if (open("/dev/console", O_RDWR) < 0) {
+        // No devtmpfs. Fall back to a real node on the root filesystem, which
+        // is what every boot did before this.
+        if (open("console", O_RDWR) < 0) {
+            mknod("console", 1, 1);
+            open("console", O_RDWR);
+        }
     }
     dup(0);
     dup(0);
-
-    // Minor numbers under major 1 follow Linux's mem-major layout where it
-    // costs nothing (null=2, zero=5, full=7, random=8, urandom=9).
-    mkdir("/dev");
-    mknod("/dev/console",  1,  1);
-    mknod("/dev/null",     1,  2);
-    mknod("/dev/keyboard", 1,  3);
-    mknod("/dev/zero",     1,  5);
-    mknod("/dev/full",     1,  7);
-    mknod("/dev/random",   1,  8);
-    mknod("/dev/urandom",  1,  9);
-    mknod("/dev/fb0",      2,  0);
-    mknod("/dev/mouse",    3,  1);
-    mknod("/dev/tty",      1,  1);   // alias for console -- must pass TCGETS
-    mknod("/dev/ttyS0",    4, 64);
-    mknod("/dev/stdin",    1,  1);
-    mknod("/dev/stdout",   1,  1);
-    mknod("/dev/stderr",   1,  1);
-
-    // Raw input events, Linux evdev layout (kernel/dev/input.c). /dev/keyboard
-    // and /dev/mouse above are the old character-and-position interfaces;
-    // these are the ones with key releases and button transitions, which is
-    // what a game or a compositor needs and neither of the others express.
-    mkdir("/dev/input");
-    mknod("/dev/input/event0", 7, 0);   // keyboard
-    mknod("/dev/input/event1", 7, 1);   // mouse
-
-    // Raw disks (kernel/dev/disk.c). The minor is the IDE device number, so
-    // hda is device 0 and hdb device 1 -- the same numbering iderw() uses.
-    //
-    // Created unconditionally, like everything else here: opening one when no
-    // drive is present fails with ENXIO, which is a better answer than a
-    // missing path. It also matters that these exist even when absent -- with
-    // no node, `echo x > /dev/hdb` silently creates an ordinary file of that
-    // name and appears to succeed, which is a confusing way to discover the
-    // node was never made.
-    mknod("/dev/hda",      8,  0);
-    mknod("/dev/hdb",      8,  1);
 
     // /proc is a real filesystem (kernel/fs/procfs.c), not a handful of nodes:
     // it has to be, because one directory per process cannot be created ahead
     // of time. That is what makes ps and top work.
     //
-    // The mknod'd global files still happen and are simply covered by the
-    // mount, so a failure there degrades to the old behaviour rather than
-    // losing /proc entirely.
+    // The thirteen mknod() calls that used to follow this mount are gone. They
+    // ran *after* it, so every one of them was resolving a path into a
+    // read-only synthetic filesystem and failing -- dead weight kept as a
+    // fallback for a mount that has not failed in a long time, exactly as the
+    // note in procfs.c said it was.
     mkdir("/proc");
     mount("proc", "/proc", "proc", 0, 0);
-    mknod("/proc/meminfo",     6, 1);
-    mknod("/proc/uptime",      6, 2);
-    mknod("/proc/cpuinfo",     6, 3);
-    mknod("/proc/version",     6, 4);
-    mknod("/proc/stat",        6, 5);
-    mknod("/proc/loadavg",     6, 6);
-    mknod("/proc/mounts",      6, 7);
-    mknod("/proc/filesystems", 6, 8);
-    mknod("/proc/schfs",       6, 9);
-    mknod("/proc/sysrq",       6, 10);   // echo c > here to crash on purpose
-    mknod("/proc/pci",         6, 11);
-    mknod("/proc/interrupts",  6, 12);
-    mknod("/proc/devices",     6, 13);
 
+    // Mount points, and nothing mounts on them yet. They are created by the
+    // image builder (see sysroot-install), so these are a fallback for an image
+    // that does not have them -- a mkdir that fails because the directory is
+    // already there costs a path walk and no writes, where creating one costs a
+    // whole SchFS transaction.
     mkdir("/sys");
     mkdir("/run");
 }

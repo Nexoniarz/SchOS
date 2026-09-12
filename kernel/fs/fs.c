@@ -279,6 +279,7 @@ static const struct fs_ops v1_ops = {
 extern const struct fs_ops schfs_ops;
 // Defined in fs/procfs.c -- the synthetic /proc.
 extern const struct fs_ops procfs_ops;
+extern const struct fs_ops devfs_ops;
 
 // Is this filesystem read-only?
 //
@@ -300,6 +301,7 @@ ops_for(uint dev)
   // kmount.c turns that device into the right volume.
   if (SCHFS_IS_ANY_DEV(dev)) return &schfs_ops;
   if (dev == PROCFS_DEV) return &procfs_ops;
+  if (dev == DEVFS_DEV)  return &devfs_ops;
   return &v1_ops;
 }
 
