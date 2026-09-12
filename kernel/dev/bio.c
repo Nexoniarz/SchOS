@@ -116,7 +116,8 @@ bget(uint dev, uint64 blockno)
   // Is the block already cached?
   for(b = bcache.head.next; b != &bcache.head; b = b->next){
     if(b->dev == dev && b->blockno == blockno){
-      b->refcnt++;
+      if(b->refcnt++ == 0)
+        FSSTAT_TAKE(fsstat.buf_pinned, fsstat.buf_pinned_peak);
       release(&bcache.lock);
       acquiresleep(&b->lock);
       return b;
@@ -132,6 +133,7 @@ bget(uint dev, uint64 blockno)
       b->blockno = blockno;
       b->flags = 0;
       b->refcnt = 1;
+      FSSTAT_TAKE(fsstat.buf_pinned, fsstat.buf_pinned_peak);
       release(&bcache.lock);
       acquiresleep(&b->lock);
       return b;
@@ -154,6 +156,7 @@ bget(uint dev, uint64 blockno)
     if(b->refcnt == 0){
       fsstat.bget_evict_dirty++;
       b->refcnt++;              // claim it, so nobody else recycles it either
+      FSSTAT_TAKE(fsstat.buf_pinned, fsstat.buf_pinned_peak);
       release(&bcache.lock);
       acquiresleep(&b->lock);
 
@@ -167,6 +170,7 @@ bget(uint dev, uint64 blockno)
       acquire(&bcache.lock);
       if(b->refcnt != 1){
         b->refcnt--;
+        FSSTAT_DROP(fsstat.buf_pinned);
         release(&bcache.lock);
         releasesleep(&b->lock);
         goto retry;
@@ -273,6 +277,7 @@ brelse(struct buf *b)
   acquire(&bcache.lock);
   b->refcnt--;
   if (b->refcnt == 0) {
+    FSSTAT_DROP(fsstat.buf_pinned);
     // no one is waiting for it.
     b->next->prev = b->prev;
     b->prev->next = b->next;

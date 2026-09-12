@@ -41,6 +41,31 @@ struct fsstat {
   // exec(2), which on this system means reading an 800 KB multicall binary.
   uint64 exec_calls;
   uint64 exec_cycles;
+
+  // ---------------------------------------------------------------------
+  // Table occupancy, for finding leaks.
+  //
+  // `_used` is the live count; `_peak` is the high-water mark, and the peak is
+  // the number that answers the question. A live count only tells you about the
+  // moment you looked, and a reference leak is invisible in it right up until
+  // the table is full -- at which point iget() panics and filealloc() returns
+  // 0, which is where the trail goes cold.
+  //
+  // Maintained at the 0->1 and 1->0 transitions rather than by scanning, so
+  // they cost one increment on a path that already holds the relevant lock.
+  //
+  // What to watch: run a long ls-heavy session and read /proc/fsstat between
+  // commands. A peak that climbs and never comes back down after the commands
+  // finish is the leak, and which of the three it is says where to look.
+  uint64 inode_used,  inode_peak;
+  uint64 file_used,   file_peak;
+  uint64 buf_pinned,  buf_pinned_peak;
 };
+
+// Bump a (used, peak) pair. Callers hold the table's own lock already.
+#define FSSTAT_TAKE(used, peak) \
+    do { if (++(used) > (peak)) (peak) = (used); } while (0)
+#define FSSTAT_DROP(used)       \
+    do { if ((used) > 0) (used)--; } while (0)
 
 extern struct fsstat fsstat;

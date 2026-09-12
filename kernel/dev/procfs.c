@@ -33,6 +33,7 @@
 #include "uaccess.h"
 #include "errno.h"
 #include "fsstat.h"
+#include "schfs.h"
 
 #define PROC_BUFSZ 2048
 
@@ -199,7 +200,7 @@ gen_cpuinfo(struct sbuf *sb)
   if (ncpu_online < ncpu) {
     sb_kv(sb, "cpus present\t: ", ncpu, 0);
     sb_puts(sb, "note\t\t: additional processors are enumerated but not "
-                "started; see docs/roadmap.md\n");
+                "started; see docs/plan/roadmap.md\n");
   }
 }
 
@@ -338,6 +339,33 @@ gen_fsstat(struct sbuf *sb)
   sb_puts(sb, "\ndescents         "); sb_putu(sb, fsstat.descents);
   sb_puts(sb, "\nexec_calls       "); sb_putu(sb, fsstat.exec_calls);
   sb_puts(sb, "\nexec_kcycles     "); sb_putu(sb, fsstat.exec_cycles / 1000);
+
+  // Occupancy. The peaks are the diagnostic: a peak that climbs across a
+  // session and never falls back after the commands finish is a reference
+  // leak, and which line it is on says where to look.
+  sb_puts(sb, "\ninode_used       "); sb_putu(sb, fsstat.inode_used);
+  sb_puts(sb, "\ninode_peak       "); sb_putu(sb, fsstat.inode_peak);
+  sb_puts(sb, " / "); sb_putu(sb, NINODE);
+  sb_puts(sb, "\nfile_used        "); sb_putu(sb, fsstat.file_used);
+  sb_puts(sb, "\nfile_peak        "); sb_putu(sb, fsstat.file_peak);
+  sb_puts(sb, " / "); sb_putu(sb, NFILE);
+  sb_puts(sb, "\nbuf_pinned       "); sb_putu(sb, fsstat.buf_pinned);
+  sb_puts(sb, "\nbuf_pinned_peak  "); sb_putu(sb, fsstat.buf_pinned_peak);
+  sb_puts(sb, " / "); sb_putu(sb, NBUF);
+
+  // The SchFS bracket. `locked 1` with `owner 0` is the wedge: the volume lock
+  // is held by something that is not in a transaction, so nothing will ever
+  // release it and every later filesystem call sleeps in acquiresleep.
+  for (int i = 0; i < SCHFS_VOL_SLOTS; i++) {
+    int locked, owner, depth;
+    schfs_lockinfo(i, &locked, &owner, &depth);
+    if (locked < 0)
+      continue;
+    sb_puts(sb, "\nschfs"); sb_putu(sb, (uint64)i);
+    sb_puts(sb, "  locked "); sb_putu(sb, (uint64)locked);
+    sb_puts(sb, "  tx_owner_pid "); sb_putu(sb, (uint64)owner);
+    sb_puts(sb, "  tx_depth "); sb_putu(sb, (uint64)depth);
+  }
   sb_puts(sb, "\n");
 }
 

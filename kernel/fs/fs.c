@@ -41,6 +41,7 @@
 #include "sleeplock.h"
 #include "fs.h"
 #include "buf.h"
+#include "fsstat.h"
 #include "file.h"
 
 extern uint uptime(void);
@@ -356,12 +357,20 @@ ifree(int dev, int inum)
 // Timestamp helper
 // ===========================================================================
 
-// Returns the current time in seconds.  uptime() is assumed to return ticks;
-// replace with a real wall-clock source if your kernel has one.
+// Returns the current time in seconds since the epoch.
+//
+// It used to return uptime() under a comment saying to replace it with a real
+// wall-clock source "if your kernel has one". It has one -- see wallclock() in
+// kernel/core/time.c -- and the same fix went into SchFS's know(), where the
+// symptom was visible: every file created after boot was stamped 1970, and the
+// timestamps advanced a hundred times too fast because uptime() counts 10 ms
+// ticks and they were being read as seconds.
 static uint
 now_sec(void)
 {
-  return (uint)uptime();
+  uint64 sec;
+  wallclock(&sec, 0);
+  return (uint)sec;
 }
 
 // ===========================================================================
@@ -450,6 +459,7 @@ iget(uint dev, uint64 inum)
   ip->dev   = dev;
   ip->inum  = inum;
   ip->ref   = 1;
+  FSSTAT_TAKE(fsstat.inode_used, fsstat.inode_peak);   // 0 -> 1
   ip->valid = 0;
   ip->ops   = ops_for(dev);
   release(&itable.lock);
@@ -534,7 +544,8 @@ iput(struct inode *ip)
     acquire(&itable.lock);
   }
 
-  ip->ref--;
+  if (--ip->ref == 0)
+    FSSTAT_DROP(fsstat.inode_used);
   release(&itable.lock);
 }
 

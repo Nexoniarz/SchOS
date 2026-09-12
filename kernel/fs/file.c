@@ -6,6 +6,7 @@
 #include "spinlock.h"
 #include "sleeplock.h"
 #include "file.h"
+#include "fsstat.h"
 #include "posix.h"
 #include "errno.h"
 
@@ -31,6 +32,7 @@ filealloc(void)
   for(f = ftable.file; f < ftable.file + NFILE; f++){
     if(f->ref == 0){
       f->ref = 1;
+      FSSTAT_TAKE(fsstat.file_used, fsstat.file_peak);   // 0 -> 1
       // Cleared here rather than left to the caller: every creator sets
       // readable/writable/off, but only open() sets nonblock, so a struct file
       // recycled from a non-blocking device would hand its flag to the next
@@ -70,6 +72,7 @@ fileclose(struct file *f)
   ff = *f;
   f->ref = 0;
   f->type = FD_NONE;
+  FSSTAT_DROP(fsstat.file_used);                          // 1 -> 0
   release(&ftable.lock);
 
   if(ff.type == FD_PIPE)
