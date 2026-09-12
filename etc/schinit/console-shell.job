@@ -1,4 +1,4 @@
-# The interactive shell on the system console.
+# The interactive shell on /dev/tty1, the first virtual terminal.
 
 Label         = os.schos.console-shell
 # zsh, not /bin/sh. mksh stays as /bin/sh and is what schinit falls back to
@@ -23,9 +23,9 @@ Environment = SHELL=/bin/zsh
 # terminal input at all. Without this the shell echoes and executes nothing.
 ControllingTerminal = yes
 
-StandardIn    = /dev/console
-StandardOut   = /dev/console
-StandardError = /dev/console
+StandardIn    = /dev/tty1
+StandardOut   = /dev/tty1
+StandardError = /dev/tty1
 
 # Seconds between respawns. Guards against a shell that dies instantly
 # defaults to 10. One is enough for a shell someone just exited on purpose.

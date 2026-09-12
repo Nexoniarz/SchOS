@@ -35,13 +35,16 @@ int             bflush(uint dev);
 // console.c
 struct termios;
 void            consoleinit(void);
-extern int      tty_fg_pgrp;
 // The terminal's line-discipline settings. TCGETS/TCSETS in sys_fs.c are the
 // only callers; the console honours ICANON, ECHO, ECHOE, ECHONL, ISIG,
 // ICRNL, INLCR, IGNCR, ISTRIP and VMIN.
-void            cons_get_termios(struct termios *);
-void            cons_set_termios(const struct termios *);
-void            cons_flush_input(void);
+void            cons_get_termios(int minor, struct termios *);
+void            cons_set_termios(int minor, const struct termios *);
+void            cons_flush_input(int minor);
+int             cons_fg_pgrp(int minor);
+void            cons_set_fg_pgrp(int minor, int pg);
+int             console_vt_hotkey(int key);
+struct vt      *vt_for_minor(int minor);
 extern uint     lapic_timer_hz;   // measured, kernel/arch/x86_64/lapic.c
 extern uint64   tsc_hz;
 void            cprintf(char*, ...);
@@ -619,7 +622,7 @@ pml4e_t*        copyuvm(pml4e_t*, uint64);
 void            switchuvm(struct proc*);
 void            switchkvm(void);
 int             pipe_poll(struct pipe*, int readable, int writable);
-int             console_input_ready(void);
+int             console_input_ready(int minor);
 int             copyin(pml4e_t*, addr_t, void*, uint64);
 int             copyout(pml4e_t*, addr_t, void*, uint64);
 void            vm_unmap_range(pml4e_t*, uint64, uint64);

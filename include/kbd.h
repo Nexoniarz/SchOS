@@ -28,6 +28,15 @@
 #define KEY_INS         0xE8
 #define KEY_DEL         0xE9
 
+// Alt+F1..Alt+F6 -- switch virtual terminal.
+//
+// Above 0xFF deliberately. kbdgetc returns an int and consoleintr takes one,
+// and every value that fits in a byte is already either a character or a
+// UTF-8 continuation byte. A chord that collided with one of those would be
+// typed into the terminal instead of switching away from it.
+#define KEY_ALT_F1      0x120
+#define SCAN_F1         0x3B      // F1..F6 are 0x3B..0x40
+
 // C('A') == Control-A
 #define C(x) (x - '@')
 

@@ -109,5 +109,8 @@ zstyle ':completion:*:descriptions' format '%F{244}%d%f'
 # the only thing here that ever turns red -- same rule as the rest of the
 # system: normal states are calm, only failure is loud.
 setopt PROMPT_SUBST
-PROMPT='%F{magenta}%B%n@schos%b%f %F{cyan}%~%f %(?.%F{green}❯.%F{red}❯)%f '
+# The chevron is », not ❯. The console font is CP437 and has a glyph for
+# the first and none for the second, so ❯ renders as '?' -- correctly, since
+# drawing a *different* character would be worse, but it still looks broken.
+PROMPT='%F{magenta}%B%n@schos%b%f %F{cyan}%~%f %(?.%F{green}».%F{red}»)%f '
 RPROMPT=''

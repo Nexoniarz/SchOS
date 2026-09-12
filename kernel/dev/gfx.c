@@ -202,6 +202,55 @@ gfx_putc(int c, uint32 color)
   }
 }
 
+// --- primitives for the text layer ----------------------------------------
+//
+// kernel/dev/vt.c owns a grid of cells and needs exactly two things the
+// console-cursor interface above cannot give it: draw one cell at a grid
+// position with its *own* background, and scroll the whole screen without
+// consulting a cursor. Everything else a terminal does is bookkeeping on the
+// grid, which is not this file's business.
+
+// One cell, addressed in cells rather than pixels, with its own colours.
+// gfx_draw_char paints its background from the file-static gfx_bg, which is
+// right for a console that has one background and wrong for a terminal where
+// every cell carries its own.
+void
+gfx_draw_cell(int col, int row, uchar glyph, uint32 fg, uint32 bg)
+{
+  if (!fb)
+    return;
+
+  int x = col * CHAR_WIDTH, y = row * CHAR_HEIGHT;
+  if (x < 0 || y < 0 ||
+      x + CHAR_WIDTH > (int)scanout.width || y + CHAR_HEIGHT > (int)scanout.height)
+    return;
+
+  for (int r = 0; r < CHAR_HEIGHT; r++) {
+    uchar bits = font_data[glyph][r];
+    for (int c = 0; c < CHAR_WIDTH; c++)
+      gfx_draw_pixel(x + c, y + r, (bits & (0x80 >> c)) ? fg : bg);
+  }
+}
+
+// Move the whole screen up one text row and clear the row it exposes. The
+// cursor is not touched: the caller tracks it in cells and knows where it
+// wants to be, which is not necessarily where a pixel-scroll would leave it.
+void
+gfx_scroll_up(uint32 bg)
+{
+  if (!fb || scanout.height < CHAR_HEIGHT)
+    return;
+
+  uint32 line_size  = scanout.stride * CHAR_HEIGHT;
+  uint32 total_size = scanout.stride * scanout.height;
+
+  memmove((void*)fb, (void*)(fb + line_size), total_size - line_size);
+
+  for (int y = (int)scanout.height - CHAR_HEIGHT; y < (int)scanout.height; y++)
+    for (int x = 0; x < (int)scanout.width; x++)
+      gfx_draw_pixel(x, y, bg);
+}
+
 void
 gfx_screen_reset(void)
 {

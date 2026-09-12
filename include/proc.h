@@ -245,6 +245,10 @@ struct proc {
   // which is why mksh's job control never made progress.
   int pgid;
   int sid;
+  // Controlling terminal, 1-based (1 = /dev/tty1), 0 = none. TIOCSCTTY sets
+  // it; /dev/tty resolves through it. Was impossible to have before there was
+  // more than one terminal to choose between.
+  int ctty;
 
   // Real/effective/saved user and group ids. Nothing enforces permissions with
   // them yet (the on-disk format has no owner field until SchFS), but they

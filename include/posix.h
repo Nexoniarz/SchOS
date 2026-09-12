@@ -123,6 +123,21 @@ struct rlimit {
 #define TIOCGWINSZ  0x5413
 #define TIOCSWINSZ  0x5414
 #define TIOCSCTTY   0x540E
+
+// Virtual terminal control, Linux's numbers. The argument to VT_ACTIVATE and
+// VT_WAITACTIVE is a 1-based terminal number passed by value, not a pointer.
+#define VT_OPENQRY   0x5600   // first free terminal, out through a pointer
+#define VT_GETMODE   0x5601
+#define VT_SETMODE   0x5602
+#define VT_GETSTATE  0x5603   // struct vt_stat
+#define VT_ACTIVATE  0x5606
+#define VT_WAITACTIVE 0x5607
+
+struct vt_stat {
+    uint16 v_active;          // active terminal, 1-based
+    uint16 v_signal;          // unused; Linux keeps it for VT_SETMODE
+    uint16 v_state;           // bitmask of terminals in use, bit 1 = tty1
+};
 #define TIOCGSERIAL 0x541E
 #define FIONREAD    0x541B
 // FICLONE: share another file's data blocks with this one. The argument is a

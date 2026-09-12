@@ -18,6 +18,10 @@ its distribution.
 | API | **SchAPI** | The native programming interface — *designed, not built* |
 | Compositor | **Schcom** | Owns the display; v0 runs |
 
+Six virtual terminals sit under all of it -- `/dev/tty1`..`tty6`, Alt+F1..F6 --
+each with its own screen, line discipline and foreground process group. See
+[terminals.md](terminals.md).
+
 ---
 
 ## The stack, bottom to top

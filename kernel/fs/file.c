@@ -288,7 +288,7 @@ file_poll(struct file *f, int events)
 
     if(f->ip && f->ip->type == T_DEV && f->ip->major == CONSOLE){
       int rev = 0;
-      if((events & POLLIN) && f->readable && console_input_ready())
+      if((events & POLLIN) && f->readable && console_input_ready(f->ip ? f->ip->minor : 1))
         rev |= POLLIN;
       if((events & POLLOUT) && f->writable)
         rev |= POLLOUT;

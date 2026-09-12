@@ -16,6 +16,7 @@
 #include "errno.h"
 #include "schfs.h"      /* SCHFS_BLKSIZE, SCHFS_NAME_MAX — statfs reports them */
 #include "gfx.h"        /* gfx_cols/gfx_rows — TIOCGWINSZ reports them */
+#include "vt.h"         /* the terminals TIOC*/VT_* act on */
 
 // -----------------------------------------------------------------------
 // Linux-ABI-compatible struct stat (x86_64 "struct stat" from
@@ -1048,13 +1049,13 @@ addr_t sys_ioctl(void)
         struct termios *tp = (struct termios*)user_ptr(argp, sizeof(*tp));
         if (!tp) return -EFAULT;
         // The real thing, not a hardcoded snapshot: whatever was last set.
-        cons_get_termios(tp);
+        cons_get_termios(f->ip->minor, tp);
         return 0;
     }
     if (request == TCSETS || request == TCSETSW || request == TCSETSF) {
         struct termios *tp = (struct termios*)user_ptr(argp, sizeof(*tp));
         if (!tp) return -EFAULT;
-        cons_set_termios(tp);
+        cons_set_termios(f->ip->minor, tp);
         return 0;
     }
     if (request == TIOCGWINSZ) {
@@ -1092,7 +1093,7 @@ addr_t sys_ioctl(void)
     // during a command survives the flush and lands in the next prompt.
     if (request == TCFLSH) {
         if (argp == TCIFLUSH || argp == TCIOFLUSH)
-            cons_flush_input();
+            cons_flush_input(f->ip->minor);
         return 0;
     }
     // Controlling-terminal foreground process group.
@@ -1104,7 +1105,8 @@ addr_t sys_ioctl(void)
     //     while (tcgetpgrp(tty) != getpgrp()) kill(0, SIGTTIN);
     // spun forever. Both ends now read the same variable.
     if (request == TIOCGPGRP) {
-        put_user(tty_fg_pgrp, argp);
+        int pg = cons_fg_pgrp(f->ip->minor);
+        put_user(pg, argp);
         return 0;
     }
     if (request == TIOCSPGRP) {
@@ -1113,10 +1115,70 @@ addr_t sys_ioctl(void)
             return -EFAULT;
         if (pg <= 0)
             return -EINVAL;
-        tty_fg_pgrp = pg;
+        cons_set_fg_pgrp(f->ip->minor, pg);
         return 0;
     }
-    if (request == TIOCSCTTY) return 0;
+    // TIOCSCTTY was `return 0` -- it claimed to make this terminal the
+    // caller's controlling terminal and did nothing, because there was one
+    // terminal and nothing to choose. It records the choice now, which is what
+    // /dev/tty resolves through and what a session leader on tty3 needs so
+    // that its /dev/tty is tty3 and not whatever is on screen.
+    if (request == TIOCSCTTY) {
+        struct vt *v = vt_for_minor(f->ip->minor);
+        myproc()->ctty = vt_index(v) + 1;
+        v->sid = myproc()->sid;
+        return 0;
+    }
+
+    // --- virtual terminal control ---------------------------------------
+    //
+    // The argument is the terminal number by value for ACTIVATE and
+    // WAITACTIVE, and a pointer for GETSTATE and OPENQRY. Passing argp to
+    // user_ptr for the first two would fault on a legitimate call, which is
+    // the same shape of bug TCFLSH had.
+    if (request == VT_ACTIVATE)
+        return vt_switch((int)argp - 1) == 0 ? 0 : -EINVAL;
+
+    if (request == VT_WAITACTIVE) {
+        // Nothing to wait for: vt_switch repaints synchronously, so by the
+        // time VT_ACTIVATE has returned the terminal is already active.
+        // Answering success is honest here; blocking would be a lie about
+        // work that has already happened.
+        int want = (int)argp - 1;
+        if (want < 0 || want >= NVT) return -EINVAL;
+        return vt_active == want ? 0 : -EINVAL;
+    }
+
+    if (request == VT_GETSTATE) {
+        struct vt_stat *st = (struct vt_stat*)user_ptr(argp, sizeof(*st));
+        if (!st) return -EFAULT;
+        st->v_active = (uint16)(vt_active + 1);
+        st->v_signal = 0;
+        // Bit n set means terminal n is in use. Bit 0 is unused because
+        // terminals are numbered from 1.
+        st->v_state = 0;
+        for (int i = 0; i < NVT; i++)
+            if (vt_get(i)->opened > 0)
+                st->v_state |= (uint16)(1u << (i + 1));
+        return 0;
+    }
+
+    if (request == VT_OPENQRY) {
+        int *out = (int*)user_ptr(argp, sizeof(int));
+        if (!out) return -EFAULT;
+        for (int i = 0; i < NVT; i++)
+            if (vt_get(i)->opened == 0) { *out = i + 1; return 0; }
+        *out = -1;
+        return -ENFILE;
+    }
+
+    // VT_GETMODE/VT_SETMODE describe whether the kernel or a process drives
+    // switching. There is only the kernel here, so report the default and
+    // accept the default; refusing outright would stop a program that only
+    // wanted to check.
+    if (request == VT_GETMODE || request == VT_SETMODE)
+        return 0;
+
     return 0;
 }
 

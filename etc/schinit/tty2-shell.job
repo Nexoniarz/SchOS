@@ -1,0 +1,25 @@
+# A second interactive shell, on /dev/tty2.
+#
+# This is what virtual terminals are for. Alt+F2 shows it; Alt+F1 comes back.
+# The two shells are unrelated processes with their own sessions, their own
+# foreground process groups and their own line discipline -- which is exactly
+# what /dev/tty1 and /dev/tty2 being different terminals means.
+
+Label         = os.schos.tty2-shell
+Program       = /bin/zsh
+Args          = -zsh
+RunAtLoad     = yes
+KeepAlive     = yes
+
+Environment = TERM=linux
+Environment = PATH=/bin:/usr/bin
+Environment = HOME=/root
+Environment = SHELL=/bin/zsh
+
+ControllingTerminal = yes
+
+StandardIn    = /dev/tty2
+StandardOut   = /dev/tty2
+StandardError = /dev/tty2
+
+ThrottleInterval = 1

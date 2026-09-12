@@ -1,5 +1,6 @@
 #include "types.h"
 #include "defs.h"
+#include "vt.h"
 #include "param.h"
 #include "memlayout.h"
 #include "mmu.h"
@@ -68,6 +69,11 @@ kmain(uint32 fb_addr)
   // their handlers are registered.
   inputinit();
   if (boot_verbose) cprintf("verbose boot: inputinit done\n");
+  // Before consoleinit, because the console writes to a terminal and there
+  // has to be one. vt_init reads the framebuffer geometry, so it also has to
+  // come after whatever attached a scanout.
+  vt_init();
+  if (boot_verbose) cprintf("verbose boot: vt_init done\n");
   consoleinit();
   if (boot_verbose) cprintf("verbose boot: consoleinit done\n");
   uartinit();

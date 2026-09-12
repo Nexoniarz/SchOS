@@ -618,7 +618,7 @@ wakeup(void *chan)
 // POSIX, and Linux in sig_task_ignored(): a signal whose disposition is the
 // default action is discarded for init rather than delivered. Without this the
 // system has a single keystroke that kills it -- Ctrl-C sends SIGINT to the
-// foreground process group, init is pgid 1, and any moment where tty_fg_pgrp
+// foreground process group, init is pgid 1, and any moment where a terminal's fg_pgrp
 // is 1 (before a shell claims the terminal, after one exits, or in the window
 // between the two while the key is held down) lands SIGINT on init. init has
 // no handler, so killed is set, exit() runs, and exit() panics outright on

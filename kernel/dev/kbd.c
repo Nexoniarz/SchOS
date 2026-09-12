@@ -2,6 +2,7 @@
 #include "x86.h"
 #include "defs.h"
 #include "kbd.h"
+#include "vt.h"   /* NVT -- how many terminals the chords reach */
 #include "input.h"
 
 int
@@ -58,6 +59,14 @@ kbdgetc(void)
 
   shift |= shiftcode[data];
   shift ^= togglecode[data];
+
+  // Alt+F1..F6 before the character tables, because there is no character to
+  // look up: it is a chord that means "show me a different terminal". What it
+  // means is decided in console.c, which is where the terminals are; this only
+  // has to name it. See console_vt_hotkey().
+  if ((shift & ALT) && data >= SCAN_F1 && data < SCAN_F1 + NVT)
+    return KEY_ALT_F1 + (data - SCAN_F1);
+
   c = charcode[shift & (CTL | SHIFT)][data];
   if(shift & CAPSLOCK){
     if('a' <= c && c <= 'z')

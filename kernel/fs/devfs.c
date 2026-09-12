@@ -72,7 +72,17 @@ static const struct devnode devnodes[] = {
   { "full",    1, 7,  D_ROOT },
   { "random",  1, 8,  D_ROOT },
   { "urandom", 1, 9,  D_ROOT },
-  { "tty",     1, 1,  D_ROOT },     /* alias for the console */
+  /* /dev/tty is the caller's *controlling* terminal, which is a different
+     thing from the console and used to be the same thing only because there
+     was one terminal. Minor 10 resolves through proc->ctty; see
+     vt_for_minor() in kernel/core/console.c. */
+  { "tty",     1, 10, D_ROOT },
+  { "tty1",    1, 11, D_ROOT },
+  { "tty2",    1, 12, D_ROOT },
+  { "tty3",    1, 13, D_ROOT },
+  { "tty4",    1, 14, D_ROOT },
+  { "tty5",    1, 15, D_ROOT },
+  { "tty6",    1, 16, D_ROOT },
   { "stdin",   1, 1,  D_ROOT },
   { "stdout",  1, 1,  D_ROOT },
   { "stderr",  1, 1,  D_ROOT },
