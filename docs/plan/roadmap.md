@@ -51,11 +51,6 @@ Three things the stack owed on the day it landed, all still owed:
 - **No routing table.** With two interfaces up, the first is the default route
   and the second is reachable only by an address on its own subnet. That is a
   rule rather than an accident, and it is not routing.
-- **Receive is polled.** The network thread looks at the NIC every timer tick
-  when the link is idle, so an arriving frame waits up to 10 ms. Waking that
-  thread from the e1000 interrupt is the real fix, and was deliberately not the
-  first version: a receive path woken by an interrupt is much harder to debug
-  than one that is asked.
 
 `setsockopt` returning 0 for everything is in
 [foundations.md](foundations.md) instead, because the Wayland work needs it.

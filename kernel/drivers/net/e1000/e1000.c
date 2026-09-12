@@ -250,7 +250,18 @@ e1000_intr(void *arg)
   // Reading ICR clears it. Not reading it leaves the cause asserted, and with a
   // level-triggered PCI interrupt that means the handler is re-entered forever.
   uint32 cause = rd(e, E1000_ICR);
-  (void)cause;
+
+  // Nothing is read from the ring here. The frame is pulled by the network
+  // thread through .receive, which may sleep on the buffer cache and on the
+  // lwIP lock; an interrupt handler may do neither. All this does is end that
+  // thread's wait, so the frame is taken now instead of up to 10 ms later.
+  //
+  // RXT0 is the receive timer expiring -- a frame, or a burst, has landed.
+  // RXDMT0 is the ring falling below its minimum threshold, which means frames
+  // are arriving faster than they are being taken and is exactly when waiting
+  // for the clock hurts most.
+  if (cause & (E1000_ICR_RXT0 | E1000_ICR_RXDMT0))
+    netdev_rx_signal();
 }
 
 static int

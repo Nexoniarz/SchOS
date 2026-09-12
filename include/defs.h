@@ -526,6 +526,7 @@ int             diskwrite(struct inode*, uint64, char*, int);
 void            netinit(void);
 int             net_is_up(void);
 int             net_is_ready(void);
+void            net_wake_counts(uint64 *rx, uint64 *tick);
 int             net_info(char *buf, int cap);
 
 // net/lwip/ -- the port layer and the Ethernet interfaces, called only from

@@ -108,8 +108,30 @@ received frames and runs its timers.
 
 **A thread rather than the interrupt handler, and the reason is the lock:** a
 call into lwIP can reach the driver, the driver can sleep, and an interrupt
-handler cannot. So the interrupt keeps doing what it always did — clear the
-cause register — and this thread polls.
+handler cannot. So the frame is always *pulled*, by this thread, through
+`.receive`.
+
+The interrupt's only job is to end the thread's wait early. `netdev_rx_signal()`
+is what a driver calls from its handler; it delivers no frame and reads no ring.
+Without it a frame that arrived just after a poll sat there until the next clock
+tick — up to 10 ms, and the largest fixed latency in the system.
+
+**The wait stays on the timer tick rather than moving to a channel of its own**,
+and that is the design rather than an accident. lwIP's timers must still run when
+the link is silent, so the clock has to remain a floor under the wait, and
+`sleep()` cannot wait on two things at once. Joining the tick's existing wakeup
+costs nothing and leaves one wait with one predicate.
+
+The flag lives under `tickslock` for the same reason it does not get a lock of
+its own: `sleep()` releases `tickslock` atomically, so a driver setting the flag
+and waking under that lock cannot lose the wakeup by arriving between the
+predicate test and the sleep. A private lock would not be held across the sleep,
+and that window would be back.
+
+`/proc/netif` reports `wake_rx` and `wake_tick` so this is observable rather
+than assumed — if `wake_rx` stays at zero while frames arrive, the interrupt is
+not reaching the stack and the thread is running on the clock exactly as it used
+to. Measured across three pings: `rx_frames` and `wake_rx` both went 2 → 6.
 
 `netinit()` runs after `sinit()` because `kthread_create` needs a usable process
 table, and it returns immediately: everything happens in that thread, which
@@ -237,11 +259,6 @@ be fixed before `recvfrom` could report a source address at all.
 - **No resolver reachable from userland.** lwIP's DNS client is compiled but
   nothing exposes it, so `ping` takes a dotted quad. `localhost` is special-cased
   in the program rather than resolved.
-- **Receive is polled.** The network thread looks at the NIC every timer tick
-  when the link is idle, so an arriving frame waits up to 10 ms. Waking the
-  thread from the e1000 interrupt is the real fix, and was deliberately not the
-  first version: a receive path woken by an interrupt is much harder to debug
-  than one that is asked.
 - **No routing table.** With two interfaces up, the first is the default route
   and the second is reachable only by an address on its own subnet. That is a
   rule rather than an accident, and it is not routing.

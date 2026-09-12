@@ -49,6 +49,73 @@ wait_tick(void)
     release(&tickslock);
 }
 
+// ---------------------------------------------------------------------------
+// Waking on a received frame
+//
+// The thread used to wait for the clock and nothing else, so a frame arriving
+// just after a poll sat in the ring for up to 10 ms. That was deliberate at the
+// time -- a receive path woken by an interrupt is much harder to debug than one
+// that is asked, and the stack had to be proven first -- and it is now the
+// largest fixed latency in the system.
+//
+// The wait stays on `ticks`, rather than moving to a channel of its own, and
+// that is the whole design. lwIP's timers must still run when the link is
+// silent, so the clock has to remain a floor under the wait; a second channel
+// would mean sleeping on two things at once, which sleep() cannot do. Joining
+// the tick's existing wakeup costs nothing and keeps one wait, one predicate.
+//
+// `rx_signal` lives under tickslock for the same reason it is not its own lock:
+// sleep() releases tickslock atomically, so a driver that sets the flag and
+// wakes under that lock cannot lose the wakeup by arriving in the window
+// between the predicate test and the sleep. A private lock would not be held
+// across the sleep, and that window would be back.
+//
+// Called from interrupt context. acquire() disables interrupts, so a CPU
+// holding tickslock cannot be interrupted into this; another CPU spins briefly.
+// That is the same arrangement the timer handler itself uses.
+// ---------------------------------------------------------------------------
+
+static int rx_signal;
+
+// Counted so the mechanism is observable rather than assumed: if `rx` stays
+// zero while traffic flows, the interrupt is not arriving and the thread is
+// running on the clock exactly as it did before.
+static uint64 wake_rx, wake_tick;
+
+void
+netdev_rx_signal(void)
+{
+    acquire(&tickslock);
+    rx_signal = 1;
+    wakeup(&ticks);
+    release(&tickslock);
+}
+
+void
+net_wake_counts(uint64 *rx, uint64 *tick)
+{
+    if (rx)   *rx   = wake_rx;
+    if (tick) *tick = wake_tick;
+}
+
+// Sleep until there is something to do: a frame has been signalled, or the
+// clock has moved and lwIP's timers are due.
+static void
+wait_work(void)
+{
+    acquire(&tickslock);
+    uint start = ticks;
+    while (ticks == start && !rx_signal)
+        sleep(&ticks, &tickslock);
+    if (rx_signal) {
+        wake_rx++;
+        rx_signal = 0;
+    } else {
+        wake_tick++;
+    }
+    release(&tickslock);
+}
+
 static int net_started;
 
 // Set once DHCP has bound, so `ifconfig`-ish output and /proc/net have
@@ -160,7 +227,7 @@ net_thread(void)
         // Busy while there is traffic, idle otherwise. Sleeping even 1 ms with
         // frames waiting would cap throughput at one burst per tick.
         if (moved == 0)
-            wait_tick();
+            wait_work();
     }
 }
 
@@ -309,6 +376,21 @@ net_info(char *buf, int cap)
 
         len += put_field(buf + len, "tx_frames");
         len += put_u(buf + len, tx);
+        buf[len++] = '\n';
+    }
+
+    // How the network thread is being woken, for the whole stack rather than
+    // per interface. `wake_rx` staying at zero while frames arrive means the
+    // receive interrupt is not reaching us and the thread is running on the
+    // clock exactly as it did before -- which works, and is 10 ms slower.
+    {
+        uint64 wrx, wtick;
+        net_wake_counts(&wrx, &wtick);
+        len += put_field(buf + len, "wake_rx");
+        len += put_u(buf + len, wrx);
+        buf[len++] = '\n';
+        len += put_field(buf + len, "wake_tick");
+        len += put_u(buf + len, wtick);
         buf[len++] = '\n';
     }
 

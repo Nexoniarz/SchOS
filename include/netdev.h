@@ -52,6 +52,17 @@ int netdev_receive(struct device *, void *out, int cap);
 const unsigned char *netdev_mac(struct device *);
 int netdev_link_up(struct device *);
 
+// Tell the network stack a frame has arrived, from a driver's interrupt handler.
+//
+// The driver does not deliver the frame here and must not: the stack pulls with
+// .receive, from a thread that can sleep, and an interrupt handler cannot. This
+// only ends the thread's wait early, so the frame is taken now rather than at
+// the next clock tick -- which is up to 10 ms away.
+//
+// Safe to call with interrupts off; see the note above netdev_rx_signal in
+// kernel/net/net.c for why the wait is on the tick and not a channel of its own.
+void netdev_rx_signal(void);
+
 // Send an ARP request by hand and wait for the reply. `echo n > /proc/sysrq`.
 //
 // It proves the whole driver path at once -- descriptor formats, the DD
