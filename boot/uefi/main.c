@@ -1164,13 +1164,29 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     // RBX carries the framebuffer address into kmain, and must never be 1 --
     // that value marks an application processor in entry64high. A physical
     // MMIO address or zero, so it cannot collide.
+    //
+    // "rbx" is in the clobber list because this writes it, and leaving it out
+    // is not a tidiness problem -- it is a jump to the wrong address. Without
+    // it the compiler may allocate an *input* into rbx, and it did: clang 21
+    // put `entry` there, so the second instruction overwrote the jump target
+    // with the framebuffer address and the third jumped into video memory. The
+    // machine then executed pixels until KVM gave up.
+    //
+    //     movq %rax, %cr3        <- %0, the page tables
+    //     movq %rcx, %rbx        <- %1, the framebuffer, into rbx
+    //     jmpq *%rbx             <- %2 was rbx, and now holds the framebuffer
+    //
+    // It had worked for as long as the compiler happened to choose differently.
+    // That is the same failure as the BIOS loader's EAX hand-off in
+    // docs/history/kernel.md section 4: a register the code depends on, that
+    // nothing in the source actually asks for.
     __asm__ volatile(
         "mov %0, %%cr3\n\t"
         "mov %1, %%rbx\n\t"
         "jmp *%2\n\t"
         :
         : "r"((UINT64)PML4_ADDR), "r"((UINT64)fb), "r"(entry)
-        : "memory");
+        : "rbx", "memory");
 
     for (;;)
         __asm__ volatile("hlt");
