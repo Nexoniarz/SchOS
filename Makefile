@@ -1045,7 +1045,7 @@ qemu-schfs: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 # The mark, not the wordmark. "SchOS Text Logo.png" is the text form and would
 # be illegible scaled to LOGO_PX; the small logo this used to name is gone,
 # replaced by the full logo, which is the same mark slightly redrawn.
-LOGO_SRC = Assets/SchOS Shift Mask.png
+LOGO_SRC = docs/branding/shift-mask.png
 LOGO_PX  = 128
 
 logo:

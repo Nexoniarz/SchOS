@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="Assets/SchOS%20Full%20Logo.png" alt="SchOS" width="360">
+<img src="docs/branding/superseded-full-logo.png" alt="SchOS" width="360">
 
 **A 64-bit operating system, written from the metal up.**
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn Assets/*.png into a C header the kernel can draw.
+"""Turn docs/branding/*.png into a C header the kernel can draw.
 
 Why this exists rather than a PNG decoder in the kernel: the boot logo is one
 fixed image that changes about never, so decoding it at runtime would mean
@@ -13,7 +13,7 @@ is ink -- which lets the kernel composite it in whatever the theme's accent
 happens to be, anti-aliased, at one byte per pixel. Storing RGB would be four
 times the size and would hardcode a colour into the kernel image.
 
-    python3 tools/mklogo.py "Assets/SchOS Small Logo.png" include/logo.h 128
+    python3 tools/python/mklogo.py docs/branding/shift-mask.png include/logo.h 128
 """
 
 import sys, zlib, struct

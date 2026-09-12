@@ -10,8 +10,10 @@ different questions and go stale at four different rates.
 | **[guides/](guides/)** | *How to work on it* | Imperative. Build it, test it, add to it. |
 | **[history/](history/)** | *Why it is the way it is* | Past tense. Bugs whose cause is not visible from the fix. |
 
-Plus one rule that belongs to no category and applies to everything:
-**[licensing.md](licensing.md)** — read it before copying anyone else's code in.
+Plus two that belong to no category and apply to everything:
+**[licensing.md](licensing.md)** — read it before copying anyone else's code in —
+and **[branding/](branding/)**, which holds the marks and the rules for using
+them.
 
 ---
 
@@ -97,6 +99,12 @@ good chance it is in there.
 | [testing.md](guides/testing.md) | The harnesses, and what each one actually proves. |
 | [layout.md](guides/layout.md) | Repository map, and how to add a program or a port. |
 | [adding-a-driver.md](guides/adding-a-driver.md) | Writing one, binding it, publishing its class vtable. |
+
+## branding/ — the marks
+
+| | |
+|---|---|
+| [README](branding/README.md) | Shift the logo, Guru the icon, SchCotie the mascot: what each is for, the colour rule, and why a raster is committed next to its SVG. |
 
 ## history/ — why it is the way it is
 

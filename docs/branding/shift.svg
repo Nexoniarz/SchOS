@@ -8,7 +8,7 @@
   without it the slab has no thickness where it is widest, and the corner reads
   as a hole rather than an edge.
 
-  Geometry is shared with "SchOS Shift Mask.svg"; see that file.</desc>
+  Geometry is shared with "shift-mask.svg"; see that file.</desc>
 
   <!-- bottom slab -->
   <path fill="#3C2E85" d="M54 126 L158 126 L128 156 L24 156 Z"/>
