@@ -584,7 +584,11 @@ add_tree(uint64_t dirino, const char *hostdir)
     }
     closedir(d);
 
-    qsort(l.v, l.n, sizeof(*l.v), nl_cmp);
+    // qsort declares its first argument non-null, and an empty directory
+    // leaves l.v at NULL. Every implementation ignores the pointer when the
+    // count is zero; the standard does not say they have to.
+    if (l.n > 0)
+        qsort(l.v, l.n, sizeof(*l.v), nl_cmp);
     long subdirs = 0;
     for (int i = 0; i < l.n; i++) {
         subdirs += add_entry(dirino, hostdir, l.v[i]);

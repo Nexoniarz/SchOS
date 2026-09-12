@@ -244,6 +244,27 @@ current code refuses and says why.
 
 ---
 
+## Records are packed, and the compiler is told
+
+A leaf's value area holds variable-length records end to end, so a record starts
+wherever the previous one finished — 8-aligned only by luck. The seven types
+that live there carry `SCHFS_PACKED`, because casting a pointer into a block and
+calling it a `struct schfs_dirent_rec *` is otherwise a lie to the compiler: the
+type promises alignment the address does not have.
+
+**The annotation changes no on-disk layout.** Every one of those structs already
+carries explicit `pad` fields and so has no implicit padding; sizes and offsets
+are identical with and without it, and seven `_Static_assert`s hold them there.
+What changes is the generated code — byte-wise access where alignment cannot be
+proven, which is the truth of the situation.
+
+The block-level structures are deliberately excluded. `schfs_node_hdr` is
+exactly 32 bytes, so the items and key pointers after it are already aligned,
+and packing them would cost byte-wise access on the tree's hottest paths for
+nothing.
+
+---
+
 ## One source, two compilers
 
 Everything except `kmount.c` is compiled **both** into the kernel and into the

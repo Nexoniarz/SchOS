@@ -121,20 +121,27 @@ linked into the kernel binary for a `ramroot` build.
 
 ---
 
-## One known failure left
+## The suite is green
 
-`make schfs-check` passes. UndefinedBehaviorSanitizer still reports **31
-misaligned reads** from casting pointers into tree leaves where records are not
-8-aligned — itemised in [../plan/1.0.md](../plan/1.0.md), and printed on stderr
-without failing the run.
+`make schfs-check` passes with no sanitizer output at all. It was not, until
+recently, and both failures are worth knowing about because neither was in the
+filesystem's logic:
 
-The leak half of this is closed, and how it closed is the useful part: the test
-leaked 518 pages because the allocation map had no release path *at all*, which
-meant the kernel leaked the same map on every unmount. **A suite that leaks
-cannot detect a leak** — the filesystem's own allocations would have arrived as
-noise inside the harness's. `schfs_objtest` now asserts that every page it
-handed out came back, so the next one fails the suite rather than joining the
-background.
+**A leak with no API to fix it.** The test leaked 518 pages because the
+allocation map had no release path *at all* — which meant the kernel leaked the
+same map on every unmount. **A suite that leaks cannot detect a leak**: the
+filesystem's own allocations would have arrived as noise inside the harness's.
+`schfs_objtest` now asserts that every page it handed out came back.
+
+**31 misaligned reads.** Records are read by casting a pointer into a tree leaf,
+where they sit at arbitrary offsets. That works on x86 and is undefined in C, so
+it had never shown as a bug and would have arrived as apparent filesystem
+corruption at some future optimisation level.
+
+The shared lesson is the one this directory keeps relearning: **a sanitizer that
+is reliably noisy is a sanitizer nobody reads.** Both were dismissible as "known
+and harmless" for as long as they were there, and one of them was a real kernel
+leak.
 
 ## What is not tested
 
