@@ -350,6 +350,23 @@ struct statfs {
 #define FALLOC_FL_KEEP_SIZE 1
 
 // poll(2) event bits (Linux values)
+// mmap(2) protection and flags.
+//
+// These lived only in kernel/sys/sys_mem.c, so every userspace caller wrote
+// its own copy -- cmd/fbinfo had one and cmd/pcitest wanted a third. Two
+// private copies of a number the kernel compares against is a mismatch
+// waiting to happen, and the symptom would be a mapping with the wrong
+// permissions rather than an error.
+#define PROT_NONE     0x0
+#define PROT_READ     0x1
+#define PROT_WRITE    0x2
+#define PROT_EXEC     0x4
+
+#define MAP_SHARED    0x01
+#define MAP_PRIVATE   0x02
+#define MAP_FIXED     0x10
+#define MAP_ANONYMOUS 0x20
+
 // waitpid() options. The kernel tests `options & 1`; this is that bit, named.
 #define WNOHANG   0x001
 

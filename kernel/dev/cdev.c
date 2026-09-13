@@ -114,4 +114,8 @@ struct devsw devsw[] = {
   // device number. No `ready` hook: a disk is always ready, which is what
   // fileread assumes when one is absent.
   [8] = { diskread,  diskwrite  },
+  // /dev/pci (major 9) -- PCI devices reachable from userspace, for drivers
+  // that do not live in the kernel. Registers arrive through mmap and
+  // everything else through ioctl; see include/pciuser.h.
+  [9] = { pciuser_read, pciuser_write },
 };

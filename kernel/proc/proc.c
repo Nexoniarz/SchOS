@@ -375,6 +375,11 @@ exit(int status)
     panic("init resurrection failed: could not exec /bin/schinit");
   }
 
+  // Give back any device this process had claimed. A driver that crashed must
+  // not keep its hardware locked away from the process that replaces it --
+  // that is the entire point of running drivers outside the kernel.
+  pciuser_release_all(myproc());
+
   myproc()->xstate = status;
 
   for(fd = 0; fd < NOFILE; fd++){

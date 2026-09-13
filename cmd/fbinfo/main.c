@@ -21,9 +21,7 @@
 #include "fcntl.h"
 #include "fb.h"
 
-#define PROT_READ  0x1
-#define PROT_WRITE 0x2
-#define MAP_SHARED 0x01
+#include "posix.h"   /* PROT_*, MAP_* -- one definition, shared */
 
 static void
 puts(const char *s)

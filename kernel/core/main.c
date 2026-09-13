@@ -137,6 +137,7 @@ kmain(uint32 fb_addr)
   // again from here would land in the last few hundred milliseconds of boot
   // and change nothing.
   platform_register_devices(fb_addr);
+  pciuser_init();
   pci_init();
   if (boot_verbose) cprintf("verbose boot: pci_init done\n");
   pinit();

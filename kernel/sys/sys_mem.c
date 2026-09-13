@@ -12,15 +12,13 @@
 #include "file.h"
 #include "syscall.h"
 #include "errno.h"
+#include "posix.h"
+#include "pciuser.h"
 
 extern int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
 
-#define MAP_SHARED    0x01
-#define MAP_PRIVATE   0x02
-#define MAP_FIXED     0x10
-#define MAP_ANONYMOUS 0x20
-#define PROT_NONE     0
-#define PROT_WRITE    0x2
+/* MAP_* and PROT_* now live in include/posix.h, so userspace and the kernel
+   compare the same numbers. */
 
 // Reject user mapping requests that fall outside user space. Without this,
 // MAP_FIXED at an arbitrary address could create user-accessible PTEs over
@@ -155,6 +153,29 @@ sys_mmap(void)
 
         v->addr = va; v->length = length; v->used = 1;
         v->no_free = 0; v->shmid = -1;
+        return va;
+    }
+
+    // /dev/pci: the offset is the physical address of a BAR.
+    //
+    // Checked against the BARs of the devices *this process has claimed*,
+    // which is what stops it being /dev/mem with extra steps -- without that
+    // test a process could map the kernel's own memory and call it a driver.
+    if (f && f->type == FD_INODE && f->ip->type == T_DEV &&
+        f->ip->major == PCIUSER_MAJOR) {
+        uint64 phys = PGROUNDDOWN(offset);
+        uint64 len  = PGROUNDUP(length);
+        if (!pciuser_mmio_ok(phys, len))
+            return -EACCES;
+        // PTE_PWT: device registers are not memory, and a cached write to a
+        // doorbell arrives whenever the cache feels like it, which for a
+        // driver is indistinguishable from hardware that ignores you.
+        if (mappages(myproc()->pgdir, (void*)va, len, phys,
+                     PTE_W | PTE_U | PTE_PWT) < 0)
+            return -ENOMEM;
+        v->addr = va; v->length = len; v->used = 1;
+        v->no_free = 1;                 // device memory is not ours to free
+        v->shmid = -1;
         return va;
     }
 

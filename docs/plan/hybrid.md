@@ -43,6 +43,45 @@ the one that survives contact with a real machine.
 
 ---
 
+## Built so far
+
+**Mechanisms 2 and 4 exist.** `/dev/pci` (include/pciuser.h, kernel/dev/pciuser.c)
+enumerates the bus, hands a device to a process exclusively, maps a BAR into it
+and allocates memory a device can be pointed at. `pcitest` proves it end to end:
+
+```
+  #  bdf       vendor:device  class        driver
+  6  00:04.0   8086:100e     network      e1000
+  7  00:07.0   8086:10d3     network      -
+
+device 7: 8086:10d3 (network)
+  claimed
+  BAR0 at 0x0000000081060000, 128 KB
+  regs[0..3] = 0x00140261 0x00000000 0x00080283 0x00000000
+  MMIO reaches the device
+  DMA 8 KB at virtual 0x40001000, physical 0x3f8eb000
+```
+
+Those register values are the e1000e's CTRL and STATUS, with full-duplex and
+link-up set -- which is how you tell a working mapping from one that reads
+0xFFFFFFFF off an unmapped address. Claiming a device the kernel drives is
+refused, and everything a process held is released when it exits, because a
+driver that crashed must not keep its hardware away from its replacement.
+
+**Interrupts (mechanism 3) and the control channel (mechanism 1) are next.**
+
+### One thing the interface is deliberately not
+
+It is about **PCI devices**, not about any driver model, and its first users
+will be SchOS's own drivers. That ordering is the design: an interface whose
+first consumers are native drivers is a general mechanism that something
+foreign can use later, rather than a hole shaped like something foreign. The
+difference matters technically -- a Linux-shaped interface would be wrong for
+the evictions this plan actually calls for -- and it happens to be the only
+version that survives a licensing conversation.
+
+---
+
 ## The mechanisms
 
 Four, and only the fourth is large.

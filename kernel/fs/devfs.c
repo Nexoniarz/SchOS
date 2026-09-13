@@ -87,6 +87,7 @@ static const struct devnode devnodes[] = {
   { "stdout",  1, 1,  D_ROOT },
   { "stderr",  1, 1,  D_ROOT },
   { "fb0",     2, 0,  D_ROOT },
+  { "pci",     9, 0,  D_ROOT },
   { "mouse",   3, 1,  D_ROOT },
 
   // Raw disks. Created whether or not a drive is present: opening one with no
