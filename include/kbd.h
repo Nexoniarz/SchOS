@@ -65,11 +65,27 @@
 // There is no combination that is free for everyone on every host, and the
 // guest cannot find out what its host grabs -- the keystroke simply never
 // arrives, which is indistinguishable from a chord nobody pressed. So the
-// kernel ships a default and lets it be changed: VT_SETCHORD, and `chvt
-// --chord` in userspace. Setting it to no modifiers disables the chord
-// entirely and leaves `chvt N` as the only way to switch, which is a
-// legitimate choice on a machine whose host takes everything.
+// kernel ships a default and lets it be changed: VT_SETCHORD, and `chvt -c`
+// in userspace. Setting it to no modifiers disables the chord entirely and
+// leaves `chvt N` as the only way to switch, which is a legitimate choice on
+// a machine whose host takes everything.
+//
+// The default is AltGr+F1..F6, and the "AltGr wants it" line above needs
+// reading carefully: what a Polish layout wants is AltGr+*letter*. AltGr with
+// a function key produces nothing on any layout, no window manager binds it,
+// and no application asks for it. Right Alt being a separate modifier bit
+// here is what makes the distinction expressible at all -- it used to share
+// ALT, which is harmless for typing and useless for this.
 #define KEY_VT_SWITCH   0x120
+
+// Previous / next terminal, on the same modifiers as the chord above. The
+// minus and equals keys, which sit together and read as - and + -- a relative
+// move for when you have two terminals and do not care which number they are.
+#define KEY_VT_PREV     0x130
+#define KEY_VT_NEXT     0x131
+
+#define SCAN_MINUS      0x0C      // - / _
+#define SCAN_EQUALS     0x0D      // = / +
 
 #define SCAN_F1         0x3B      // F1..F6 are scancodes 0x3B..0x40
 #define SCAN_1          0x02      // 1..6 are scancodes 0x02..0x07

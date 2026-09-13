@@ -132,6 +132,7 @@ void          vt_resize(void);            // a scanout arrived; re-measure
 struct vt    *vt_get(int i);              // 0-based, clamped, never null
 struct vt    *vt_current(void);
 int           vt_switch(int i);           // 0-based; repaints. -1 if out of range
+int           vt_cycle(int dir);          // -1 previous, +1 next, in-use only
 
 // Output, per terminal. Drawing happens only if `v` is the active one.
 void vt_feed(struct vt *v, int c);        // one output byte, through the parser

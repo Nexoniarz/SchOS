@@ -368,7 +368,8 @@ erase_one(struct vt *v)
 int
 console_vt_hotkey(int key)
 {
-  if (key < KEY_VT_SWITCH || key >= KEY_VT_SWITCH + NVT)
+  if (key != KEY_VT_PREV && key != KEY_VT_NEXT &&
+      (key < KEY_VT_SWITCH || key >= KEY_VT_SWITCH + NVT))
     return 0;
   // A program that called VT_SETMODE(VT_PROCESS) owns switching on this
   // terminal. Dropping the chord entirely would be worse than not binding it:
@@ -376,7 +377,9 @@ console_vt_hotkey(int key)
   // falls through to the line discipline as an ordinary key.
   if (!vt_kernel_switches())
     return 0;
-  vt_switch(key - KEY_VT_SWITCH);
+  if (key == KEY_VT_PREV)      vt_cycle(-1);
+  else if (key == KEY_VT_NEXT) vt_cycle(+1);
+  else                         vt_switch(key - KEY_VT_SWITCH);
   return 1;
 }
 
@@ -392,7 +395,8 @@ consoleintr(int (*getc)(void))
 
     // Terminal switching happens before the line discipline sees anything:
     // the chord is not input for the terminal you are leaving.
-    if (c >= KEY_VT_SWITCH && c < KEY_VT_SWITCH + NVT) {
+    if (c == KEY_VT_PREV || c == KEY_VT_NEXT ||
+        (c >= KEY_VT_SWITCH && c < KEY_VT_SWITCH + NVT)) {
       release(&input_lock);
       int taken = console_vt_hotkey(c);
       acquire(&input_lock);

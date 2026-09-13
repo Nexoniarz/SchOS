@@ -6,14 +6,19 @@
 #include "vt.h"   /* NVT -- how many terminals the chords reach */
 #include "input.h"
 
-// The chord, settable at run time through VT_SETCHORD. Defaults to
-// Ctrl+Shift+F1..F6: the host's display manager binds Ctrl+Alt+F<n> and
-// matches it loosely, so anything containing Ctrl+Alt never reaches a guest,
-// whatever else is held with it. Ctrl+Shift is not a VT chord on any host and
-// is not a character on any layout.
+// The chord, settable at run time through VT_SETCHORD.
 //
-// Zero modifiers disables the chord entirely; `chvt N` still works.
-uint vt_chord_mods = CTL | SHIFT;
+// AltGr+F1..F6 by default. Every other candidate is taken by the host, by
+// applications, or by the keyboard layout -- see include/kbd.h -- and AltGr
+// with a function key is taken by none of the three: a Polish layout wants
+// AltGr+*letter*, which still reaches the shell untouched, and no window
+// manager binds AltGr with an F-key.
+//
+// AltGr+minus and AltGr+equals step to the previous and next terminal on the
+// same modifiers, for when you have two and do not care which number they are.
+//
+// Zero modifiers disables all of it; `chvt N` still works.
+uint vt_chord_mods = RALT;
 uint vt_chord_base = SCAN_F1;
 
 int
@@ -84,9 +89,12 @@ kbdgetc(void)
   // Polish keystroke -- would switch terminals behind your back. Exactly left
   // Alt, and nothing else held.
   if (vt_chord_mods != 0 &&
-      (shift & (CTL | SHIFT | ALT | RALT)) == vt_chord_mods &&
-      data >= vt_chord_base && data < vt_chord_base + NVT)
-    return KEY_VT_SWITCH + (data - vt_chord_base);
+      (shift & (CTL | SHIFT | ALT | RALT)) == vt_chord_mods) {
+    if (data >= vt_chord_base && data < vt_chord_base + NVT)
+      return KEY_VT_SWITCH + (data - vt_chord_base);
+    if (data == SCAN_MINUS)  return KEY_VT_PREV;
+    if (data == SCAN_EQUALS) return KEY_VT_NEXT;
+  }
 
   c = charcode[shift & (CTL | SHIFT)][data];
   if(shift & CAPSLOCK){

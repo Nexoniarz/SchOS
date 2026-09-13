@@ -19,10 +19,13 @@
 // guest cannot detect this: a key the host swallowed is indistinguishable from
 // a key nobody pressed. So it is a setting.
 //
-//   chvt -c ctrl+shift+F      Ctrl+Shift+F1..F6   (the default)
-//   chvt -c ctrl+alt+shift+F  Ctrl+Alt+Shift+F1..F6
+//   chvt -c altgr+F           AltGr+F1..F6        (the default)
+//   chvt -c ctrl+shift+F      Ctrl+Shift+F1..F6
 //   chvt -c alt+1             Alt+1..6
 //   chvt -c off               no chord at all
+//
+// Whatever the modifiers are, they also bind minus and equals to the previous
+// and next terminal in use -- AltGr+- and AltGr+= by default.
 
 #include "types.h"
 #include "user.h"
@@ -121,8 +124,14 @@ show_chord(const struct vt_chord *c)
     if (c->mods & VTC_ALT)   puts("Alt+");
     if (c->mods & VTC_SHIFT) puts("Shift+");
     if (c->mods & VTC_RALT)  puts("AltGr+");
-    if (c->base == VTC_BASE_F1) puts("F1..F6\n");
-    else                        puts("1..6\n");
+    if (c->base == VTC_BASE_F1) puts("F1..F6");
+    else                        puts("1..6");
+    puts(", and ");
+    if (c->mods & VTC_CTRL)  puts("Ctrl+");
+    if (c->mods & VTC_ALT)   puts("Alt+");
+    if (c->mods & VTC_SHIFT) puts("Shift+");
+    if (c->mods & VTC_RALT)  puts("AltGr+");
+    puts("- / + to step\n");
 }
 
 int

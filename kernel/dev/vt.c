@@ -718,3 +718,30 @@ vt_kernel_switches(void)
 {
   return vt_current()->mode != VT_PROCESS;
 }
+
+// Step to the previous or next terminal that is actually in use.
+//
+// Skipping the idle ones matters: six terminals with two shells on them means
+// four blank screens between the things you wanted, and cycling past them is
+// worse than not having the key. "In use" is `opened`, the same count
+// VT_GETSTATE reports, so what the key does and what `chvt` says are the same
+// fact.
+//
+// If nothing else is open this stays put rather than wrapping to a blank one.
+int
+vt_cycle(int dir)
+{
+  if (!vt_ready)
+    return -1;
+
+  for (int step = 1; step <= NVT; step++) {
+    int i = vt_active + dir * step;
+    while (i < 0)    i += NVT;
+    while (i >= NVT) i -= NVT;
+    if (i == vt_active)
+      break;
+    if (vts[i].opened > 0)
+      return vt_switch(i);
+  }
+  return 0;                      // nowhere else to go; not an error
+}
