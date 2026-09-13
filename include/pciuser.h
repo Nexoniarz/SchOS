@@ -19,8 +19,7 @@
 //   - to be given it, exclusively                                CLAIM
 //   - to reach its registers                                     mmap(BAR)
 //   - memory it can hand to the device                           DMA
-//   - to be told when the device wants attention                 (interrupts,
-//                                                                 not yet)
+//   - to be told when the device wants attention                 IRQ + read()
 //
 // There is no IOMMU. A process holding a DMA buffer can point the device at
 // any physical address, so this isolates a driver against its own *bugs* and
@@ -81,6 +80,37 @@ struct pciuser_dma {
 #define PCIIOC_CLAIM    0x9002   // in: int index -- take it from the kernel
 #define PCIIOC_RELEASE  0x9003   // in: int index
 #define PCIIOC_DMA      0x9004   // struct pciuser_dma
+#define PCIIOC_IRQ      0x9005   // in: int index -- deliver this device's
+                                 //     interrupts to this process
+
+// Interrupts arrive by *reading* this device, which is how Linux's uio does it
+// and for the same reason: a descriptor composes with poll, and a driver that
+// stops reading falls behind rather than losing events.
+//
+//     ioctl(fd, PCIIOC_IRQ, &index);
+//     for (;;) {
+//         unsigned long long n;
+//         read(fd, &n, sizeof n);      // blocks until the device interrupts
+//         ... service the device, and ACK IT AT THE DEVICE ...
+//         write(fd, &n, sizeof n);     // re-arm
+//     }
+//
+// **The write is not optional.** A PCI interrupt line is level-triggered: it
+// stays asserted until the driver clears the cause *at the device*, and the
+// kernel cannot do that because clearing it is device-specific -- it is a
+// different register on every chip. So the kernel masks the line when the
+// interrupt arrives and leaves it masked until the write says the device has
+// been dealt with.
+//
+// Without that, EOI is signalled on a line that is still asserted and the
+// interrupt re-fires immediately, for ever. That is not hypothetical: it
+// happened in this kernel, at 72,000 interrupts a second, and what it looked
+// like from userspace was a clock running seven times slow.
+// See docs/history/kernel.md section 13.
+//
+// One device per process. A driver drives one thing; if you need two, run two.
+
+
 
 // Registers are reached with mmap() on this device, where the *offset is the
 // physical address of the BAR*:

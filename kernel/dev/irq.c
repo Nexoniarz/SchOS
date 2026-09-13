@@ -300,3 +300,17 @@ irq_info(char *buf, int cap)
   }
   return off;
 }
+
+// How many handlers are attached to a line.
+//
+// Asked by kernel/dev/pciuser.c before it gives a line to a userspace driver:
+// that driver masks the line while it works, and a masked line is masked for
+// everyone on it. Handing out a shared line would silence whichever kernel
+// driver is also there, with no message and no obvious cause.
+int
+irq_handler_count(int irq)
+{
+  if (irq < 0 || irq >= NIRQ)
+    return 0;
+  return line[irq].n;
+}

@@ -13,6 +13,10 @@
 //
 //   pcitest            list the bus
 //   pcitest <index>    claim that device, map BAR0, read it, allocate DMA
+//   pcitest <index> x  the same, then assert an interrupt and exit WITHOUT
+//                      acking it -- which is what a driver that crashed looks
+//                      like from the kernel's side, and the case that used to
+//                      leave a level-triggered line asserted with no handler
 
 #include "types.h"
 #include "user.h"
@@ -89,7 +93,7 @@ main(int argc, char *argv[])
     }
 
     if (argc == 1) {
-        puts("  #  bdf       vendor:device  class        driver\n");
+        puts("  #  bdf       vendor:device  irq  class        driver\n");
         for (int i = 0; i < count; i++) {
             struct pciuser_info in;
             in.index = (unsigned int)i;
@@ -98,7 +102,8 @@ main(int argc, char *argv[])
             puts("  "); putn(i); puts("  ");
             puthex(in.bus, 2); puts(":"); puthex(in.slot, 2);
             puts("."); puthex(in.func, 1); puts("   ");
-            puthex(in.vendor, 4); puts(":"); puthex(in.device, 4); puts("     ");
+            puthex(in.vendor, 4); puts(":"); puthex(in.device, 4); puts("   ");
+            if (in.irq == 0xFF) puts(" -  "); else { putn(in.irq); puts("   "); }
             puts(class_name(in.class));
             puts("      ");
             puts(in.driver[0] ? in.driver : "-");
@@ -191,6 +196,52 @@ main(int argc, char *argv[])
     else
         puts("  DMA buffer did not read back correctly\n");
 
-    puts("\nmechanisms 2 and 4 work: a driver could live out here.\n");
+    // Mechanism 3. Ask for the device's interrupts, then make it interrupt.
+    //
+    // The e1000 family has an Interrupt Cause Set register at 0x00C8: writing
+    // a cause bit asserts the line exactly as the hardware would, which is the
+    // only way to test interrupt delivery without traffic arriving from
+    // somewhere. Reading ICR at 0x00C0 clears it, which is the ack the kernel
+    // cannot do for us.
+    if (in.vendor != 0x8086 || in.class != 0x02) {
+        puts("\nmechanisms 2 and 4 work: a driver could live out here.\n");
+        puts("(interrupts untested -- that part knows only Intel NICs)\n");
+        exit();
+    }
+
+    if (ioctl(fd, PCIIOC_IRQ, &idx) < 0) {
+        puts("  interrupts refused -- the line is shared with a kernel driver\n");
+        puts("\nmechanisms 2 and 4 work: a driver could live out here.\n");
+        exit();
+    }
+    puts("  interrupts routed here (line "); putn(in.irq); puts(")\n");
+
+    volatile unsigned int *IMS = &regs[0x00D0 / 4];   // interrupt mask set
+    volatile unsigned int *ICS = &regs[0x00C8 / 4];   // interrupt cause set
+    volatile unsigned int *ICR = &regs[0x00C0 / 4];   // cause read, clears
+
+    *IMS = 0x00000004;        // LSC: link status change, a cause with no traffic
+    (void)*ICR;               // clear anything already pending
+    *ICS = 0x00000004;        // assert it
+
+    // Crash simulation: assert the cause and leave, without reading or
+    // acking. The line is asserted and this process is about to stop existing.
+    if (argc > 2 && argv[2][0] == 'x') {
+        puts("  interrupt asserted; exiting WITHOUT acking (simulated crash)\n");
+        exit();
+    }
+
+    unsigned long long n = 0;
+    if (read(fd, &n, sizeof n) != (int)sizeof n) {
+        puts("  read() did not return an interrupt\n");
+        exit();
+    }
+    puts("  interrupt delivered, count = "); putn((int)n); puts("\n");
+
+    unsigned int cause = *ICR;          // ack at the device
+    puts("  ICR = 0x"); puthex(cause, 8); puts("\n");
+    write(fd, &n, sizeof n);            // re-arm
+
+    puts("\nall three mechanisms work: a driver could live out here.\n");
     exit();
 }

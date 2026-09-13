@@ -35,6 +35,7 @@ typedef void (*irq_handler_t)(void *arg);
 int  irq_register(int irq, irq_handler_t fn, void *arg, const char *name,
                   int level_low);
 void irq_unregister(int irq, irq_handler_t fn, void *arg);
+int  irq_handler_count(int irq);
 
 // Called from trap() with the IOAPIC pin number, not the vector.
 void irq_dispatch(int irq);

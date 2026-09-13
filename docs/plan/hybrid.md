@@ -68,7 +68,41 @@ link-up set -- which is how you tell a working mapping from one that reads
 refused, and everything a process held is released when it exits, because a
 driver that crashed must not keep its hardware away from its replacement.
 
-**Interrupts (mechanism 3) and the control channel (mechanism 1) are next.**
+**Mechanism 3 exists too.** A process asks for a device's interrupts and then
+reads them, uio-style:
+
+```
+  interrupts routed here (line 10)
+  interrupt delivered, count = 1
+  ICR = 0x80000004
+```
+
+`0x80000004` is the e1000e's cause register with the bit the test asserted and
+INT_ASSERTED set, read back by userspace as its acknowledgement.
+
+The line is **masked by the kernel on arrival and unmasked by userspace's
+write()**, and that is the entire design rather than a detail. A PCI interrupt
+line is level-triggered: it stays asserted until the cause is cleared *at the
+device*, which is a different register on every chip and therefore something
+only the driver can do. Signalling EOI on a line that is still asserted
+re-enters the handler immediately and for ever -- 72,000 times a second, when
+this kernel last did it by accident (history/kernel.md §13).
+
+So a driver that dies mid-interrupt leaves the line **masked, not unmasked**.
+The instinct is the other way round -- do not leave the device dead -- and it
+is wrong: unmasking an asserted line with no handler attached is a crashed
+driver taking the machine down with it. Verified by killing one on purpose:
+
+```
+  interrupt asserted; exiting WITHOUT acking (simulated crash)
+  timer: 3431 ticks taken, 3436 expected
+```
+
+Five ticks lost in seven seconds, which is the ordinary background. The next
+driver to claim the device re-arms the line, so masked is safe without being
+permanent -- also verified.
+
+**The control channel (mechanism 1) is what remains.**
 
 ### One thing the interface is deliberately not
 

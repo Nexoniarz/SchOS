@@ -27,6 +27,7 @@
 #include "pci.h"
 #include "errno.h"
 #include "uaccess.h"
+#include "irq.h"
 #include "pciuser.h"
 int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
 
@@ -36,6 +37,57 @@ int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
 static struct proc *owner[NPCI];
 
 static struct spinlock pciuser_lock;
+
+// Interrupt delivery, one device per process.
+//
+// The count is what read() returns and what the reader compares against: a
+// driver that was slow sees the count jump rather than missing an edge, which
+// is the property that makes a count better than a flag.
+struct irqdev {
+  struct proc *proc;        // who reads, 0 when unused
+  int    index;             // pci_get() index
+  int    irq;               // the line
+  uint64 count;             // interrupts taken
+  uint64 seen;              // what the reader has consumed
+  int    masked;
+};
+static struct irqdev irqdev;
+
+// DMA buffers handed out, so they can be taken back.
+//
+// The arena is small and contiguous -- it has to be, a device cannot follow a
+// free list -- so a driver that exits without returning its buffers exhausts
+// it in a handful of restarts. Which is precisely the workload this interface
+// invites: the whole promise is that a driver can crash and be restarted, and
+// a promise that leaks a few kilobytes every time it is kept is not one.
+#define PCIUSER_MAXDMA 16
+struct dmablk {
+  struct proc *proc;
+  void  *kva;
+  uint64 size;
+};
+static struct dmablk dmablk[PCIUSER_MAXDMA];
+
+// The handler. Runs in interrupt context, so it does the two things that
+// cannot wait and nothing else.
+//
+// Masking is the important one. The line is level-triggered and still asserted
+// -- only the device's own driver can clear that, and its driver is a process
+// that is not running yet. Signalling EOI on an asserted line re-enters here
+// immediately and for ever; see docs/history/kernel.md section 13 for what
+// that looks like from outside. So the line goes quiet until userspace says
+// it has dealt with the device.
+static void
+pciuser_irq_handler(void *arg)
+{
+  (void)arg;
+  irqdev.count++;
+  if (!irqdev.masked) {
+    ioapicmask(irqdev.irq);
+    irqdev.masked = 1;
+  }
+  wakeup(&irqdev);
+}
 
 void
 pciuser_init(void)
@@ -89,6 +141,37 @@ pciuser_release_all(struct proc *p)
   for (int i = 0; i < NPCI; i++)
     if (owner[i] == p)
       owner[i] = 0;
+
+  // And its interrupt line -- unregistered, and left MASKED.
+  //
+  // The instinct is to unmask on the way out, so the device is not left dead.
+  // That is exactly wrong, and for the reason running through this whole file:
+  // the driver died, so nobody cleared the cause at the device, so the line is
+  // very likely still asserted. Unmasking it with no handler attached means
+  // every EOI re-enters an empty dispatch, for ever -- a crashed driver taking
+  // the machine down with it, which is the precise opposite of what running
+  // drivers in processes is for.
+  //
+  // Masked is safe and it is not permanent: PCIIOC_IRQ arms the line when the
+  // next driver claims the device.
+  // Its DMA buffers. The process's page tables are torn down by exit() either
+  // way; what needs saying here is that the *arena* gets its pages back.
+  for (int i = 0; i < PCIUSER_MAXDMA; i++) {
+    if (dmablk[i].proc != p)
+      continue;
+    if (dmablk[i].kva)
+      dma_free(dmablk[i].kva, dmablk[i].size);
+    dmablk[i].proc = 0;
+    dmablk[i].kva  = 0;
+    dmablk[i].size = 0;
+  }
+
+  if (irqdev.proc == p) {
+    irq_unregister(irqdev.irq, pciuser_irq_handler, 0);
+    ioapicmask(irqdev.irq);
+    irqdev.masked = 1;
+    irqdev.proc = 0;
+  }
   release(&pciuser_lock);
 }
 
@@ -221,9 +304,22 @@ do_dma(uint64 argp)
   if (size == 0 || size > 4 * 1024 * 1024)
     return -EINVAL;
 
-  void *kva = dma_alloc(size, PGSIZE);
-  if (!kva)
+  // A slot to remember it by, found before allocating: handing out memory that
+  // cannot be recorded is how the leak this fixes got written in the first
+  // place.
+  struct dmablk *blk = 0;
+  acquire(&pciuser_lock);
+  for (int i = 0; i < PCIUSER_MAXDMA; i++)
+    if (!dmablk[i].proc) { blk = &dmablk[i]; blk->proc = myproc(); break; }
+  release(&pciuser_lock);
+  if (!blk)
     return -ENOMEM;
+
+  void *kva = dma_alloc(size, PGSIZE);
+  if (!kva) {
+    blk->proc = 0;
+    return -ENOMEM;
+  }
 
   // Its own mapping in the caller, taken from the same bump allocator mmap
   // uses so the two cannot collide.
@@ -236,11 +332,62 @@ do_dma(uint64 argp)
   uint64 phys = dma_phys(kva);
   if (mappages(p->pgdir, (void *)va, size, phys, PTE_W | PTE_U) < 0) {
     dma_free(kva, size);
+    blk->proc = 0;
     return -ENOMEM;
   }
+  blk->kva  = kva;
+  blk->size = size;
 
   req->uaddr = va;
   req->paddr = phys;
+  return 0;
+}
+
+// Hand a device's interrupts to the calling process.
+static int
+do_irq(uint64 argp)
+{
+  int idx;
+  if (copy_from_user(&idx, argp, sizeof(idx)) < 0)
+    return -EFAULT;
+  if (idx < 0 || idx >= pci_count() || idx >= NPCI)
+    return -ENODEV;
+  if (owner[idx] != myproc())
+    return -EACCES;               // claim it first
+
+  const struct pci_dev *d = pci_get(idx);
+  if (!d || d->irq == 0xFF)
+    return -ENODEV;               // the firmware routed it nowhere
+
+  // Refuse a line the kernel is already listening on.
+  //
+  // This handler masks the line, and a masked line is masked for *everyone* on
+  // it. Doing that to a shared line silences whichever kernel driver is also
+  // there, and the symptom -- a device that simply stops, with nothing logged
+  // -- is about as hard to find as bugs get. MSI is the real answer, since it
+  // is per-device and cannot be shared; pci_msi_enable() is already in the
+  // tree waiting for a caller.
+  if (irq_handler_count(d->irq) > 0)
+    return -EBUSY;
+
+  if (irqdev.proc && irqdev.proc != myproc())
+    return -EBUSY;                // one device per process, and one process
+
+  irqdev.proc   = myproc();
+  irqdev.index  = idx;
+  irqdev.irq    = d->irq;
+  irqdev.count  = 0;
+  irqdev.seen   = 0;
+  irqdev.masked = 0;
+
+  // Level-triggered and active low, like every PCI INTx line.
+  irq_register(d->irq, pciuser_irq_handler, 0, "userspace", 1);
+
+  // Arm it. The line may have been left masked by whatever held this device
+  // before -- see pciuser_release_all -- and a driver that has to write()
+  // before its first read() to get going is an interface nobody will guess.
+  ioapicroute(d->irq, 0, 1);
+  irqdev.masked = 0;
   return 0;
 }
 
@@ -257,23 +404,65 @@ pciuser_ioctl(uint64 request, uint64 argp)
   case PCIIOC_CLAIM:   return do_claim(argp);
   case PCIIOC_RELEASE: return do_release(argp);
   case PCIIOC_DMA:     return do_dma(argp);
+  case PCIIOC_IRQ:     return do_irq(argp);
   default:             return -ENOTTY;
   }
 }
 
-// Reads and writes are not how this device is used -- registers come through
-// mmap and everything else through ioctl -- but a device in devsw needs both,
-// and returning 0 is a better answer than a null pointer dereference.
+// Wait for the device to interrupt.
+//
+// Returns the total count rather than a flag, so a driver that was busy can
+// see it missed three and act once -- which is what you want, because the
+// alternative is either losing them or queueing them, and a device does not
+// care how many times you noticed it.
 int
 pciuser_read(struct inode *ip, uint64 off, char *dst, int n)
 {
-  (void)ip; (void)off; (void)dst; (void)n;
-  return 0;
+  (void)off;
+
+  if (irqdev.proc != myproc())
+    return -1;
+  if (n < (int)sizeof(uint64))
+    return -1;
+
+  iunlock(ip);
+  acquire(&pciuser_lock);
+  while (irqdev.count == irqdev.seen) {
+    if (myproc()->killed) {
+      release(&pciuser_lock);
+      ilock(ip);
+      return -1;
+    }
+    sleep(&irqdev, &pciuser_lock);
+  }
+  uint64 c = irqdev.count;
+  irqdev.seen = c;
+  release(&pciuser_lock);
+  ilock(ip);
+
+  memmove(dst, &c, sizeof(c));
+  return (int)sizeof(c);
 }
 
+// "I have dealt with the device" -- unmask the line.
+//
+// The driver must have cleared the interrupt *at the device* before this, or
+// the line is still asserted and unmasking simply re-enters the handler. That
+// is the contract, it cannot be checked from here, and getting it wrong is the
+// 72,000-interrupts-a-second failure in docs/history/kernel.md section 13.
 int
 pciuser_write(struct inode *ip, uint64 off, char *src, int n)
 {
   (void)ip; (void)off; (void)src;
+
+  if (irqdev.proc != myproc())
+    return -1;
+
+  acquire(&pciuser_lock);
+  if (irqdev.masked) {
+    ioapicroute(irqdev.irq, 0, 1);     // level, active low: a PCI INTx line
+    irqdev.masked = 0;
+  }
+  release(&pciuser_lock);
   return n;
 }
