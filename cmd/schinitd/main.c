@@ -590,18 +590,72 @@ main(void)
 
     out("schinitd: ready\n");
 
-    // Everything from here is PID 1 telling us a child exited. There is no
-    // wait() in this program and there cannot be: the children are not ours.
+    // From here on this program does two things: answer PID 1's heartbeat, and
+    // act on the exits it reports. There is no wait() in this program and
+    // there cannot be -- the children are not ours.
+    //
+    // The read is polled rather than blocking, so that a PID 1 which has
+    // stopped talking is noticed. A blocking read would sit there forever
+    // looking exactly like a quiet machine, which is the failure mode this
+    // whole heartbeat exists to make visible.
+    int last_ping = uptime();
+
     for (;;) {
-        struct schinit_reply r;
-        int n = read(sock, &r, sizeof(r));
-        if (n != sizeof(r)) {
-            // PID 1 closed the channel. It is the only process that cannot
-            // have gone away, so this means we are being replaced.
-            out("schinitd: channel closed\n");
+        struct pollfd pf;
+        pf.fd = sock;
+        pf.events = POLLIN;
+        pf.revents = 0;
+
+        int pr = poll(&pf, 1, 1000);
+
+        // The channel is gone. This happens to the *old* supervisor when PID 1
+        // has replaced it: PID 1 closes its end, so poll reports a hangup and
+        // never reports readable again. Without this the replaced supervisor
+        // sits in the loop for ever, complaining that PID 1 has stopped
+        // pinging -- which it has, because it is no longer talking to us.
+        if (pr > 0 && (pf.revents & (POLLHUP | POLLERR | POLLNVAL))) {
+            out("schinitd: channel closed; this supervisor has been replaced\n");
             exit();
         }
-        if (r.op == SCHINIT_EXITED)
-            note_exit(r.cookie, r.pid, r.status);
+
+        if (pr > 0 && (pf.revents & POLLIN)) {
+            union schinit_msg m;
+            int n = read(sock, &m, sizeof(m));
+            if (n <= 0) {
+                // PID 1 closed the channel. It is the one process that cannot
+                // have gone away, so this means we are being replaced.
+                out("schinitd: channel closed\n");
+                exit();
+            }
+            if (m.op == SCHINIT_PING) {
+                struct schinit_hello p;
+                p.op = SCHINIT_PONG;
+                p.proto = SCHINIT_PROTO;
+                p.generation = 0;
+                p.reserved = 0;
+                write(sock, &p, sizeof(p));
+                last_ping = uptime();
+            } else if (m.op == SCHINIT_EXITED) {
+                note_exit(m.reply.cookie, m.reply.pid, m.reply.status);
+            }
+        }
+
+        // Silence from PID 1.
+        //
+        // There is nothing this program can do about it -- PID 1 cannot be
+        // killed and cannot be replaced from here -- so it says so, loudly,
+        // once. docs/plan/init.md is explicit that this is the limit: a hang
+        // in PID 1 is only caught by noticing, and if both ends are wedged at
+        // once nothing catches it. There is no hardware watchdog.
+        //
+        // Saying so is still worth doing. The alternative is a machine that
+        // looks idle while its init is stuck, which is how this class of bug
+        // stays invisible for months.
+        static int complained;
+        if (!complained && uptime() - last_ping >= SCHINIT_DEADLINE_SECS * 100) {
+            out("schinitd: pid 1 has not pinged for "
+                "the deadline -- it may be wedged\n");
+            complained = 1;
+        }
     }
 }

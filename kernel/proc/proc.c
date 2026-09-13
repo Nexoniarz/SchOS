@@ -267,14 +267,113 @@ fork(void)
 // status is already wait(2)-encoded -- see W_EXITCODE() in proc.h. Callers
 // that die from a fault or signal pass W_EXITCODE(0, sig); a normal _exit(n)
 // passes W_EXITCODE(n, 0).
+// PID 1 is a role, and the kernel guarantees the role is filled.
+//
+// This is the rule change docs/plan/init.md exists for. Unix's rule is "PID 1
+// is special and must never die", honoured since 1975 by being careful --
+// which is not a mechanism, it is a hope, and the thing it hopes about is the
+// one program on the machine with no supervisor.
+//
+// So instead: tear nothing down, keep pid 1, and re-exec in place.
+//
+// The reason this is so short is the reason it is the right design. exec()
+// already replaces the address space, and everything else is *deliberately*
+// left alone:
+//
+//   - the pid stays 1, so every orphan the kernel reparented to initproc is
+//     still correctly parented and initproc is still the pointer it was
+//   - the children survive, because nothing killed them
+//   - the open files survive, so the new image still has a console to
+//     complain to -- this runs before exit() closes anything, which is why
+//     the call site is the first line of exit() and not the last
+//   - the state survives, in /proc/schinit, which is the whole reason the
+//     job table lives outside the process holding it
+//
+// A sibling init resurrecting a dead one would have to solve all four of those
+// and could not solve the first at all. This solves them by not creating them.
+//
+// The escalation ladder is what makes it safe to have. A machine that cannot
+// hold PID 1 up is not a machine that should keep trying for ever, and PSOGM
+// renders a stop code, a call chain and a QR code of the whole report -- which
+// is a far better end than a silent loop.
+//
+//   generation 1      normal boot
+//   generation 2-3    re-exec, keep the jobs, carry on
+//   generation 4      re-exec, but ignore /etc/schinit entirely and start only
+//                     a console shell: a manifest that kills init must not
+//                     kill it for ever
+//   generation 5      stop
+uint init_generation = 1;
+
+int
+proc_reincarnate(int status)
+{
+  static char gen[12];
+  char *argv[3];
+  int n = 0, v;
+
+  init_generation++;
+
+  if (init_generation > 5)
+    panic("init resurrection failed: five generations is enough");
+
+  // Decimal, by hand: this runs in a process that is dying and should call as
+  // little as possible.
+  v = (int)init_generation;
+  if (v == 0) {
+    gen[n++] = '0';
+  } else {
+    char tmp[12];
+    int i = 0;
+    while (v > 0) { tmp[i++] = '0' + (v % 10); v /= 10; }
+    while (i-- > 0) gen[n++] = tmp[i];
+  }
+  gen[n] = 0;
+
+  cprintf("init: pid 1 exited with status %d -- reincarnating, generation %d\n",
+          status, init_generation);
+  if (init_generation >= 4)
+    cprintf("init: generation %d starts a console shell only, "
+            "ignoring /etc/schinit\n", init_generation);
+
+  argv[0] = "schinit";
+  argv[1] = gen;
+  argv[2] = 0;
+
+  // Clear `killed` first.
+  //
+  // exit() was reached from the trap-return path *because* killed was set, and
+  // that path checks it again on the way back out. Leaving it set would exit
+  // the brand-new image before its first instruction, and the generation
+  // counter would climb to five in a few microseconds -- a resurrection loop
+  // that looks exactly like the crash it was meant to survive.
+  myproc()->killed = 0;
+
+  // No lock is held here and none may be taken: this is the first line of
+  // exit(), before the file table is walked and before ptable.lock. exec()
+  // does its own begin_op/end_op and is safe from process context.
+  if (exec("/bin/schinit", argv, 0) < 0)
+    return -1;
+  return 0;
+}
+
 void
 exit(int status)
 {
   struct proc *p;
   int fd;
 
-  if(myproc() == initproc)
-    panic("init exiting");
+  if(myproc() == initproc) {
+    // Returning from exit() is the *success* path here. exec() does not fail
+    // to return -- it returns 0 having replaced the address space, and the new
+    // image begins running when the kernel returns to userspace through the
+    // trapframe it rewrote. So there is nothing more to do but go back.
+    if (proc_reincarnate(status) == 0)
+      return;
+    // Only reached if the re-exec itself failed, which is the one case where
+    // there is genuinely nothing left to try.
+    panic("init resurrection failed: could not exec /bin/schinit");
+  }
 
   myproc()->xstate = status;
 
@@ -408,6 +507,38 @@ waitpid(int pid, int *status, int options)
   }
 }
 
+// Stop a process running, by name, and never start it again.
+//
+// This exists for one reason: docs/plan/init.md part 3 says the heartbeat's
+// timeout path should be "exercised rather than assumed", and a hang is the
+// one failure that cannot be produced by killing something. A wedged process
+// is still alive, still has its descriptors open, and still shows up in every
+// listing -- which is exactly what makes it hard to notice and exactly what
+// the heartbeat is for.
+//
+// Deliberately one-way. There is no unwedge: this is a test instrument for a
+// machine that is about to be rebooted, not a job-control mechanism. Real
+// SIGSTOP/SIGCONT is a separate thing and is not implemented.
+int
+proc_wedge(const char *name)
+{
+  struct proc *p;
+  int found = 0;
+
+  acquire(&ptable.lock);
+  for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    if (p->state == UNUSED || p->pid <= 1)
+      continue;
+    if (strncmp(p->name, name, sizeof(p->name)) != 0)
+      continue;
+    p->wedged = 1;
+    found = p->pid;
+    break;
+  }
+  release(&ptable.lock);
+  return found;
+}
+
 void
 scheduler(void)
 {
@@ -417,7 +548,10 @@ scheduler(void)
     sti();
     acquire(&ptable.lock);
     for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-      if(p->state != RUNNABLE) {
+      // A wedged process is passed over for ever. It is still RUNNABLE, still
+      // owns its descriptors and still appears in every listing -- which is
+      // the point: it looks exactly like a process that is merely busy.
+      if(p->state != RUNNABLE || p->wedged) {
         skipped++;
         continue;
       }
@@ -923,4 +1057,16 @@ int proc_exists(int pid)
     }
     release(&ptable.lock);
     return 0;
+}
+// Make PID 1 exit at its next trap return, so proc_reincarnate() runs.
+//
+// Not a signal: init_ignores() drops signals to initproc and should, because
+// init is not killable from userspace on any Unix. This is the kernel
+// deciding on its own behalf, which is a different thing, and it exists so
+// the resurrection path can be exercised rather than reasoned about.
+void
+proc_kill_init(void)
+{
+  if (initproc)
+    initproc->killed = 1;
 }

@@ -52,6 +52,10 @@ extern uint64   tsc_hz;
 extern uint64   boot_tsc;
 void            monotonic(uint64 *sec, uint64 *usec);
 int             proc_write_schinit(int user_src, uint64 src, uint n);
+int             proc_wedge(const char *name);
+int             proc_reincarnate(int status);
+void            proc_kill_init(void);
+extern uint     init_generation;
 void            cprintf(char*, ...);
 
 // A log line: the serial port only, never the display.

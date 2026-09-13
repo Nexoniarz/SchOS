@@ -249,6 +249,9 @@ struct proc {
   // it; /dev/tty resolves through it. Was impossible to have before there was
   // more than one terminal to choose between.
   int ctty;
+  // Never scheduled again. Set by sysrq 'w' to produce a hang on purpose --
+  // see proc_wedge() and docs/plan/init.md part 3.
+  int wedged;
 
   // Real/effective/saved user and group ids. Nothing enforces permissions with
   // them yet (the on-disk format has no owner field until SchFS), but they

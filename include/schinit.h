@@ -42,12 +42,33 @@
 // supervisor -> PID 1
 #define SCHINIT_HELLO   1   // struct schinit_hello
 #define SCHINIT_SPAWN   2   // struct schinit_spawn
-#define SCHINIT_SIGNAL  3   // struct schinit_signal
+#define SCHINIT_PONG    3   // struct schinit_hello -- answer to a PING
 
 // PID 1 -> supervisor
 #define SCHINIT_WELCOME 128 // struct schinit_hello, echoed with PID 1's version
 #define SCHINIT_SPAWNED 129 // struct schinit_reply -- pid, or negative on failure
 #define SCHINIT_EXITED  130 // struct schinit_reply -- a child has been reaped
+#define SCHINIT_PING    131 // struct schinit_hello -- answer within the deadline
+
+// The heartbeat.
+//
+// docs/plan/init.md part 3, and the failure the two-init scheme could not see:
+// **the common way an init breaks is not dying, it is hanging.** wait() never
+// returns for a process that is merely stuck, so a supervisor watching a
+// wedged PID 1 -- or PID 1 watching a wedged supervisor -- reports everything
+// normal forever.
+//
+// So each must be heard from. PID 1 sends a PING every interval and expects a
+// PONG; silence past the deadline means the other end is stuck rather than
+// busy, and stuck is the case worth acting on.
+//
+// Measured in seconds of uptime(), which counts ticks. Ticks can be *lost*
+// when interrupts are off too long -- see kernel/core/time.c -- which makes a
+// tick-measured deadline longer in real time than it looks, never shorter.
+// That is the safe direction: a machine under load waits longer before
+// declaring a hang, rather than declaring one that has not happened.
+#define SCHINIT_PING_SECS      2
+#define SCHINIT_DEADLINE_SECS  10
 
 struct schinit_hello {
     unsigned int op;

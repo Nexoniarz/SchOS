@@ -488,10 +488,37 @@ proc_sysrq_cmd(char cmd)
   case 't':
     text_selftest();
     break;
+  case 'i':
+    // Kill PID 1, on purpose.
+    //
+    // Signals cannot do this -- init_ignores() drops them, which is correct
+    // and is why the two-init scheme was solving a problem that did not exist.
+    // Setting `killed` directly is the kernel deciding, not userspace asking:
+    // init exits at its next trap return and proc_reincarnate() takes over.
+    //
+    // docs/plan/init.md asks for this to be "tested by a sysrq key rather than
+    // by reasoning", which is the only honest way to know the path works.
+    proc_kill_init();
+    cprintf("sysrq: pid 1 asked to exit -- it should come back\n");
+    break;
+
+  case 'w': {
+    // Wedge the supervisor: make schinitd hang, on purpose, so PID 1's
+    // heartbeat timeout is exercised instead of reasoned about. There is no
+    // way back from this; reboot afterwards.
+    int pid = proc_wedge("schinitd");
+    if (pid)
+      cprintf("sysrq: wedged schinitd (pid %d) -- pid 1 should notice "
+              "within %d seconds\n", pid, 10);
+    else
+      cprintf("sysrq: no process named schinitd to wedge\n");
+    break;
+  }
   default:
     cprintf("sysrq: unknown command '%c' "
             "(known: c = crash, u = dump USB, s = read the USB disk, "
-            "d = display self-test)\n",
+            "d = display self-test, t = text self-test, n = net self-test, "
+            "w = wedge the init supervisor, i = kill pid 1)\n",
             cmd);
     break;
   }

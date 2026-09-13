@@ -143,7 +143,20 @@ silent loop. The crash screen is the correct place for this to arrive.
 
 ## Milestones
 
-**I0 and I1 are built.** `schinit` is 520 lines with no parser and no
+**All four milestones are built.** `sysrq w` wedges the supervisor and PID 1
+replaces it; `sysrq i` kills PID 1 and the kernel refills the role:
+
+```
+init: pid 1 exited with status 9 -- reincarnating, generation 2
+schinit: reclaimed 2 running job(s) from /proc/schinit
+schinit: SchOS process 1, generation 2 (reincarnated)
+schinitd: adopting os.schos.console-shell
+schinitd: adopting os.schos.tty2-shell
+```
+
+The shell being typed into keeps its pid across the death and rebirth of PID 1.
+
+**I0 and I1 first.** `schinit` is 520 lines with no parser and no
 allocation; `schinitd` holds the manifests. `kill 3` produces:
 
 ```
@@ -168,8 +181,8 @@ believing it.
 |---|---|
 | **I0** ✅ | Split the program. PID 1 supervises one child; `schinitd` does everything else. Jobs still forked by PID 1. |
 | **I1** ✅ | `/proc/schinit`, written and read back. Kill `schinitd` by hand and watch it return without disturbing a single job. |
-| **I2** | The heartbeat both ways, with a `sysrq` key that wedges `schinitd` on purpose so the timeout path is exercised rather than assumed. |
-| **I3** | `proc_reincarnate()` and the ladder, with a `sysrq` key that kills PID 1 on purpose. |
+| **I2** ✅ | The heartbeat both ways, with a `sysrq` key that wedges `schinitd` on purpose so the timeout path is exercised rather than assumed. |
+| **I3** ✅ | `proc_reincarnate()` and the ladder, with a `sysrq` key that kills PID 1 on purpose. |
 
 ---
 
