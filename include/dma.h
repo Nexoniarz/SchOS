@@ -21,7 +21,18 @@
 // will happily reorder stores to a ring, so a driver still needs a barrier
 // between filling a descriptor and telling the device about it.
 
-#define DMA_ARENA_BYTES (4*1024*1024)
+// 16 MB, not 4.
+//
+// 4 MB was one framebuffer at 1280x800, and that was fine while exactly one
+// driver wanted one. It stopped being fine the day a display driver could be
+// handed to userspace (docs/plan/hybrid.md): for the moment either side of the
+// handover both drivers exist, and the incoming one has to allocate its
+// framebuffer before the outgoing one is gone.
+//
+// It is carved off the top of physical memory at boot and never grows, so the
+// cost of being wrong in this direction is 12 MB and the cost of being wrong
+// in the other is a driver that cannot start.
+#define DMA_ARENA_BYTES (16*1024*1024)
 
 void   dma_init(void *vstart, void *vend);
 

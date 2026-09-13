@@ -2,11 +2,14 @@
 
 // virtio 1.0 over PCI — the transport, and virtio-gpu's 2D protocol.
 //
-// Next to the driver rather than in include/, because exactly one driver reads
-// it. When a second virtio device arrives -- virtio-net and virtio-blk are the
-// obvious ones -- the *transport* half of this belongs in a shared place and
-// the 2D protocol stays here; splitting it before there is a second caller
-// would be guessing at where the seam goes.
+// It lived next to the driver while exactly one driver read it, with a note
+// saying it should move when a second reader appeared. One has: cmd/vgpud is
+// the same device driven from userspace (docs/plan/hybrid.md's first
+// eviction), and it needs the same register offsets and the same commands.
+//
+// Still one file rather than transport-and-protocol split in two. Both readers
+// want both halves, so a seam here would be drawn for the sake of having one.
+// virtio-net or virtio-blk arriving is when that changes.
 //
 // Written from the OASIS specification (virtio 1.1, chapters 2, 4.1 and 5.7),
 // which is a public document with no licence on what you write from it. Same
@@ -68,6 +71,16 @@
 // --- split virtqueue -------------------------------------------------------
 
 #define VRING_DESC_F_NEXT    1
+
+// Set in vring_avail.flags to tell the device not to interrupt on completion.
+//
+// A driver that polls the used ring wants this, and wants it before the queue
+// is enabled. Without it the device raises its interrupt line on every
+// completed command -- and if nothing is registered to acknowledge it, a
+// level-triggered PCI line stays asserted and re-fires for ever. That is the
+// failure in docs/history/kernel.md section 13, and cmd/vgpud reproduced it
+// exactly on its first working run.
+#define VRING_AVAIL_F_NO_INTERRUPT 1
 #define VRING_DESC_F_WRITE   2      // device writes it; i.e. this is our buffer
 
 struct vring_desc {

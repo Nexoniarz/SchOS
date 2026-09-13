@@ -374,6 +374,7 @@ pci_bind(const struct pci_driver *drv)
         continue;
       if (drv->probe(d) == 0) {
         d->driver = drv->name;
+        d->drv    = drv;
         // Publish it in the bus-agnostic device list. Done here rather than in
         // each driver's probe() so that a driver cannot forget to, and so the
         // list is populated in bind order -- which is the order a device

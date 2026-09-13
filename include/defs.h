@@ -608,6 +608,7 @@ void            platform_register_devices(uint64 fb_addr);
 // from registry.c; everything else draws through include/gfx.h.
 void            vga_fb_init(uint64 phys_addr);
 uint64          vga_fb_phys(void);
+void            vga_fb_restore(void);
 uint64          vga_fb_size(void);
 
 void            e820_init(void);

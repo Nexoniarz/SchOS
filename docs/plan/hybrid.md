@@ -102,6 +102,61 @@ Five ticks lost in seven seconds, which is the ordinary background. The next
 driver to claim the device re-arms the line, so masked is safe without being
 permanent -- also verified.
 
+## The first eviction happened
+
+`cmd/vgpud` is the virtio-gpu driver, outside the kernel. It finds the device
+by vendor and device id, asks for it, and the kernel driver hands it over:
+
+```
+vgpud: virtio-gpu at 00:03.0, currently held by virtio-gpu
+virtio-gpu: released to userspace; screen is the VBE framebuffer
+vgpud: claimed
+vgpud: display is 1280x800
+vgpud: scanout is ours, framebuffer at physical 0x3eceb000
+vgpud: drew a test pattern from userspace
+```
+
+Full virtio 1.0 bring-up from a process: reset, feature negotiation, virtqueue
+in DMA memory, GET_DISPLAY_INFO, RESOURCE_CREATE_2D, ATTACH_BACKING,
+SET_SCANOUT, and TRANSFER/FLUSH to present. The pattern it draws is on the
+virtio-gpu head while the console carries on in VBE on the other one -- which
+is the fallback rule working rather than being described.
+
+**No syscall knows this is a GPU.** The kernel handed over a PCI device; the
+process decided what it was. That is the property that makes the interface
+general, and it is why the evictions come before anything foreign.
+
+### What the first real driver asked for that a test program had not
+
+- **PCI configuration space** (`PCIIOC_CFG`). A virtio device says where its
+  registers are in *vendor capabilities*, which live in config space -- so a
+  driver that cannot read it cannot find its own registers. Anything modern is
+  discovered the same way.
+- **A way for the incumbent to let go.** `struct pci_driver` gained a
+  `release` hook. A driver without one keeps its device, which is always safe
+  and, for anything on the path to a shell, correct.
+- **The outgoing driver freeing its DMA.** Releasing the device while keeping
+  its 4 MB framebuffer is half a handover: the incoming driver asks for one and
+  is told there is no room. Found by doing it.
+- **A bigger arena.** 4 MB was exactly one framebuffer at this resolution, and
+  for the moment either side of a handover there are two. 16 MB now.
+
+### And one bug it reproduced immediately
+
+The first working run raised this:
+
+```
+irq 11: 77780 interrupts/second -- a device on this line is not acknowledging it.
+irq 11:   handler 'e1000' is attached
+```
+
+`vgpud` polls the used ring, so it registered no handler -- and a virtio device
+interrupts on every completion. A level-triggered line nobody acknowledges
+re-fires for ever, drowning the e1000 that shares it. The fix is one line,
+`VRING_AVAIL_F_NO_INTERRUPT` before the queue is enabled, and the value of it
+is that the storm detector built for history/kernel.md section 13 named the
+line, the rate and the neighbour without anyone having to look.
+
 **The control channel (mechanism 1) is what remains.**
 
 ### One thing the interface is deliberately not

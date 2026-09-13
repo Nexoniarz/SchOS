@@ -253,8 +253,18 @@ do_claim(uint64 argp)
   // has started lying. The eviction path (docs/plan/hybrid.md) is for the
   // kernel to *hand over* a device deliberately; until a driver can be told to
   // let go, the honest answer to "may I have the one you are using" is no.
-  if (d->driver)
-    return -EBUSY;
+  if (d->driver) {
+    // Ask it to let go. A driver with no release hook keeps its device, which
+    // is always safe and, for anything on the path to a shell, correct: the
+    // rule in docs/plan/hybrid.md is that the kernel keeps a minimal driver
+    // for everything needed to reach a prompt and userspace owns the good one.
+    if (!d->drv || !d->drv->release)
+      return -EBUSY;
+    if (d->drv->release((struct pci_dev *)d) != 0)
+      return -EBUSY;
+    ((struct pci_dev *)d)->driver = 0;
+    ((struct pci_dev *)d)->drv    = 0;
+  }
 
   acquire(&pciuser_lock);
   if (owner[idx] && owner[idx] != myproc()) {
@@ -391,6 +401,39 @@ do_irq(uint64 argp)
   return 0;
 }
 
+// PCI configuration space.
+//
+// The first real driver asked for this and the test program never had to: a
+// virtio device describes where its registers are in *vendor capabilities*,
+// which live in config space, so a driver that cannot read config space cannot
+// find its own registers. Anything modern is discovered the same way -- MSI-X
+// tables, PCIe extended capabilities, power management.
+//
+// Reads are unrestricted for a claimed device; writes are not offered at all
+// yet. Nothing needs them, and a write to the wrong offset re-programs a BAR
+// or disables bus mastering under the kernel's feet.
+static int
+do_cfg(uint64 argp)
+{
+  struct pciuser_cfg *c = (struct pciuser_cfg *)user_ptr(argp, sizeof(*c));
+  if (!c)
+    return -EFAULT;
+
+  unsigned int idx = c->index;
+  if (idx >= (unsigned int)pci_count() || idx >= NPCI)
+    return -ENODEV;
+  if (owner[idx] != myproc())
+    return -EACCES;
+  if (c->offset > 0xFC)
+    return -EINVAL;
+
+  const struct pci_dev *d = pci_get((int)idx);
+  if (!d)
+    return -ENODEV;
+  c->value = pci_read32(d->bus, d->slot, d->func, (uint8)(c->offset & 0xFC));
+  return 0;
+}
+
 int
 pciuser_ioctl(uint64 request, uint64 argp)
 {
@@ -405,6 +448,7 @@ pciuser_ioctl(uint64 request, uint64 argp)
   case PCIIOC_RELEASE: return do_release(argp);
   case PCIIOC_DMA:     return do_dma(argp);
   case PCIIOC_IRQ:     return do_irq(argp);
+  case PCIIOC_CFG:     return do_cfg(argp);
   default:             return -ENOTTY;
   }
 }

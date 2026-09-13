@@ -71,6 +71,9 @@ struct pci_dev {
     uint8  header_type;
     struct pci_bar bar[6];
     const char *driver;         // name of whatever claimed it, or 0
+    // The driver itself, so it can be asked to release the device. The name
+    // alone cannot be called.
+    const struct pci_driver *drv;
 };
 
 // One row of a driver's match table. Terminate the table with a row whose
@@ -116,4 +119,17 @@ struct pci_driver {
     // Without this the second card of the same model is either refused or
     // silently shares the first one's registers.
     void (*attached)(struct pci_dev *, struct device *);
+    // Give the device up, so a userspace driver can take it.
+    //
+    // docs/plan/hybrid.md is built on the kernel *handing over* a device
+    // rather than a process wrestling it away: two drivers writing one set of
+    // registers is not a subtle failure, it is hardware that appears to have
+    // started lying. So the transfer is the incumbent's decision, and this is
+    // where it is made.
+    //
+    // A driver that implements this must leave the device in a state the next
+    // one can start from, and must stop touching it. A driver that does not
+    // implement it keeps its device: refusing is always safe, and for anything
+    // on the path to a shell it is also correct.
+    int (*release)(struct pci_dev *);
 };

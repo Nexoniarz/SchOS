@@ -58,6 +58,7 @@ struct vgpu {
   // command queue with one entry is not the bottleneck in a 2D compositor.
   void *cmd;
   void *resp;
+  void *ring;                  // the three vrings, one block, for dma_free
 
   int   width, height;
   void *fb;                    // the framebuffer we scan out from
@@ -179,6 +180,7 @@ queue_setup(struct vgpu *g)
   uint32 used_sz  = 6 + 8 * qsize;
 
   uint8 *mem = dma_alloc(4096 * 3, 4096);
+  g->ring = mem;
   if (!mem)
     return -1;
   memset(mem, 0, 4096 * 3);
@@ -510,6 +512,62 @@ vgpu_probe(struct pci_dev *d)
   return 0;
 }
 
+// Hand the device to a userspace driver.
+//
+// docs/plan/hybrid.md's first eviction, and the reason it is this device: the
+// boundary already exists (struct display_ops), it has exactly one consumer,
+// and there is a working fallback underneath. So letting go is safe in a way
+// it would not be for the disk the root filesystem is on.
+//
+// What "letting go" has to mean, in order:
+//
+//   1. stop drawing -- put the VBE framebuffer back on screen *first*, so
+//      there is never a moment where gfx points at hardware nobody drives
+//   2. reset the device, so the next driver starts from a known state rather
+//      than inheriting a configured queue it did not set up
+//   3. forget the instance, so a later probe or a second claim cannot find
+//      half-initialised state
+static int
+vgpu_release(struct pci_dev *d)
+{
+  struct vgpu *g = 0;
+
+  for (int i = 0; i < VGPU_MAX; i++)
+    if (gpus[i].ready && gpus[i].pdev == d) { g = &gpus[i]; break; }
+  if (!g)
+    return -1;
+
+  vga_fb_restore();
+
+  // Status 0 is the virtio reset. The spec requires a driver to wait for the
+  // device to acknowledge by reading the register back as zero.
+  if (g->common) {
+    w8(g->common, VCOMMON_STATUS, 0);
+    for (int spin = 0; spin < 1000000 && r8(g->common, VCOMMON_STATUS); spin++)
+      ;
+  }
+
+  if (g->isr)
+    irq_unregister(d->irq, vgpu_intr, g);
+
+  // Give the arena its memory back.
+  //
+  // Releasing the *device* without releasing its memory is half a handover:
+  // the DMA arena is 16 MB and contiguous, a framebuffer at this resolution is
+  // 4 MB of it, and the process taking over needs one of its own. Keeping ours
+  // means the new driver asks for a framebuffer and is told there is no room,
+  // which is what happened the first time this was tried.
+  if (g->fb)   { dma_free(g->fb, g->fb_bytes); g->fb = 0; }
+  if (g->ring) { dma_free(g->ring, 4096 * 3);  g->ring = 0; }
+  if (g->cmd)  { dma_free(g->cmd, 4096);       g->cmd = 0; }
+  if (g->resp) { dma_free(g->resp, 4096);      g->resp = 0; }
+
+  g->ready = 0;
+  g->pdev  = 0;
+  cprintf("virtio-gpu: released to userspace; screen is the VBE framebuffer\n");
+  return 0;
+}
+
 static const struct pci_match virtio_gpu_match[] = {
   { VIRTIO_VENDOR, VIRTIO_DEV_GPU, 0, 0 },
   { 0, 0, 0, 0 },
@@ -534,4 +592,5 @@ const struct pci_driver virtio_gpu_driver = {
   .ops   = &virtio_gpu_display_ops,
   .probe = vgpu_probe,
   .attached = vgpu_attached,
+    .release  = vgpu_release,
 };

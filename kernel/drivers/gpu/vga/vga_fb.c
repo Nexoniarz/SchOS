@@ -214,3 +214,31 @@ const struct display_ops vga_display_ops = {
   .present     = vga_disp_present,
   .wait_vblank = vga_disp_wait_vblank,
 };
+
+// Put the VBE framebuffer back on screen.
+//
+// Called when a better display driver lets go of the hardware -- see
+// virtio-gpu's release hook. gfx holds one scanout, last writer wins, so the
+// driver that leaves has to name its replacement rather than simply detaching;
+// detaching alone leaves gfx pointing at a device nobody is driving.
+//
+// This is the fallback rule from docs/plan/hybrid.md made real: the kernel
+// keeps a minimal driver for everything on the path to a shell, so a fancy
+// driver leaving degrades to a working screen instead of to no screen.
+void
+vga_fb_restore(void)
+{
+  struct fb_info info;
+
+  if (!fb || !fb_width || !fb_height)
+    return;                     // nothing was ever set up; nothing to go back to
+
+  info.ptr    = fb;
+  info.phys   = fb_phys;
+  info.size   = vga_fb_size();
+  info.stride = fb_stride;
+  info.bpp    = fb_bpp;
+  info.width  = fb_width;
+  info.height = fb_height;
+  gfx_attach_scanout(&info);
+}

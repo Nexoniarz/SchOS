@@ -69,6 +69,16 @@ struct pciuser_info {
 // A DMA buffer. The kernel allocates it from the DMA arena, maps it into the
 // caller, and reports the physical address the *device* must be given -- which
 // is the entire reason a driver cannot do this for itself with mmap.
+// A dword of PCI configuration space. A virtio device says where its registers
+// live in vendor capabilities, which are here and nowhere else -- so without
+// this a driver cannot find its own device.
+struct pciuser_cfg {
+    unsigned int index;             // in
+    unsigned int offset;            // in: dword-aligned, 0..0xFC
+    unsigned int value;             // out
+    unsigned int pad;
+};
+
 struct pciuser_dma {
     unsigned long long size;        // in:  bytes, rounded up to a page
     unsigned long long uaddr;       // out: where it landed in this process
@@ -80,6 +90,7 @@ struct pciuser_dma {
 #define PCIIOC_CLAIM    0x9002   // in: int index -- take it from the kernel
 #define PCIIOC_RELEASE  0x9003   // in: int index
 #define PCIIOC_DMA      0x9004   // struct pciuser_dma
+#define PCIIOC_CFG      0x9006   // struct pciuser_cfg -- read config space
 #define PCIIOC_IRQ      0x9005   // in: int index -- deliver this device's
                                  //     interrupts to this process
 
