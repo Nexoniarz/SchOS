@@ -63,6 +63,11 @@ SchOS does not.
 ever, no matter how convenient. This is why the USB stack was written from the
 specification rather than ported.
 
+**"Cannot be adopted" is not the same as "cannot be run."** A driver the *user*
+obtains and loads on their own machine is their act, not a distribution by us —
+see §4 and [plan/ldls.md](plan/ldls.md), which is the layer built on exactly
+that distinction and which ships no Linux code of any kind.
+
 ---
 
 ## 3. NetBSD in particular

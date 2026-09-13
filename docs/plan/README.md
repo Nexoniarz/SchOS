@@ -24,7 +24,7 @@ Taken together, because they turn out to need the same foundation.
 | | |
 |---|---|
 | **[wayland.md](wayland.md)** | The GUI stack becomes Wayland. SchWM and SchDE are **deleted** — actually gone from the tree, not marked; Schcom survives and changes its wire format. |
-| **[hybrid.md](hybrid.md)** | The kernel becomes hybrid — drivers move out into userspace processes, starting with the GPU. **Partly built**: all four mechanisms exist and the GPU driver already runs outside the kernel. |
+| ~~**hybrid.md**~~ | **Built.** All four mechanisms exist, the GPU driver runs outside the kernel, it survives being killed, and the display mode can be changed from a process. H4 (USB) was *withdrawn* rather than left open — USB is the bus peripherals arrive on, not a peripheral. |
 | ~~init.md~~ | **Built.** PID 1 is now a role the kernel refills; the description moved to [../architecture/init.md](../architecture/init.md). |
 
 And the one they all wait on:
@@ -38,6 +38,12 @@ And the one that says which parts of the above are actually being worked on:
 | | |
 |---|---|
 | **[1.0.md](1.0.md)** | The finish line. Four gates, and everything else explicitly deferred. |
+
+And the one the hybrid mechanisms were built for:
+
+| | |
+|---|---|
+| **[ldls.md](ldls.md)** | The Linux Driver Layer for SchOS. Someone else's drivers, in a process, reached through `/dev/pci` — because no project can write a driver for every device that exists. **Not started.** |
 
 And one that is a tool rather than a capability:
 
@@ -99,8 +105,9 @@ requirements, and building the interface against it is what keeps it a general
 mechanism rather than a hole shaped like something foreign. The compositor is
 still a demanding consumer — it is no longer the *only* one available.
 
-Four mechanisms, all built. One eviction done, one to go, then the foreign
-driver host.
+Four mechanisms, all built. One eviction done, the second withdrawn with its
+reasons recorded, and the foreign driver host — [ldls.md](ldls.md) — is what
+they were for.
 
 ### 4. `wayland.md` — with the GPU driver either side of the seam
 
