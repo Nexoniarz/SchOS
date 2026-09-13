@@ -21,6 +21,7 @@
 #include "device.h"
 #include "display.h"
 #include "gfx.h"
+#include "vt.h"
 
 #define BACKSPACE 0x100
 #define CHAR_HEIGHT 16
@@ -47,6 +48,12 @@ gfx_attach_scanout(const struct fb_info *info)
 {
   scanout = *info;
   fb      = info->ptr;
+
+  // Tell the terminals how big the screen actually is. They were sized before
+  // this driver existed -- the PCI bus is walked long after the terminals are
+  // set up -- so until this call every grid is the 80x24 fallback. See
+  // vt_resize().
+  vt_resize();
 }
 
 const struct fb_info *

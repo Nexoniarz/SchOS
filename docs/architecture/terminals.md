@@ -109,6 +109,30 @@ keyboard driver names it and stops.
 Input goes to whichever terminal is on screen. That is what makes a terminal a
 terminal: the keyboard follows the eyes.
 
+## Two rules that are easy to get wrong
+
+**The grid is the only source of truth for the size.** `TIOCGWINSZ` reports
+`v->cols`/`v->rows`, not a fresh `gfx_cols()`/`gfx_rows()`. When it computed
+its own answer there were two, and they disagreed: the grids are sized at
+`vt_init()`, which runs before the display driver is found on the PCI bus, so
+they were 80x24 while `TIOCGWINSZ` said 160x50. Text stopped two thirds of the
+way down the screen, `ls` formatted for a width the grid did not have and split
+words across the wrap, and zsh's cursor tracking was wrong on every line --
+three symptoms, one disagreement. `vt_resize()` now corrects the grids when a
+scanout arrives, and the ioctl reads them.
+
+**A glyph in the last column does not wrap.** It sets `wrap_pending`, and the
+wrap happens when the *next* glyph arrives. Every real terminal behaves this
+way and none of them document it clearly. Wrapping immediately makes a line
+exactly as wide as the screen take two rows instead of one, and makes it
+impossible to write the bottom-right cell without scrolling -- and zsh's
+partial-line marker depends on the rule directly: it writes exactly
+`COLUMNS - 1` spaces and expects the cursor to still be on that line. With
+immediate wrap, a reverse-video `#` appeared above every prompt.
+
+Anything that moves the cursor deliberately -- CR, LF, backspace, an escape
+sequence -- clears the debt.
+
 ## What it does not do
 
 - **No scrollback.** The grid is exactly the visible screen. Shift+PageUp does

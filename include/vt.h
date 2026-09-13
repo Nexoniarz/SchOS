@@ -79,6 +79,12 @@ struct vt {
   struct vtcell *cells;             // cols*rows, row-major, into vt_storage
 
   int  cx, cy;                      // cursor, in cells
+  // Deferred wrap, the rule every real terminal follows and none of them
+  // document well: a glyph printed in the last column does NOT move the
+  // cursor to the next line. It sets this instead, and the wrap happens when
+  // the *next* glyph arrives. Anything that moves the cursor deliberately --
+  // CR, LF, backspace, an escape sequence -- clears it.
+  int  wrap_pending;
   int  saved_cx, saved_cy;          // DECSC/DECRC
 
   uint8 fg, bg;                     // current SGR colours
@@ -118,6 +124,7 @@ struct vt {
 extern int vt_active;
 
 void          vt_init(void);
+void          vt_resize(void);            // a scanout arrived; re-measure
 struct vt    *vt_get(int i);              // 0-based, clamped, never null
 struct vt    *vt_current(void);
 int           vt_switch(int i);           // 0-based; repaints. -1 if out of range
