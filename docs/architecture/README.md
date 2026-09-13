@@ -93,6 +93,7 @@ Read in this order if you are new:
 | [terminals.md](terminals.md) | The six virtual terminals, and the chord that switches them. |
 | [networking.md](networking.md) | NIC drivers, lwIP, and both socket families. |
 | [init.md](init.md) | `schinit`, PID 1 as a role, and the job manifests. |
+| [debugging.md](debugging.md) | Symbols, a log that outlives the kernel, and asking the kernel a question. |
 
 ---
 

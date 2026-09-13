@@ -21,6 +21,7 @@
 
 #include "types.h"
 #include "defs.h"
+#include "klog.h"
 #include "param.h"
 #include "memlayout.h"
 #include "mmu.h"
@@ -93,6 +94,7 @@ static const struct global_file globals[] = {
   { "devices",     13 },
   { "fsstat",      14 },
   { "netif",       15 },
+  { "kmsg",        17 },
 };
 #define NGLOBALS ((int)(sizeof(globals) / sizeof(globals[0])))
 
@@ -304,6 +306,32 @@ procfs_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
   //
   // A whole page for a 2 KB buffer is not wasteful here -- kalloc's unit is a
   // page either way, and this is not a hot path.
+  // /proc/kmsg is 128 KB and comes out of a ring, so it does not go through
+  // the render-the-whole-file-then-slice path below. See klog_read().
+  if (INO_IS_GLOBAL(ip->inum) && (int)(ip->inum & 0xFF) == 17) {
+    char *k;
+    int   got;
+
+    if (n > PGSIZE)
+      n = PGSIZE;
+    if ((k = kalloc()) == 0)
+      return -ENOMEM;
+    got = klog_read(off, k, (int)n);
+    if (got <= 0) {
+      kfree(k);
+      return 0;
+    }
+    r = got;
+    if (user_dst) {
+      if (copy_to_user(dst, k, got) < 0)
+        r = -EFAULT;
+    } else {
+      memmove((char *)dst, k, got);
+    }
+    kfree(k);
+    return r;
+  }
+
   if ((buf = kalloc()) == 0)
     return -ENOMEM;
 

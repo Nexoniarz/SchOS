@@ -21,11 +21,12 @@ KERN_ARCH = $(addprefix $(BUILD)/kernel/arch/x86_64/, \
 
 KERN_CORE = $(addprefix $(BUILD)/kernel/core/, \
               main.o kalloc.o dma.o spinlock.o sleeplock.o string.o console.o \
-              panic.o uaccess.o qr.o time.o)
+              panic.o uaccess.o qr.o time.o ksym.o klog.o sbuf.o)
 
 KERN_DEV  = $(addprefix $(BUILD)/kernel/dev/, \
               bio.o cdev.o device.o disk.o fb.o ide.o input.o irq.o kbd.o mouse.o \
-              pci.o pciuser.o text.o ttf.o uart.o gfx.o vt.o ramdisk.o procfs.o)
+              pci.o pciuser.o text.o ttf.o uart.o gfx.o vt.o ramdisk.o procfs.o \
+              dbg.o)
 
 # Drivers for hardware that has to be *found* rather than assumed. Anything
 # discovered by walking a bus belongs here; the fixed-address legacy devices
@@ -107,7 +108,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt pcitest vgpud
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt pcitest vgpud schdbg
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -246,6 +247,7 @@ ifdef USE_CLANG
   LD      = ld.lld
   OBJCOPY = llvm-objcopy
   OBJDUMP = llvm-objdump
+  NM      = llvm-nm
   # ld.lld has no --no-warn-rwx-segments: it does not emit that warning, so
   # there is nothing to suppress and the flag is a hard error.
   LDFLAGS = -m elf_x86_64 -nostdlib
@@ -280,6 +282,7 @@ else
   LD      = $(TOOLPREFIX)ld
   OBJCOPY = $(TOOLPREFIX)objcopy
   OBJDUMP = $(TOOLPREFIX)objdump
+  NM      = $(TOOLPREFIX)nm
   LDFLAGS = -m elf_x86_64 -nostdlib --no-warn-rwx-segments
   LD_LOWBASE =
   PORTCC  = $(TOOLPREFIX)gcc
@@ -616,11 +619,39 @@ qemu-iso: schos.iso
 # -----------------------------------------------------------------------
 # Kernel binary
 # -----------------------------------------------------------------------
-$(BUILD)/kernel/kernel: $(KERNOBJS) $(BUILD)/kernel/initcode_obj $(BUILD)/kernel/entryother_obj $(RAMDISK_OBJ) kernel/kernel.ld
-	@mkdir -p $(BUILD)/kernel
-	$(LD) $(LDFLAGS) -T kernel/kernel.ld -o $@ \
-	    $(BUILD)/kernel/arch/x86_64/entry.o $(KERN_NOENTRY) \
+# The kernel is linked twice, and the second pass is the one that ships.
+#
+# Pass one exists to be read: tools/ksyms.pl turns its symbol table into a C
+# file, which pass two compiles in, so the kernel can name its own addresses
+# (docs/plan/debugger.md, D0). kernel.ld places .ksym after .text and .rodata
+# precisely so that carrying the table cannot move anything the table records
+# -- which is what makes two passes sufficient instead of the three Linux needs.
+#
+# That property is checked, not assumed. If the two passes ever disagree about
+# where a function is, the table is silently wrong for every address, and a
+# debugger that lies is worse than one that says nothing -- so the build stops.
+KERN_LINK = $(BUILD)/kernel/arch/x86_64/entry.o $(KERN_NOENTRY) \
 	    $(BUILD)/kernel/initcode_obj $(BUILD)/kernel/entryother_obj $(RAMDISK_OBJ)
+
+$(BUILD)/kernel/kernel.pass1: $(KERNOBJS) $(BUILD)/kernel/initcode_obj $(BUILD)/kernel/entryother_obj $(RAMDISK_OBJ) kernel/kernel.ld
+	@mkdir -p $(BUILD)/kernel
+	$(LD) $(LDFLAGS) -T kernel/kernel.ld -o $@ $(KERN_LINK)
+
+$(BUILD)/kernel/ksym.c: $(BUILD)/kernel/kernel.pass1 tools/ksyms.pl
+	$(NM) -n $< | perl tools/ksyms.pl > $@
+
+$(BUILD)/kernel/ksym.o: $(BUILD)/kernel/ksym.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/kernel/kernel: $(BUILD)/kernel/kernel.pass1 $(BUILD)/kernel/ksym.o
+	$(LD) $(LDFLAGS) -T kernel/kernel.ld -o $@ $(KERN_LINK) $(BUILD)/kernel/ksym.o
+	@$(NM) -n $(BUILD)/kernel/kernel.pass1 | perl tools/ksyms.pl --list > $(BUILD)/kernel/ksym.pass1.txt
+	@$(NM) -n $@ | perl tools/ksyms.pl --list > $(BUILD)/kernel/ksym.pass2.txt
+	@cmp -s $(BUILD)/kernel/ksym.pass1.txt $(BUILD)/kernel/ksym.pass2.txt || \
+	    { echo "ksyms: the two link passes disagree about where the code is;"; \
+	      echo "ksyms: the symbol table would name every address wrongly."; \
+	      diff -u $(BUILD)/kernel/ksym.pass1.txt $(BUILD)/kernel/ksym.pass2.txt | head -20; \
+	      exit 1; }
 	$(OBJDUMP) -S $@ > $(BUILD)/kernel/kernel.asm
 
 # The ramdisk root image, and the object wrapping it for the linker. Built from

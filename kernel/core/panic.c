@@ -414,7 +414,19 @@ trace_line(char *buf, int cap, int i, addr_t pc)
   char *p = put_str(buf, e, "  #");
   p = put_dec(p, e, (uint64)i);
   p = put_str(p, e, i < 10 ? "   " : "  ");
-  put_hex(p, e, (uint64)pc, 16);
+  p = put_hex(p, e, (uint64)pc, 16);
+
+  // And the name, when the kernel is carrying a symbol table. This is the
+  // difference between a crash screen you photograph and then decode against
+  // a disassembly, and one you can read. See kernel/core/ksym.c.
+  if (ksym_ready()) {
+    char name[64];
+    if (ksym_lookup((uint64)pc, 0)) {
+      ksym_fmt(name, sizeof(name), (uint64)pc);
+      p = put_str(p, e, "  ");
+      put_str(p, e, name);
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -520,10 +532,16 @@ report_serial(char *reason, addr_t *pcs, int npcs)
   }
 
   cprintf("\n    Call chain\n");
-  for (int i = 0; i < npcs && pcs[i]; i++)
-    cprintf("      #%d  %p\n", i, pcs[i]);
+  for (int i = 0; i < npcs && pcs[i]; i++) {
+    char name[64];
+    ksym_fmt(name, sizeof(name), (uint64)pcs[i]);
+    cprintf("      #%d  %p  %s\n", i, pcs[i], name);
+  }
 
-  cprintf("\n    Resolve with: addr2line -e build/kernel/kernel <address>\n");
+  if (!ksym_ready())
+    cprintf("\n    Resolve with: addr2line -e build/kernel/kernel <address>\n");
+  else
+    cprintf("\n    For a line number: addr2line -e build/kernel/kernel <address>\n");
   cprintf("    Reason: %s\n", reason);
   cprintf("    System halted.\n");
 }

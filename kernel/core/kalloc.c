@@ -8,6 +8,8 @@
 #include "memlayout.h"
 #include "mmu.h"
 #include "spinlock.h"
+#include "sbuf.h"
+#include "dbg.h"
 
 void freerange(void *vstart, void *vend);
 extern char end[]; // first address after kernel loaded from ELF file
@@ -80,10 +82,45 @@ kinit1(void *vstart, void *vend)
   }
 }
 
+// The page allocator, from the outside.
+//
+// Counting the free list is O(the free list), which on a gigabyte is a quarter
+// of a million links. That is fine for a command someone typed and would not
+// be fine anywhere else, so it lives here and nowhere near a hot path -- and
+// the walk is bounded, because the one time you most want to run this is when
+// you suspect the list is a loop.
+static void
+mem_dump(struct sbuf *out, const char *arg)
+{
+  (void)arg;
+  struct run *r;
+  uint64 n = 0;
+  int    looped = 0;
+
+  if (kmem.use_lock)
+    acquire(&kmem.lock);
+  for (r = kmem.freelist; r; r = r->next) {
+    if (++n > (PHYSTOP / PGSIZE) + 16) { looped = 1; break; }
+  }
+  if (kmem.use_lock)
+    release(&kmem.lock);
+
+  sb_puts(out, "window 0x");
+  sb_puthex(out, (addr_t)end, 16);
+  sb_puts(out, " upward; PHYSTOP is 0x");
+  sb_puthex(out, (addr_t)PHYSTOP, 16);
+  sb_putc(out, '\n');
+  sb_kv(out, "free   ", n, "pages");
+  sb_kv(out, "       ", n * PGSIZE / 1024, "KB");
+  if (looped)
+    sb_puts(out, "\n  the free list did not end -- it has a CYCLE in it\n");
+}
+
 void
 kinit2()
 {
   kmem.use_lock = 1;
+  dbg_register("mem", mem_dump, "the page allocator's free list");
 }
 
 void

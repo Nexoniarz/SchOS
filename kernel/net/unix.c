@@ -39,6 +39,8 @@
 
 #define _KERNEL_SOCKET_INTERNALS
 #include "socket.h"
+#include "sbuf.h"
+#include "dbg.h"
 
 static struct {
   struct spinlock lock;
@@ -49,10 +51,66 @@ static struct {
 // because sockclose is the one caller that cannot be moved after it.
 static void scm_drain(struct socket *s);
 
+// The socket table.
+//
+// Two columns here are the ones worth having: `buf`, because a peer that has
+// stopped reading is invisible until its buffer is full and the writer blocks;
+// and `scm`, because a descriptor sent over a socket and never received holds
+// a kernel reference open, and there is no garbage collector for it -- see
+// "What it does not do" in docs/architecture/networking.md.
+static void
+sock_dump(struct sbuf *out, const char *arg)
+{
+  (void)arg;
+  struct socket *s;
+  int used = 0;
+
+  sb_puts(out, "  slot  dom    state      ref  buf     peer  scm  name\n");
+
+  acquire(&stab.lock);
+  for (s = stab.sock; s < stab.sock + NSOCK; s++) {
+    if (s->state == SS_FREE && s->ref == 0)
+      continue;
+    used++;
+    sb_putu_pad(out, (int)(s - stab.sock), 6);
+    sb_puts(out, "  ");
+    sb_pad(out, s->domain == AF_UNIX ? "unix" :
+                s->domain == AF_INET ? "inet" :
+                s->domain == AF_NETLINK ? "nl" : "?", 7);
+    sb_pad(out, s->state == SS_FREE      ? "free" :
+                s->state == SS_UNBOUND   ? "unbound" :
+                s->state == SS_BOUND     ? "bound" :
+                s->state == SS_LISTENING ? "listening" :
+                s->state == SS_CONNECTED ? "connected" : "?", 11);
+    sb_putu_pad(out, s->ref, 3);
+    sb_putu_pad(out, s->nwrite - s->nread, 7);
+    sb_puts(out, "  ");
+    if (s->peer)
+      sb_putu_pad(out, (int)(s->peer - stab.sock), 4);
+    else
+      sb_puts(out, s->peer_closed ? "gone" : "   -");
+    sb_putu_pad(out, s->nscm, 5);
+    sb_puts(out, "  ");
+    if (s->name[0])
+      sb_puts(out, s->name);
+    else if (s->nqueue)
+      sb_putu(out, s->nqueue);
+    sb_putc(out, '\n');
+  }
+  release(&stab.lock);
+
+  if (!used)
+    sb_puts(out, "  (no sockets)\n");
+  sb_puts(out, "\n  buf is bytes written and not yet read; scm is descriptors\n"
+               "  sent and not yet received, which nothing reclaims.\n");
+}
+
 void
 sockinit(void)
 {
   initlock(&stab.lock, "socktab");
+  dbg_register("sock", sock_dump,
+               "the socket table, with buffered bytes and descriptors in flight");
 }
 
 // Caller holds stab.lock.

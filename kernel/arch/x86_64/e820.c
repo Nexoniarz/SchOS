@@ -143,6 +143,9 @@ e820_init(void)
   // physically contiguous, so the region that set `top` must be able to hold
   // it. Picking the largest region makes this true on any machine worth
   // booting; checking says so out loud if it ever is not.
+  //
+  // The kernel log is *not* up here -- it sits just above the kernel image,
+  // where the firmware does not allocate. See klog_init()'s caller.
   if (largest < DMA_ARENA_BYTES) {
     cprintf("e820: largest usable region is %d MB, too small for the %d MB "
             "DMA arena\n", (int)(largest / (1024 * 1024)),

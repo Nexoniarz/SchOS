@@ -4,10 +4,25 @@
 #include "types.h"
 #include "date.h"
 
+// struct iovec is declared in two headers on purpose, and guarded so that
+// including both is not an error.
+//
+// posix.h has it because readv/writev need it; this file has it because a
+// userspace program including <socket.h> for sendmsg must get a complete
+// struct msghdr without also having to know about a kernel header. Both
+// definitions are identical and both are Linux's layout.
+//
+// The guard is not cosmetic. C23 permits redeclaring a struct with identical
+// members and GCC 15 defaults to C23, so the duplicate was invisible on the
+// gcc path -- while clang defaults to gnu17 and rejected it, which broke the
+// one toolchain shell.nix exists to provide and which the UEFI loader needs.
+#ifndef SCH_IOVEC_DEFINED
+#define SCH_IOVEC_DEFINED
 struct iovec {
     void   *iov_base;
     uint64  iov_len;
 };
+#endif
 
 // Linux's IOV_MAX. readv/writev used to cap iovcnt at 16 -- which is legal,
 // since POSIX only requires 16 -- and returned EINVAL above it. But programs

@@ -8,6 +8,8 @@
 #include "proc.h"
 #include "spinlock.h"
 #include "sleeplock.h"
+#include "sbuf.h"
+#include "dbg.h"
 #include "fs.h"
 #include "file.h"
 #include "posix.h"
@@ -42,10 +44,129 @@ kstack_check_canary(const char *where)
   }
 }
 
+
+// --- what the debugger can be told about processes --------------------------
+//
+// docs/plan/debugger.md, D2. These are here rather than in kernel/dev/dbg.c
+// because this file owns ptable, and a view written anywhere else would need
+// the lock and the struct exported to get at it. One line at the bottom of the
+// file that owns the data is the whole discipline.
+
+static const char *
+state_name(enum procstate s)
+{
+  switch (s) {
+  case UNUSED:   return "unused";
+  case EMBRYO:   return "embryo";
+  case SLEEPING: return "sleep";
+  case RUNNABLE: return "ready";
+  case RUNNING:  return "run";
+  case ZOMBIE:   return "zombie";
+  default:       return "?";
+  }
+}
+
+// "4" means only pid 4. Not a general query language -- just the one filter
+// that stops a table from being unreadable on a busy machine.
+static int
+want_pid(const char *arg)
+{
+  int v = 0;
+  if (!arg || !*arg)
+    return 0;                    // no filter
+  while (*arg >= '0' && *arg <= '9')
+    v = v * 10 + (*arg++ - '0');
+  return v;
+}
+
+static void
+proc_dump(struct sbuf *out, const char *arg)
+{
+  struct proc *p;
+  int only = want_pid(arg);
+
+  sb_puts(out, "  pid  ppid  pgid   state   sz(KB)  mmap_next          "
+               "name\n");
+
+  acquire(&ptable.lock);
+  for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    if (p->state == UNUSED)
+      continue;
+    if (only && p->pid != only)
+      continue;
+    sb_putu_pad(out, p->pid, 5);
+    sb_putu_pad(out, p->parent ? p->parent->pid : 0, 6);
+    sb_putu_pad(out, p->pgid, 6);
+    sb_puts(out, "   ");
+    sb_pad(out, state_name(p->state), 8);
+    sb_putu_pad(out, p->sz / 1024, 6);
+    sb_puts(out, "  0x");
+    sb_puthex(out, p->mmap_next, 16);
+    sb_puts(out, " ");
+    sb_puts(out, p->name);
+    if (p->killed)
+      sb_puts(out, "  [killed]");
+    if (p->wedged)
+      sb_puts(out, "  [wedged]");
+    sb_putc(out, '\n');
+  }
+  release(&ptable.lock);
+}
+
+// Every mapping every process holds that it does not own the pages of.
+//
+// This is the table that decides whether exit() frees a page or leaves it
+// alone -- see proc_release_shared() in kernel/sys/sys_mem.c -- and the bug
+// that made the debugger worth building was a DMA block that was never in it.
+// A view of it is the cheapest possible check that the rule is being kept.
+static void
+vma_dump(struct sbuf *out, const char *arg)
+{
+  struct proc *p;
+  int any = 0;
+  int only = want_pid(arg);
+
+  sb_puts(out, "  pid  slot  va                 bytes       "
+               "no_free  shmid  name\n");
+
+  acquire(&ptable.lock);
+  for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    if (p->state == UNUSED)
+      continue;
+    if (only && p->pid != only)
+      continue;
+    for (int i = 0; i < NVMA; i++) {
+      if (!p->vma[i].used)
+        continue;
+      any = 1;
+      sb_putu_pad(out, p->pid, 5);
+      sb_putu_pad(out, i, 6);
+      sb_puts(out, "  0x");
+      sb_puthex(out, p->vma[i].addr, 16);
+      sb_putu_pad(out, p->vma[i].length, 12);
+      sb_puts(out, p->vma[i].no_free ? "  yes    " : "  no     ");
+      if (p->vma[i].shmid >= 0)
+        sb_putu_pad(out, p->vma[i].shmid, 5);
+      else
+        sb_puts(out, "    -");
+      sb_puts(out, "  ");
+      sb_puts(out, p->name);
+      sb_putc(out, '\n');
+    }
+  }
+  release(&ptable.lock);
+
+  if (!any)
+    sb_puts(out, only ? "  (that pid holds no mappings)\n"
+                      : "  (no process is holding a mapping)\n");
+}
+
 void
 pinit(void)
 {
   initlock(&ptable.lock, "ptable");
+  dbg_register("proc", proc_dump, "every process, with its state and size");
+  dbg_register("vma",  vma_dump,  "mappings a process holds but does not own");
 }
 
 static struct proc*

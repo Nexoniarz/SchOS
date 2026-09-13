@@ -21,6 +21,8 @@
 #include "fs.h"
 #include "file.h"
 #include "pci.h"
+#include "sbuf.h"
+#include "dbg.h"
 #include "device.h"
 
 static struct pci_dev devs[NPCI];
@@ -497,10 +499,54 @@ pci_info(char *buf, int cap)
   return len;
 }
 
+// The same lines /proc/pci carries, plus the command register, which is the
+// bit that says whether a device can still reach memory. pciuser.c clears bus
+// mastering when a userspace driver dies -- see "Taking it back" in
+// docs/architecture/devices.md -- and "did that actually happen" is a question
+// worth being able to ask without a userspace program.
+static void
+pci_dump(struct sbuf *out, const char *arg)
+{
+  (void)arg;
+  sb_puts(out, "  bdf       vendor:device  class                    "
+               "cmd   bm  io  mem  driver\n");
+
+  for (int i = 0; i < ndevs; i++) {
+    struct pci_dev *d = &devs[i];
+    uint32 cmd = pci_read32(d->bus, d->slot, d->func, PCI_COMMAND) & 0xFFFF;
+
+    sb_puts(out, "  ");
+    sb_puthex(out, d->bus, 2);  sb_putc(out, ':');
+    sb_puthex(out, d->slot, 2); sb_putc(out, '.');
+    sb_puthex(out, d->func, 1);
+    sb_puts(out, "   ");
+    sb_puthex4(out, d->vendor); sb_putc(out, ':');
+    sb_puthex4(out, d->device);
+    sb_puts(out, "    ");
+    sb_pad(out, class_name(d->class, d->subclass), 25);
+    sb_puthex4(out, cmd);
+    sb_puts(out, (cmd & PCI_CMD_BUS_MASTER) ? "  on " : "  -- ");
+    sb_puts(out, (cmd & PCI_CMD_IO)         ? "  on " : "  -- ");
+    sb_puts(out, (cmd & PCI_CMD_MEMORY)     ? "  on " : "  -- ");
+    sb_puts(out, " ");
+    {
+      int pid = pciuser_owner_pid(i);
+      if (pid) {
+        sb_puts(out, "userspace pid ");
+        sb_putu(out, pid);
+      } else {
+        sb_puts(out, d->driver ? d->driver : "-");
+      }
+    }
+    sb_putc(out, '\n');
+  }
+}
+
 void
 pci_init(void)
 {
   ndevs = 0;
+  dbg_register("pci", pci_dump, "the bus, with each device's command register");
 
   // If there is no host bridge at 0:0.0 there is no PCI, and every config
   // read will come back 0xFFFFFFFF. Saying so once beats 8192 silent probes.

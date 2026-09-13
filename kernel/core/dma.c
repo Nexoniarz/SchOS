@@ -7,6 +7,8 @@
 #include "mmu.h"
 #include "spinlock.h"
 #include "dma.h"
+#include "sbuf.h"
+#include "dbg.h"
 
 #define DMA_GRAIN  64          // one cache line; also xHCI's ring alignment
 #define NEXTENT    64          // free extents we can track
@@ -30,6 +32,59 @@ roundup(uint64 v, uint64 to)
   return (v + to - 1) & ~(to - 1);
 }
 
+// What the arena is holding, extent by extent.
+//
+// This is the view that would have ended the H2 investigation in one line. The
+// bug was that a 4 MB block was on this free list *and* on kalloc's at the same
+// time, and the only way to see it at the time was to read two allocators and
+// reason about PHYSTOP. Printing the list is not clever; not being able to
+// print it was the problem.
+static void
+dma_dump(struct sbuf *out, const char *arg)
+{
+  (void)arg;
+  acquire(&arena.lock);
+
+  sb_puts(out, "arena  0x");
+  sb_puthex(out, arena.lo, 16);
+  sb_puts(out, "-0x");
+  sb_puthex(out, arena.hi, 16);
+  sb_puts(out, "  (virtual; physical is this minus KERNBASE)\n");
+
+  sb_puts(out, "       ");
+  sb_putu(out, arena.total / 1024);
+  sb_puts(out, " KB total, ");
+  {
+    uint64 free = 0;
+    for (int i = 0; i < arena.n; i++)
+      free += arena.free[i].len;
+    sb_putu(out, free / 1024);
+    sb_puts(out, " KB free in ");
+    sb_putu(out, arena.n);
+    sb_puts(out, " extent(s), ");
+    sb_putu(out, (arena.total - free) / 1024);
+    sb_puts(out, " KB out\n");
+  }
+
+  sb_puts(out, "\n  #   base                 phys                 bytes\n");
+  for (int i = 0; i < arena.n; i++) {
+    sb_puts(out, "  ");
+    sb_putu_pad(out, i, 2);
+    sb_puts(out, "  0x");
+    sb_puthex(out, arena.free[i].base, 16);
+    sb_puts(out, "   0x");
+    sb_puthex(out, arena.free[i].base - (addr_t)KERNBASE, 16);
+    sb_puts(out, "   ");
+    sb_putu_pad(out, arena.free[i].len, 10);
+    sb_putc(out, '\n');
+  }
+  if (arena.n == NEXTENT)
+    sb_puts(out, "\n  the extent table is FULL -- a free here leaks rather "
+                 "than corrupting the list\n");
+
+  release(&arena.lock);
+}
+
 void
 dma_init(void *vstart, void *vend)
 {
@@ -42,6 +97,8 @@ dma_init(void *vstart, void *vend)
   arena.free[0].len  = arena.hi - arena.lo;
   arena.n = 1;
   arena.total = arena.free[0].len;
+
+  dbg_register("dma", dma_dump, "the DMA arena's free extents");
 }
 
 // Remove free[i], shifting the tail down.

@@ -39,6 +39,12 @@ And the one that says which parts of the above are actually being worked on:
 |---|---|
 | **[1.0.md](1.0.md)** | The finish line. Four gates, and everything else explicitly deferred. |
 
+And one that is a tool rather than a capability:
+
+| | |
+|---|---|
+| **[debugger.md](debugger.md)** | A debugger for this kernel — one that observes rather than halts, and answers in this kernel's own vocabulary. **Mostly built**: symbols, a log that outlives the kernel, and `/dev/dbg` are done and described in [../architecture/debugging.md](../architecture/debugging.md). |
+
 Two longer-horizon documents sit behind these: [schapi.md](schapi.md), the API
 layering and the compatibility promise, and [roadmap.md](roadmap.md), which holds
 everything still open that is not one of the three above.

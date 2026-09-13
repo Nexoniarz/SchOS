@@ -29,6 +29,8 @@
 #include "uaccess.h"
 #include "irq.h"
 #include "pciuser.h"
+#include "sbuf.h"
+#include "dbg.h"
 int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
 
 // Who holds each device, or 0. Indexed the same way pci_get() is, because the
@@ -89,10 +91,122 @@ pciuser_irq_handler(void *arg)
   wakeup(&irqdev);
 }
 
+// The pid holding a device, or 0. For kernel/dev/pci.c's `pci` view, which
+// otherwise prints "-" in the driver column for a device that is very much
+// being driven -- just not from in here.
+int
+pciuser_owner_pid(int idx)
+{
+  int pid = 0;
+  if (idx < 0 || idx >= NPCI)
+    return 0;
+  acquire(&pciuser_lock);
+  if (owner[idx])
+    pid = owner[idx]->pid;
+  release(&pciuser_lock);
+  return pid;
+}
+
+// Who is holding what, and what memory they were given for it.
+//
+// The three things that go wrong with a userspace driver are all here: a
+// device claimed by a process that no longer exists, DMA handed out and never
+// returned, and an interrupt line left masked with nobody reading it. Each was
+// found the hard way, and each used to need a rebuild to see.
+static void
+pciuser_dump(struct sbuf *out, const char *arg)
+{
+  (void)arg;
+  int held = 0, blocks = 0;
+  uint64 bytes = 0;
+
+  acquire(&pciuser_lock);
+
+  sb_puts(out, "claims\n");
+  for (int i = 0; i < NPCI && i < pci_count(); i++) {
+    const struct pci_dev *d;
+    if (!owner[i])
+      continue;
+    held++;
+    d = pci_get(i);
+    sb_puts(out, "  index ");
+    sb_putu_pad(out, i, 2);
+    sb_puts(out, "  ");
+    if (d) {
+      sb_puthex(out, d->bus, 2);  sb_putc(out, ':');
+      sb_puthex(out, d->slot, 2); sb_putc(out, '.');
+      sb_puthex(out, d->func, 1);
+      sb_puts(out, "  ");
+      sb_puthex4(out, d->vendor); sb_putc(out, ':');
+      sb_puthex4(out, d->device);
+    }
+    sb_puts(out, "  held by pid ");
+    sb_putu(out, owner[i]->pid);
+    sb_puts(out, " (");
+    sb_puts(out, owner[i]->name);
+    sb_puts(out, ")\n");
+  }
+  if (!held)
+    sb_puts(out, "  (nothing is claimed)\n");
+
+  sb_puts(out, "\ndma handed out\n");
+  for (int i = 0; i < PCIUSER_MAXDMA; i++) {
+    if (!dmablk[i].proc)
+      continue;
+    blocks++;
+    bytes += dmablk[i].size;
+    sb_puts(out, "  slot ");
+    sb_putu_pad(out, i, 2);
+    sb_puts(out, "  0x");
+    sb_puthex(out, (addr_t)dmablk[i].kva, 16);
+    sb_puts(out, "  phys 0x");
+    sb_puthex(out, dma_phys(dmablk[i].kva), 16);
+    sb_putu_pad(out, dmablk[i].size, 10);
+    sb_puts(out, "  pid ");
+    sb_putu(out, dmablk[i].proc->pid);
+    sb_puts(out, " (");
+    sb_puts(out, dmablk[i].proc->name);
+    sb_puts(out, ")\n");
+  }
+  if (!blocks)
+    sb_puts(out, "  (none)\n");
+  else {
+    sb_puts(out, "  ");
+    sb_putu(out, blocks);
+    sb_puts(out, " block(s), ");
+    sb_putu(out, bytes / 1024);
+    sb_puts(out, " KB of ");
+    sb_putu(out, PCIUSER_MAXDMA);
+    sb_puts(out, " slots\n");
+  }
+
+  sb_puts(out, "\ninterrupts\n");
+  if (!irqdev.proc) {
+    sb_puts(out, "  (no line is delivered to userspace)\n");
+  } else {
+    sb_puts(out, "  irq ");
+    sb_putu(out, irqdev.irq);
+    sb_puts(out, "  pid ");
+    sb_putu(out, irqdev.proc->pid);
+    sb_puts(out, "  taken ");
+    sb_putu(out, irqdev.count);
+    sb_puts(out, ", seen ");
+    sb_putu(out, irqdev.seen);
+    sb_puts(out, irqdev.masked ? ", MASKED" : ", unmasked");
+    if (irqdev.count != irqdev.seen)
+      sb_puts(out, "  -- the driver is behind");
+    sb_putc(out, '\n');
+  }
+
+  release(&pciuser_lock);
+}
+
 void
 pciuser_init(void)
 {
   initlock(&pciuser_lock, "pciuser");
+  dbg_register("claims", pciuser_dump,
+               "devices, DMA and interrupts held by userspace drivers");
 }
 
 // Does `phys` fall inside a memory BAR of a device this process has claimed?

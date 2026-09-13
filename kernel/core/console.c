@@ -1,6 +1,7 @@
 #include <stdarg.h>
 #include "types.h"
 #include "defs.h"
+#include "klog.h"
 #include "vt.h"
 #include "kbd.h"   /* KEY_VT_SWITCH -- the terminal-switch chords */
 #include "gfx.h"
@@ -204,6 +205,11 @@ consputc(int c)
     cli();
     for(;;) hlt();
   }
+
+  // Every kernel message passes through here, which is what makes this the
+  // one hook the log needs: cprintf, panic's report, a driver's complaint at
+  // three in the morning. See include/klog.h.
+  klog_putc(c);
 
   if (c == BACKSPACE) {
     uartputc('\b'); uartputc(' '); uartputc('\b');

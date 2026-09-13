@@ -118,4 +118,7 @@ struct devsw devsw[] = {
   // that do not live in the kernel. Registers arrive through mmap and
   // everything else through ioctl; see include/pciuser.h.
   [9] = { pciuser_read, pciuser_write },
+  // /dev/dbg (major 10) -- ask the kernel a question. Write a line, read the
+  // answer; see include/dbg.h and docs/plan/debugger.md.
+  [10] = { dbg_read, dbg_write },
 };

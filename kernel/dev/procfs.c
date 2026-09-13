@@ -17,6 +17,7 @@
 
 #include "types.h"
 #include "defs.h"
+#include "klog.h"
 #include "irq.h"
 #include "x86.h"
 #include "device.h"
@@ -34,77 +35,14 @@
 #include "errno.h"
 #include "fsstat.h"
 #include "schfs.h"
+#include "sbuf.h"
+#include "dbg.h"
 
 #define PROC_BUFSZ 2048
 
-// --- tiny formatting helpers (no snprintf in the kernel) -------------------
-
-struct sbuf {
-  char *p;
-  int   len;
-  int   cap;
-};
-
-static void
-sb_putc(struct sbuf *sb, char c)
-{
-  if (sb->len < sb->cap - 1)
-    sb->p[sb->len++] = c;
-}
-
-static void
-sb_puts(struct sbuf *sb, const char *s)
-{
-  while (*s)
-    sb_putc(sb, *s++);
-}
-
-// A string in a fixed-width column, space-padded. cprintf has no width
-// specifier and neither does this buffer, so tables build their own columns.
-// Over-long values are allowed to run past their column rather than be
-// truncated: a misaligned row is easier to read than a mangled name.
-static void
-sb_pad(struct sbuf *sb, const char *s, int width)
-{
-  int n = 0;
-  while (s[n]) {
-    sb_putc(sb, s[n]);
-    n++;
-  }
-  while (n++ < width)
-    sb_putc(sb, ' ');
-}
-
-// Four lowercase hex digits, zero-padded. PCI and USB identifiers are always
-// written this way, and a lookup table keyed on "8086:100e" does not match
-// "8086:100E" or "8086:10e".
-static void
-sb_puthex4(struct sbuf *sb, uint32 v)
-{
-  static const char hex[] = "0123456789abcdef";
-  for (int i = 3; i >= 0; i--)
-    sb_putc(sb, hex[(v >> (i * 4)) & 0xF]);
-}
-
-static void
-sb_putu(struct sbuf *sb, uint64 v)
-{
-  char tmp[24];
-  int  i = 0;
-  if (v == 0) { sb_putc(sb, '0'); return; }
-  while (v && i < (int)sizeof(tmp)) { tmp[i++] = '0' + (v % 10); v /= 10; }
-  while (i--) sb_putc(sb, tmp[i]);
-}
-
-// "<label><value> <unit>\n" — the shape almost every /proc line takes.
-static void
-sb_kv(struct sbuf *sb, const char *label, uint64 v, const char *unit)
-{
-  sb_puts(sb, label);
-  sb_putu(sb, v);
-  if (unit && *unit) { sb_putc(sb, ' '); sb_puts(sb, unit); }
-  sb_putc(sb, '\n');
-}
+// The formatting helpers these files are built out of now live in
+// include/sbuf.h, because the debugger's introspection registry needs exactly
+// the same thing and two copies would have drifted. See docs/plan/debugger.md.
 
 // --- the files -------------------------------------------------------------
 
@@ -403,6 +341,7 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_DEVICES      13
 #define PROC_FSSTAT       14
 #define PROC_NETIF        15
+#define PROC_KMSG         17
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
 //
@@ -446,6 +385,13 @@ proc_gen_global(int id, char *buf, int cap)
 int
 procread(struct inode *ip, uint64 off, char *dst, int n)
 {
+  // The log is served straight out of its ring rather than regenerated into a
+  // scratch buffer like everything else here: it is 128 KB, and this function
+  // renders the whole file on every read into an array on a 4 KB kernel stack.
+  // See klog_read().
+  if (ip->minor == PROC_KMSG)
+    return klog_read(off, dst, n);
+
   char buf[PROC_BUFSZ];
   int len = proc_gen_global(ip->minor, buf, PROC_BUFSZ);
 
@@ -502,6 +448,16 @@ proc_sysrq_cmd(char cmd)
     cprintf("sysrq: pid 1 asked to exit -- it should come back\n");
     break;
 
+  case 'g':
+    // Every registered view, straight to the console.
+    //
+    // This is docs/plan/debugger.md's level 0: no process, no filesystem, no
+    // client program. If /dev/dbg cannot be opened -- because the filesystem
+    // is what is broken -- this still works, and on a machine with only a
+    // serial line it is the whole debugger.
+    dbg_dump_all();
+    break;
+
   case 'w': {
     // Wedge the supervisor: make schinitd hang, on purpose, so PID 1's
     // heartbeat timeout is exercised instead of reasoned about. There is no
@@ -518,6 +474,7 @@ proc_sysrq_cmd(char cmd)
     cprintf("sysrq: unknown command '%c' "
             "(known: c = crash, u = dump USB, s = read the USB disk, "
             "d = display self-test, t = text self-test, n = net self-test, "
+            "g = dump every debug view, "
             "w = wedge the init supervisor, i = kill pid 1)\n",
             cmd);
     break;

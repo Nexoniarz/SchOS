@@ -9,6 +9,9 @@
 #include "x86.h"
 #include "irq.h"
 #include "dma.h"
+#include "klog.h"
+
+static void *klog_base;   // the persistent log, just above the kernel image
 
 static void startothers(void);
 static void mpmain(void)  __attribute__((noreturn));
@@ -83,7 +86,23 @@ kmain(uint32 fb_addr)
   // Before anything touches PHYSTOP, which is now a variable read from the
   // firmware's memory map rather than a constant asserting 224 MB exists.
   e820_init();
-  kinit1(end, P2V(PHYSTOP - DMA_ARENA_BYTES));
+
+  // The log region: the page after the kernel image, and the page allocator is
+  // started above it rather than at `end`.
+  //
+  // Low memory, deliberately, and it took a measurement to learn why. The
+  // obvious place is the top of RAM beside the DMA arena -- and on a reboot
+  // the magic came back as ASCII, because that is exactly where the firmware
+  // puts its own allocations before it hands the machine over. The bytes below
+  // the kernel image are the ones the loader has already committed to leaving
+  // alone, and `end` is the same address on every boot of the same build,
+  // which is the property a region has to have to be found again.
+  //
+  // No hole has to be punched in the allocator for this: kinit1's lower bound
+  // is a parameter, so moving it up by KLOG_BYTES is the whole of it.
+  klog_base = (void *)PGROUNDUP((addr_t)end);
+  klog_init(klog_base, KLOG_BYTES);
+  kinit1((char *)klog_base + KLOG_BYTES, P2V(PHYSTOP - DMA_ARENA_BYTES));
   if (boot_verbose) cprintf("verbose boot: kinit1 done\n");
   dma_init(P2V(PHYSTOP - DMA_ARENA_BYTES), P2V(PHYSTOP));
   if (boot_verbose) cprintf("verbose boot: dma_init done\n");

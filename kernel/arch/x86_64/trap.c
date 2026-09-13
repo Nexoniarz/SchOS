@@ -111,8 +111,14 @@ trap(struct trapframe *tf)
     }
 
     if(myproc() == 0 || (tf->cs&3) == 0){
-      cprintf("unexpected trap %d from cpu %d rip %p (cr2=0x%p) err=0x%p\n",
-              tf->trapno, cpunum(), tf->rip, rcr2(), tf->err);
+      // The rip is named where it can be. This is a kernel address, so
+      // ksym_lookup() has something to say about it -- and the whole reason
+      // docs/plan/debugger.md puts D0 first is that "rip ffff8000001294c2"
+      // costs an objdump session and "rip in dma_alloc+0x8c" does not.
+      char where[72];
+      ksym_fmt(where, sizeof(where), tf->rip);
+      cprintf("unexpected trap %d from cpu %d rip %p <%s> (cr2=0x%p) err=0x%p\n",
+              tf->trapno, cpunum(), tf->rip, where, rcr2(), tf->err);
       if (myproc())
         cprintf("proc id: %d\n", myproc()->pid);
       if (tf->trapno == T_GPFLT) {

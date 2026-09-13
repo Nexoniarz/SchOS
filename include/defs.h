@@ -59,6 +59,7 @@ int             pciuser_read(struct inode*, uint64, char*, int);
 int             pciuser_write(struct inode*, uint64, char*, int);
 int             pciuser_mmio_ok(uint64 phys, uint64 len);
 void            pciuser_release_all(struct proc*);
+int             pciuser_owner_pid(int idx);
 int             proc_reincarnate(int status);
 void            proc_kill_init(void);
 extern uint     init_generation;
@@ -363,6 +364,23 @@ void            ioapicinit(void);
 
 // dma.c — see include/dma.h for the full contract
 void            dma_init(void*, void*);
+
+// dbg.c -- /dev/dbg, the introspection registry. See include/dbg.h.
+int             dbg_read(struct inode*, uint64, char*, int);
+int             dbg_write(struct inode*, uint64, char*, int);
+
+// klog.c -- the kernel log that outlives the kernel. See include/klog.h.
+void            klog_init(void *base, uint64 bytes);
+void            klog_putc(int c);
+int             klog_read(uint64 off, char *dst, int n);
+uint64          klog_len(void);
+uint64          klog_prev_bytes(void);
+int             klog_recovered(void);
+
+// ksym.c -- naming a kernel address. See docs/plan/debugger.md, D0.
+int             ksym_ready(void);
+const char*     ksym_lookup(uint64 addr, uint64 *off);
+int             ksym_fmt(char *buf, int cap, uint64 addr);
 void           *dma_alloc(uint64 size, uint64 align);
 void            dma_free(void*, uint64 size);
 addr_t          dma_phys(const void*);
