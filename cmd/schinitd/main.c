@@ -4,7 +4,7 @@
 //
 // Everything that used to make PID 1 complicated lives here: reading
 // /etc/schinit, parsing manifests, deciding what runs, respawn policy and
-// throttling. docs/plan/init.md calls this "where the bugs will be", which is
+// throttling. docs/architecture/init.md calls this "where the bugs will be", which is
 // exactly why it is a separate program -- a bug here is a restart, not a panic.
 //
 // The one rule that makes the split worth having:
@@ -16,7 +16,7 @@
 //
 // A supervisor that forked its own children could not be restarted without
 // either losing them to reparenting or racing the new copy to adopt them --
-// the split-brain failure docs/plan/init.md rejects the two-init scheme for.
+// the split-brain failure docs/architecture/init.md rejects the two-init scheme for.
 
 #include "types.h"
 #include "user.h"
@@ -482,7 +482,7 @@ note_exit(unsigned int cookie, int pid, int status)
 
 // Read /proc/schinit and claim the jobs PID 1 is already holding.
 //
-// This is the half of docs/plan/init.md part 2 that makes the other half worth
+// This is the half of "State outside the process" that makes the other half worth
 // anything. PID 1 publishes the table; without this, a restarted supervisor
 // reads its manifests, sees nothing running *as far as it knows*, and starts
 // everything a second time. The console shell then exists twice, both reading
@@ -644,7 +644,7 @@ main(void)
         //
         // There is nothing this program can do about it -- PID 1 cannot be
         // killed and cannot be replaced from here -- so it says so, loudly,
-        // once. docs/plan/init.md is explicit that this is the limit: a hang
+        // once. docs/architecture/init.md is explicit that this is the limit: a hang
         // in PID 1 is only caught by noticing, and if both ends are wedged at
         // once nothing catches it. There is no hardware watchdog.
         //

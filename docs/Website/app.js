@@ -22,12 +22,13 @@
    */
   var LINES = [
     { t: "[    0.000]", k: "SchIFT",     s: " 64-bit, 2 cpus" },
-    { t: "[    0.004]", k: "cpu0",       s: ": lapic timer 999949260 Hz, tsc 3792 MHz" },
-    { t: "[    0.061]", k: "virtio-gpu", s: ": 1280x800, 4000 KB framebuffer, irq 11" },
+    { t: "[    0.004]", k: "cpu0",       s: ": lapic timer 999941980 Hz, tsc 3792 MHz" },
+    { t: "[    0.049]", k: "virtio-gpu", s: ": 1280x800, 4000 KB framebuffer" },
     { t: "[    0.088]", k: "e1000",      s: ": 52:54:00:12:34:56, link up, irq 11" },
-    { t: "[    0.143]", k: "schfs0",     s: ": mounted, generation 41" },
+    { t: "[    0.143]", k: "schfs",      s: ": mounted 'schos', generation 2" },
     { t: "[    0.169]", k: "net",        s: ": eth0 10.0.2.15/255.255.255.0" },
-    { t: "[    0.204]", k: "schinit",    s: ": 4 jobs", g: true },
+    { t: "[    0.204]", k: "schinit",    s: ": ready (pid 1)" },
+    { t: "[    0.212]", k: "schinitd",   s: ": 2 job(s) loaded, generation 1", g: true },
     { t: "",            k: "",           s: "# " }
   ];
 

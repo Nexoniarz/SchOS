@@ -6,7 +6,7 @@
  * read without leaving the page and without a build step. No dependency: the
  * parser below handles exactly what docs/ actually uses -- headings, fenced
  * code, tables, lists, quotes, and inline marks. Pulling in a 40 KB Markdown
- * library to render 29 files would outweigh every other asset here combined.
+ * library to render 30 files would outweigh every other asset here combined.
  *
  * Everything is escaped before any tag is emitted. The only HTML that reaches
  * the page is HTML this file wrote.
@@ -46,7 +46,6 @@
       ["plan/README.md",              "What plan/ is for"],
       ["plan/roadmap.md",             "Roadmap"],
       ["plan/foundations.md",         "Foundations"],
-      ["plan/init.md",                "schinit"],
       ["plan/wayland.md",             "Wayland"],
       ["plan/hybrid.md",              "Hybrid kernel"],
       ["plan/schapi.md",              "SchAPI"]
@@ -268,6 +267,18 @@
     });
   }
 
+  /* A heading's own Markdown, as text. The contents panel is a list of
+     destinations, not a place to render code and emphasis -- a heading written
+     `proc_reincarnate()` should read as proc_reincarnate() there rather than
+     carrying its backticks across. Marks are stripped, not escaped: the result
+     goes through textContent. */
+  function plain(s) {
+    return s.replace(/`([^`]+)`/g, "$1")
+            .replace(/\*\*([^*]+)\*\*/g, "$1")
+            .replace(/\*([^*]+)\*/g, "$1")
+            .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  }
+
   function buildToc(headings) {
     tocEl.innerHTML = "";
     var real = headings.filter(function (h) { return h.level >= 2; });
@@ -283,7 +294,7 @@
       li.className = "lvl" + h.level;
       var a = document.createElement("a");
       a.href = "#" + h.id;
-      a.textContent = h.text;
+      a.textContent = plain(h.text);
       li.appendChild(a);
       ul.appendChild(li);
     });

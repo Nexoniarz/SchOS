@@ -12,13 +12,17 @@ deliberately kept out of `clean`).
 
 ```
 schos/
-├─ boot/          Stage 1 MBR + stage 2 loader (splash, F8 menu, kernel load)
+├─ boot/          uefi/ the PE/COFF loader (splash, F8 menu, kernel load),
+│                 common/ the UI it shares. UEFI only -- there is no BIOS path.
 ├─ kernel/        The kernel, by subsystem: arch/ core/ dev/ fs/ proc/ sys/
 ├─ include/       Headers shared by kernel, userland, and tools/mkfs
 ├─ lib/           First-party userland runtime: _start glue, syscall stubs,
 │                 the initcode blob embedded in the kernel, user.ld
 ├─ cmd/           First-party programs — one directory per program:
 │                 cmd/<name>/main.c  →  sysroot/bin/<name>
+│                 schinit and schinitd are PID 1 and its supervisor; vgpud is
+│                 the virtio-gpu driver, which runs out here rather than in
+│                 the kernel; socktest/shmtest/nettest/pcitest are suites.
 ├─ ports/         Third-party software — one directory per port.
 │                 Contains ONLY a Makefile and optional patches/.
 ├─ projects/      Things that run ON SchOS rather than things that ARE it:

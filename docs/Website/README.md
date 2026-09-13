@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The website
 
-Three files and a folder of marks. No build step, no dependencies, no
+Five files and a folder of marks. No build step, no dependencies, no
 framework — open `index.html` and it works, including from a `file://` URL.
 
 ```

@@ -250,7 +250,7 @@ struct proc {
   // more than one terminal to choose between.
   int ctty;
   // Never scheduled again. Set by sysrq 'w' to produce a hang on purpose --
-  // see proc_wedge() and docs/plan/init.md part 3.
+  // see proc_wedge() and docs/architecture/init.md, "The heartbeat".
   int wedged;
 
   // Real/effective/saved user and group ids. Nothing enforces permissions with

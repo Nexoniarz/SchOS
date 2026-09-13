@@ -2,7 +2,7 @@
 //
 // The protocol between PID 1 and the supervisor.
 //
-// docs/plan/init.md §"What it costs" warns about this file specifically: two
+// docs/architecture/init.md warns about this file specifically: two
 // processes that must agree is a compatibility surface where there was none,
 // and docs/plan/schapi.md §3 is about how those go wrong. So the rules are
 // written here rather than assumed.
@@ -52,7 +52,8 @@
 
 // The heartbeat.
 //
-// docs/plan/init.md part 3, and the failure the two-init scheme could not see:
+// docs/architecture/init.md, "The heartbeat" -- the failure the two-init scheme
+// could not see:
 // **the common way an init breaks is not dying, it is hanging.** wait() never
 // returns for a process that is merely stuck, so a supervisor watching a
 // wedged PID 1 -- or PID 1 watching a wedged supervisor -- reports everything

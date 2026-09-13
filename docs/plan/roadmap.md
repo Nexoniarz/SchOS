@@ -25,9 +25,10 @@ would most enlarge what SchOS can boot from.
 ## 2. Graphics
 
 - **A `/dev/dri`-style device with mode setting**, so resolution stops being
-  whatever the loader asked for. Worth doing *with*
-  [hybrid.md](hybrid.md)'s GPU eviction rather than before it — moving the driver
-  out is what makes a modeset API affordable to design properly.
+  whatever the loader asked for. This was to be done *with*
+  [hybrid.md](hybrid.md)'s GPU eviction, and that eviction has now happened —
+  `cmd/vgpud` drives virtio-gpu from userspace. The modeset API is the next thing
+  it makes affordable, and is milestone H3 over there rather than here.
 - **Double buffering and vblank.** `display_ops` specifies both and no driver
   implements either. Schcom needs both to not tear.
 - **Port the console onto the text layer and delete the cell grid.** The layer
@@ -43,7 +44,7 @@ belongs to the GUI.
 
 ## 3. Networking
 
-Three things the stack owed on the day it landed, all still owed:
+Two things the stack owed on the day it landed, both still owed:
 
 - **`accept()` does not report the peer's address**, and there is no
   `getsockname`/`getpeername`. Nothing has needed them yet; a server that wants
@@ -52,8 +53,11 @@ Three things the stack owed on the day it landed, all still owed:
   and the second is reachable only by an address on its own subnet. That is a
   rule rather than an accident, and it is not routing.
 
-`setsockopt` returning 0 for everything is in
-[foundations.md](foundations.md) instead, because the Wayland work needs it.
+Two that were on this list are now done and described in
+[../architecture/networking.md](../architecture/networking.md): `setsockopt`
+honours six options and refuses the rest, and `sendmsg`/`recvmsg` carry
+`SCM_RIGHTS`. A third is closer than it was — toybox's `ping` needed `recvmsg`
+*and* `IP_RECVTTL`, and only the second is still missing.
 
 ## 4. The interactive crash screen
 
@@ -159,11 +163,13 @@ Not phases, and each one improves everything above it:
   and sufficient for the GUI.
 - **Symlinks in procfs**, so `/proc/<pid>/exe` can be one and `ps -o comm` stops
   printing `[init]`. Belongs with the rest of the VFS work rather than on its own.
-- **The `ls -lR` hang.** Heavy directory listing across many commands in one long
-  shell session eventually makes a *later*, unrelated directory hang; the same
-  command succeeds on a fresh boot. Not inode or file table exhaustion — both
-  fail cleanly and neither fired. Next step: instrument `itable`/`ftable`
-  occupancy across a long session and watch what climbs.
+- **The `ls -lR` hang** — **not reproducible**, and kept here because the absence
+  of a result is a result. Instrumented and hunted at length; see Gate 0 of
+  [1.0.md](1.0.md). Two real defects were found on the way and fixed, neither
+  proven to be the cause.
+- **No garbage collector for descriptors in flight.** An `AF_UNIX` socket passed
+  over itself and never received leaks the pair. Bounded at thirty-two sockets,
+  and nothing in the tree does it — but a third-party program could.
 
 ---
 

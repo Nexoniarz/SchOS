@@ -23,6 +23,7 @@
       <a href="#origin">Origin</a>
       <a href="#stack">The stack</a>
       <a href="#what">What it has</a>
+      <a href="#hybrid">Hybrid</a>
       <a href="#numbers">Numbers</a>
       <a href="docs.html">Docs</a>
     </nav>
@@ -95,12 +96,22 @@
         </p>
       </div>
       <div class="step">
-        <span class="when">Now</span>
+        <span class="when">Then</span>
         <h3>Hardware, not emulation</h3>
         <p>
           A UEFI loader, xHCI and USB storage, an e1000 with a real TCP/IP stack,
           virtio-gpu and VBE framebuffers, and a device model where a driver never
           names its consumer.
+        </p>
+      </div>
+      <div class="step">
+        <span class="when">Now</span>
+        <h3>Drivers that are not in the kernel</h3>
+        <p>
+          A process can be handed a PCI device — its registers, its memory, its
+          interrupts — and drive it. The GPU driver already runs that way. Nobody
+          writes a driver for every device that exists; the answer is to stop
+          requiring that they live inside.
         </p>
       </div>
     </div>
@@ -110,20 +121,23 @@
 <section id="stack" class="reveal">
   <div class="wrap">
     <p class="eyebrow">Architecture</p>
-    <h2>Two seams hold the whole thing together</h2>
+    <h2>Three seams hold the whole thing together</h2>
     <p class="lede">
       Above the syscall table, software is ordinary and portable. Below the device
       model, a driver never names its consumer and a consumer never names a driver.
-      Everything else is arrangement.
+      And at <code>/dev/pci</code>, a driver stops needing to be in the kernel at
+      all. Everything else is arrangement.
     </p>
 
     <div class="stack">
-      <div class="layer"><span class="name">userland</span><span class="what">toybox, mksh, musl, and the first-party programs in <code>cmd/</code></span></div>
-      <div class="layer"><span class="name">schinit</span><span class="what">PID 1 — job manifests and supervision</span></div>
+      <div class="layer"><span class="name">userland</span><span class="what">toybox, mksh, zsh, musl, and the first-party programs in <code>cmd/</code></span></div>
+      <div class="layer"><span class="name">userspace drivers</span><span class="what"><code>vgpud</code> — a driver that is an ordinary process</span></div>
+      <div class="layer"><span class="name">schinit</span><span class="what">PID 1 — job manifests, supervision, reincarnation</span></div>
       <div class="layer seam"><span class="name">syscall table</span><span class="what">Linux numbering, one <code>.inc</code> file — the ABI seam</span></div>
-      <div class="layer"><span class="name">kernel services</span><span class="what">VFS, sockets, signals, mmap, poll, procfs</span></div>
-      <div class="layer"><span class="name">subsystems</span><span class="what">SchFS, lwIP, text and graphics, the buffer cache</span></div>
+      <div class="layer"><span class="name">kernel services</span><span class="what">VFS, sockets and <code>SCM_RIGHTS</code>, signals, mmap, poll, procfs</span></div>
+      <div class="layer"><span class="name">subsystems</span><span class="what">SchFS, lwIP, virtual terminals, graphics, the buffer cache</span></div>
       <div class="layer seam"><span class="name">device model</span><span class="what">class vtables and bus binding — the driver seam</span></div>
+      <div class="layer seam"><span class="name">/dev/pci</span><span class="what">registers, DMA and interrupts to a process — the eviction seam</span></div>
       <div class="layer"><span class="name">drivers</span><span class="what">xHCI, e1000, virtio-gpu, VBE, IDE, PS/2</span></div>
       <div class="layer"><span class="name">SchIFT core</span><span class="what">scheduler, paging, traps, IRQ, SMP, DMA</span></div>
       <div class="layer"><span class="name">boot</span><span class="what">the UEFI loader in <code>boot/uefi</code></span></div>
@@ -192,6 +206,26 @@
       </div>
       <div class="card">
         <span class="tag runs">runs</span>
+        <h3>Virtual terminals</h3>
+        <p>
+          Six of them, each with its own cell grid, scrollback and foreground
+          job — switched with <code>AltGr+F1</code>…<code>F6</code>, which is the
+          one chord a Linux host does not take for itself. The console draws to
+          whichever framebuffer is present, from the kernel's first line.
+        </p>
+      </div>
+      <div class="card">
+        <span class="tag runs">runs</span>
+        <h3>schinit</h3>
+        <p>
+          PID 1 does almost nothing: it forks a supervisor, spawns jobs on its
+          behalf, and reaps. The supervisor holds the manifests and the respawn
+          policy, and if it dies PID 1 replaces it and hands back the children it
+          was already watching. PID 1 can re-exec itself without dropping them.
+        </p>
+      </div>
+      <div class="card">
+        <span class="tag runs">runs</span>
         <h3>A real userland</h3>
         <p>
           musl and toybox, both unmodified, plus mksh as <code>/bin/sh</code>.
@@ -201,11 +235,22 @@
         </p>
       </div>
       <div class="card">
+        <span class="tag runs">runs</span>
+        <h3>Drivers outside the kernel</h3>
+        <p>
+          <code>/dev/pci</code> hands a process a device: its registers by
+          <code>mmap</code>, physically contiguous memory it can point the device
+          at, and interrupts as something to <code>read()</code>. The virtio-gpu
+          driver already lives out there. <a href="#hybrid">How that works →</a>
+        </p>
+      </div>
+      <div class="card">
         <span class="tag partial">in progress</span>
         <h3>Schcom</h3>
         <p>
-          The compositor that will own the display. v0 runs. The desktop above it
-          is the next large piece of work, and it is deliberately Wayland-shaped.
+          The compositor that will own the display. v0 runs, and descriptor
+          passing — the one thing a Wayland client cannot do without — now
+          exists. What a buffer still needs is a shareable memory object.
         </p>
       </div>
       <div class="card">
@@ -221,15 +266,93 @@
   </div>
 </section>
 
+<section id="hybrid" class="reveal">
+  <div class="wrap">
+    <p class="eyebrow">Hybrid</p>
+    <h2>A driver can leave the kernel</h2>
+    <p class="lede">
+      Nobody writes a driver for every device that exists — not a project this
+      size, and not any project. So the interesting question is not how to write
+      more of them, but what a driver actually needs from a kernel, and whether it
+      can have that from outside.
+    </p>
+
+    <div class="origin-grid">
+      <div class="step">
+        <span class="when">It needs</span>
+        <h3>Its registers</h3>
+        <p>
+          <code>mmap</code> on <code>/dev/pci</code>, where the offset is the
+          physical address of a BAR. The kernel refuses any offset that is not
+          inside a BAR of a device this process was given, which is what stops it
+          being <code>/dev/mem</code> with extra steps.
+        </p>
+      </div>
+      <div class="step">
+        <span class="when">It needs</span>
+        <h3>Memory the device can reach</h3>
+        <p>
+          Physically contiguous, and the process is told the physical address —
+          which is the whole reason it cannot do this for itself. The arena is
+          reserved at boot, before the general allocator gets anything.
+        </p>
+      </div>
+      <div class="step">
+        <span class="when">It needs</span>
+        <h3>To be told when to look</h3>
+        <p>
+          Interrupts arrive by <code>read()</code>, so they compose with
+          <code>poll</code>. The kernel masks the line and leaves it masked until
+          the driver writes back — because a PCI interrupt is level-triggered, and
+          nobody but the driver knows how to clear it at the device.
+        </p>
+      </div>
+      <div class="step">
+        <span class="when">It needs</span>
+        <h3>A descriptor to arrive</h3>
+        <p>
+          <code>sendmsg</code> with <code>SCM_RIGHTS</code>. Handing a process the
+          device it is allowed to touch and handing a compositor a buffer turned
+          out to be the same act, which is why one primitive answered both.
+        </p>
+      </div>
+    </div>
+
+    <div class="console transcript" aria-label="Evicting the GPU driver to userspace">
+      <div class="console-bar">
+        <i class="dot live"></i> tty1
+        <span>vgpud</span>
+      </div>
+<pre><span class="t">$ </span>vgpud
+<span class="k">vgpud</span>: virtio-gpu at 00:03.0, currently held by virtio-gpu
+<span class="k">virtio-gpu</span>: released to userspace; screen is the VBE framebuffer
+<span class="k">vgpud</span>: claimed
+<span class="k">vgpud</span>: display is 1280x800
+<span class="k">vgpud</span>: scanout is ours, framebuffer at physical 0x3eceb000
+<span class="g">vgpud</span>: <span class="g">drew a test pattern from userspace</span>
+</pre>
+    </div>
+
+    <p class="seam-note">
+      <b>No syscall in that transcript knows it is talking about a GPU.</b> The
+      kernel handed over a PCI device; the process decided what it was. That is
+      the property that makes the interface general — and the reason SchOS's own
+      drivers are being moved out through it first, rather than shaping it around
+      something foreign and hoping it fits.
+    </p>
+  </div>
+</section>
+
 <section id="numbers" class="reveal">
   <div class="wrap">
     <p class="eyebrow">Numbers</p>
     <h2>The size of it</h2>
     <div class="figures">
-      <div class="figure"><b>43,701</b><span>lines in <code>kernel/</code> and <code>include/</code></span></div>
-      <div class="figure"><b>205</b><span>syscalls, Linux numbering</span></div>
+      <div class="figure"><b>46,961</b><span>lines in <code>kernel/</code> and <code>include/</code></span></div>
+      <div class="figure"><b>207</b><span>syscalls, Linux numbering</span></div>
       <div class="figure"><b>128</b><span>uberblock ring slots</span></div>
       <div class="figure"><b>0</b><span>patches carried against fastfetch</span></div>
+      <div class="figure"><b>1</b><span>driver already running outside the kernel</span></div>
     </div>
   </div>
 </section>

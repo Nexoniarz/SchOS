@@ -75,8 +75,9 @@ good chance it is in there.
 | [devices.md](architecture/devices.md) | The device model, driver binding, the class vtables. |
 | [usb.md](architecture/usb.md) | xHCI, the USB core, and the class drivers. |
 | [graphics.md](architecture/graphics.md) | Framebuffer, text rendering, console, and the crash screen. |
+| [terminals.md](architecture/terminals.md) | The six virtual terminals, and how one is switched to. |
 | [networking.md](architecture/networking.md) | Drivers, lwIP, sockets — Unix and INET. |
-| [init.md](architecture/init.md) | `schinit`, PID 1, and the job manifests. |
+| [init.md](architecture/init.md) | `schinit`, PID 1 as a role, and the job manifests. |
 
 ## plan/ — what SchOS will be
 
@@ -85,7 +86,6 @@ good chance it is in there.
 | [README](plan/README.md) | The three current decisions and the order they happen in. |
 | [1.0.md](plan/1.0.md) | **The finish line.** What 1.0 contains, and what is explicitly deferred past it. |
 | [foundations.md](plan/foundations.md) | The kernel work everything else is blocked on. |
-| [init.md](plan/init.md) | PID 1 becomes a role rather than a process. |
 | [wayland.md](plan/wayland.md) | The GUI stack, and what gets deleted to make room. |
 | [hybrid.md](plan/hybrid.md) | Moving drivers out of the kernel. |
 | [schapi.md](plan/schapi.md) | The long-term API layering, and the compatibility promise. |
@@ -112,6 +112,7 @@ good chance it is in there.
 |---|---|
 | [README](history/README.md) | What belongs in here and what does not. |
 | [kernel.md](history/kernel.md) | Bugs whose cause was nowhere near their symptom. |
+| [schfs.md](history/schfs.md) | The filesystem's own, from the same period as its design. |
 | [moving-to-linux.md](history/moving-to-linux.md) | The Windows-to-Fedora move, kept for the parts that recur. |
 
 ---

@@ -203,8 +203,12 @@ header.top {
   line-height: 1.85;
   color: var(--fg);
   overflow-x: auto;
-  min-height: 16.5rem;
 }
+/* The hero's console reserves its height so the typing animation does not
+   push the page around as it fills. A static transcript sizes to its own
+   content instead, which is why this is not on .console pre. */
+.hero .console pre { min-height: 16.5rem; }
+.console.transcript { margin-top: 3rem; }
 .console .t { color: var(--dim); }
 .console .k { color: var(--accent); }
 .console .g { color: var(--ok); }

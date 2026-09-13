@@ -269,7 +269,7 @@ fork(void)
 // passes W_EXITCODE(n, 0).
 // PID 1 is a role, and the kernel guarantees the role is filled.
 //
-// This is the rule change docs/plan/init.md exists for. Unix's rule is "PID 1
+// This is the rule change docs/architecture/init.md exists for. Unix's rule is "PID 1
 // is special and must never die", honoured since 1975 by being careful --
 // which is not a mechanism, it is a hope, and the thing it hopes about is the
 // one program on the machine with no supervisor.
@@ -514,7 +514,7 @@ waitpid(int pid, int *status, int options)
 
 // Stop a process running, by name, and never start it again.
 //
-// This exists for one reason: docs/plan/init.md part 3 says the heartbeat's
+// This exists for one reason: docs/architecture/init.md says the heartbeat's
 // timeout path should be "exercised rather than assumed", and a hang is the
 // one failure that cannot be produced by killing something. A wedged process
 // is still alive, still has its descriptors open, and still shows up in every

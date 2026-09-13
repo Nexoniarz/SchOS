@@ -19,14 +19,14 @@ Taken together, because they turn out to need the same foundation.
 | | |
 |---|---|
 | **[wayland.md](wayland.md)** | The GUI stack becomes Wayland. SchWM and SchDE are deleted; Schcom survives and changes its wire format. |
-| **[hybrid.md](hybrid.md)** | The kernel becomes hybrid — drivers move out into userspace processes, starting with the GPU. |
-| **[init.md](init.md)** | PID 1 stops being a process and becomes a role the kernel guarantees is filled. |
+| **[hybrid.md](hybrid.md)** | The kernel becomes hybrid — drivers move out into userspace processes, starting with the GPU. **Partly built**: all four mechanisms exist and the GPU driver already runs outside the kernel. |
+| ~~init.md~~ | **Built.** PID 1 is now a role the kernel refills; the description moved to [../architecture/init.md](../architecture/init.md). |
 
 And the one they all wait on:
 
 | | |
 |---|---|
-| **[foundations.md](foundations.md)** | Descriptor passing, shared memory, sockets in the filesystem. The critical path. |
+| **[foundations.md](foundations.md)** | Descriptor passing, shared memory, sockets in the filesystem. The critical path. **Item 1 is built** — `sendmsg`/`recvmsg` with `SCM_RIGHTS`. |
 
 And the one that says which parts of the above are actually being worked on:
 
@@ -61,30 +61,49 @@ shared memory are the substrate for handing a buffer to a compositor *and* for
 handing a device to a driver process. **Doing it once for both is the entire
 reason these are one plan rather than three.**
 
-### 2. `init.md` — before the desktop, not after
+### 2. `init.md` — before the desktop, not after — **done**
 
 A compositor being brought up for the first time crashes constantly, and
 something that restarts it and says why is worth far more during that work than
-at the end of it.
+at the end of it. Built; see [../architecture/init.md](../architecture/init.md).
 
-### 3. `wayland.md` — with the GPU driver still in the kernel
+### 3. `hybrid.md` — **moved up, and the reason is worth recording**
 
-W1–W3 and a terminal. W4 and W5 are post-1.0.
+This document used to put the hybrid work *after 1.0*, deliberately last, on this
+argument:
 
-### 4. `hybrid.md` — **after 1.0**
+> designing a userspace driver interface with no driver consuming it produces an
+> interface that is wrong in ways nobody can see
 
-Deliberately last: **designing a userspace driver interface with no driver
-consuming it produces an interface that is wrong in ways nobody can see.** The
-compositor is the demanding consumer that makes the interface judgeable, so it
-has to exist first.
+The argument was sound and the conclusion drawn from it was wrong. What forced
+the change was the driver situation: SchOS cannot write a driver for every device
+that exists, no project can, and the only route to the hardware support an
+established OS has is a compatibility layer with the foreign drivers kept
+*outside* the kernel. That layer is this plan's mechanisms. It is not optional and
+it is not late work.
+
+The original argument still holds, and it is answered rather than ignored:
+**SchOS's own drivers are the consumers.** `vgpud` is a real driver, with real
+requirements, and building the interface against it is what keeps it a general
+mechanism rather than a hole shaped like something foreign. The compositor is
+still a demanding consumer — it is no longer the *only* one available.
+
+Four mechanisms, all built. One eviction done, one to go, then the foreign
+driver host.
+
+### 4. `wayland.md` — with the GPU driver either side of the seam
+
+W1–W3 and a terminal. W4 and W5 are post-1.0. Item 1 of `foundations.md` —
+descriptor passing — was the thing it could not start without, and it now
+exists.
 
 ---
 
 ## In one sentence
 
 > Fix what is broken, build the descriptor-passing and shared-memory substrate,
-> make init survivable, put a terminal on the screen — and only then use the
-> compositor as the pressure that shapes the userspace driver interface.
+> make init survivable, move the drivers out through an interface SchOS's own
+> drivers have to live with first — and put a terminal on the screen.
 
 ---
 
@@ -96,6 +115,9 @@ Stated here so it is not mistaken for covered:
   hostile driver.
 - **No page cache**, so `foundations.md` delivers a `memfd` and not a general
   answer to shared file mappings. The general answer is still owed.
+- **No garbage collector for descriptors in flight**, so an `AF_UNIX` socket
+  passed over itself and never received leaks. Bounded at thirty-two sockets, and
+  nothing on this plan does it.
 - **No dynamic linking**, so no Mesa, no accelerated clients, and no third party
   shipping a `.so` for anything.
 - **A new compatibility surface** between PID 1 and PID 2, created by a plan

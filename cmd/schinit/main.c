@@ -7,7 +7,7 @@
 // now lives in schinitd (PID 2), and what is left here is deliberately, almost
 // aggressively small.
 //
-// The reason is docs/plan/init.md, and it is worth restating because the
+// The reason is docs/architecture/init.md, and it is worth restating because the
 // smallness looks like an accident otherwise:
 //
 //   **PID 1 is the one program on the machine with no supervisor.** Nothing
@@ -211,7 +211,8 @@ bootstrap(void)
 
 // Publish what PID 1 is holding.
 //
-// docs/plan/init.md part 2: the state lives outside whichever process is
+// docs/architecture/init.md, "State outside the process": it lives outside
+// whichever process is
 // supervising, so a restarted supervisor can read the world back instead of
 // rebuilding it. It is written by PID 1 because PID 1 is the process that
 // cannot lose it.
@@ -613,7 +614,7 @@ main(int argc, char *argv[])
         // The heartbeat. A supervisor that has stopped answering is stuck,
         // and a stuck supervisor is indistinguishable from a working one by
         // any means except asking it something -- which is the whole reason
-        // this exists. See docs/plan/init.md part 3.
+        // this exists. See docs/architecture/init.md, "The heartbeat".
         if (sock >= 0) {
             int now = uptime();
             if (now - last_ping >= SCHINIT_PING_SECS * 100) {

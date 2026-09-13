@@ -29,7 +29,9 @@ each with its own screen, line discipline and foreground process group. See
 
 ```
       ┌─────────────────────────────────────────────────┐
-      │  toybox   mksh   musl        first-party cmd/   │   userland
+      │  toybox   mksh   zsh   musl    first-party cmd/ │   userland
+      ├─────────────────────────────────────────────────┤
+      │  vgpud — a driver that is an ordinary process   │
       ├─────────────────────────────────────────────────┤
       │  schinit — PID 1, job manifests, supervision    │
       ├─────────────────────────────────────────────────┤
@@ -37,11 +39,13 @@ each with its own screen, line discipline and foreground process group. See
       ╞═════════════════════════════════════════════════╡
       │  VFS │ sockets │ signals │ mmap │ poll │ procfs │
       ├──────┴─────────┴─────────┴──────┴──────┴────────┤
-      │  SchFS  │  lwIP  │  text/gfx  │  buffer cache   │
-      ├─────────┴────────┴────────────┴─────────────────┤
-      │  device model — class vtables, bus binding      │
+      │  SchFS  │  lwIP  │  vt/gfx  │  buffer cache     │
+      ├─────────┴────────┴──────────┴───────────────────┤
+      │  device model — class vtables, bus binding      │   ← the driver seam
       ├─────────────────────────────────────────────────┤
-      │  drivers: xHCI  e1000  virtio-gpu  VBE  IDE  PS/2│
+      │  /dev/pci — MMIO, DMA and IRQs to a process     │   ← the eviction seam
+      ├─────────────────────────────────────────────────┤
+      │ drivers: xHCI  e1000  virtio-gpu  VBE  IDE  PS/2│
       ├─────────────────────────────────────────────────┤
       │  scheduler │ paging │ traps │ IRQ │ SMP │ DMA   │   SchIFT core
       └─────────────────────────────────────────────────┘
@@ -49,10 +53,13 @@ each with its own screen, line discipline and foreground process group. See
                    UEFI loader (boot/uefi)
 ```
 
-The two seams that matter are the syscall table and the device model. Above the
-first, software is ordinary and portable — musl and toybox are unmodified.
-Below the second, a driver never names its consumer and a consumer never names a
-driver.
+Three seams matter. Above the **syscall table**, software is ordinary and
+portable — musl and toybox are unmodified. Below the **device model**, a driver
+never names its consumer and a consumer never names a driver. And at
+**`/dev/pci`**, a driver stops having to be in the kernel at all: a process is
+handed a device's registers, DMA memory and interrupts, and the in-kernel driver
+that held it releases it cleanly. `vgpud` is the virtio-gpu driver living out
+there today. See [../plan/hybrid.md](../plan/hybrid.md).
 
 ---
 
@@ -83,8 +90,9 @@ Read in this order if you are new:
 | [devices.md](devices.md) | Buses, classes, binding, and the vtables consumers talk to. |
 | [usb.md](usb.md) | xHCI, the USB core, and the three class drivers. |
 | [graphics.md](graphics.md) | Framebuffer, text rendering, the console, and PSOGM. |
+| [terminals.md](terminals.md) | The six virtual terminals, and the chord that switches them. |
 | [networking.md](networking.md) | NIC drivers, lwIP, and both socket families. |
-| [init.md](init.md) | `schinit` and the job manifests. |
+| [init.md](init.md) | `schinit`, PID 1 as a role, and the job manifests. |
 
 ---
 

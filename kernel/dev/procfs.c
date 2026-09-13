@@ -496,7 +496,7 @@ proc_sysrq_cmd(char cmd)
     // Setting `killed` directly is the kernel deciding, not userspace asking:
     // init exits at its next trap return and proc_reincarnate() takes over.
     //
-    // docs/plan/init.md asks for this to be "tested by a sysrq key rather than
+    // docs/architecture/init.md asks for this to be "tested by doing it rather than
     // by reasoning", which is the only honest way to know the path works.
     proc_kill_init();
     cprintf("sysrq: pid 1 asked to exit -- it should come back\n");
@@ -560,7 +560,8 @@ procwrite(struct inode *ip, uint64 off, char *src, int n)
 // /proc/schinit -- the job table
 // ---------------------------------------------------------------------------
 //
-// docs/plan/init.md part 2. PID 1 writes this whenever the table changes and
+// docs/architecture/init.md, "State outside the process". PID 1 writes this
+// whenever the table changes and
 // anyone may read it; a supervisor that has just been restarted reads it back
 // and knows what is running without having started any of it.
 //
