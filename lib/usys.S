@@ -117,6 +117,8 @@ SYSCALL(sockshutdown)
 SYSCALL(socketpair)
 SYSCALL(setsockopt)
 SYSCALL(getsockopt)
+SYSCALL(sendmsg)
+SYSCALL(recvmsg)
 SYSCALL(mount)
 SYSCALL(getdents64)
 

@@ -148,6 +148,10 @@ int recvfrom(int fd, void *buf, int len, int flags, struct sockaddr*, int*);
 int sockshutdown(int fd, int how);
 int setsockopt(int fd, int level, int opt, const void *val, int len);
 int getsockopt(int fd, int level, int opt, void *val, int *len);
+// The only calls that can move a descriptor between processes (SCM_RIGHTS).
+struct msghdr;
+int sendmsg(int fd, const struct msghdr *msg, int flags);
+int recvmsg(int fd, struct msghdr *msg, int flags);
 
 // --- ulib.c ---
 int stat(const char*, struct stat*);

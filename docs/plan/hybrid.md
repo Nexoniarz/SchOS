@@ -157,7 +157,8 @@ re-fires for ever, drowning the e1000 that shares it. The fix is one line,
 is that the storm detector built for history/kernel.md section 13 named the
 line, the rate and the neighbour without anyone having to look.
 
-**The control channel (mechanism 1) is what remains.**
+**All four mechanisms now exist.** What remains on this plan is the second
+eviction and then the foreign driver host.
 
 ### One thing the interface is deliberately not
 
@@ -175,11 +176,20 @@ version that survives a licensing conversation.
 
 Four, and only the fourth is large.
 
-### 1. A control channel
+### 1. A control channel — **built**
 
 `AF_UNIX` plus `SCM_RIGHTS` — item 1 of [foundations.md](foundations.md), which
-the Wayland work builds first. A descriptor is how a driver process is handed the
-device it is allowed to touch.
+the Wayland work also needed first. A descriptor is how a driver process is
+handed the device it is allowed to touch.
+
+Built as `sendmsg`/`recvmsg` in Linux's shape, because the programs that will
+use it are not ours: libwayland and toybox both call `recvmsg` with Linux's
+structures and would not notice a friendlier door. Descriptors are pinned to the
+stream position of the first byte of their message, and the kernel holds a
+reference to each until it is received — or closes it when the socket is dropped
+with the message still queued, which is the case that leaks if nobody writes it
+down. See
+[../architecture/networking.md](../architecture/networking.md#descriptor-passing).
 
 **Do not build Mach ports.** The port model is worth its cost when there is a
 naming and capability story to hang on it; there is not one yet, and inventing it

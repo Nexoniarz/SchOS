@@ -17,16 +17,17 @@ before anything below was planned around it:
 
 | | |
 |---|---|
-| `sendmsg`/`recvmsg`, and therefore **`SCM_RIGHTS`** | **Do not exist.** Not in `kernel/sys/table.inc`, not anywhere in `kernel/`. |
+| ~~`sendmsg`/`recvmsg`, and therefore **`SCM_RIGHTS`**~~ | **Built.** See item 1 below. |
 | Writable `MAP_SHARED` of a file | **Refused** — `kernel/sys/sys_mem.c:131` returns `-ENODEV`. |
 | `memfd_create` | Does not exist. |
 | `AF_UNIX` names | In a table in `kernel/net/unix.c`, not in the filesystem. |
 | `setsockopt` | `return 0;` unconditionally — `kernel/sys/sys_net.c:436`. |
 | `exec` | `ET_EXEC` only. No `PT_INTERP`, no `ET_DYN`. |
 
-> **`projects/schcom/README.md` says `SCM_RIGHTS` is done. That line is wrong**,
-> and it is the most load-bearing wrong line in the tree — an entire GUI plan was
-> drawn on top of it. It is corrected as part of this work.
+> **`projects/schcom/README.md` said `SCM_RIGHTS` was done while nothing in the
+> kernel implemented it** — the most load-bearing wrong line in the tree, with an
+> entire GUI plan drawn on top of it. The line is now true, which is not the same
+> as it having been right, and the README says so.
 
 The `MAP_SHARED` refusal is worth defending rather than fixing carelessly. The
 code returns `-ENODEV` *honestly*: the contract of a writable shared mapping is
@@ -39,8 +40,9 @@ same lie in a new place.
 ## The five items
 
 In dependency order. The first three are what Wayland cannot start without.
+Item 1 is built; items 2 and 3 are what a buffer still cannot cross on.
 
-### 1. `sendmsg` / `recvmsg` with `SCM_RIGHTS`
+### 1. `sendmsg` / `recvmsg` with `SCM_RIGHTS` — **done**
 
 Not optional and not substitutable. `wl_shm_create_pool` passes a **file
 descriptor**; there is no path in the Wayland protocol that passes an integer
@@ -49,13 +51,33 @@ instead.
 The `handle_kind` field in `projects/schcom/proto.h` was good foresight and it
 cannot help here — *our* protocol is the flexible one, and Wayland's is not.
 
-Needs: `struct msghdr`/`cmsghdr` handling, ancillary data queued alongside the
-byte stream in `kernel/net/unix.c`, descriptor installation into the receiver's
-file table, and correct behaviour when a message carrying descriptors is never
-received (they must be closed, not leaked).
+Built as described: `struct msghdr`/`cmsghdr` in Linux's layout, ancillary data
+queued alongside the byte stream in `kernel/net/unix.c`, descriptor installation
+into the receiver's file table, and the three ways a message can end — received,
+received without room, never received — each releasing the kernel's reference.
+Fourteen checks in `cmd/socktest`, every one of them moving data through the
+descriptor rather than inspecting it. Documented in
+[../architecture/networking.md](../architecture/networking.md#descriptor-passing).
 
-**This is also item 1 of the hybrid work**, where it is how a driver process is
+The delivery rule is the part worth knowing before building on it: **descriptors
+are pinned to the stream position of the first byte of the message that carried
+them**, and a read that has not reached that position is cut short so it stops
+before it. That is what keeps "which message did these belong to" answerable.
+
+**This was also item 1 of the hybrid work**, where it is how a driver process is
 handed the device it is allowed to touch.
+
+Two bugs fell out of building it, neither in the new code:
+
+- `sockpair()` never set the socket's domain, so **every `socketpair()` socket
+  claimed domain 0**. Invisible for as long as the data paths asked only whether
+  a socket was `AF_INET` or `AF_NETLINK` — zero answers "neither" correctly.
+  `SCM_RIGHTS` asks "is this `AF_UNIX`", and zero is wrong for that one.
+- `pipe_poll()` reports `POLLHUP` but not `POLLIN` for a pipe at end of file, so
+  a **non-blocking read of a pipe whose writers have all gone returned `EAGAIN`
+  forever** instead of 0. A program that polls and reads would spin waiting for
+  an end that had already happened. `sockreadable()` always had the equivalent
+  condition; the pipe path did not.
 
 ### 2. A shareable memory object
 

@@ -54,7 +54,7 @@ make schcom-test     # boots it and checks the pixels
 | Framebuffer geometry via the fbdev ioctls | done |
 | Unix domain sockets | done |
 | Raw input events — key down/up with modifiers | done |
-| `SCM_RIGHTS` | **not implemented** — there is no `sendmsg`/`recvmsg` at all |
+| `SCM_RIGHTS` | done — `sendmsg`/`recvmsg`, see [`docs/architecture/networking.md`](../../docs/architecture/networking.md#descriptor-passing) |
 | Mode setting and double buffering | partial — virtio-gpu binds, no modeset API yet |
 
 ## Design notes
@@ -90,9 +90,13 @@ id passed as an integer, where Wayland passes a file descriptor over
 `SCM_RIGHTS`. `struct schcom_surface` carries a `handle_kind` field precisely so
 that switching would be a new value rather than a protocol break.
 
-**That field cannot save us, and this README used to claim `SCM_RIGHTS` was
-done.** It is not — there is no `sendmsg`/`recvmsg` in the kernel at all. And
-Wayland's `wl_shm_create_pool` passes a descriptor with no alternative form, so
-*our* protocol being flexible is not the flexibility that is needed. Adding
-descriptor passing is item 1 of
-[`docs/plan/foundations.md`](../../docs/plan/foundations.md).
+**That field could not have saved us.** Wayland's `wl_shm_create_pool` passes a
+descriptor with no alternative form, so *our* protocol being the flexible one
+was never the flexibility that was needed — and for a long time this README
+claimed `SCM_RIGHTS` was done when there was no `sendmsg`/`recvmsg` in the
+kernel at all. An entire GUI plan was drawn on top of that line.
+
+It is true now. Item 1 of
+[`docs/plan/foundations.md`](../../docs/plan/foundations.md) is built and
+tested; what a buffer still needs is item 2, a shareable memory object, because
+a descriptor for a System V segment is not a thing that exists.

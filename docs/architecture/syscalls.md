@@ -113,8 +113,9 @@ field by field, each through its own translation, or use `copyin`/`copyout`.
 
 ## What it does not do
 
-- **No `sendmsg`/`recvmsg`**, and therefore no ancillary data and no
-  `SCM_RIGHTS`.
+- **`sendmsg`/`recvmsg` carry `SCM_RIGHTS` and nothing else.**
+  `SCM_CREDENTIALS` is refused rather than ignored. See
+  [networking.md](networking.md#descriptor-passing).
 - **No `memfd_create`.**
 - **No `getsockname` or `getpeername`**, and `accept()` does not report an
   AF_INET peer's address.

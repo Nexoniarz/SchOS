@@ -118,7 +118,13 @@ fileread(struct file *f, char *addr, int n)
   // this is a check of the same condition their sleep loops wait on, made one
   // level up. Writes still block -- fcntl documents that.
   if(f->type == FD_PIPE){
-    if(f->nonblock && !(pipe_poll(f->pipe, f->readable, f->writable) & POLLIN))
+    // POLLHUP counts as readable here, and leaving it out was a bug: a pipe
+    // whose writers have all gone is not "nothing yet", it is end of file, and
+    // the answer to a read is 0. Told EAGAIN instead, a caller that polls and
+    // reads spins forever waiting for an end that has already happened.
+    // sockreadable() has always included the equivalent condition.
+    if(f->nonblock &&
+       !(pipe_poll(f->pipe, f->readable, f->writable) & (POLLIN | POLLHUP)))
       return -EAGAIN;
     return piperead(f->pipe, addr, n);
   }

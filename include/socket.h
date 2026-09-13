@@ -55,6 +55,90 @@
 
 #define TCP_NODELAY     1
 
+// ---------------------------------------------------------------------------
+// Ancillary data -- sendmsg/recvmsg, and SCM_RIGHTS
+//
+// A descriptor is the only thing that can be passed between two processes that
+// is not a number: it names an object the kernel already knows, and handing it
+// over is the difference between "here is a buffer" and "here is a *copy* of a
+// buffer". Wayland's wl_shm_create_pool passes one and has no integer-shaped
+// alternative; docs/plan/hybrid.md's mechanism 1 is this and nothing else.
+//
+// Every structure below is Linux's, byte for byte, because a musl-linked
+// program builds them with Linux's headers and we do not get a vote. The
+// offsets that matter on x86-64 are, for msghdr:
+//
+//     0  msg_name   8  msg_namelen(+4 pad)  16 msg_iov   24 msg_iovlen
+//    32  msg_control              40 msg_controllen     48 msg_flags
+//
+// -- 56 bytes total, which is what musl's int-typed msg_iovlen plus a pad word
+// adds up to as well.
+// ---------------------------------------------------------------------------
+
+#define MSG_OOB          0x0001
+#define MSG_PEEK         0x0002
+#define MSG_DONTROUTE    0x0004
+#define MSG_CTRUNC       0x0008    // some ancillary data was dropped
+#define MSG_TRUNC        0x0020
+#define MSG_DONTWAIT     0x0040
+#define MSG_EOR          0x0080
+#define MSG_WAITALL      0x0100
+#define MSG_NOSIGNAL     0x4000
+#define MSG_CMSG_CLOEXEC 0x40000000
+
+// The only control message that exists here. SCM_CREDENTIALS is deliberately
+// absent rather than stubbed: a caller told it succeeded would read a uid out
+// of uninitialised memory and act on it.
+#define SCM_RIGHTS      1
+
+// The most descriptors one message may carry. A cap has to exist -- the kernel
+// holds a reference to every one of them until it is received -- and saying so
+// here means a sender can size its control buffer against the same number the
+// kernel will enforce.
+#define SCM_MAXFD       8
+
+struct iovec {
+  void  *iov_base;
+  uint64 iov_len;
+};
+
+struct msghdr {
+  void         *msg_name;         // struct sockaddr *, or 0
+  uint32        msg_namelen;
+  uint32        __pad1;
+  struct iovec *msg_iov;
+  uint64        msg_iovlen;
+  void         *msg_control;      // struct cmsghdr *, or 0
+  uint64        msg_controllen;
+  int           msg_flags;        // out on recvmsg: MSG_CTRUNC
+};
+
+struct cmsghdr {
+  uint64 cmsg_len;                // CMSG_LEN(payload), NOT including padding
+  int    cmsg_level;              // SOL_SOCKET
+  int    cmsg_type;               // SCM_RIGHTS
+};
+
+// cmsg_len counts the header plus the payload; CMSG_SPACE additionally counts
+// the padding to the next header. Conflating the two is the classic way to
+// build a control buffer the kernel then rejects, which is why both exist.
+#define CMSG_ALIGN(n)    (((uint64)(n) + sizeof(uint64) - 1) & ~(uint64)(sizeof(uint64) - 1))
+#define CMSG_LEN(n)      (CMSG_ALIGN(sizeof(struct cmsghdr)) + (uint64)(n))
+#define CMSG_SPACE(n)    (CMSG_ALIGN(sizeof(struct cmsghdr)) + CMSG_ALIGN(n))
+#define CMSG_DATA(c)     ((unsigned char *)((struct cmsghdr *)(c) + 1))
+
+#define CMSG_FIRSTHDR(m)                                                      \
+  ((m)->msg_control && (m)->msg_controllen >= sizeof(struct cmsghdr)          \
+     ? (struct cmsghdr *)(m)->msg_control                                     \
+     : (struct cmsghdr *)0)
+
+#define CMSG_NXTHDR(m, c)                                                     \
+  ((c)->cmsg_len < sizeof(struct cmsghdr) ||                                  \
+   (uint64)((char *)(c) + CMSG_ALIGN((c)->cmsg_len) + sizeof(struct cmsghdr)  \
+            - (char *)(m)->msg_control) > (m)->msg_controllen                 \
+     ? (struct cmsghdr *)0                                                    \
+     : (struct cmsghdr *)((char *)(c) + CMSG_ALIGN((c)->cmsg_len)))
+
 #define UNIX_PATH_MAX   108
 
 #define SHUT_RD         0
@@ -164,6 +248,29 @@ struct rtattr {
 #define SOCKBUF     4096        // receive buffer per connected socket
 #define NBACKLOG    8
 
+// Descriptors in flight.
+//
+// A batch is pinned to the stream position of the first byte of the message
+// that carried it, and that is the whole delivery rule: a reader that arrives
+// at that position gets the descriptors, and a reader that has not reached it
+// yet is stopped *short* of it rather than allowed to read past. Without the
+// second half a program that read 4096 bytes in one call would swallow three
+// messages and be handed one message's descriptors, with no way to tell which.
+//
+// Eight batches in flight is not a guess: a sender that has eight unreceived
+// messages carrying descriptors and keeps going is not going to be rescued by
+// a ninth slot, and ENOBUFS says so where a larger array would only move the
+// same failure further away.
+#define NSCM        8           // messages carrying descriptors, in flight
+
+struct file;
+
+struct scm_fds {
+  uint  pos;                    // stream position of the message's first byte
+  int   n;
+  struct file *f[SCM_MAXFD];    // references held by the kernel, not by anyone
+};
+
 enum sockstate {
   SS_FREE = 0,
   SS_UNBOUND,
@@ -209,6 +316,12 @@ struct socket {
   int   o_keepalive;
   int   o_broadcast;
   int   o_nodelay;
+
+  // Descriptors sent to this socket and not yet received. They live on the
+  // *receiving* side, next to the bytes they were sent with, because that is
+  // the only side that can say when they have been delivered.
+  struct scm_fds scm[NSCM];
+  int            nscm;
 };
 
 #endif

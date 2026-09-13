@@ -424,6 +424,9 @@ void            sockclose(struct socket*);
 void            sockdup(struct socket*);
 int             sockread(struct socket*, char*, int);
 int             sockwrite(struct socket*, char*, int);
+// The same two, carrying descriptors. See kernel/net/unix.c.
+int             sockread_fds(struct socket*, char*, int, struct file**, int*);
+int             sockwrite_fds(struct socket*, char*, int, struct file**, int);
 int             sockbind(struct socket*, const char *path);
 int             socklisten(struct socket*, int backlog);
 struct socket*  sockaccept(struct socket*);

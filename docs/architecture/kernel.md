@@ -195,8 +195,6 @@ allocation over 8 MB mapped straight into a neighbouring live mapping.
 - **No demand paging and no page cache.** `mmap` of a file *reads the whole
   thing in* at map time. Writable `MAP_SHARED` of a file is therefore refused
   outright rather than faked — see [../plan/foundations.md](../plan/foundations.md).
-- **No `sendmsg`/`recvmsg`, so no `SCM_RIGHTS`.** File descriptors cannot be
-  passed between processes.
 - **No dynamic linking.** `exec` handles `ET_EXEC` only: no `PT_INTERP`, no
   `ET_DYN`, no shared libraries, no `dlopen`.
 - **No threads.** `clone` exists but does not share an address space;
