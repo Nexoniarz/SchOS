@@ -50,6 +50,26 @@
 #define SCHINIT_EXITED  130 // struct schinit_reply -- a child has been reaped
 #define SCHINIT_PING    131 // struct schinit_hello -- answer within the deadline
 
+// Exit statuses a job can use to tell the supervisor something.
+//
+// KeepAlive restarts a job that crashed or was killed, which is the whole
+// point of it for a driver. It must not restart one that has looked at the
+// machine and reported there is nothing here for it to do: a driver whose
+// device is absent fails identically every time, and a supervisor that tries
+// anyway spends the rest of the uptime doing so -- 15 spawns in 45 seconds,
+// on hardware with no virtio-gpu, each one printing a line to the console.
+//
+// 78 is sysexits.h's EX_CONFIG, "something was found in an unconfigured or
+// misconfigured state", which is exactly what a driver with no device has
+// found. Borrowed rather than invented, so a program written against any
+// other Unix already means the right thing by it.
+//
+// Note what this is *not*: it is not a new manifest key and not a new policy
+// knob. The wait status has always travelled from PID 1 to the supervisor in
+// struct schinit_reply, and note_exit() has always thrown it away. This is
+// the other half of a thing that was already built.
+#define SCHINIT_EXIT_NORESTART 78
+
 // The heartbeat.
 //
 // docs/architecture/init.md, "The heartbeat" -- the failure the two-init scheme

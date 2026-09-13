@@ -77,6 +77,24 @@ pci_enable(struct pci_dev *d, uint16 bits)
   pci_write32(d->bus, d->slot, d->func, PCI_COMMAND, cmd | bits);
 }
 
+// The other direction, and PCI_CMD_BUS_MASTER is the reason it exists.
+//
+// Clearing that bit is the only way this kernel can stop a device it does not
+// understand from touching memory. Everything else about halting a device is
+// device-specific -- a different register on every chip -- but bus mastering is
+// in the standard config header of every PCI device ever made, and clearing it
+// means the next DMA cycle does not happen.
+//
+// That makes it the correct thing to do when a userspace driver dies: the
+// kernel is about to take its DMA buffers back, and a device still scanning out
+// of them would read whatever is put there next. See kernel/dev/pciuser.c.
+void
+pci_disable(struct pci_dev *d, uint16 bits)
+{
+  uint32 cmd = pci_read32(d->bus, d->slot, d->func, PCI_COMMAND);
+  pci_write32(d->bus, d->slot, d->func, PCI_COMMAND, cmd & ~(uint32)bits);
+}
+
 // ---------------------------------------------------------------------------
 // Capabilities
 //

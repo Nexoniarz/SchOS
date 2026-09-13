@@ -113,6 +113,44 @@ console falls back to the VBE framebuffer.
 **No syscall on that path knows it is talking about a GPU.** The kernel hands
 over a PCI device; the process decides what it is.
 
+### Taking it back
+
+A driver that dies is the case this whole arrangement exists for, so release is a
+symmetric operation rather than a courtesy. Three things happen that are not
+obvious from "the process exited":
+
+**Bus mastering is cleared before the DMA is freed.** A device whose driver has
+just died is still writing into memory the kernel is about to hand to somebody
+else. The kernel cannot quiesce a device it does not understand — that is a
+different register on every chip — but it can clear `PCI_CMD_BUS_MASTER`, which
+stops the writes whatever the device is, and it is the only halt available to a
+kernel that knows nothing but the header. So `PCIIOC_CLAIM` sets the bit and
+release clears it, in that order relative to freeing the memory. `pcitest` prints
+the bit in a `bm` column, with a separate mark for "could not read it", because a
+failed read rendered as "off" is worse than no column at all.
+
+**DMA memory a driver mapped is not `freevm()`'s to release.** `freevm()` frees
+every mapped page below `PHYSTOP` and the DMA arena is the top 16 MB of exactly
+that range, so a DMA block left for it went onto the page allocator's free list
+while `pciuser_release_all()` handed the same pages back to the arena — two
+allocators, one set of pages. `PCIIOC_DMA` records a VMA with `no_free` set, the
+same way shared memory does, and `proc_release_shared()` unmaps the range before
+the page tables are torn down. The same rule covers every future case: **anything
+mapped into a process that the process does not own the pages of needs a VMA, or
+exit will free it twice.**
+
+**A device that is the only display will not be released.** `vgpu_release()` asks
+`vga_fb_restore()` whether there is a framebuffer to put the console back on, and
+declines if the answer is no. The rule that the kernel keeps a minimal driver for
+everything on the path to a shell is only worth writing down if something
+enforces it.
+
+Coming back is a job, not a kernel feature. `etc/schinit/vgpud.job` carries
+`KeepAlive = yes`, so killing the driver is the entire test: `schinitd` starts
+another one, it claims the device, and the pid of whichever process drew the
+frame is legible in the frame itself. See
+[../plan/hybrid.md](../plan/hybrid.md), "The driver came back".
+
 ### What this is not
 
 **It is not a security boundary.** There is no IOMMU, so a process holding a DMA
@@ -170,9 +208,11 @@ existing mechanisms for keeping that true mechanically rather than by intention.
   kernel is an ordinary program and can be started whenever — but it reaches its
   device through `/dev/pci` and publishes nothing to the class vtables, so the
   console cannot be handed to one yet.
-- **A released device does not come back by itself.** `PCIIOC_RELEASE`, or the
-  process exiting, leaves the interrupt line masked and the in-kernel driver
-  unbound. Something has to start a replacement; nothing watches for one.
+- **The kernel does not rebind its own driver.** `PCIIOC_RELEASE`, or the process
+  exiting, leaves the interrupt line masked and the in-kernel driver unbound —
+  the console stays wherever the release put it. A *supervisor* can start a
+  replacement driver, and `schinitd` does; the kernel itself watches for
+  nothing.
 - **Only two class vtables are defined**: `display_ops` and `netdev_ops`.
   Storage and input devices appear in the list with `ops = 0` and are reached
   through their own subsystems instead.

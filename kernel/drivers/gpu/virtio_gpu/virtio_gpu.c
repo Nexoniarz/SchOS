@@ -537,7 +537,21 @@ vgpu_release(struct pci_dev *d)
   if (!g)
     return -1;
 
-  vga_fb_restore();
+  // The rule from docs/plan/hybrid.md, enforced rather than described: **the
+  // kernel keeps a minimal driver for everything on the path to a shell.** If
+  // there is no framebuffer to fall back to, this device is the only screen the
+  // machine has, and handing it to a process that might crash would make a
+  // failed driver indistinguishable from a dead machine.
+  //
+  // Refusing here is what lets the userspace driver be started unconditionally
+  // at boot: on hardware where it is safe it takes the GPU, and on hardware
+  // where it is not it is told no and says so, rather than each machine needing
+  // to be configured for its own display topology.
+  if (!vga_fb_restore()) {
+    cprintf("virtio-gpu: refusing to release -- it is the only display, and "
+            "there is no framebuffer to fall back to\n");
+    return -1;
+  }
 
   // Status 0 is the virtio reset. The spec requires a driver to wait for the
   // device to acknowledge by reading the register back as zero.

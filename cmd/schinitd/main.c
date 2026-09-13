@@ -455,7 +455,6 @@ job_by_cookie(unsigned int cookie)
 static void
 note_exit(unsigned int cookie, int pid, int status)
 {
-    (void)status;
     struct job *j = job_by_cookie(cookie);
     if (!j)
         return;                        // not ours, or already noticed
@@ -464,6 +463,16 @@ note_exit(unsigned int cookie, int pid, int status)
 
     if (!j->keep_alive)
         return;
+
+    // A job that says it cannot run on this machine is believed. The status is
+    // wait(2)-encoded: the low seven bits are the signal that killed it, so a
+    // job that was killed or faulted never matches this and is restarted the
+    // way KeepAlive promises. See SCHINIT_EXIT_NORESTART.
+    if ((status & 0x7f) == 0 && ((status >> 8) & 0xff) == SCHINIT_EXIT_NORESTART) {
+        out("schinitd: "); out(j->label);
+        out(" has nothing to do on this machine; not restarting\n");
+        return;
+    }
 
     // Throttle. A job that exits immediately and forever would otherwise spin
     // the machine; launchd's ThrottleInterval exists for exactly this.

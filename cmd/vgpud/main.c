@@ -26,6 +26,7 @@
 #include "posix.h"
 #include "pciuser.h"
 #include "virtio.h"
+#include "schinit.h"
 
 // --- small output, since lib/ has no printf ---------------------------------
 
@@ -62,6 +63,17 @@ die(const char *why)
 {
     puts("vgpud: "); puts(why); puts("\n");
     exit();
+}
+
+// Not a failure: a report. There is no virtio-gpu here, or the kernel will not
+// give it up, and neither of those changes by trying again -- so this tells the
+// supervisor to stop, rather than being restarted every three seconds for the
+// rest of the uptime. See SCHINIT_EXIT_NORESTART in include/schinit.h.
+static void
+nothing_to_do(const char *why)
+{
+    puts("vgpud: "); puts(why); puts("\n");
+    exit_group(SCHINIT_EXIT_NORESTART);
 }
 
 // --- register access --------------------------------------------------------
@@ -453,6 +465,12 @@ draw_test_pattern(void)
 {
     volatile unsigned int *fb = (volatile unsigned int *)fb_uaddr;
 
+    // A tally of this instance's pid along the bottom edge, because the thing
+    // H2 has to show is that the driver *came back* -- and a second run that
+    // redraws an identical picture is indistinguishable from a first run that
+    // never stopped. One block per bit, low bit at the left.
+    int mypid = getpid();
+
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
             unsigned int c;
@@ -473,6 +491,14 @@ draw_test_pattern(void)
             }
             fb[y * width + x] = c;
         }
+    }
+
+    for (int b = 0; b < 12; b++) {
+        unsigned int c = (mypid >> b) & 1 ? 0x4ADE80 : 0x12151C;   /* SCH_OK */
+        for (int y = height - 24; y < height - 8; y++)
+            for (int x = 16 + b * 24; x < 16 + b * 24 + 16; x++)
+                if (y >= 0 && x < width)
+                    fb[y * width + x] = c;
     }
 }
 
@@ -502,7 +528,7 @@ main(int argc, char *argv[])
         }
     }
     if (index_ < 0)
-        die("no virtio-gpu on this machine");
+        nothing_to_do("no virtio-gpu on this machine");
 
     puts("vgpud: virtio-gpu at "); puthex(info.bus, 2); puts(":");
     puthex(info.slot, 2); puts("."); puthex(info.func, 1);
@@ -513,7 +539,7 @@ main(int argc, char *argv[])
     // back on screen before returning, so there is never a moment with no
     // display -- see vgpu_release() and vga_fb_restore().
     if (ioctl(pcifd, PCIIOC_CLAIM, &index_) < 0)
-        die("claim refused -- the kernel driver would not release it");
+        nothing_to_do("claim refused -- the kernel driver would not release it");
     puts("vgpud: claimed\n");
 
     // The info is re-read because claiming is what enables memory space and
@@ -532,7 +558,9 @@ main(int argc, char *argv[])
     draw_test_pattern();
     present();
 
-    puts("vgpud: drew a test pattern from userspace\n");
+    puts("vgpud: pid ");
+    putn(getpid());
+    puts(" drew a test pattern from userspace\n");
 
     if (argc > 1 && argv[1][0] == '-' && argv[1][1] == 'x') {
         // Exit without releasing, to show what a crashed driver leaves behind:
@@ -542,10 +570,17 @@ main(int argc, char *argv[])
         exit();
     }
 
-    // Nothing to serve yet -- the compositor is what will connect here, over
-    // mechanism 1, which does not exist. Holding the device is the honest
-    // thing to do until then: releasing it would put the console back and make
-    // it look like this never worked.
+    // Hold the device and wait.
+    //
+    // Mechanism 1 exists now, so what belongs here eventually is an AF_UNIX
+    // socket a compositor connects to. It is not built, and building it before
+    // there is a compositor to judge it is the mistake this plan spends a
+    // section warning about -- so this sleeps instead, and holding the device
+    // is the honest state: releasing it would put the console back and make it
+    // look like none of this ever worked.
+    //
+    // Being killed here is not an error path, it is the H2 path: schinit
+    // restarts this process, and the device has to come back with it.
     for (;;)
         sleep(100);
 }

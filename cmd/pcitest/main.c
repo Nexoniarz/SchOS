@@ -93,12 +93,31 @@ main(int argc, char *argv[])
     }
 
     if (argc == 1) {
-        puts("  #  bdf       vendor:device  irq  class        driver\n");
+        puts("  #  bdf       vendor:device  irq  class        bm  driver\n");
         for (int i = 0; i < count; i++) {
             struct pciuser_info in;
             in.index = (unsigned int)i;
             if (ioctl(fd, PCIIOC_INFO, &in) < 0)
                 continue;
+
+            // Bus mastering, straight out of the command register.
+            //
+            // Worth a column of its own because it is the one bit that says
+            // whether a device can still touch memory, and the whole lifecycle
+            // turns on it: claiming a device sets it, releasing one clears it,
+            // and a driver that died leaves a device that must not be left
+            // reading buffers the kernel is about to hand to somebody else.
+            struct pciuser_cfg cfg;
+            cfg.index  = (unsigned int)i;
+            cfg.offset = 0x04;              // PCI_COMMAND
+            cfg.value  = 0;
+            // Three states, not two. A read that failed is not the same as a
+            // bit that is clear, and printing them the same way is how a
+            // column stops being evidence -- which is exactly what happened
+            // the first time this was run.
+            const char *bm = "?   ";
+            if (ioctl(fd, PCIIOC_CFG, &cfg) == 0)
+                bm = (cfg.value & 0x0004) ? "on  " : "--  ";
             puts("  "); putn(i); puts("  ");
             puthex(in.bus, 2); puts(":"); puthex(in.slot, 2);
             puts("."); puthex(in.func, 1); puts("   ");
@@ -106,6 +125,7 @@ main(int argc, char *argv[])
             if (in.irq == 0xFF) puts(" -  "); else { putn(in.irq); puts("   "); }
             puts(class_name(in.class));
             puts("      ");
+            puts(bm);
             puts(in.driver[0] ? in.driver : "-");
             puts("\n");
         }

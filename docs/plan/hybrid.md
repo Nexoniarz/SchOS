@@ -172,6 +172,79 @@ version that survives a licensing conversation.
 
 ---
 
+## The driver came back
+
+H2 is the milestone this plan calls the one that cannot be skipped, and the
+reason is that H1 proves only half of the idea. A driver that runs in a process
+is interesting; a driver that runs in a process, *dies*, and is replaced by
+another process that picks the device up is the thing the whole hybrid argument
+rests on.
+
+`etc/schinit/vgpud.job` makes it a supervised job -- `KeepAlive = yes` -- so
+killing it is the whole test:
+
+```
+# cat /proc/schinit
+1 4 11 os.schos.vgpud
+# kill 4
+schinitd: restarting os.schos.vgpud
+vgpud: virtio-gpu at 00:03.0
+vgpud: claimed
+vgpud: display is 1280x800
+vgpud: scanout is ours, framebuffer at physical 0x3eceb000
+vgpud: pid 8 drew a test pattern from userspace
+```
+
+The test pattern ends in a twelve-block tally of the drawing process's pid,
+because a second run that redraws an identical picture is indistinguishable
+from a first run that never stopped. Read off the virtio-gpu scanout across
+four generations of the driver it says 4, 8, 10, 12. The same physical address
+comes back every time, which is the DMA arena reclaiming cleanly rather than
+drifting.
+
+### What it took that H1 had not needed
+
+- **A halt the kernel can apply without knowing what the device is.** A driver
+  that dies leaves its device bus-mastering into memory the kernel is about to
+  hand to somebody else. The kernel cannot quiesce a device it does not
+  understand, but it can clear `PCI_CMD_BUS_MASTER`, and that is enough to stop
+  the writes. `pciuser_stop()` does it before the DMA is freed, not after, and
+  claim/release became a symmetric pair: claiming sets the bit, releasing
+  clears it. `pcitest` grew a `bm` column so the state is visible rather than
+  assumed.
+- **A refusal, when there is nothing to fall back to.** `vgpu_release()` now
+  asks `vga_fb_restore()` whether there is a framebuffer to put the console on,
+  and declines to hand the device over if there is not. The rule that the
+  kernel keeps a minimal driver for everything on the path to a shell is only
+  worth writing down if something enforces it.
+- **The DMA arena not being handed to two allocators at once.** This is the bug
+  that stopped H2 for a day, and it is worth writing out: `freevm()` frees
+  every mapped page below `PHYSTOP`, and the DMA arena is the top 16 MB of
+  exactly that range. So a DMA block mapped into a driver and left for
+  `freevm()` went onto the page allocator's free list when the driver died,
+  while `pciuser_release_all()` handed the same pages back to the arena. Both
+  allocators then believed they owned it. The restarted `vgpud` asked for its
+  4 MB framebuffer, got pages `kalloc()` had already given out -- including its
+  own page tables -- and `dma_alloc()`'s zeroing wiped them, so the driver died
+  inside the ioctl, on the return from a syscall whose stack had stopped
+  existing. `do_dma()` now records a VMA with `no_free` set, the same way
+  shared memory does, so `proc_release_shared()` unmaps the range before the
+  page tables are torn down.
+
+### The clause that is not true yet
+
+The milestone says *"the compositor reattaches"*. It does not, because there is
+no compositor running: Schcom is v0 and is not started at boot. What has been
+shown is the two parts that do not depend on it -- the screen falls back to
+VBE, and the driver restarts and takes the device back. During the gap the VBE
+head carries a live console and the virtio-gpu head still shows the dead
+driver's last frame, which is exactly what a device nobody is driving does.
+
+Reattachment is a Schcom milestone, not a hybrid one, and it is recorded that
+way rather than counted here.
+
+---
+
 ## The mechanisms
 
 Four, and only the fourth is large.
@@ -279,13 +352,13 @@ start because the display driver is a process that needs a compositor.
 
 ## Milestones
 
-| | |
-|---|---|
-| **H0** | Mechanisms 2, 3 and 4, each with a test that exercises it from a userspace program against a device nothing else is using. |
-| **H1** | A userspace virtio-gpu driver, publishing `display_ops` across the channel. Schcom talks to it and does not know the difference. |
-| **H2** | Kill the driver process on purpose. The screen falls back to VBE, the driver restarts, the compositor reattaches. **This is the milestone that proves the whole idea**, and it is the one that cannot be skipped. |
-| **H3** | A modeset API, which is the thing an out-of-kernel GPU driver makes affordable and an in-kernel one never got. |
-| **H4** | USB, same shape. |
+| | | |
+|---|---|---|
+| **H0** | Mechanisms 2, 3 and 4, each with a test that exercises it from a userspace program against a device nothing else is using. | done |
+| **H1** | A userspace virtio-gpu driver, publishing `display_ops` across the channel. Schcom talks to it and does not know the difference. | done, except that Schcom does not talk to it -- `cmd/vgpud` holds the device and draws its own frame |
+| **H2** | Kill the driver process on purpose. The screen falls back to VBE, the driver restarts, the compositor reattaches. **This is the milestone that proves the whole idea**, and it is the one that cannot be skipped. | done, less the compositor -- see "The driver came back" |
+| **H3** | A modeset API, which is the thing an out-of-kernel GPU driver makes affordable and an in-kernel one never got. | |
+| **H4** | USB, same shape. | |
 
 ---
 

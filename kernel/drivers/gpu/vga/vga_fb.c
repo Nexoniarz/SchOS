@@ -225,13 +225,19 @@ const struct display_ops vga_display_ops = {
 // This is the fallback rule from docs/plan/hybrid.md made real: the kernel
 // keeps a minimal driver for everything on the path to a shell, so a fancy
 // driver leaving degrades to a working screen instead of to no screen.
-void
+int
 vga_fb_restore(void)
 {
   struct fb_info info;
 
+  // Zero means there is no framebuffer to go back to, and the caller has to
+  // care. It used to return void and say nothing here, which reads as "done"
+  // -- so on a machine whose only display is the one being handed over, the
+  // eviction went ahead and left the console drawing into a driver that had
+  // just freed its memory. The answer is not to try harder; it is to say no,
+  // which is what the caller now does.
   if (!fb || !fb_width || !fb_height)
-    return;                     // nothing was ever set up; nothing to go back to
+    return 0;
 
   info.ptr    = fb;
   info.phys   = fb_phys;
@@ -241,4 +247,5 @@ vga_fb_restore(void)
   info.width  = fb_width;
   info.height = fb_height;
   gfx_attach_scanout(&info);
+  return 1;
 }

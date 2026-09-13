@@ -172,6 +172,7 @@ uint16          pci_read16(uint8, uint8, uint8, uint8);
 uint8           pci_read8(uint8, uint8, uint8, uint8);
 void            pci_write32(uint8, uint8, uint8, uint8, uint32);
 void            pci_enable(struct pci_dev *, uint16 bits);
+void            pci_disable(struct pci_dev *, uint16 bits);
 uint8           pci_find_cap(struct pci_dev *, uint8 id);
 int             pci_msi_enable(struct pci_dev *, int vector, int cpu);
 int             pci_count(void);
@@ -611,7 +612,7 @@ void            platform_register_devices(uint64 fb_addr);
 // from registry.c; everything else draws through include/gfx.h.
 void            vga_fb_init(uint64 phys_addr);
 uint64          vga_fb_phys(void);
-void            vga_fb_restore(void);
+int             vga_fb_restore(void);   // 0 = there is no fallback
 uint64          vga_fb_size(void);
 
 void            e820_init(void);

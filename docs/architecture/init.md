@@ -229,7 +229,7 @@ and this is not a language).
 | `Program` | The binary to execute |
 | `Args` | argv, space separated. argv[0] is conventionally the basename, so `Args = sh` for `/bin/sh` |
 | `RunAtLoad` | Start it when schinit loads |
-| `KeepAlive` | Restart it when it exits |
+| `KeepAlive` | Restart it when it exits — unless it exits `SCHINIT_EXIT_NORESTART`, below |
 | `Disabled` | Load it but do not start it |
 | `ThrottleInterval` | Seconds between respawns (default 1) |
 | `ControllingTerminal` | Claim the console |
@@ -271,6 +271,31 @@ A `KeepAlive` job is restarted by the supervisor asking PID 1 to spawn it again,
 subject to `ThrottleInterval` — a job that exits immediately and forever would
 otherwise spin the machine. launchd defaults to 10 seconds; 1 is enough here,
 where the common case is a shell someone just exited on purpose and expects back.
+
+### One exit status the supervisor reads
+
+Throttling stops a restart loop from costing CPU. It does not stop it being a
+loop, and a job that can never succeed on this machine will print its reason
+every `ThrottleInterval` for the rest of the uptime — measured at fifteen spawns
+in forty-five seconds for `vgpud` on a machine with no virtio-gpu.
+
+So a `KeepAlive` job that exits **`SCHINIT_EXIT_NORESTART`** (78, sysexits.h's
+`EX_CONFIG`) is not restarted, and the supervisor says which job stopped and
+why:
+
+```
+vgpud: no virtio-gpu on this machine
+schinitd: os.schos.vgpud has nothing to do on this machine; not restarting
+```
+
+The distinction it draws is the right one: the status is wait(2)-encoded, so a
+job that was **killed or faulted** has a signal in the low bits, never matches,
+and comes back exactly as `KeepAlive` promises. Only a job that exited
+deliberately, saying this machine is not one it can run on, is believed.
+
+This is not a new manifest key and there is no policy knob. The wait status has
+always travelled from PID 1 to the supervisor inside `struct schinit_reply`;
+`note_exit()` simply stopped discarding it.
 
 ## The fallback
 
