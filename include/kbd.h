@@ -16,6 +16,14 @@
 
 #define E0ESC           (1<<6)
 
+// Right Alt, tracked apart from left Alt.
+//
+// They used to be the same bit, which is fine for typing -- neither is used to
+// look up a character -- and wrong for chords. On a Polish layout AltGr is how
+// you type a c e l n o s x z with their diacritics, and it is held constantly.
+// Nothing the kernel binds may involve it.
+#define RALT            (1<<7)
+
 // Special keycodes
 #define KEY_HOME        0xE0
 #define KEY_END         0xE1
@@ -28,14 +36,32 @@
 #define KEY_INS         0xE8
 #define KEY_DEL         0xE9
 
-// Alt+F1..Alt+F6 -- switch virtual terminal.
+// Alt+1..Alt+6 -- switch virtual terminal.
 //
 // Above 0xFF deliberately. kbdgetc returns an int and consoleintr takes one,
 // and every value that fits in a byte is already either a character or a
 // UTF-8 continuation byte. A chord that collided with one of those would be
 // typed into the terminal instead of switching away from it.
+// Alt+1..Alt+6 -- switch virtual terminal.
+//
+// Above 0xFF deliberately. kbdgetc returns an int and consoleintr takes one,
+// and every value that fits in a byte is already either a character or a
+// UTF-8 continuation byte. A chord that collided with one would be typed into
+// the terminal instead of switching away from it.
+//
+// The number row rather than the function keys, and left Alt rather than
+// either, because everything else was already taken:
+//
+//   Alt+F4            the host window manager closes the QEMU window
+//   Alt+F2            GNOME and KDE open a run dialog
+//   Ctrl+Alt+F1..F6   the host switches its *own* virtual terminals
+//   AltGr+anything    Polish diacritics, and AltGr is Ctrl+Alt on some setups
+//   Ctrl+Shift+key    widely bound inside applications
+//
+// Alt+digit survives all of that. It is matched exactly -- Ctrl+Alt+1 and
+// AltGr+1 do nothing -- so a chord meant for the host never reaches here.
 #define KEY_ALT_F1      0x120
-#define SCAN_F1         0x3B      // F1..F6 are 0x3B..0x40
+#define SCAN_1          0x02      // 1..6 are scancodes 0x02..0x07
 
 // C('A') == Control-A
 #define C(x) (x - '@')
@@ -47,7 +73,7 @@ static uchar shiftcode[256] =
   [0x36] SHIFT,
   [0x38] ALT,
   [0x9D] CTL,
-  [0xB8] ALT
+  [0xB8] RALT     // right Alt / AltGr -- see RALT above
 };
 
 static uchar togglecode[256] =

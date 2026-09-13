@@ -27,7 +27,7 @@
 #include "posix.h"
 
 // Six, and Linux's numbering: /dev/tty1 through /dev/tty6, reached with
-// Alt+F1..Alt+F6. Alt+F7 is deliberately left alone -- that is where a
+// Alt+1..Alt+6. A seventh is deliberately not bound -- that is where a
 // display server goes, and Schcom will want it.
 #define NVT 6
 

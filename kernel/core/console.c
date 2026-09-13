@@ -361,7 +361,7 @@ erase_one(struct vt *v)
 // Keyboard input
 // ---------------------------------------------------------------------------
 
-// Alt+F1..F6 switch terminals. kbd.c reports them as KEY_ALT_F1.. so that the
+// Alt+1..6 switch terminals. kbd.c reports them as KEY_ALT_F1.. so that the
 // decision of what a chord *means* is made here, where the terminals are,
 // rather than in a driver that should not know they exist.
 int

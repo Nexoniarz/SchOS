@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Virtual terminals
 
-Six of them, `/dev/tty1` through `/dev/tty6`, reached with **Alt+F1..Alt+F6**
+Six of them, `/dev/tty1` through `/dev/tty6`, reached with **Alt+1 .. Alt+6**
 or with `chvt N`. Each one is an independent terminal: its own screen, its own
 cursor, its own line discipline, its own foreground process group and its own
 session. Two shells on two terminals are two unrelated processes that happen to
 share a keyboard and a screen.
 
-Alt+F7 is deliberately unused. That is where a display server goes.
+A seventh is deliberately not bound. That is where a display server goes.
 
 ---
 
@@ -98,13 +98,40 @@ Linux's numbers, because they do Linux's job.
 
 ## The keyboard
 
-`kbd.c` recognises Alt+F1..F6 and returns `KEY_ALT_F1 + n`, which is above
+`kbd.c` recognises Alt+1..6 and returns `KEY_ALT_F1 + n`, which is above
 0xFF on purpose: every value that fits in a byte is already either a character
 or a UTF-8 continuation byte, and a chord that collided with one would be typed
 into the terminal instead of switching away from it.
 
 What the chord *means* is decided in `console.c`, where the terminals are. The
 keyboard driver names it and stops.
+
+### Why the number row, and why left Alt
+
+Everything else was already spoken for:
+
+| | |
+|---|---|
+| `Alt+F4` | the host window manager closes the QEMU window |
+| `Alt+F2` | GNOME and KDE open a run dialog |
+| `Ctrl+Alt+F1..F6` | the host switches its **own** virtual terminals |
+| `AltGr+`anything | Polish diacritics — ą ć ę ł ń ó ś ź ż — and on some setups AltGr *is* Ctrl+Alt |
+| `Ctrl+Shift+`key | widely bound inside applications |
+| Scroll Lock | not present on many keyboards |
+
+`Alt+1..6` survives all of it.
+
+The modifier test is an **equality**, not a mask:
+
+```c
+if ((shift & (CTL | SHIFT | ALT | RALT)) == ALT && ...)
+```
+
+`shift & ALT` would fire on `Ctrl+Alt+1` and on `AltGr+1` too, so a chord aimed
+at the host — or an ordinary Polish keystroke — would switch terminals behind
+your back. Right Alt is tracked as its own bit (`RALT`) for exactly this
+reason; it used to share `ALT`, which is harmless for typing, because neither
+is used to look up a character, and wrong for chords.
 
 Input goes to whichever terminal is on screen. That is what makes a terminal a
 terminal: the keyboard follows the eyes.
