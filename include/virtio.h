@@ -158,6 +158,15 @@ struct virtio_gpu_resource_create_2d {
   uint32 height;
 } __attribute__((packed));
 
+// Releasing a resource, which a modeset has to do before it can create one of
+// a different size. The backing pages are detached with it; they belong to the
+// driver and are not freed by this.
+struct virtio_gpu_resource_unref {
+  struct virtio_gpu_ctrl_hdr hdr;
+  uint32 resource_id;
+  uint32 padding;
+} __attribute__((packed));
+
 struct virtio_gpu_mem_entry {
   uint64 addr;
   uint32 length;

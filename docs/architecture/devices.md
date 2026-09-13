@@ -113,6 +113,14 @@ console falls back to the VBE framebuffer.
 **No syscall on that path knows it is talking about a GPU.** The kernel hands
 over a PCI device; the process decides what it is.
 
+It also **changes the display mode**, on a control socket, with `schmode` as the
+client — and that is worth a sentence here because it is the thing the device
+model makes possible rather than the thing it does. A modeset is five commands
+to the device. In the kernel those five commands are also a reason to be
+nervous, because a wrong one takes the machine; in a process the worst case is
+that `schinit` starts another one. See
+[../plan/hybrid.md](../plan/hybrid.md), "A modeset, from a process".
+
 ### Taking it back
 
 A driver that dies is the case this whole arrangement exists for, so release is a
