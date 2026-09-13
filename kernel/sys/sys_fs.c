@@ -1187,6 +1187,30 @@ addr_t sys_ioctl(void)
         vt_for_minor(f->ip->minor)->mode = m->mode;
         return 0;
     }
+    // Which chord the kernel switches on. SchOS's own ioctl -- see the long
+    // comment in include/kbd.h for why this has to be settable at all.
+    if (request == VT_SETCHORD) {
+        struct vt_chord *c = (struct vt_chord*)user_ptr(argp, sizeof(*c));
+        if (!c) return -EFAULT;
+        // Only real modifier bits, and a base that leaves room for NVT keys
+        // below the release flag. A base of 0 with no modifiers is the
+        // documented way to turn the chord off, so it is not an error.
+        if (c->mods & ~(VTC_SHIFT | VTC_CTRL | VTC_ALT | VTC_RALT))
+            return -EINVAL;
+        if (c->mods && (c->base == 0 || c->base + NVT > 0x80))
+            return -EINVAL;
+        vt_chord_mods = c->mods;
+        vt_chord_base = c->base;
+        return 0;
+    }
+    if (request == VT_GETCHORD) {
+        struct vt_chord *c = (struct vt_chord*)user_ptr(argp, sizeof(*c));
+        if (!c) return -EFAULT;
+        c->mods = (uint16)vt_chord_mods;
+        c->base = (uint16)vt_chord_base;
+        return 0;
+    }
+
     if (request == VT_GETMODE) {
         struct vt_mode *m = (struct vt_mode*)user_ptr(argp, sizeof(*m));
         if (!m) return -EFAULT;

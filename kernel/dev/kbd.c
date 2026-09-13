@@ -2,8 +2,19 @@
 #include "x86.h"
 #include "defs.h"
 #include "kbd.h"
+#include "posix.h"
 #include "vt.h"   /* NVT -- how many terminals the chords reach */
 #include "input.h"
+
+// The chord, settable at run time through VT_SETCHORD. Defaults to
+// Ctrl+Shift+F1..F6: the host's display manager binds Ctrl+Alt+F<n> and
+// matches it loosely, so anything containing Ctrl+Alt never reaches a guest,
+// whatever else is held with it. Ctrl+Shift is not a VT chord on any host and
+// is not a character on any layout.
+//
+// Zero modifiers disables the chord entirely; `chvt N` still works.
+uint vt_chord_mods = CTL | SHIFT;
+uint vt_chord_base = SCAN_F1;
 
 int
 kbdgetc(void)
@@ -60,19 +71,22 @@ kbdgetc(void)
   shift |= shiftcode[data];
   shift ^= togglecode[data];
 
-  // Ctrl+Alt+Shift+F1..F6 before the character tables, because there is no
-  // character to
-  // look up: it is a chord that means "show me a different terminal". What it
-  // means is decided in console.c, which is where the terminals are; this only
-  // has to name it. See console_vt_hotkey().
+  // The switch chord, before the character tables, because there is no
+  // character to look up: it is a combination that means "show me a different
+  // terminal". What it means is decided in console.c, which is where the
+  // terminals are; this only has to name it. See console_vt_hotkey().
+  //
+  // The modifier test is an equality, not a mask. A mask fires on any superset,
+  // so a chord aimed at the host would switch terminals behind your back.
   //
   // The modifier test is an equality, not a mask. `shift & ALT` would fire on
   // Ctrl+Alt+1 and on AltGr+1 as well, so a chord aimed at the host -- or a
   // Polish keystroke -- would switch terminals behind your back. Exactly left
   // Alt, and nothing else held.
-  if ((shift & (CTL | SHIFT | ALT | RALT)) == (CTL | ALT | SHIFT) &&
-      data >= SCAN_F1 && data < SCAN_F1 + NVT)
-    return KEY_VT_SWITCH + (data - SCAN_F1);
+  if (vt_chord_mods != 0 &&
+      (shift & (CTL | SHIFT | ALT | RALT)) == vt_chord_mods &&
+      data >= vt_chord_base && data < vt_chord_base + NVT)
+    return KEY_VT_SWITCH + (data - vt_chord_base);
 
   c = charcode[shift & (CTL | SHIFT)][data];
   if(shift & CAPSLOCK){
@@ -89,3 +103,10 @@ kbdintr(void)
 {
   consoleintr(kbdgetc);
 }
+
+// The two headers describe the same bits to two different audiences, and a
+// mismatch would be silent: a chord set from userspace would simply never
+// match, and the only symptom would be a key that does nothing.
+_Static_assert(VTC_SHIFT == SHIFT && VTC_CTRL == CTL &&
+               VTC_ALT   == ALT   && VTC_RALT == RALT,
+               "include/posix.h VTC_* must mirror include/kbd.h modifiers");

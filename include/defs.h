@@ -44,6 +44,8 @@ void            cons_flush_input(int minor);
 int             cons_fg_pgrp(int minor);
 void            cons_set_fg_pgrp(int minor, int pg);
 int             console_vt_hotkey(int key);
+extern uint     vt_chord_mods;   // kernel/dev/kbd.c -- the switch chord
+extern uint     vt_chord_base;
 struct vt      *vt_for_minor(int minor);
 extern uint     lapic_timer_hz;   // measured, kernel/arch/x86_64/lapic.c
 extern uint64   tsc_hz;

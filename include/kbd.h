@@ -36,40 +36,43 @@
 #define KEY_INS         0xE8
 #define KEY_DEL         0xE9
 
-// Ctrl+Alt+Shift+F1..F6 -- switch virtual terminal.
+// Switch virtual terminal.
 //
 // Above 0xFF deliberately. kbdgetc returns an int and consoleintr takes one,
 // and every value that fits in a byte is already either a character or a
 // UTF-8 continuation byte. A chord that collided with one would be typed into
 // the terminal instead of switching away from it.
 //
-// Choosing this took two wrong answers. Anything the kernel swallows is taken
-// from every program that will ever run here, permanently, and the obvious
-// candidates are all spoken for on one side or the other:
+// *Which* chord is a runtime setting, not a constant here, and that is the
+// interesting part. Three separate parties have a claim on every candidate:
 //
-//   HOST takes it, before the guest ever sees it
-//     Alt+F4                 the window manager closes the QEMU window
-//     Alt+F2                 GNOME and KDE open a run dialog
-//     Ctrl+Alt+F1..F6        the display manager switches its *own* terminals
+//   the HOST, which sees the keystroke first and may never pass it on
+//     Alt+F4, Alt+F2            window manager
+//     Ctrl+Alt+F1..F6           display manager, and it matches loosely --
+//                               adding Shift does not get past it
+//     Ctrl+Alt+<digit>          QEMU's own console tabs
 //
-//   APPLICATIONS want it, and would never get it again
-//     Alt+<anything>         Meta. zsh's own line editor binds Meta-digit as
-//                            digit-argument; every readline editor does too
-//     Ctrl+<letter>          control characters
-//     Ctrl+Shift+<digit>     types a character -- Ctrl+Shift+2 is ^@
-//     F1..F6 alone           help, and whatever a full-screen program wants
+//   APPLICATIONS, which lose the key permanently if the kernel eats it
+//     Alt+<anything>            Meta. zsh binds Meta-digit as digit-argument
+//     Ctrl+<letter>             control characters
+//     Ctrl+Shift+<digit>        types a character -- Ctrl+Shift+2 is ^@
+//     F1..F6 alone              help, and full-screen programs
 //
-//   THE KEYBOARD LAYOUT wants it
-//     AltGr+<letter>         Polish diacritics, and on some setups AltGr is
-//                            delivered as Ctrl+Alt
+//   the KEYBOARD LAYOUT
+//     AltGr+<letter>            Polish diacritics, and on some setups AltGr
+//                               arrives as Ctrl+Alt
 //
-// Ctrl+Alt+Shift+F1..F6 is in none of those sets. Display managers bind the
-// same chord *without* Shift, so adding it steps out of the host's way, and
-// no terminal application binds a triple-modified function key. Four keys is
-// more than one wants to press, which is correct for something done rarely
-// and deliberately -- and `chvt N` is there for everything else.
+// There is no combination that is free for everyone on every host, and the
+// guest cannot find out what its host grabs -- the keystroke simply never
+// arrives, which is indistinguishable from a chord nobody pressed. So the
+// kernel ships a default and lets it be changed: VT_SETCHORD, and `chvt
+// --chord` in userspace. Setting it to no modifiers disables the chord
+// entirely and leaves `chvt N` as the only way to switch, which is a
+// legitimate choice on a machine whose host takes everything.
 #define KEY_VT_SWITCH   0x120
+
 #define SCAN_F1         0x3B      // F1..F6 are scancodes 0x3B..0x40
+#define SCAN_1          0x02      // 1..6 are scancodes 0x02..0x07
 
 // C('A') == Control-A
 #define C(x) (x - '@')

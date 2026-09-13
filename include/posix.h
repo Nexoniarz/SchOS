@@ -140,6 +140,32 @@ struct rlimit {
 #define VT_PROCESS   0x01
 #define VT_ACKACQ    0x02
 
+// VT_SETCHORD / VT_GETCHORD -- which key combination the kernel switches on.
+// SchOS's own, not Linux's: Linux hardcodes Ctrl+Alt+F<n> and nobody has ever
+// needed to move it, because Linux is the host. A guest does need to move it,
+// because the right answer depends entirely on what the host grabs first --
+// and that is not something the guest can discover.
+#define VT_GETCHORD  0x5620
+#define VT_SETCHORD  0x5621
+
+// Modifier bits, matched exactly. These mirror kernel/dev/kbd.h's values so
+// that userspace and the keyboard driver cannot drift apart.
+#define VTC_SHIFT    0x01      // kbd.h SHIFT  (1<<0)
+#define VTC_CTRL     0x02      // kbd.h CTL    (1<<1)
+#define VTC_ALT      0x04      // kbd.h ALT    (1<<2)
+#define VTC_RALT     0x80      // kbd.h RALT   (1<<7) -- NOT (1<<3); that is
+                               // CAPSLOCK, and bits 3..6 are the other locks
+                               // and the E0 prefix flag
+
+// Well-known base scancodes for the `base` field below.
+#define VTC_BASE_F1  0x3B      // F1..F6
+#define VTC_BASE_1   0x02      // the number row, 1..6
+
+struct vt_chord {
+    uint16 mods;     // exactly these modifiers held, and no others
+    uint16 base;     // scancode of the key meaning terminal 1
+};
+
 struct vt_mode {
     char  mode;               // VT_AUTO or VT_PROCESS
     char  waitv;              // unused here
