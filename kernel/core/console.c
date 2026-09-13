@@ -2,7 +2,7 @@
 #include "types.h"
 #include "defs.h"
 #include "vt.h"
-#include "kbd.h"   /* KEY_ALT_F1 -- the terminal-switch chords */
+#include "kbd.h"   /* KEY_VT_SWITCH -- the terminal-switch chords */
 #include "gfx.h"
 #include "theme.h"
 #include "irq.h"
@@ -361,15 +361,22 @@ erase_one(struct vt *v)
 // Keyboard input
 // ---------------------------------------------------------------------------
 
-// Alt+1..6 switch terminals. kbd.c reports them as KEY_ALT_F1.. so that the
+// Ctrl+Alt+Shift+F1..F6 switch terminals. kbd.c reports them as
+// KEY_VT_SWITCH+n so that the
 // decision of what a chord *means* is made here, where the terminals are,
 // rather than in a driver that should not know they exist.
 int
 console_vt_hotkey(int key)
 {
-  if (key < KEY_ALT_F1 || key >= KEY_ALT_F1 + NVT)
+  if (key < KEY_VT_SWITCH || key >= KEY_VT_SWITCH + NVT)
     return 0;
-  vt_switch(key - KEY_ALT_F1);
+  // A program that called VT_SETMODE(VT_PROCESS) owns switching on this
+  // terminal. Dropping the chord entirely would be worse than not binding it:
+  // it would vanish instead of reaching the program that asked for it. So it
+  // falls through to the line discipline as an ordinary key.
+  if (!vt_kernel_switches())
+    return 0;
+  vt_switch(key - KEY_VT_SWITCH);
   return 1;
 }
 
@@ -384,12 +391,14 @@ consoleintr(int (*getc)(void))
       continue;
 
     // Terminal switching happens before the line discipline sees anything:
-    // Alt+F2 is not input for the terminal you are leaving.
-    if (c >= KEY_ALT_F1 && c < KEY_ALT_F1 + NVT) {
+    // the chord is not input for the terminal you are leaving.
+    if (c >= KEY_VT_SWITCH && c < KEY_VT_SWITCH + NVT) {
       release(&input_lock);
-      console_vt_hotkey(c);
+      int taken = console_vt_hotkey(c);
       acquire(&input_lock);
-      continue;
+      if (taken)
+        continue;
+      continue;   /* VT_PROCESS: nothing sensible to hand the tty yet */
     }
 
     // Input goes to whichever terminal is on screen. That is what makes a

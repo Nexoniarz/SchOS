@@ -60,7 +60,8 @@ kbdgetc(void)
   shift |= shiftcode[data];
   shift ^= togglecode[data];
 
-  // Alt+1..6 before the character tables, because there is no character to
+  // Ctrl+Alt+Shift+F1..F6 before the character tables, because there is no
+  // character to
   // look up: it is a chord that means "show me a different terminal". What it
   // means is decided in console.c, which is where the terminals are; this only
   // has to name it. See console_vt_hotkey().
@@ -69,9 +70,9 @@ kbdgetc(void)
   // Ctrl+Alt+1 and on AltGr+1 as well, so a chord aimed at the host -- or a
   // Polish keystroke -- would switch terminals behind your back. Exactly left
   // Alt, and nothing else held.
-  if ((shift & (CTL | SHIFT | ALT | RALT)) == ALT &&
-      data >= SCAN_1 && data < SCAN_1 + NVT)
-    return KEY_ALT_F1 + (data - SCAN_1);
+  if ((shift & (CTL | SHIFT | ALT | RALT)) == (CTL | ALT | SHIFT) &&
+      data >= SCAN_F1 && data < SCAN_F1 + NVT)
+    return KEY_VT_SWITCH + (data - SCAN_F1);
 
   c = charcode[shift & (CTL | SHIFT)][data];
   if(shift & CAPSLOCK){

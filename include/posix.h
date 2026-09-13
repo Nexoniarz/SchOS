@@ -133,6 +133,21 @@ struct rlimit {
 #define VT_ACTIVATE  0x5606
 #define VT_WAITACTIVE 0x5607
 
+// VT_SETMODE modes. VT_AUTO is the kernel switching on its own; VT_PROCESS
+// means a program has taken switching over and the kernel must keep its hands
+// off the keyboard.
+#define VT_AUTO      0x00
+#define VT_PROCESS   0x01
+#define VT_ACKACQ    0x02
+
+struct vt_mode {
+    char  mode;               // VT_AUTO or VT_PROCESS
+    char  waitv;              // unused here
+    short relsig;             // signal on release -- not delivered yet
+    short acqsig;             // signal on acquire -- not delivered yet
+    short frsig;              // unused
+};
+
 struct vt_stat {
     uint16 v_active;          // active terminal, 1-based
     uint16 v_signal;          // unused; Linux keeps it for VT_SETMODE

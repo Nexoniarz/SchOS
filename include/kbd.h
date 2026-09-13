@@ -36,32 +36,40 @@
 #define KEY_INS         0xE8
 #define KEY_DEL         0xE9
 
-// Alt+1..Alt+6 -- switch virtual terminal.
-//
-// Above 0xFF deliberately. kbdgetc returns an int and consoleintr takes one,
-// and every value that fits in a byte is already either a character or a
-// UTF-8 continuation byte. A chord that collided with one of those would be
-// typed into the terminal instead of switching away from it.
-// Alt+1..Alt+6 -- switch virtual terminal.
+// Ctrl+Alt+Shift+F1..F6 -- switch virtual terminal.
 //
 // Above 0xFF deliberately. kbdgetc returns an int and consoleintr takes one,
 // and every value that fits in a byte is already either a character or a
 // UTF-8 continuation byte. A chord that collided with one would be typed into
 // the terminal instead of switching away from it.
 //
-// The number row rather than the function keys, and left Alt rather than
-// either, because everything else was already taken:
+// Choosing this took two wrong answers. Anything the kernel swallows is taken
+// from every program that will ever run here, permanently, and the obvious
+// candidates are all spoken for on one side or the other:
 //
-//   Alt+F4            the host window manager closes the QEMU window
-//   Alt+F2            GNOME and KDE open a run dialog
-//   Ctrl+Alt+F1..F6   the host switches its *own* virtual terminals
-//   AltGr+anything    Polish diacritics, and AltGr is Ctrl+Alt on some setups
-//   Ctrl+Shift+key    widely bound inside applications
+//   HOST takes it, before the guest ever sees it
+//     Alt+F4                 the window manager closes the QEMU window
+//     Alt+F2                 GNOME and KDE open a run dialog
+//     Ctrl+Alt+F1..F6        the display manager switches its *own* terminals
 //
-// Alt+digit survives all of that. It is matched exactly -- Ctrl+Alt+1 and
-// AltGr+1 do nothing -- so a chord meant for the host never reaches here.
-#define KEY_ALT_F1      0x120
-#define SCAN_1          0x02      // 1..6 are scancodes 0x02..0x07
+//   APPLICATIONS want it, and would never get it again
+//     Alt+<anything>         Meta. zsh's own line editor binds Meta-digit as
+//                            digit-argument; every readline editor does too
+//     Ctrl+<letter>          control characters
+//     Ctrl+Shift+<digit>     types a character -- Ctrl+Shift+2 is ^@
+//     F1..F6 alone           help, and whatever a full-screen program wants
+//
+//   THE KEYBOARD LAYOUT wants it
+//     AltGr+<letter>         Polish diacritics, and on some setups AltGr is
+//                            delivered as Ctrl+Alt
+//
+// Ctrl+Alt+Shift+F1..F6 is in none of those sets. Display managers bind the
+// same chord *without* Shift, so adding it steps out of the host's way, and
+// no terminal application binds a triple-modified function key. Four keys is
+// more than one wants to press, which is correct for something done rarely
+// and deliberately -- and `chvt N` is there for everything else.
+#define KEY_VT_SWITCH   0x120
+#define SCAN_F1         0x3B      // F1..F6 are scancodes 0x3B..0x40
 
 // C('A') == Control-A
 #define C(x) (x - '@')

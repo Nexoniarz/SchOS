@@ -697,3 +697,24 @@ vt_index(struct vt *v)
 {
   return v ? v->index : 0;
 }
+
+// May the kernel act on the switch chord?
+//
+// Not if the terminal on screen is in VT_PROCESS: a program has said it will
+// handle switching itself, and the whole point of saying so is that the chord
+// belongs to it now. This is the documented Unix answer to "my application
+// wants that key", and it is the one a display server will use -- Schcom, on
+// the terminal it owns, so that Ctrl+Alt+Shift+F2 reaches its own compositor
+// bindings instead of yanking the screen out from under it.
+//
+// What this does *not* do yet: deliver relsig/acqsig and wait for VT_RELDISP.
+// Linux signals the owning process on every switch request and blocks until it
+// answers, which is how a display server gets to release the GPU first. There
+// is nothing here that needs to release anything, so the kernel simply stops
+// switching rather than negotiating. When Schcom needs the handshake, this is
+// where it goes, and struct vt_mode already carries the fields for it.
+int
+vt_kernel_switches(void)
+{
+  return vt_current()->mode != VT_PROCESS;
+}

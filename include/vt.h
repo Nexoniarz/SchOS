@@ -118,6 +118,10 @@ struct vt {
   int sid;                          // session that owns this terminal, 0 = none
 
   int opened;                       // times it has been opened, for /dev/tty
+
+  // VT_AUTO or VT_PROCESS. In VT_PROCESS a program has claimed switching and
+  // the kernel stops acting on the chord -- see vt_kernel_switches().
+  int mode;
 };
 
 // The active terminal, and the one the framebuffer is showing.
@@ -142,5 +146,6 @@ void vt_repaint(struct vt *v);            // grid -> framebuffer, if active
 
 uint32 vt_rgb(uint8 idx);                 // palette index -> RGB
 int    vt_index(struct vt *v);            // 0-based number of a terminal
+int    vt_kernel_switches(void);          // 0 if a program owns switching
 
 #endif // VT_H

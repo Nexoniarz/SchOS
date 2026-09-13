@@ -1174,12 +1174,26 @@ addr_t sys_ioctl(void)
         return -ENFILE;
     }
 
-    // VT_GETMODE/VT_SETMODE describe whether the kernel or a process drives
-    // switching. There is only the kernel here, so report the default and
-    // accept the default; refusing outright would stop a program that only
-    // wanted to check.
-    if (request == VT_GETMODE || request == VT_SETMODE)
+    // VT_GETMODE/VT_SETMODE: who drives switching.
+    //
+    // These were accepted and ignored, which was a lie with a consequence --
+    // a program could ask for the chord and be told yes while the kernel kept
+    // taking it. VT_PROCESS now genuinely stops the kernel switching, so an
+    // application that wants Ctrl+Alt+Shift+F2 can have it.
+    if (request == VT_SETMODE) {
+        struct vt_mode *m = (struct vt_mode*)user_ptr(argp, sizeof(*m));
+        if (!m) return -EFAULT;
+        if (m->mode != VT_AUTO && m->mode != VT_PROCESS) return -EINVAL;
+        vt_for_minor(f->ip->minor)->mode = m->mode;
         return 0;
+    }
+    if (request == VT_GETMODE) {
+        struct vt_mode *m = (struct vt_mode*)user_ptr(argp, sizeof(*m));
+        if (!m) return -EFAULT;
+        memset(m, 0, sizeof(*m));
+        m->mode = (char)vt_for_minor(f->ip->minor)->mode;
+        return 0;
+    }
 
     return 0;
 }
