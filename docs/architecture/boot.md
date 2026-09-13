@@ -176,24 +176,34 @@ and the reason is worth keeping:
 > constants and touches no disk. SchFS has no constant to offer — the root
 > object id comes off the uberblock — so that early `namei("/")` builds an inode
 > from an unmounted volume. Nothing complains, because absolute paths never
-> consult cwd: `exec("/bin/init")` works fine. It is the first *relative* lookup
+> consult cwd: an absolute `exec` works fine. It is the first *relative* lookup
 > that fails, and in init that is `open("console")`. No console means no fd
 > 0/1/2, so every shell it spawns exits immediately and init respawns it
 > forever. The symptom is a silent boot that reads like a hang and is not one.
 
-`initcode` then execs `/bin/init`, and [init.md](init.md) takes over.
+`initcode` then execs **`/bin/schinit`**, and [init.md](init.md) takes over.
+There is no fallback path and deliberately no `/bin/init` any more: the older
+hardcoded fork-a-shell PID 1 was unreachable from the day that string changed,
+and an unreachable fallback rots rather than saves.
 
 ## 6. What the screen shows
 
-**The display is not the kernel log.** `cons_serial_only` starts *set*: every
-boot message goes out the UART and nothing goes to the framebuffer. The loader's
-splash therefore survives the whole of boot rather than being wiped a few
-hundred milliseconds in, and `console_takeover()` clears the flag on the first
-`exec()`, when userspace genuinely starts.
+**The kernel log is on screen from the first line that can draw.** `kmain`
+attaches the loader's framebuffer and clears `cons_serial_only` before it does
+anything else, so `pci: 7 devices` and `schfs: mounted` are visible on the
+machine itself.
 
-Nothing is lost — the serial line is where `bootcheck` reads from and where you
-want the messages when something is wrong — and the F8 verbose boot never sets
-the flag, so "show me everything" still works.
+This is the reverse of what the flag was added for, and the reversal was earned.
+The original argument was that a boot which prints a developer's log to the
+screen looks like a hobby project, and it is a good argument — right up until a
+Chromebox with **no serial port** froze at boot showing nothing at all. The whole
+diagnosis had to be made from a photograph of a screen that had been told to stay
+quiet. A tidy boot that cannot be debugged on the hardware it fails on is not a
+trade worth making.
+
+`cons_serial_only` still exists for the case it is now the right answer to: no
+framebuffer from the loader. Then everything goes to the UART and
+`console_takeover()` clears the flag when userspace starts.
 
 ---
 

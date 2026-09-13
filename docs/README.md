@@ -55,7 +55,12 @@ files are.
 
 **Trying to build it** → [guides/building.md](guides/building.md).
 
-**Wondering what happens next** → [plan/1.0.md](plan/1.0.md), which is the finish line, then [plan/README.md](plan/README.md) for the order.
+**Wondering what happens next** → [plan/1.0.md](plan/1.0.md), which is the finish
+line *and* the register of everything half-built. Then
+[plan/README.md](plan/README.md) for the order.
+
+**About to start something new** → the register, first. Nothing new starts while
+it has rows in it, and a row leaves only by being finished or deleted.
 
 **Something is broken and it feels familiar** → [history/](history/). There is a
 good chance it is in there.
@@ -84,7 +89,7 @@ good chance it is in there.
 | | |
 |---|---|
 | [README](plan/README.md) | The three current decisions and the order they happen in. |
-| [1.0.md](plan/1.0.md) | **The finish line.** What 1.0 contains, and what is explicitly deferred past it. |
+| [1.0.md](plan/1.0.md) | **The finish line, and the freeze.** What 1.0 contains, what is deferred, and the register of every half-built thing in the tree. |
 | [foundations.md](plan/foundations.md) | The kernel work everything else is blocked on. |
 | [wayland.md](plan/wayland.md) | The GUI stack, and what gets deleted to make room. |
 | [hybrid.md](plan/hybrid.md) | Moving drivers out of the kernel. |

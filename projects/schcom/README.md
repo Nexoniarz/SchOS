@@ -55,7 +55,15 @@ make schcom-test     # boots it and checks the pixels
 | Unix domain sockets | done |
 | Raw input events — key down/up with modifiers | done |
 | `SCM_RIGHTS` | done — `sendmsg`/`recvmsg`, see [`docs/architecture/networking.md`](../../docs/architecture/networking.md#descriptor-passing) |
+| A shareable memory object | **missing.** A Wayland buffer is a descriptor for memory; a System V segment id is not one. Item 2 of [`docs/plan/foundations.md`](../../docs/plan/foundations.md), and the one thing now standing between this directory and a Wayland compositor. |
 | Mode setting and double buffering | partial — virtio-gpu binds, no modeset API yet |
+
+> **The v0 protocol below is superseded and the code is frozen.** It runs, and
+> it is kept because it is the only thing in the tree that has ever composited
+> anything — but nothing more will be added to it. SchWM and SchDE are referred
+> to throughout and both have been deleted; read those mentions as "the policy
+> module" and "a layer-shell client". See
+> [`docs/plan/wayland.md`](../../docs/plan/wayland.md).
 
 ## Design notes
 

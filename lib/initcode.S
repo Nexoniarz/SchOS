@@ -16,9 +16,10 @@ exit:
   syscall
   jmp exit
 
-// The kernel's very first exec. /bin/init remains as the older, hardcoded
-// fork-a-shell process 1; /bin/schinit is the supervisor that replaced it and
-// reads its jobs from /etc/schinit.
+// The kernel's very first exec. There is no fallback and there deliberately
+// is not one: /bin/init was the older, hardcoded fork-a-shell process 1, it was
+// unreachable from the day this string changed, and an unreachable fallback is
+// a thing that rots rather than a thing that saves you.
 init:
   .string "/bin/schinit"
 

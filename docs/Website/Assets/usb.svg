@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <title>A USB stick</title>
+  <desc>The only medium SchOS is meant to arrive on. There is no installer and
+  no optical drive in the plan -- the stick is the machine's second disk, and on
+  a Chromebox it is the only one that matters.
+
+  Drawn to the same rule as the other marks here: two tones, geometry only, and
+  the accent spent in exactly one place. That place is the activity light,
+  because it is the part of a USB stick that tells you something is happening --
+  the same job the accent does everywhere else in this palette.
+
+  The connector's two contact windows are real holes (fill-rule evenodd) rather
+  than shapes filled with the background colour, so the mark survives being put
+  on a surface that is not the page background.</desc>
+
+  <g fill="#3C2E85">
+    <path fill-rule="evenodd" d="M70 14 h60 v58 h-60 Z
+                                 M82 30 h13 v26 h-13 Z
+                                 M105 30 h13 v26 h-13 Z"/>
+    <rect x="62" y="72" width="76" height="15" rx="3"/>
+    <rect x="54" y="87" width="92" height="99" rx="12"/>
+  </g>
+
+  <g fill="#7C5CFF">
+    <circle cx="100" cy="162" r="9"/>
+  </g>
+</svg>

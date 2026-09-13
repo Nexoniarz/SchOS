@@ -59,11 +59,11 @@ vga_fb_phys(void)
 // the PCI display driver binds much later, and the console has to be able to
 // draw long before that.
 //
-// Deliberately does NOT clear the screen. The loader has already drawn the
-// splash, and wiping it here is what produced the old two-act boot: a purple
-// splash for an instant, then an abrupt cream screen filling with log lines.
-// The splash stays up for the whole of boot, and console_takeover() clears it
-// exactly once, when userspace starts and the display changes owner.
+// Deliberately does NOT clear the screen: whoever wants the framebuffer cleared
+// says so, and this function is only about where it is. kmain clears it once,
+// right after attaching the loader's scanout, and the kernel log runs on screen
+// from there -- see cons_serial_only in kernel/core/console.c for why the
+// splash no longer survives the whole boot.
 void
 vga_fb_init(uint64 phys_addr)
 {

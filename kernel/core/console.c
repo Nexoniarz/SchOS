@@ -32,11 +32,16 @@ int panicked = 0;
 // user is looking at is showing them a developer's log, and that single fact
 // is most of what makes an OS look like a hobby project.
 //
-// Nothing is lost: every one of those lines still goes out the UART, which is
-// where tools/bootcheck.ps1 reads them from and where you want them when
-// something goes wrong. console_takeover() clears this once userspace is up
-// and the display genuinely belongs to the console. The F8 verbose boot never
-// sets it, so "show me everything" still works.
+// **That argument lost to a machine with no serial port.** A Chromebox froze at
+// boot showing nothing, and there was no UART to ask -- so the whole diagnosis
+// had to come from a photograph of a screen that had been told to stay quiet.
+// A log nobody can read is not a tidy boot, it is an undebuggable one.
+//
+// So kmain clears this on its first lines, as soon as the loader's framebuffer
+// is attached (kernel/core/main.c). What the flag still does is cover the case
+// where there is no framebuffer to attach: it stays set, everything goes to the
+// UART, and console_takeover() clears it when userspace starts. The F8 verbose
+// boot never set it either.
 int cons_serial_only = 1;
 extern void gfx_screen_reset(void);
 

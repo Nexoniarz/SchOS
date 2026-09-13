@@ -282,7 +282,7 @@ header.top {
 }
 .card h3 { font-size: 1.05rem; font-weight: 700; }
 .card p { color: var(--dim); font-size: 0.925rem; margin: 0; max-width: none; }
-.card .tag {
+.tag {
   align-self: flex-start;
   font-family: var(--mono);
   font-size: 0.68rem;
@@ -293,9 +293,9 @@ header.top {
   border: 1px solid var(--line);
   color: var(--dim);
 }
-.card .tag.runs   { color: var(--ok);   border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
-.card .tag.partial{ color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
-.card .tag.planned{ color: var(--dim); }
+.tag.runs   { color: var(--ok);   border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.tag.partial{ color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.tag.planned{ color: var(--dim); }
 
 /* ---- numbers ------------------------------------------------------- */
 
@@ -595,3 +595,98 @@ footer .note a { color: var(--accent); }
 
 /* The two notes sit below the identity line, not beside it. */
 footer .wrap { row-gap: 1.5rem; }
+
+
+/* ---- the download page --------------------------------------------- */
+/*
+ * Same components as the front page, arranged for a page with one job. The
+ * hero here is a two-column split rather than a pitch: the action on the left,
+ * and immediately beside it the thing a download page usually buries, which is
+ * what this has actually been run on.
+ */
+
+.getit .wrap { align-items: start; }
+.getit h1 { font-size: clamp(2rem, 1.5rem + 2.4vw, 3.1rem); }
+.getit p  { color: var(--dim); }
+
+h2.small {
+  font-size: clamp(1.15rem, 1rem + 0.6vw, 1.4rem);
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+.getpanel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: clamp(1.25rem, 3vw, 1.75rem);
+}
+.getpanel p { font-size: 0.92rem; margin: 0.85rem 0 0; }
+
+/* Not a data table -- a two-column list of claims, where the claim on the
+   right is the whole content and should line up down the page. */
+.support {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1.25rem;
+  font-size: 0.9rem;
+}
+.support td { padding: 0.55rem 0; border-top: 1px solid var(--line); }
+.support tr:first-child td { border-top: 0; }
+.support td:last-child { text-align: right; white-space: nowrap; }
+.dimtext { color: var(--dim); }
+
+.getit .filemeta {
+  margin-top: 1.25rem;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--dim);
+}
+.fineprint, .getpanel .fineprint, .card .fineprint {
+  color: var(--dim);
+  font-size: 0.82rem;
+  line-height: 1.65;
+}
+
+/* Two columns rather than as-many-as-fit: these two are a pair to be compared,
+   and a three-up row would put the destructive one somewhere it reads as an
+   equal option. */
+.cards.two { grid-template-columns: repeat(auto-fit, minmax(21rem, 1fr)); }
+
+/* A command you are meant to type, as opposed to output you are meant to read
+   -- which is what .console is for. The prompt is dim because it is not part
+   of what you type, and the part to substitute is the accent, because that is
+   the only decision in the line. */
+.cmd {
+  margin: 1.1rem 0 0;
+  padding: 0.8rem 0.9rem;
+  background: #090B0F;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.8;
+  color: var(--fg);
+  overflow-x: auto;
+}
+.cmd.block { margin-top: 2.5rem; font-size: 0.82rem; padding: 1.1rem 1.2rem; }
+.cmd .p { color: var(--dim); user-select: none; }
+.cmd .v { color: var(--accent); }
+.cmd .c { color: var(--dim); }
+
+/* The closing band on the front page. Same two-column shape as the crash
+   section, so the page ends the way it turns: a mark on the left, the thing to
+   do on the right. */
+.getband { border-top: 1px solid var(--line); }
+.getband .wrap {
+  display: grid;
+  grid-template-columns: clamp(5rem, 10vw, 8rem) minmax(0, 1fr);
+  gap: clamp(1.5rem, 4vw, 3rem);
+  align-items: center;
+}
+.getband img { width: 100%; height: auto; display: block; }
+.getband .readerlink { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+@media (max-width: 40rem) {
+  .getband .wrap { grid-template-columns: 1fr; }
+  .getband img { width: 5rem; }
+}

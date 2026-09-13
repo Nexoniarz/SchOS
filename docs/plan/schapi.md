@@ -54,7 +54,7 @@ So, for SchOS:
 
 ```
     ┌──────────────────────────────────────────────┐
-    │  applications, SchWM, SchDE                  │
+    │  applications, Schcom and its clients        │
     ├──────────────────────────────────────────────┤
     │  SchAPI          │  POSIX / Linux personality│   ← THE STABLE BOUNDARY
     ├──────────────────┴───────────────────────────┤

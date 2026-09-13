@@ -9,6 +9,11 @@ leaves — deleted from here, rewritten as a description in
 > It draws a finish line and puts most of the work below on the far side of it.
 > **Anything not named there is not being worked on**, and the documents in this
 > directory describe more than 1.0 contains.
+>
+> It also holds **[the register of unfinished work](1.0.md#the-freeze-and-the-register-of-unfinished-work)**,
+> which is the one place anything half-built is listed. No new capability starts
+> until that register is empty, and a row leaves it only by being finished or by
+> being deleted from the tree.
 
 ---
 
@@ -18,7 +23,7 @@ Taken together, because they turn out to need the same foundation.
 
 | | |
 |---|---|
-| **[wayland.md](wayland.md)** | The GUI stack becomes Wayland. SchWM and SchDE are deleted; Schcom survives and changes its wire format. |
+| **[wayland.md](wayland.md)** | The GUI stack becomes Wayland. SchWM and SchDE are **deleted** — actually gone from the tree, not marked; Schcom survives and changes its wire format. |
 | **[hybrid.md](hybrid.md)** | The kernel becomes hybrid — drivers move out into userspace processes, starting with the GPU. **Partly built**: all four mechanisms exist and the GPU driver already runs outside the kernel. |
 | ~~init.md~~ | **Built.** PID 1 is now a role the kernel refills; the description moved to [../architecture/init.md](../architecture/init.md). |
 

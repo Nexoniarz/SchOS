@@ -3,13 +3,18 @@
 Schcom survives and changes its wire format. SchWM and SchDE are deleted. What
 follows is why that is not a retreat, and what it costs.
 
-Blocked on [foundations.md](foundations.md), items 1–4.
+Blocked on [foundations.md](foundations.md), items 1–4. **Item 1 is built** —
+descriptor passing, without which no Wayland client can hand over a buffer. Item
+2, a shareable memory object, is the next thing it stops at.
 
 ---
 
-## What is deleted
+## What was deleted
 
-`projects/schwm/` and `projects/schde/`. Both are README-only; no code is lost.
+`projects/schwm/` and `projects/schde/`, both README-only; no code was lost. They
+are **gone from the tree now** rather than marked for deletion — a directory that
+has said "to be deleted" for months is a corner, not a decision. The arguments
+each made are kept below, because they are the part worth keeping.
 
 ### SchWM is not abandoned — Wayland dissolves it
 
@@ -19,7 +24,7 @@ that the compositor *is* the window manager**: there is no protocol by which a
 second process places another's windows, and every attempt to add one has been a
 private extension.
 
-So the argument in `projects/schwm/README.md` —
+So SchWM's own argument —
 
 > *"Compositing is mechanical and must never stall: it runs every frame and a
 > mistake there is a frozen screen. Window management is policy, full of special
@@ -31,11 +36,15 @@ Schcom**, not a process boundary: policy in its own file behind its own
 interface. Do not keep it in its own process, because the protocol to talk to it
 does not exist.
 
-### SchDE is re-sited rather than deleted
+### SchDE is re-sited rather than abandoned
 
 A panel, a launcher and a wallpaper are ordinary Wayland clients using
 `wlr-layer-shell` — MIT, an XML file, no dependency. They need no directory of
-their own until one of them is written.
+their own until one of them is written. SchDE's other observation stands on its
+own and is recorded here so it does not go with the directory: **a GUI terminal
+is not the kernel console with a window around it.** The console parses ANSI
+because it draws straight to the framebuffer; a terminal client parses ANSI
+itself and renders it with proportional-capable text. The two share no code.
 
 ### `projects/schinst/` stays
 

@@ -1,18 +1,41 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The website
 
-Five files and a folder of marks. No build step, no dependencies, no
+Six files and a folder of marks. No build step, no dependencies, no
 framework — open `index.html` and it works, including from a `file://` URL.
 
 ```
 index.html    the front page
+download.html get it, write it to a stick, or build it
 docs.html     the documentation reader
 style.css     the palette, transcribed from include/theme.h
 app.js        the front page: the boot log types, sections fade in
 docs.js       the Markdown renderer and the doc index
 Assets/       shift.svg (logo), uberblock.svg (SchFS), guru.svg (PSOGM),
-              pride.svg
+              usb.svg (downloads), pride.svg
 ```
+
+## The download page
+
+`download.html` links to `releases/schos.iso`, a path relative to this
+directory. **Nothing puts a file there** — the ISO is 62 MB and does not belong
+in the repository — so the link is dead until a build is dropped next to the
+site:
+
+```sh
+make iso
+mkdir -p docs/Website/releases && cp schos.iso docs/Website/releases/
+```
+
+The page is written so that this is the only thing that needs doing, and so that
+nothing on it is a promise the tree cannot keep. In particular the support table
+says **one real machine, under test** rather than listing hardware, because one
+Chromebox is the entire bare-metal record and a compatibility list would be
+fiction. When that changes, change the table; do not soften the wording.
+
+The `dd` command is split across two lines on purpose. It was one long line
+first, and the card clipped it at `conv=` — a destructive command that can
+scroll half of itself out of view is a good way to take somebody's disk.
 
 ## The docs reader
 
