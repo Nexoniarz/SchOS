@@ -10,6 +10,18 @@
 
 include ../mk/port.mk
 
+# Applets SchOS provides itself, which toybox must not link over.
+#
+# The two collide by name, and the collision is worse than a duplicate: the
+# applets are hard links to one multicall binary, so whichever install runs
+# second wins *for all 236 of them*. Installing first-party ping over the
+# applet replaced the shared inode and every applet became ping; installing
+# the applet over first-party ping put it back and lost the real one.
+#
+# SchOS's ping talks to its own lwIP stack and knows there is no resolver yet.
+# toybox's would be the wrong answer even if it worked.
+TOYBOX_SKIP = ping
+
 TOYBOX_VERSION := 0.8.12
 TOYBOX_URL     := http://landley.net/toybox/downloads/toybox-$(TOYBOX_VERSION).tar.gz
 TOYBOX_SHA256  := ad88a921133ae2231d9f2df875ec0bd42af4429145caea7d7db9e02208a6fd2e
@@ -67,6 +79,7 @@ $(BUILDDIR)/toybox.installed: $(BUILDDIR)/toybox | $(SYSROOT)/bin
 	cp $< $(SYSROOT)/bin/toybox
 	chmod 755 $(SYSROOT)/bin/toybox
 	@for a in $$($(BUILDDIR)/toybox); do \
+	    case " $(TOYBOX_SKIP) " in *" $$a "*) continue ;; esac; \
 	    rm -f $(SYSROOT)/bin/"$$a"; \
 	    ln $(SYSROOT)/bin/toybox $(SYSROOT)/bin/"$$a" 2>/dev/null \
 	      || cp $< $(SYSROOT)/bin/"$$a"; \
