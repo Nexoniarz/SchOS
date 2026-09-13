@@ -76,6 +76,8 @@ int  gfx_rows(void);
 // For the text layer in kernel/dev/vt.c: one cell with its own colours, and
 // a screen scroll that leaves the cursor alone.
 void gfx_draw_cell(int col, int row, uchar glyph, uint32 fg, uint32 bg);
+// A filled rectangle in pixels, with the per-pixel checks hoisted out.
+void gfx_fill(int x, int y, int w, int h, uint32 color);
 void gfx_scroll_up(uint32 bg);
 void gfx_cursor_get(int *col, int *row);
 void gfx_cursor_set(int col, int row);

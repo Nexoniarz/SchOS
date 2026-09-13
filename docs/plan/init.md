@@ -143,10 +143,31 @@ silent loop. The crash screen is the correct place for this to arrive.
 
 ## Milestones
 
+**I0 and I1 are built.** `schinit` is 520 lines with no parser and no
+allocation; `schinitd` holds the manifests. `kill 3` produces:
+
+```
+schinitd: 2 job(s) loaded, generation 1
+schinitd: adopting os.schos.console-shell
+schinitd: adopting os.schos.tty2-shell
+schinitd: ready
+```
+
+— and `/proc/schinit` is byte-identical across the restart, same pids, same
+cookies, same start times. The shell the user was typing into never noticed.
+
+The first attempt at I1 got this wrong in the instructive way: PID 1 published
+the table and `schinitd` never read it, so the restarted supervisor started
+everything a *second* time. Two console shells on one terminal, which is the
+split-brain this plan rejects the two-init scheme for, reached by a different
+road. Publishing state is only half of it; the other half is coming back and
+believing it.
+
+
 | | |
 |---|---|
-| **I0** | Split the program. PID 1 supervises one child; `schinitd` does everything else. Jobs still forked by PID 1. |
-| **I1** | `/proc/schinit`, written and read back. Kill `schinitd` by hand and watch it return without disturbing a single job. |
+| **I0** ✅ | Split the program. PID 1 supervises one child; `schinitd` does everything else. Jobs still forked by PID 1. |
+| **I1** ✅ | `/proc/schinit`, written and read back. Kill `schinitd` by hand and watch it return without disturbing a single job. |
 | **I2** | The heartbeat both ways, with a `sysrq` key that wedges `schinitd` on purpose so the timeout path is exercised rather than assumed. |
 | **I3** | `proc_reincarnate()` and the ladder, with a `sysrq` key that kills PID 1 on purpose. |
 

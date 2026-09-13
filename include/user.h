@@ -65,6 +65,11 @@ int geteuid(void);
 int nanosleep(void*);
 int mprotect(void*, uint64, int);
 int ioctl(int, uint64, void*);
+// Declared at file scope, not inside the prototype: struct pollfd lives in
+// posix.h, and a tag first seen in a parameter list is scoped to that list --
+// so the prototype would describe a different, incompatible type.
+struct pollfd;
+int poll(struct pollfd*, int, int);
 
 // Attributes on a file, and the index over them. Only SchFS carries these;
 // anything else answers EOPNOTSUPP.

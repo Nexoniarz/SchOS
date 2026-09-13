@@ -350,6 +350,9 @@ struct statfs {
 #define FALLOC_FL_KEEP_SIZE 1
 
 // poll(2) event bits (Linux values)
+// waitpid() options. The kernel tests `options & 1`; this is that bit, named.
+#define WNOHANG   0x001
+
 #define POLLIN    0x001
 #define POLLPRI   0x002
 #define POLLOUT   0x004
