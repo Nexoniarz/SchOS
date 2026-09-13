@@ -127,15 +127,22 @@ gen_meminfo(struct sbuf *sb)
   sb_kv(sb, "SwapFree:       ", 0, "kB");
 }
 
+
+void gen_schinit(struct sbuf *sb);   /* defined at the end of this file */
+
 static void
 gen_uptime(struct sbuf *sb)
 {
-  uint t = uptime();            // timer ticks, HZ of them per second
-  uint frac = (t % HZ) * 100 / HZ;   // hundredths, whatever HZ happens to be
-  sb_putu(sb, t / HZ);
+  // From the TSC, not from the tick count -- see monotonic() in
+  // kernel/core/time.c. A tick lost while interrupts were disabled is lost
+  // forever, so anything derived from ticks runs slow under load and never
+  // catches up. This is the number people check when they suspect that.
+  uint64 sec, usec;
+  monotonic(&sec, &usec);
+  sb_putu(sb, (uint)sec);
   sb_putc(sb, '.');
-  sb_putu(sb, frac / 10);
-  sb_putu(sb, frac % 10);
+  sb_putu(sb, (uint)(usec / 100000));
+  sb_putu(sb, (uint)((usec / 10000) % 10));
   sb_puts(sb, " 0.00\n");       // idle time: not tracked
 }
 
@@ -425,6 +432,7 @@ proc_gen_global(int id, char *buf, int cap)
   case PROC_PCI:         sb.len = pci_info(buf, PROC_BUFSZ); break;
   // Likewise irq.c: it owns the table, so it renders it.
   case PROC_INTERRUPTS:  sb.len = irq_info(buf, PROC_BUFSZ); break;
+  case 16:               gen_schinit(&sb);       break;
   // And likewise net.c, which is the only file here allowed to include lwIP's
   // headers -- reaching into the stack from this one would put them on every
   // kernel file's include path.
@@ -519,4 +527,57 @@ procwrite(struct inode *ip, uint64 off, char *src, int n)
   if (ip->minor != PROC_SYSRQ)
     return -1;
   return proc_write_sysrq(0, (uint64)src, (uint)n);
+}
+
+// ---------------------------------------------------------------------------
+// /proc/schinit -- the job table
+// ---------------------------------------------------------------------------
+//
+// docs/plan/init.md part 2. PID 1 writes this whenever the table changes and
+// anyone may read it; a supervisor that has just been restarted reads it back
+// and knows what is running without having started any of it.
+//
+// The kernel holds the text and does not interpret it. That is deliberate: a
+// procfs generator runs in the kernel, and walking PID 1's memory to answer a
+// read would put this file's format into the kernel, where it would then have
+// to be kept in step with a userspace program. Instead the kernel is a
+// pinboard -- PID 1 knows the format and knows when it changed.
+//
+// procfs rather than a file on disk for four reasons: it survives a read-only
+// root, it survives a full disk, it costs no I/O, and it is already the
+// pattern this kernel uses for exactly this kind of question.
+
+#define SCHINIT_TABLE_MAX 2048
+
+static char schinit_table[SCHINIT_TABLE_MAX];
+static int  schinit_table_len;
+
+int
+proc_write_schinit(int user_src, uint64 src, uint n)
+{
+  if (n > SCHINIT_TABLE_MAX)
+    n = SCHINIT_TABLE_MAX;
+
+  // A write replaces the table rather than appending to it. There is one
+  // writer and it always sends the whole thing, so append would only be a way
+  // to accumulate stale rows.
+  if (user_src) {
+    if (copy_from_user(schinit_table, src, n) < 0)
+      return -EFAULT;
+  } else {
+    memmove(schinit_table, (char *)src, n);
+  }
+  schinit_table_len = (int)n;
+  return (int)n;
+}
+
+void
+gen_schinit(struct sbuf *sb)
+{
+  if (schinit_table_len == 0) {
+    sb_puts(sb, "generation 0\nsupervisor 0\n");
+    return;
+  }
+  for (int i = 0; i < schinit_table_len; i++)
+    sb_putc(sb, schinit_table[i]);
 }

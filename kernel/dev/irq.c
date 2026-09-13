@@ -269,5 +269,34 @@ irq_info(char *buf, int cap)
       off = emit(buf, cap, off, " [spurious]");
     off = emit(buf, cap, off, line[irq].level_low ? " level\n" : " edge\n");
   }
+
+  // How many timer interrupts were lost.
+  //
+  // The clock does not depend on this any more -- kernel/core/time.c reads the
+  // TSC -- but that makes lost ticks *invisible* rather than harmless, and
+  // they are not harmless: the scheduler preempts on them, and a machine
+  // dropping them is a machine spending too long with interrupts disabled.
+  //
+  // Twice now that has been diagnosed from the outside, by noticing a clock
+  // running slow, which is a terrible way to find out. This is the number to
+  // look at instead: expected is elapsed time times HZ, and the gap is how
+  // many the machine did not take.
+  {
+    uint64 sec, usec;
+    monotonic(&sec, &usec);
+    uint64 expect = sec * HZ + (usec * HZ) / 1000000;
+    uint64 got    = ticks;
+    off = emit(buf, cap, off, "\ntimer: ");
+    off = emit_dec(buf, cap, off, got, 0);
+    off = emit(buf, cap, off, " ticks taken, ");
+    off = emit_dec(buf, cap, off, expect, 0);
+    off = emit(buf, cap, off, " expected");
+    if (expect > got + HZ) {
+      off = emit(buf, cap, off, " -- LOSING ");
+      off = emit_dec(buf, cap, off, expect - got, 0);
+      off = emit(buf, cap, off, ", interrupts are off too long somewhere");
+    }
+    off = emit(buf, cap, off, "\n");
+  }
   return off;
 }

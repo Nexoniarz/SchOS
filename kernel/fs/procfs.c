@@ -87,6 +87,7 @@ static const struct global_file globals[] = {
   { "filesystems", 8  },
   { "schfs",       9  },
   { "sysrq",       10 },
+  { "schinit",     16 },
   { "pci",         11 },
   { "interrupts",  12 },
   { "devices",     13 },
@@ -253,11 +254,13 @@ procfs_iload(struct inode *ip)
   ip->valid = 1;
   ip->nlink = 1;
   ip->major = ip->minor = 0;
-  // Read-only, with one exception: /proc/sysrq is the deliberate write target
-  // (`echo c > /proc/sysrq` to crash on purpose). Marking everything 2 made
-  // filewrite() refuse it with "permission denied", which the USB suite
-  // caught immediately -- three of its checks drive the disk through sysrq.
-  ip->rwmode = (INO_IS_GLOBAL(ino) && (ino & 0xFF) == 10) ? 3 : 2;
+  // Read-only, with two exceptions: /proc/sysrq is the deliberate write target
+  // (`echo c > /proc/sysrq` to crash on purpose), and /proc/schinit is where
+  // PID 1 publishes its job table. Marking everything 2 made filewrite()
+  // refuse with "permission denied", which the USB suite caught immediately --
+  // three of its checks drive the disk through sysrq.
+  ip->rwmode = (INO_IS_GLOBAL(ino) &&
+                ((ino & 0xFF) == 10 || (ino & 0xFF) == 16)) ? 3 : 2;
   ip->showmode = 1;
   ip->atime = ip->mtime = ip->ctime = 0;
 
@@ -331,6 +334,12 @@ procfs_write(struct inode *ip, int user_src, uint64 src, uint64 off, uint n)
   // generators. Everything else is read-only, and says so.
   if (INO_IS_GLOBAL(ip->inum) && (ip->inum & 0xFF) == 10)
     return proc_write_sysrq(user_src, src, n);
+  // /proc/schinit is the job table, and PID 1 is the one that knows it. The
+  // kernel holds the text rather than generating it: walking another
+  // process's memory to answer a read is not something a procfs generator
+  // should be doing, and PID 1 already knows when the table changed.
+  if (INO_IS_GLOBAL(ip->inum) && (ip->inum & 0xFF) == 16)
+    return proc_write_schinit(user_src, src, n);
   (void)off;
   return -EROFS;
 }

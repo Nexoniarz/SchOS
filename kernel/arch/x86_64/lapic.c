@@ -78,6 +78,7 @@ lapicw(int index, int value)
 
 uint   lapic_timer_hz;      // measured LAPIC timer counts per second
 uint64 tsc_hz;              // measured TSC cycles per second
+uint64 boot_tsc;            // the TSC when calibration finished
 
 static void
 calibrate_timers(void)
@@ -115,6 +116,11 @@ calibrate_timers(void)
   // TCCR counts down, so elapsed counts are start minus end.
   lapic_timer_hz = (uint)(((uint64)(lap0 - lap1) * 1000000) / us);
   tsc_hz         = ((tsc1 - tsc0) * 1000000) / us;
+
+  // Where the clock starts. Everything the system reports as elapsed time is
+  // measured from here, against the TSC, rather than by counting timer
+  // interrupts -- see kernel/core/time.c.
+  boot_tsc = tsc1;
 
   // If the measurement came back implausible -- no LAPIC, a hypervisor that
   // stops the counter, a PIT that never raises its output -- fall back to the

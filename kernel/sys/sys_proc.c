@@ -392,11 +392,10 @@ addr_t sys_getrusage(void)
     argint(0, &who);
     if (argptr(1, (char**)&ru, sizeof(*ru)) < 0) return -1;
     memset(ru, 0, sizeof(*ru));
-    acquire(&tickslock);
-    uint xt = ticks;
-    release(&tickslock);
-    ru->ru_utime.tv_sec  = (long)(xt / HZ);
-    ru->ru_utime.tv_usec = (long)((xt % HZ) * (1000000 / HZ));
+    uint64 rsec, rusec;
+    monotonic(&rsec, &rusec);
+    ru->ru_utime.tv_sec  = (long)rsec;
+    ru->ru_utime.tv_usec = (long)rusec;
     return 0;
 }
 
@@ -408,14 +407,15 @@ addr_t sys_times(void)
         struct tms *t = (struct tms*)user_ptr(bufaddr, sizeof(*t));
         if (t) memset(t, 0, sizeof(*t));
     }
-    acquire(&tickslock);
-    uint xt = ticks;
-    release(&tickslock);
-    // Scaled to USER_HZ, not returned raw. musl answers sysconf(_SC_CLK_TCK)
-    // with 100 unconditionally, so a shell's `time` builtin divides whatever
-    // this returns by 100 -- handing it the internal tick count is only right
-    // while HZ happens to equal 100, and silently wrong the day it does not.
-    return (addr_t)((uint64)xt * USER_HZ / HZ);
+    // USER_HZ units, measured from the TSC.
+    //
+    // musl answers sysconf(_SC_CLK_TCK) with 100 unconditionally, so a shell's
+    // `time` builtin divides whatever this returns by 100. Deriving it from
+    // the tick count made `time` under-report whenever ticks were being lost
+    // -- which is how a 20-second command came to print 3.12s.
+    uint64 tsec, tusec;
+    monotonic(&tsec, &tusec);
+    return (addr_t)(tsec * USER_HZ + (tusec * USER_HZ) / 1000000);
 }
 
 addr_t sys_sysinfo(void)
@@ -425,10 +425,10 @@ addr_t sys_sysinfo(void)
     struct sysinfo *si = (struct sysinfo*)user_ptr(bufaddr, sizeof(*si));
     if (!si) return -EFAULT;
     memset(si, 0, sizeof(*si));
-    acquire(&tickslock);
-    uint xt = ticks;
-    release(&tickslock);
-    si->uptime    = (long)(xt / HZ);
+    // TSC, like everything else that reports elapsed time.
+    uint64 upsec, upusec;
+    monotonic(&upsec, &upusec);
+    si->uptime    = (long)upsec;
     // Real values: PHYSTOP is the top of usable physical memory and the page
     // allocator knows exactly how much of it is still on the free list. These
     // used to be the constants 256MB/128MB, invented and always wrong.

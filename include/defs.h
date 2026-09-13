@@ -49,6 +49,9 @@ extern uint     vt_chord_base;
 struct vt      *vt_for_minor(int minor);
 extern uint     lapic_timer_hz;   // measured, kernel/arch/x86_64/lapic.c
 extern uint64   tsc_hz;
+extern uint64   boot_tsc;
+void            monotonic(uint64 *sec, uint64 *usec);
+int             proc_write_schinit(int user_src, uint64 src, uint n);
 void            cprintf(char*, ...);
 
 // A log line: the serial port only, never the display.
