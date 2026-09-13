@@ -1052,6 +1052,30 @@ OVMF_DRIVES = -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) \
 # whenever /dev/kvm exists -- see QEMU_ACCEL. This target differs only in
 # insisting on it, which is what you want when the point is to find out why the
 # host has no /dev/kvm rather than to quietly get a slow machine.
+# Source-level debugging, which the tree had no way to do.
+#
+# QEMU carries a gdb stub and it costs nothing to expose: -S holds the machine
+# before its first instruction, -gdb waits for a connection. Attach and you get
+# breakpoints, single-stepping and symbols in kernel code -- including the
+# early boot the crash screen cannot reach and the serial console has not
+# started for.
+#
+#   terminal 1:  make qemu-gdb
+#   terminal 2:  gdb build/kernel/kernel
+#                (gdb) target remote :26000
+#                (gdb) break kmain
+#                (gdb) continue
+#
+# .gdbinit in the repo root does the connecting, so `gdb` alone is enough if
+# gdb is allowed to load it -- see the file for the one line that needs.
+GDBPORT ?= 26000
+
+qemu-gdb: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
+	@echo "waiting for gdb on port $(GDBPORT) -- attach, then 'continue'"
+	$(QEMU) -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_INPUT) $(QEMU_ACCEL) $(QEMU_NET) \
+	    $(OVMF_DRIVES) -m 1G -smp 1 -machine pc-i440fx-9.2 \
+	    -S -gdb tcp::$(GDBPORT)
+
 qemu-kvm: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 	$(QEMU) -enable-kvm -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_INPUT) $(QEMU_NET) -cpu host \
 	    $(OVMF_DRIVES) -m 1G -smp $(SMP) -machine pc-i440fx-9.2
