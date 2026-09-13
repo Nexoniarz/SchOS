@@ -328,6 +328,56 @@ fill(const char *cmd)
   return sb.len;
 }
 
+// --- the console key --------------------------------------------------------
+//
+// Ctrl-G runs the debugger with no filesystem, no shell and no client program,
+// which is what makes it available *during boot* rather than once userspace is
+// up. docs/plan/debugger.md calls this level 0, and it is the level that
+// matters when the thing you are debugging is the boot.
+//
+// It cannot do the work in the interrupt handler, though, and the reason is
+// worth stating because the neighbouring Ctrl-P does exactly that. procdump()
+// reads the process table with no lock held, deliberately: a lock is a way to
+// hang while reporting a hang. The views cannot follow that rule -- they read
+// free lists and socket tables that are meaningless torn -- so they take locks,
+// and taking a lock from an interrupt handler deadlocks against whatever was
+// interrupted while holding it.
+//
+// So the key *requests* and a kernel thread *performs*. The cost is that a
+// scheduler too wedged to run a thread will not answer; Ctrl-P still does, and
+// that division is the honest one.
+static int dbg_wanted;
+
+void
+dbg_request_dump(void)
+{
+  dbg_wanted = 1;
+  wakeup(&dbg_wanted);
+}
+
+static void
+dbg_thread(void)
+{
+  for (;;) {
+    acquire(&dbglock);
+    while (!dbg_wanted)
+      sleep(&dbg_wanted, &dbglock);
+    dbg_wanted = 0;
+    release(&dbglock);
+
+    cprintf("\n--- debug views, requested from the console ---\n");
+    dbg_dump_all();
+  }
+}
+
+void
+dbg_thread_start(void)
+{
+  if (!dbginit) { initlock(&dbglock, "dbg"); dbginit = 1; }
+  if (kthread_create(dbg_thread, "dbgd") < 0)
+    cprintf("dbg: no kernel thread; Ctrl-G will not work\n");
+}
+
 void
 dbg_dump_all(void)
 {

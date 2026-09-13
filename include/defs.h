@@ -373,6 +373,8 @@ int             watch_trap(struct trapframe *tf);
 
 // dbg.c -- /dev/dbg, the introspection registry. See include/dbg.h.
 int             dbg_read(struct inode*, uint64, char*, int);
+void            dbg_request_dump(void);
+void            dbg_thread_start(void);
 int             dbg_write(struct inode*, uint64, char*, int);
 
 // klog.c -- the kernel log that outlives the kernel. See include/klog.h.

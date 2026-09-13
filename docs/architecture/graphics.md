@@ -179,16 +179,35 @@ you it stopped — which is both truer and much less alarming.
 face that is obviously a cartoon, then the facts. Whoever is reading this is
 already having a bad time.
 
-**It says considerably more than it needs to.** The screen is the only artefact
-of a panic — no core dump, no log to go back to — so everything cheap to collect
-is collected: stop code, fault address, which CPU, which process, how far into
-the boot, where the kernel is loaded, and a call chain. Anything left out is
-gone. All of it goes to the serial line in the same order, which is what
-`bootcheck` reads and what you get when the crash happens before there is a
-framebuffer at all.
+**It says considerably more than it needs to.** Everything cheap to collect is
+collected: stop code, fault address, which CPU, which process, how far into the
+boot, where the kernel is loaded, and a call chain — and since
+[debugging.md](debugging.md)'s symbol table, the call chain is *names*:
+`panic+0x5f`, `proc_sysrq_cmd+0xb3`, `sys_writev+0x12b`. All of it goes to the
+serial line in the same order, which is what `bootcheck` reads and what you get
+when the crash happens before there is a framebuffer at all.
 
 Once painted, `panicked` is set and `consputc` spins rather than writing, so
 nothing can scribble over the report.
+
+### It is no longer the only copy
+
+This screen used to be the only artefact of a panic — this file said so, and so
+did `panic.c`'s own header. That stopped being true when the kernel log started
+outliving the kernel, and the closing lines changed to match:
+
+```
+This report is in /proc/kmsg after a restart.
+schdbg, or Ctrl-G on the console, asks more.
+PSOGM  --  Purple Screen of Guru Meditation
+```
+
+The first line replaced an `addr2line` command, which the call chain no longer
+needs. It is the more useful instruction by a wide margin, and it is the one
+nobody would guess: **restart and read it** beats photographing the screen.
+
+The QR code below is still drawn, and still earns its place — it is the only
+channel that works when the machine will not come back at all.
 
 ### The QR code
 

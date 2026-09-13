@@ -2,6 +2,7 @@
 #include "types.h"
 #include "defs.h"
 #include "klog.h"
+#include "dbg.h"
 #include "vt.h"
 #include "kbd.h"   /* KEY_VT_SWITCH -- the terminal-switch chords */
 #include "gfx.h"
@@ -459,6 +460,19 @@ consoleintr(int (*getc)(void))
     // aid that works when everything else has stopped responding.
     if (c == C('P')) {
       procdump();
+      continue;
+    }
+
+    // Ctrl-G: every debug view, on the console.
+    //
+    // The same thing `sysrq g` and `schdbg all` produce, reachable with no
+    // filesystem mounted and no shell running -- which is the point. It only
+    // asks; a kernel thread does the work, because the views take locks and
+    // this is an interrupt handler. See dbg_request_dump().
+    if (c == C('G')) {
+      release(&input_lock);
+      dbg_request_dump();
+      acquire(&input_lock);
       continue;
     }
 

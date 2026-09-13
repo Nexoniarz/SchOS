@@ -217,6 +217,12 @@ kmain(uint32 fb_addr)
   // until mpmain() below enters the scheduler.
   netinit();
   if (boot_verbose) cprintf("verbose boot: netinit done\n");
+  // The debugger's own thread, for the same reason netinit's comes after
+  // sinit: kthread_create needs a usable process table. From here on Ctrl-G
+  // on the console answers, with no filesystem mounted and nothing in
+  // userspace started -- which is the whole point of putting it this early.
+  dbg_thread_start();
+  if (boot_verbose) cprintf("verbose boot: dbg thread started\n");
   mpmain();
 }
 

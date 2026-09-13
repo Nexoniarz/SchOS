@@ -497,16 +497,25 @@ paint(char *reason, addr_t *pcs, int npcs)
     trace_line(line, sizeof(line), i, pcs[i]);
     gfx_text_at(vx - 3 * cw, y, line, PSOGM_FG);
     y += ch;
-    if (y > sh - ch * 5)
+    if (y > sh - ch * 6)
       break;
   }
 
-  // Two closing lines, bottom left: what to do with the numbers above, and
-  // what this screen is called, so it can be searched for by name. Shortened
-  // from the full command line, which at 62 characters ran under the QR card.
-  gfx_text_at(left, sh - ch * 3,
-              "Resolve:  addr2line -e kernel <address>", PSOGM_DIM);
-  gfx_text_at(left, sh - ch * 3 + ch + 4,
+  // Three closing lines, bottom left. The first used to be an addr2line
+  // command, which the call chain above no longer needs -- it prints names.
+  //
+  // What replaces it is the thing nobody would guess: **this screen is no
+  // longer the only copy.** The log survives into the next boot (see
+  // include/klog.h), so the right instruction on a crash screen is now
+  // "restart and read it" rather than "photograph this".
+  //
+  // Kept under about 45 characters each: the QR card is on the right, and the
+  // 62-character command line this replaces used to run underneath it.
+  gfx_text_at(left, sh - ch * 4,
+              "This report is in /proc/kmsg after a restart.", PSOGM_DIM);
+  gfx_text_at(left, sh - ch * 4 + ch + 4,
+              "schdbg, or Ctrl-G on the console, asks more.", PSOGM_DIM);
+  gfx_text_at(left, sh - ch * 4 + (ch + 4) * 2,
               "PSOGM  --  Purple Screen of Guru Meditation", PSOGM_DIM);
 }
 
@@ -542,6 +551,14 @@ report_serial(char *reason, addr_t *pcs, int npcs)
     cprintf("\n    Resolve with: addr2line -e build/kernel/kernel <address>\n");
   else
     cprintf("\n    For a line number: addr2line -e build/kernel/kernel <address>\n");
+
+  // Where to go next. Worth printing even though the machine is about to stop,
+  // because this text is also what ends up in the log -- and the log is the
+  // thing being pointed at.
+  cprintf("    This report is in /proc/kmsg after a restart.\n");
+  cprintf("    Then: schdbg whose <addr> -- who owns a page\n");
+  cprintf("          schdbg watch <addr> -- who writes to one\n");
+  cprintf("          Ctrl-G on the console -- every view, no shell needed\n");
   cprintf("    Reason: %s\n", reason);
   cprintf("    System halted.\n");
 }
