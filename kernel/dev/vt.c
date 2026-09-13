@@ -140,6 +140,15 @@ void
 vt_init(void)
 {
   int cols, rows;
+
+  // Idempotent. A verbose boot brings the terminals up early, before the PCI
+  // bus is walked, so that the kernel log has somewhere to go; main() then
+  // calls this again in its usual place. The second call must not wipe six
+  // screens of boot messages.
+  if (vt_ready) {
+    vt_resize();
+    return;
+  }
   measure(&cols, &rows);
 
   for (int i = 0; i < NVT; i++) {
