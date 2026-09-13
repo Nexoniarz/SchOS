@@ -107,6 +107,37 @@ pciuser_owner_pid(int idx)
   return pid;
 }
 
+// A DMA block handed to a userspace driver.
+//
+// Informational rather than an ownership claim: the arena is the owner and
+// says so separately. What this adds is *which driver was given it*, which is
+// the question you actually have when a page turns up somewhere unexpected.
+static void
+pciuser_whose(struct sbuf *out, struct whose *w)
+{
+  acquire(&pciuser_lock);
+  for (int i = 0; i < PCIUSER_MAXDMA; i++) {
+    addr_t base;
+    if (!dmablk[i].proc)
+      continue;
+    base = dma_phys(dmablk[i].kva);
+    if (w->phys < base || w->phys >= base + dmablk[i].size)
+      continue;
+    sb_puts(out, "  pcidma  slot ");
+    sb_putu(out, i);
+    sb_puts(out, ", ");
+    sb_putu(out, (w->phys - base) / 1024);
+    sb_puts(out, " KB into a ");
+    sb_putu(out, dmablk[i].size / 1024);
+    sb_puts(out, " KB block given to pid ");
+    sb_putu(out, dmablk[i].proc->pid);
+    sb_puts(out, " (");
+    sb_puts(out, dmablk[i].proc->name);
+    sb_puts(out, ")\n");
+  }
+  release(&pciuser_lock);
+}
+
 // Who is holding what, and what memory they were given for it.
 //
 // The three things that go wrong with a userspace driver are all here: a
@@ -207,6 +238,7 @@ pciuser_init(void)
   initlock(&pciuser_lock, "pciuser");
   dbg_register("claims", pciuser_dump,
                "devices, DMA and interrupts held by userspace drivers");
+  dbg_register_whose("pcidma", pciuser_whose);
 }
 
 // Does `phys` fall inside a memory BAR of a device this process has claimed?

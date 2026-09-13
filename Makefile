@@ -17,7 +17,7 @@ MAKEFLAGS += -j$(NPROC)
 # Kernel object files — organized by subsystem
 KERN_ARCH = $(addprefix $(BUILD)/kernel/arch/x86_64/, \
               acpi.o e820.o entry.o trapasm.o swtch.o \
-              trap.o vm.o lapic.o ioapic.o mp.o)
+              trap.o vm.o lapic.o ioapic.o mp.o watch.o)
 
 KERN_CORE = $(addprefix $(BUILD)/kernel/core/, \
               main.o kalloc.o dma.o spinlock.o sleeplock.o string.o console.o \

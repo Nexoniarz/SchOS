@@ -24,6 +24,8 @@
 #include "defs.h"
 #include "memlayout.h"
 #include "klog.h"
+#include "sbuf.h"
+#include "dbg.h"
 
 // consputc()'s cursor-movement escape, from kernel/core/console.c.
 #define BACKSPACE 0x100
@@ -153,6 +155,33 @@ klog_putc(int c)
   at_line_start = (ch == '\n');
 }
 
+// The log's own region.
+//
+// It is not on any allocator's list and never will be -- kinit1 is started
+// above it -- so the only way to discover that something has been handed a
+// page of it is to ask here. A page of the log turning up on kalloc's free
+// list is the failure mode this whole region is arranged to avoid, and this
+// is what would say so.
+static void
+klog_whose(struct sbuf *out, struct whose *w)
+{
+  addr_t base, kva;
+
+  if (!klog)
+    return;
+  base = (addr_t)klog;
+  kva  = (addr_t)P2V(w->phys);
+  if (kva < base || kva >= base + KLOG_BYTES)
+    return;
+
+  w->owners++;
+  sb_puts(out, "  klog    the kernel log, ");
+  sb_putu(out, (kva - base) / 1024);
+  sb_puts(out, " KB into a ");
+  sb_putu(out, KLOG_BYTES / 1024);
+  sb_puts(out, " KB region\n");
+}
+
 void
 klog_init(void *base, uint64 bytes)
 {
@@ -214,6 +243,8 @@ klog_init(void *base, uint64 bytes)
   nearly = 0;
 
   h->sum = checksum(h);
+
+  dbg_register_whose("klog", klog_whose);
 
   // Said out loud on every boot, because "the log survived" and "the log was
   // silently started over" look identical in a file that begins with a boot

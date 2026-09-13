@@ -547,6 +547,56 @@ deallocuvm(pml4e_t *pgdir, uint64 oldsz, uint64 newsz)
   return newsz;
 }
 
+// Walk every page a process has mapped in the low half, calling back for each.
+//
+// Written for `whose` (docs/architecture/debugging.md): answering "which
+// process has this physical page mapped" means a reverse lookup, and there is
+// no reverse map in this kernel -- so the only way is forward, over every
+// entry. That is O(pages mapped), a few thousand iterations for a real
+// process, which is nothing for a command somebody typed and would be
+// unacceptable anywhere else.
+//
+// The low half only. The kernel half is the direct map and is identical in
+// every address space, so reporting it per process would be noise: every
+// physical page is mapped there, always, and saying so once is the useful
+// form of that fact.
+void
+vm_walk_user(pml4e_t *pml4, void (*fn)(void *ctx, uint64 va, uint64 pa, uint64 pte),
+             void *ctx)
+{
+  uint i, j, k, l;
+  pdpe_t *pdp;
+  pde_t *pd;
+  pte_t *pt;
+
+  if (pml4 == 0)
+    return;
+
+  for (i = 0; i < (512/2); i++) {
+    if (!(pml4[i] & PTE_P))
+      continue;
+    pdp = (pdpe_t*)P2V(PTE_ADDR(pml4[i]));
+    for (j = 0; j < 512; j++) {
+      if (!(pdp[j] & PTE_P))
+        continue;
+      pd = (pde_t*)P2V(PTE_ADDR(pdp[j]));
+      for (k = 0; k < 512; k++) {
+        if (!(pd[k] & PTE_P))
+          continue;
+        pt = (pte_t*)P2V(PTE_ADDR(pd[k]));
+        for (l = 0; l < 512; l++) {
+          if (!(pt[l] & PTE_P))
+            continue;
+          fn(ctx,
+             ((uint64)i << 39) | ((uint64)j << 30) | ((uint64)k << 21) |
+                 ((uint64)l << 12),
+             PTE_ADDR(pt[l]), pt[l]);
+        }
+      }
+    }
+  }
+}
+
 void
 freevm(pml4e_t *pml4)
 {

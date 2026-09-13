@@ -37,6 +37,33 @@ typedef void (*dbg_view_fn)(struct sbuf *out, const char *arg);
 // and needs no initialisation of its own.
 void dbg_register(const char *name, dbg_view_fn fn, const char *what);
 
+// --- whose <addr> -----------------------------------------------------------
+//
+// The query the views cannot answer between them: *who owns this page?*
+//
+// Each view speaks for one subsystem, which is what keeps them cheap and
+// current -- and it is exactly why none of them can see the bug that matters.
+// A page on the DMA arena's free list looks fine from dma.c. The same page on
+// kalloc's free list looks fine from kalloc.c. That it is on both is a fact no
+// single subsystem holds, and it is the bug that cost this project a day.
+//
+// So `whose` asks every subsystem about one page and counts the answers. The
+// contributors are registered the same way views are, for the same reason:
+// adding one is a line in the file that owns the data.
+
+struct whose {
+  uint64 phys;          // the page being asked about, page-aligned
+  uint64 off;           // how far into it the original address was
+  int    owners;        // allocators and reserved regions claiming it
+  int    free_owners;   // of those, how many believe it is unused
+  int    mappings;      // user page tables mapping it
+};
+
+typedef void (*dbg_whose_fn)(struct sbuf *out, struct whose *w);
+
+// Publish a claimant. `name` is the column it prints under.
+void dbg_register_whose(const char *name, dbg_whose_fn fn);
+
 // Run one command line and render the answer. Returns the number of bytes
 // written into `out`.
 //
@@ -46,6 +73,7 @@ void dbg_register(const char *name, dbg_view_fn fn, const char *what);
 //   help            what this kernel can be asked
 //   all             every view, in registration order
 //   <name> [arg]    that view, optionally narrowed
+//   whose <addr>    every subsystem's claim on one page
 int dbg_command(const char *line, struct sbuf *out);
 
 // Every view, straight to the console. This is what sysrq 'g' runs, and it is

@@ -90,8 +90,24 @@ trap(struct trapframe *tf)
       wakeup(&ticks);
       release(&tickslock);
     }
+    // Debug registers are per-CPU, and there is no general IPI here, so this
+    // is how a watchpoint armed on one processor reaches the others: each
+    // notices the table's generation has moved and reloads. One comparison
+    // per tick when nothing has changed. See kernel/arch/x86_64/watch.c.
+    watch_sync();
     lapiceoi();
     break;
+
+  case T_DEBUG:
+    // A hardware watchpoint fired. It is a *trap*, not a fault -- the store
+    // has already happened -- so reporting and returning carries on with the
+    // program none the wiser, which is what lets this be used on a machine
+    // that is still running.
+    if(watch_trap(tf))
+      break;
+    // Not ours: a single-step, or a #DB from somewhere else. Falls through to
+    // the unexpected-trap path rather than being swallowed.
+    goto unexpected;
   case T_IRQ0 + IRQ_SPURIOUS:
     cprintf("cpu%d: spurious interrupt at %p:%p\n",
             cpunum(), tf->cs, tf->rip);
@@ -110,6 +126,7 @@ trap(struct trapframe *tf)
       break;
     }
 
+  unexpected:
     if(myproc() == 0 || (tf->cs&3) == 0){
       // The rip is named where it can be. This is a kernel address, so
       // ksym_lookup() has something to say about it -- and the whole reason

@@ -26,6 +26,8 @@
 #include "file.h"
 #include "errno.h"
 #include "sbuf.h"
+#include "memlayout.h"
+#include "mmu.h"
 #include "dbg.h"
 
 #define NVIEW    24
@@ -39,6 +41,15 @@ struct view {
 
 static struct view views[NVIEW];
 static int nview;
+
+struct claimant {
+  const char *name;
+  dbg_whose_fn fn;
+};
+static struct claimant claimants[NVIEW];
+static int nclaim;
+
+static int streq(const char *a, const char *b);
 
 // Static, and 16 KB of it. A view of every process on a 64-slot table is the
 // largest thing here and comes to a few kilobytes; the alternative -- kalloc
@@ -54,10 +65,29 @@ dbg_register(const char *name, dbg_view_fn fn, const char *what)
 {
   if (nview >= NVIEW || !name || !fn)
     return;
+  // Registering the same name twice is a bug in the caller -- it means an init
+  // that runs once per CPU, which is how `watch` first appeared in the list
+  // twice. Refusing keeps the list honest whoever makes that mistake next.
+  for (int i = 0; i < nview; i++)
+    if (streq(views[i].name, name))
+      return;
   views[nview].name = name;
   views[nview].fn   = fn;
   views[nview].what = what ? what : "";
   nview++;
+}
+
+void
+dbg_register_whose(const char *name, dbg_whose_fn fn)
+{
+  if (nclaim >= NVIEW || !name || !fn)
+    return;
+  for (int i = 0; i < nclaim; i++)
+    if (streq(claimants[i].name, name))
+      return;
+  claimants[nclaim].name = name;
+  claimants[nclaim].fn   = fn;
+  nclaim++;
 }
 
 static int
@@ -77,8 +107,140 @@ do_help(struct sbuf *out)
     sb_puts(out, views[i].what);
     sb_putc(out, '\n');
   }
-  sb_puts(out, "\n  all       every view above\n");
-  sb_puts(out, "  help      this\n");
+  sb_puts(out, "\n  whose <addr>   every subsystem's claim on one page\n");
+  sb_puts(out, "  all            every view above\n");
+  sb_puts(out, "  help           this\n");
+}
+
+// "0x3eceb000", or "3eceb000", or a decimal. Returns 0 if there was no number.
+static int
+parse_addr(const char *s, uint64 *out)
+{
+  uint64 v = 0;
+  int    any = 0, hex = 0;
+
+  while (*s == ' ')
+    s++;
+  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { hex = 1; s += 2; }
+
+  // A bare string of hex digits is taken as hex: every address in this
+  // kernel's own output is printed without the 0x, and retyping one and
+  // getting a decimal reading of it would be a trap.
+  if (!hex) {
+    const char *p = s;
+    while (*p) {
+      if ((*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F')) { hex = 1; break; }
+      if (!(*p >= '0' && *p <= '9')) break;
+      p++;
+    }
+    if (!hex) {
+      // All decimal digits, but an address that long is hex in practice.
+      int n = 0;
+      const char *q = s;
+      while (*q >= '0' && *q <= '9') { n++; q++; }
+      if (n > 10) hex = 1;
+    }
+  }
+
+  while (*s) {
+    int d;
+    if (*s >= '0' && *s <= '9')      d = *s - '0';
+    else if (*s >= 'a' && *s <= 'f') d = *s - 'a' + 10;
+    else if (*s >= 'A' && *s <= 'F') d = *s - 'A' + 10;
+    else break;
+    if (!hex && d > 9)
+      break;
+    v = hex ? (v << 4) + d : v * 10 + d;
+    any = 1;
+    s++;
+  }
+
+  *out = v;
+  return any;
+}
+
+static void
+do_whose(struct sbuf *out, const char *arg)
+{
+  struct whose w;
+  uint64 addr, kva;
+
+  if (!parse_addr(arg, &addr)) {
+    sb_puts(out, "whose <addr>  -- a physical address, or a kernel virtual one\n");
+    return;
+  }
+
+  // Which kind of address is it? Anything at or above KERNBASE is a kernel
+  // virtual address and is translated; anything below is taken as physical.
+  //
+  // A *user* virtual address cannot be resolved here and is not guessed at:
+  // it means nothing without saying which address space, and answering for
+  // whichever one happens to be current would be wrong in a way that looks
+  // right. `vma <pid>` is the view for that question.
+  if (addr >= (uint64)KERNBASE) {
+    kva  = addr;
+    addr = addr - (uint64)KERNBASE;
+  } else {
+    kva = addr + (uint64)KERNBASE;
+  }
+
+  w.phys        = addr & ~(uint64)(PGSIZE - 1);
+  w.off         = addr & (PGSIZE - 1);
+  w.owners      = 0;
+  w.free_owners = 0;
+  w.mappings    = 0;
+
+  sb_puts(out, "phys 0x");
+  sb_puthex(out, w.phys, 16);
+  if (w.off) {
+    sb_puts(out, " + 0x");
+    sb_puthex(out, w.off, 3);
+  }
+  sb_puts(out, "   kernel va 0x");
+  sb_puthex(out, (kva & ~(uint64)(PGSIZE - 1)), 16);
+  sb_putc(out, '\n');
+
+  if (w.phys >= (uint64)PHYSTOP)
+    sb_puts(out, "  (above PHYSTOP -- this is not RAM this kernel manages)\n");
+
+  for (int i = 0; i < nclaim; i++)
+    claimants[i].fn(out, &w);
+
+  // The verdict. Two shapes of wrong are worth naming, because both are
+  // silent everywhere else and both corrupt memory some distance away.
+  sb_putc(out, '\n');
+  if (w.owners == 0 && w.mappings == 0) {
+    sb_puts(out, "  nobody claims this page\n");
+  } else if (w.owners > 1) {
+    sb_puts(out, "  *** ");
+    sb_putu(out, w.owners);
+    sb_puts(out, " owners -- this page is claimed more than once, and whichever\n"
+                 "      allocator hands it out second will be handing out memory\n"
+                 "      the first one is still using\n");
+  } else if (w.free_owners > 0 && w.mappings > 0) {
+    sb_puts(out, "  *** its allocator believes this page is free, and ");
+    sb_putu(out, w.mappings);
+    sb_puts(out, " page table(s)\n"
+                 "      still map it -- it will be handed out from under them\n");
+  } else if (w.owners == 0) {
+    // Not a finding. kalloc keeps a free list and no record of what it has
+    // handed out, so a page in use by the kernel and a page genuinely lost
+    // look the same from here -- and saying "nobody owns this" about an
+    // ordinary allocated page would be the query crying wolf.
+    sb_puts(out, "  no allocator has a record of this page, which is what an\n"
+                 "      allocated one looks like: kalloc tracks only what is free.\n");
+    if (w.mappings) {
+      sb_puts(out, "      ");
+      sb_putu(out, w.mappings);
+      sb_puts(out, " page table(s) map it, so it is in use.\n");
+    }
+  } else {
+    sb_puts(out, "  consistent: ");
+    sb_putu(out, w.owners);
+    sb_puts(out, " owner, ");
+    sb_putu(out, w.mappings);
+    sb_puts(out, " mapping(s)\n");
+  }
 }
 
 static void
@@ -120,6 +282,10 @@ dbg_command(const char *line, struct sbuf *out)
   }
   if (streq(word, "all")) {
     do_all(out);
+    return out->len;
+  }
+  if (streq(word, "whose")) {
+    do_whose(out, arg);
     return out->len;
   }
 

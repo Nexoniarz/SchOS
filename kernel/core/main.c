@@ -118,6 +118,9 @@ kmain(uint32 fb_addr)
   lapicinit();
   if (boot_verbose) cprintf("verbose boot: lapicinit done\n");
   tvinit();
+  // Once, on the boot processor. mpmain() runs on every CPU, and registering
+  // from there published the command as many times as there are processors.
+  watch_init();
   if (boot_verbose) cprintf("verbose boot: tvinit done\n");
   seginit();
   if (boot_verbose) cprintf("verbose boot: seginit done\n");

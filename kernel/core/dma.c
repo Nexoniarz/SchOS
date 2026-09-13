@@ -85,6 +85,46 @@ dma_dump(struct sbuf *out, const char *arg)
   release(&arena.lock);
 }
 
+// Does the arena own this page, and does it think it is free?
+//
+// The "free" half is what matters. A page the arena has handed out and a page
+// the arena is holding look identical from outside, and the difference is
+// whether someone else may be given it next.
+static void
+dma_whose(struct sbuf *out, struct whose *w)
+{
+  addr_t kva = (addr_t)P2V(w->phys);
+  int    i, freed = 0;
+
+  if (kva < arena.lo || kva >= arena.hi)
+    return;
+
+  acquire(&arena.lock);
+  for (i = 0; i < arena.n; i++) {
+    if (kva >= arena.free[i].base &&
+        kva <  arena.free[i].base + arena.free[i].len) {
+      freed = 1;
+      break;
+    }
+  }
+  release(&arena.lock);
+
+  w->owners++;
+  sb_puts(out, "  dma     arena");
+  if (freed) {
+    w->free_owners++;
+    sb_puts(out, ", FREE -- in extent ");
+    sb_putu(out, i);
+    sb_puts(out, " (0x");
+    sb_puthex(out, arena.free[i].base, 16);
+    sb_puts(out, ", ");
+    sb_putu(out, arena.free[i].len);
+    sb_puts(out, " bytes)\n");
+  } else {
+    sb_puts(out, ", handed out\n");
+  }
+}
+
 void
 dma_init(void *vstart, void *vend)
 {
@@ -99,6 +139,7 @@ dma_init(void *vstart, void *vend)
   arena.total = arena.free[0].len;
 
   dbg_register("dma", dma_dump, "the DMA arena's free extents");
+  dbg_register_whose("dma", dma_whose);
 }
 
 // Remove free[i], shifting the tail down.

@@ -116,11 +116,59 @@ mem_dump(struct sbuf *out, const char *arg)
     sb_puts(out, "\n  the free list did not end -- it has a CYCLE in it\n");
 }
 
+// The page allocator, and the kernel's own image.
+//
+// Both live here because both are answered from the same two facts -- where
+// the kernel ends and what is on the free list -- and because a page inside
+// the kernel image being on the free list is precisely the corruption this
+// query exists to catch.
+static void
+mem_whose(struct sbuf *out, struct whose *w)
+{
+  addr_t kva = (addr_t)P2V(w->phys);
+  struct run *r;
+  uint64 n = 0;
+  int found = 0;
+
+  if (w->phys >= (addr_t)PHYSTOP)
+    return;
+
+  if (kva < (addr_t)end) {
+    // Below `end` is the kernel image itself: text, rodata, data and bss, plus
+    // everything the loader put under it. It is owned, permanently, by nothing
+    // that can be asked -- so it is reported here.
+    w->owners++;
+    sb_puts(out, "  kernel  image (below `end` at 0x");
+    sb_puthex(out, (addr_t)end, 16);
+    sb_puts(out, ")\n");
+    return;
+  }
+
+  if (kmem.use_lock)
+    acquire(&kmem.lock);
+  for (r = kmem.freelist; r; r = r->next) {
+    if (++n > (PHYSTOP / PGSIZE) + 16)
+      break;                                   // a cycle; mem_dump says so
+    if ((addr_t)r == kva) { found = 1; break; }
+  }
+  if (kmem.use_lock)
+    release(&kmem.lock);
+
+  if (found) {
+    w->owners++;
+    w->free_owners++;
+    sb_puts(out, "  kalloc  FREE -- position ");
+    sb_putu(out, n);
+    sb_puts(out, " on the free list\n");
+  }
+}
+
 void
 kinit2()
 {
   kmem.use_lock = 1;
   dbg_register("mem", mem_dump, "the page allocator's free list");
+  dbg_register_whose("mem", mem_whose);
 }
 
 void

@@ -365,6 +365,12 @@ void            ioapicinit(void);
 // dma.c — see include/dma.h for the full contract
 void            dma_init(void*, void*);
 
+// watch.c -- hardware watchpoints on DR0-DR3. See docs/plan/debugger.md, D4.
+struct trapframe;
+void            watch_init(void);
+void            watch_sync(void);
+int             watch_trap(struct trapframe *tf);
+
 // dbg.c -- /dev/dbg, the introspection registry. See include/dbg.h.
 int             dbg_read(struct inode*, uint64, char*, int);
 int             dbg_write(struct inode*, uint64, char*, int);
@@ -667,6 +673,7 @@ void            vm_unmap_range(pml4e_t*, uint64, uint64);
 // Unmap without freeing: for pages this process does not own — device memory
 // and shared segments. vm_unmap_range() would hand them to kfree.
 void            vm_unmap_norelease(pml4e_t*, uint64, uint64);
+void            vm_walk_user(pml4e_t*, void (*)(void*, uint64, uint64, uint64), void*);
 // Shared memory (sys_mem.c). shm_ref/shm_detach maintain the attachment
 // count that decides when a segment's pages go back.
 void            shm_ref(int id);

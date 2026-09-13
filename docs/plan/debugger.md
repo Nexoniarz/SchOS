@@ -1,9 +1,12 @@
 # A debugger for this kernel
 
-> **D0, D1 and D2 are built.** Symbols, a log that outlives the kernel, and the
-> introspection registry behind `/dev/dbg` are described in
-> [../architecture/debugging.md](../architecture/debugging.md). What is left
-> here is D3, D4, and the network transport.
+> **Every milestone on this plan is built.** Symbols, a log that outlives the
+> kernel, the introspection registry behind `/dev/dbg`, the `whose` ownership
+> query and hardware watchpoints are all described in
+> [../architecture/debugging.md](../architecture/debugging.md).
+>
+> What is left here is **level 2, the network transport** — a userspace daemon
+> bridging TCP to `/dev/dbg`, deliberately outside the kernel. Nothing else.
 
 Every bug in this project so far has been found the same way: add a `cprintf`,
 rebuild, boot, read the serial log, guess again. That loop is about ninety
@@ -151,8 +154,9 @@ happens the kernel does not change.
 | **D0** | **Symbols.** A compact sorted table emitted from `nm` at link time and linked into the image; `ksym_lookup(addr, &off)`. | **done** |
 | **D1** | **A log that survives.** A ring behind `cprintf`, timestamped, in a region the allocator never sees — so a panic's last words are readable on the next boot. `/proc/kmsg`. | **done** |
 | **D2** | **The introspection registry.** `dbg_register("dma", dma_dump)`. Seven views, `/dev/dbg`, `schdbg`, and `sysrq g`. | **done** |
-| **D3** | **`whose <addr>`** — the cross-subsystem ownership query above. | |
-| **D4** | **Watchpoints**, DR0–DR3, break-on-write, reporting rip and call chain and **continuing** rather than stopping. | |
+| **D3** | **`whose <addr>`** — the cross-subsystem ownership query above. | **done** |
+| **D4** | **Watchpoints**, DR0–DR3, break-on-write, reporting rip and call chain and **continuing** rather than stopping. | **done** |
+| **D5** | **The network transport**, level 2 above: a userspace daemon bridging TCP to `/dev/dbg`. Off unless a boot flag turns it on, loopback by default. | |
 
 ### Why D0 and D1 come before the interesting parts
 

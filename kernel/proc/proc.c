@@ -161,12 +161,89 @@ vma_dump(struct sbuf *out, const char *arg)
                       : "  (no process is holding a mapping)\n");
 }
 
+// Every page table that maps this physical page, and which VMA it falls in.
+//
+// This is the half of `whose` that no allocator can answer. An allocator knows
+// whether it has handed a page out; it has no idea whether anyone still has it
+// mapped, and "free, but three processes are still writing to it" is the exact
+// shape of the bug that prompted all of this.
+//
+// The walk is forward -- there is no reverse map -- so it costs one pass over
+// every mapped page of every live process. See vm_walk_user().
+
+struct maphit {
+  struct sbuf *out;
+  struct whose *w;
+  struct proc  *p;
+};
+
+static void
+maphit(void *ctx, uint64 va, uint64 pa, uint64 pte)
+{
+  struct maphit *m = (struct maphit *)ctx;
+
+  if (pa != m->w->phys)
+    return;
+
+  m->w->mappings++;
+  sb_puts(m->out, "  mapped  pid ");
+  sb_putu(m->out, m->p->pid);
+  sb_puts(m->out, " (");
+  sb_puts(m->out, m->p->name);
+  sb_puts(m->out, ") at 0x");
+  sb_puthex(m->out, va, 16);
+  sb_puts(m->out, (pte & PTE_W) ? "  rw" : "  r-");
+  sb_puts(m->out, (pte & PTE_U) ? "u" : "-");
+
+  // And whether the process admits to holding it. A mapping with no VMA is
+  // how the DMA blocks used to look, which is why exit() freed them twice.
+  {
+    int i, found = 0;
+    for (i = 0; i < NVMA; i++) {
+      if (!m->p->vma[i].used)
+        continue;
+      if (va < m->p->vma[i].addr ||
+          va >= m->p->vma[i].addr + m->p->vma[i].length)
+        continue;
+      found = 1;
+      sb_puts(m->out, "  vma[");
+      sb_putu(m->out, i);
+      sb_puts(m->out, m->p->vma[i].no_free ? "] no_free" : "]");
+      break;
+    }
+    if (!found) {
+      if (va < m->p->sz)
+        sb_puts(m->out, "  heap");
+      else
+        sb_puts(m->out, "  NO VMA -- exit() will free this page");
+    }
+  }
+  sb_putc(m->out, '\n');
+}
+
+static void
+proc_whose(struct sbuf *out, struct whose *w)
+{
+  struct proc *p;
+
+  acquire(&ptable.lock);
+  for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    struct maphit m;
+    if (p->state == UNUSED || p->pgdir == 0)
+      continue;
+    m.out = out; m.w = w; m.p = p;
+    vm_walk_user(p->pgdir, maphit, &m);
+  }
+  release(&ptable.lock);
+}
+
 void
 pinit(void)
 {
   initlock(&ptable.lock, "ptable");
   dbg_register("proc", proc_dump, "every process, with its state and size");
   dbg_register("vma",  vma_dump,  "mappings a process holds but does not own");
+  dbg_register_whose("mapped", proc_whose);
 }
 
 static struct proc*

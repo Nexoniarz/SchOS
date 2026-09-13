@@ -43,7 +43,7 @@ And one that is a tool rather than a capability:
 
 | | |
 |---|---|
-| **[debugger.md](debugger.md)** | A debugger for this kernel — one that observes rather than halts, and answers in this kernel's own vocabulary. **Mostly built**: symbols, a log that outlives the kernel, and `/dev/dbg` are done and described in [../architecture/debugging.md](../architecture/debugging.md). |
+| **[debugger.md](debugger.md)** | A debugger for this kernel — one that observes rather than halts, and answers in this kernel's own vocabulary. **Built**, except the network transport: symbols, a log that outlives the kernel, `/dev/dbg`, the `whose` ownership query and hardware watchpoints are all described in [../architecture/debugging.md](../architecture/debugging.md). |
 
 Two longer-horizon documents sit behind these: [schapi.md](schapi.md), the API
 layering and the compatibility promise, and [roadmap.md](roadmap.md), which holds
