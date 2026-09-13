@@ -157,8 +157,9 @@ re-fires for ever, drowning the e1000 that shares it. The fix is one line,
 is that the storm detector built for history/kernel.md section 13 named the
 line, the rate and the neighbour without anyone having to look.
 
-**All four mechanisms now exist.** What remains on this plan is the second
-eviction -- USB -- and then the foreign driver host.
+**All four mechanisms now exist**, and with H3 done and H4 withdrawn, nothing
+remains on this plan. What the mechanisms were built for next is the foreign
+driver host -- [ldls.md](ldls.md).
 
 ### One thing the interface is deliberately not
 
@@ -401,7 +402,7 @@ Four reasons it is the right one and not just the interesting one:
   rather than to no screen.
 - It directly serves the work that will actually be happening.
 
-### Second: USB
+### Second: USB — and why it turned out not to be
 
 `xhci.c` is 1364 lines, self-contained, already spoken to through a bus
 abstraction, and it is where third-party drivers will show up first. This is what
@@ -445,8 +446,39 @@ same thing. Handing a process "the xHCI controller" gives it the keyboard too;
 handing it "one USB device" is an interface `/dev/pci` does not have and that
 this plan has not designed.
 
-**H4 needs that interface designed before it needs code.** Recorded here rather
-than discovered halfway through 2,550 lines.
+#### Decided: USB stays in the kernel
+
+**H4 is withdrawn.** Not deferred, not blocked on the interface above —
+withdrawn, because the premise was wrong.
+
+> **USB is not a peripheral.** It is the bus the peripherals arrive on.
+
+Nearly every machine has a USB port in some form, down to a bad micro-B on a
+board that has nothing else, and the ones that do not have one are not made
+worse by the stack being present. That makes USB structurally the same kind of
+thing as PCI, not the same kind of thing as a GPU — and this document has never
+proposed evicting PCI.
+
+Reading the eviction rule again with that in mind, it already said so:
+
+> **Anything needed to reach a shell stays in. Anything discovered at runtime,
+> replaceable, or plausibly written by someone else goes out.**
+
+USB is how things are *discovered at runtime*, which is not the same as being
+one of them. The keyboard and the root disk that arrive over it are on the path
+to a shell, and the stack that finds them is part of that path.
+
+The two obstacles in the section above are real and they are why the premise
+got questioned, but they are not the reason for this decision. Even with a
+minimal in-kernel fallback written and a per-device ownership interface
+designed, the answer would be the same: the good USB driver and the minimal one
+would be the same driver, and an eviction that leaves an identical copy behind
+has moved nothing.
+
+What the eviction was *for* — third-party drivers, written by someone else,
+living outside the kernel — is a real goal and it survives this. It is simply
+not a USB goal; it belongs to the foreign driver host, which is
+[ldls.md](ldls.md).
 
 ### The rule that keeps the boot path honest
 
@@ -466,7 +498,7 @@ start because the display driver is a process that needs a compositor.
 | **H1** | A userspace virtio-gpu driver, publishing `display_ops` across the channel. Schcom talks to it and does not know the difference. | done, except that Schcom does not talk to it -- `cmd/vgpud` holds the device and draws its own frame |
 | **H2** | Kill the driver process on purpose. The screen falls back to VBE, the driver restarts, the compositor reattaches. **This is the milestone that proves the whole idea**, and it is the one that cannot be skipped. | done, less the compositor -- see "The driver came back" |
 | **H3** | A modeset API, which is the thing an out-of-kernel GPU driver makes affordable and an in-kernel one never got. | done -- see "A modeset, from a process" |
-| **H4** | USB, same shape. | the one left, and much the largest |
+| ~~**H4**~~ | ~~USB, same shape.~~ **Withdrawn** — USB is the bus peripherals arrive on, not a peripheral. See "Decided: USB stays in the kernel". | |
 
 ---
 
