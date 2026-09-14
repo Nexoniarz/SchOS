@@ -268,9 +268,32 @@ pciuser_mmio_ok(uint64 phys, uint64 len)
       continue;
     for (int b = 0; b < PCIUSER_MAXBAR; b++) {
       uint64 base = d->bar[b].base, size = d->bar[b].size;
+      uint64 lo, hi;
+
       if (!base || !size || d->bar[b].is_io)
         continue;
-      if (phys >= base && phys + len > phys && phys + len <= base + size)
+
+      // The *pages* the BAR lies in, not the BAR.
+      //
+      // sys_mmap rounds a length up to a page before asking, because that is
+      // the only granularity an MMU has. Comparing that against the BAR's own
+      // size meant a BAR smaller than a page could never be mapped at all:
+      // rtl8139's registers are 256 bytes, the request became 4096, and the
+      // answer was -EACCES for a device the process legitimately held.
+      //
+      // Nothing had noticed because the only consumer was virtio-gpu, whose
+      // BARs are large. The first foreign driver found it in its first minute,
+      // which is the thing docs/plan/hybrid.md said a foreign driver would be
+      // good for.
+      //
+      // The widening is real and is worth naming: a sub-page BAR hands the
+      // process the whole page it sits in. That is forced by the hardware
+      // rather than chosen -- there is no way to map less -- and firmware
+      // places BARs on their natural alignment, so in practice the rest of the
+      // page is not another device's.
+      lo = PGROUNDDOWN(base);
+      hi = PGROUNDUP(base + size);
+      if (phys >= lo && phys + len > phys && phys + len <= hi)
         return 1;
     }
   }

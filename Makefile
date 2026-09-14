@@ -802,11 +802,18 @@ $(BUILD)/lib/%.o: lib/%.S
 # own -- a specific rule beats the pattern one below. ldls/ko.c, btf.c and
 # stub.c are freestanding and build unchanged for either side, which is the
 # whole point of having written them that way.
-LDLS_GUEST = $(addprefix $(BUILD)/ldls/guest/, ko.o btf.o stub.o)
+LDLS_GUEST = $(addprefix $(BUILD)/ldls/guest/, ko.o btf.o stub.o) \
+             $(addprefix $(BUILD)/ldls/guest/kpi/, kpi.o pci.o io.o net.o)
 
 $(BUILD)/ldls/guest/%.o: ldls/%.c ldls/ko.h ldls/btf.h ldls/stub.h
 	@mkdir -p $(BUILD)/ldls/guest
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# The KPI -- the Linux symbols, implemented. Guest-only: it reaches /dev/pci
+# and /dev/netdev, which exist on SchOS and nowhere else.
+$(BUILD)/ldls/guest/kpi/%.o: ldls/kpi/%.c ldls/kpi/kpi.h
+	@mkdir -p $(BUILD)/ldls/guest/kpi
+	$(CC) $(CFLAGS) -I./ldls -c $< -o $@
 
 $(BUILD)/cmd/ldlsd: cmd/ldlsd/main.c $(ULIB) $(LDLS_GUEST)
 	@mkdir -p $(BUILD)/cmd

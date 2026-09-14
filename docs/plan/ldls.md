@@ -183,7 +183,8 @@ One device, one process, claimed and released, on the `/dev/pci` discipline.
 | **L2** | **The hardware.** `probe()` receives a working `struct pci_dev`, maps its BARs, allocates coherent DMA and registers an interrupt, all through `/dev/pci`. The driver reaches its device. | **done**, except `/dev/pci` — see below |
 | **L3a** | **The class bridge.** `/dev/netdev`: a process claims it and becomes an interface. `ping` over a *process*. | **done** — `kernel/dev/netuser.c`, `cmd/netecho` |
 | **L3b** | The SchOS-side host: `ldls-run`'s loader and BTF work, as a program on SchOS. | **done** — `cmd/ldlsd`; `/dev/pci` is L3c's half |
-| **L3c** | The fifteen symbols, implemented rather than stubbed, against a real rtl8139. | |
+| **L3c** | The fifteen symbols, implemented rather than stubbed, against a real rtl8139. | **done** — `ldls/kpi/`; the driver reads the real MAC |
+| **L3d** | The packet path: `ndo_open`, `ndo_start_xmit`, receive. | |
 | **L3** | **A packet.** The two joined: **`ping` over a Linux driver.** This is the milestone that proves the whole idea and the one that cannot be skipped. | |
 | **L4** | **Kill it.** The host process dies, the kernel clears bus mastering and reclaims the DMA, a new host starts and the interface comes back. | free — H2 built all of this |
 
@@ -635,6 +636,95 @@ says about the combination, and why it is a thing you type on purpose.
 
 ---
 
+## L3c: a Linux driver, driving real hardware
+
+`ldls/kpi/` is the shim: 41 of `8139too`'s 94 symbols, implemented rather than
+logged. Register access goes to a mapped BAR; `pci_enable_device`,
+`pci_iomap`, `pci_request_regions` and `pci_set_master` go to `/dev/pci`;
+allocation goes to `mmap` and `PCIIOC_DMA`; `register_netdev` goes to
+`/dev/netdev`. Every file records its provenance, per rule 3.
+
+```
+# ldlsd /lib/modules/8139too.ko /lib/modules/btf
+  found   10ec:8139 at 00:05.0
+  bar 0    0x000000000000c000  256 io
+  bar 1    0x0000000081060000  256 mem
+  netdev  2688 bytes
+
+  calling probe, with 41 of 94 symbols implemented
+
+  kpi: net_device 2688 bytes + 872 private
+  kpi: mapped BAR 1 -- phys 0x0000000081060000, 256 bytes
+  kpi: the driver read a MAC off the hardware: 52:54:00:ab:cd:ef
+  net: ldls0 attached as interface 1, asking for an address
+  netuser: ldls0 is a process now, 52:54:0:ab:cd:ef
+  kpi: registered as an interface, with the hardware's own MAC
+
+  probe returned 0 after 0 stub call(s)
+```
+
+**`52:54:00:ab:cd:ef` is what the machine was configured with.** Nothing here
+invented it: the driver bit-banged the card's EEPROM, serially, through a BAR
+mapped by `/dev/pci`, and handed back the address it found. That it matches
+means the loader, the relocations, the BTF offsets, the BAR mapping and the
+register accessors are all right at once — which is why it was chosen as the
+thing to aim at.
+
+**Zero stub calls.** Every symbol that probe reaches is implemented.
+
+### The bug a foreign driver found in its first minute
+
+The first run against real hardware wrote to address `0x4e` and faulted.
+`0x4e` is 13 below where the driver meant to write, and 13 is `EACCES`:
+`pci_iomap` had returned `-13` as a pointer, because the check for a failed
+`mmap` looked only for `-1` while SchOS returns `-errno`.
+
+Underneath that was the real one. `sys_mmap` rounds a length up to a page —
+the only granularity an MMU has — and `pciuser_mmio_ok()` compared that against
+the BAR's own size. rtl8139's registers are **256 bytes**, the request became
+4096, and the answer was `-EACCES` for a device the process legitimately held.
+
+**A BAR smaller than a page could never be mapped at all**, and nothing had
+noticed because the only consumer until now was virtio-gpu, whose BARs are
+large. The check is now against the pages the BAR lies in. The widening is
+real and named in the code: a sub-page BAR hands the process the whole page it
+sits in, which is forced by the hardware rather than chosen.
+
+That is precisely what [hybrid.md](hybrid.md) said a foreign driver would be
+good for — *"what it asks for is what a foreign driver would ask for too"* —
+arriving as a concrete bug rather than as a prediction.
+
+### Register access is checked
+
+`kpi_io_ok()` bounds every `ioread`/`iowrite` against the mapping `pci_iomap`
+returned, reports the first few that miss, and returns without touching
+memory. Two reasons: a stray access would otherwise be a page fault with no
+context, and **there is no IOMMU** — a hosted driver's wild writes are exactly
+the class of thing that has to be caught early or not at all.
+
+It is also what turned the bug above from a crash into two lines naming the
+offsets, which is how the `-13` was spotted.
+
+### What is not done
+
+`probe()` succeeds, so the driver is up and the interface exists with the
+hardware's own MAC. **No frame has moved.** `ndo_open` is never called, there
+is no `ndo_start_xmit`, and nothing services the receive side — so `ldlsd`
+releases the interface rather than leaving it up:
+
+```
+  the driver is up on real hardware and has an interface.
+  carrying frames is the half of L3 that is not built, so the
+  interface is released rather than left up and silent.
+```
+
+A link that reports itself up with nothing draining its queue is a black hole:
+the stack would send DHCP into it for ever and every layer above would believe
+the network was merely quiet. Down is the true answer until packets move, and
+that is L3d.
+
+---
+
 ## What it will not do
 
 - **It is not a security boundary, and here that is worse than usual.** There
@@ -705,10 +795,16 @@ says about the combination, and why it is a thing you type on purpose.
   with the link down, because nothing in lwIP supports taking an interface out
   of its list. From the stack's point of view that is the same thing; from
   `/proc/netif`'s it is a `ldls0` that stays listed after its process is gone.
-- **`probe()` is reached with invented hardware.** The BARs are numbers the
-  harness made up and `pci_iomap` returns a zeroed page. A driver that reads a
-  status register gets whatever was there, which is why 8139too read a MAC
-  address of zeroes and was perfectly happy about it.
+- **No frame has moved.** L3c ends at a successful `probe()`. The packet path
+  — `ndo_open`, `ndo_start_xmit`, receive, and the skb handling all three need
+  — is L3d and is the larger half.
+- **41 of 94 symbols.** The rest are still logging stubs, which is deliberate:
+  an unimplemented symbol that reports itself keeps the work queue writing
+  itself, exactly as it did at L1.
+- **A lock is a no-op.** In one process with no preemption inside the driver
+  there is nobody to race with, which is correct right up until the driver has
+  an interrupt thread. That is the sleeping-context assumption named above and
+  it is the deepest unfixed thing in the layer.
 - **It will not support "Linux drivers".** It will support *one driver, on one
   kernel version, that has been tried*. Anything beyond that is a claim, and
   the list of what has actually been run belongs in the architecture document
