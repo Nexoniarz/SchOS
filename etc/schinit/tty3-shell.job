@@ -1,0 +1,29 @@
+# An interactive shell on /dev/tty3.
+#
+# NVT is 6 (include/vt.h) and the kernel creates all six terminals, but only
+# two ever had anything running on them -- so Alt+F3 switched to a terminal
+# that was working perfectly and had nobody to talk to, which looks exactly
+# like a broken one.
+#
+# Identical to tty2-shell apart from the number. Six manifests rather than one
+# with a range, because schinit has no notion of a template and inventing one
+# for six lines each is the wrong trade.
+
+Label         = os.schos.tty3-shell
+Program       = /bin/zsh
+Args          = -zsh
+RunAtLoad     = yes
+KeepAlive     = yes
+
+Environment = TERM=linux
+Environment = PATH=/bin:/usr/bin
+Environment = HOME=/root
+Environment = SHELL=/bin/zsh
+
+ControllingTerminal = yes
+
+StandardIn    = /dev/tty3
+StandardOut   = /dev/tty3
+StandardError = /dev/tty3
+
+ThrottleInterval = 1

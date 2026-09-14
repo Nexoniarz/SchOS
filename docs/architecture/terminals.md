@@ -261,6 +261,45 @@ It returns **`EINTR`** now, which is what a signal-interrupted read is required
 to give: the whole convention — retry, or return to the caller — is built on
 receiving that and not something else.
 
+## Editing a line you have already typed
+
+Two bugs, both in the same half-second of using a shell, and both worth
+recording because the symptom pointed away from the cause.
+
+**Arrow keys corrupted the next two keystrokes.** They arrive from the keyboard
+as single keycodes -- `KEY_UP` is `0xE2` -- and were pushed into the input
+buffer exactly like that. No terminal has ever worked that way, and `0xE2` is
+the worst byte to have picked: it is a UTF-8 lead byte for a three-byte
+character, so a reader decoding UTF-8 swallowed the *next two keys* waiting for
+continuations that never came. `consoleintr()` translates them to the DEC/xterm
+sequences now -- `ESC[A`, `ESC[D`, `ESC[5~` and the rest -- which is what every
+terminfo entry and every line editor already expects.
+
+**Then the end of the line vanished as you typed into it.** With the arrows
+working, editing mid-line left the buffer perfectly correct and the screen
+wrong, which is a maddening pair. The cause is one line in `vt_putc()`:
+backspace *erased the cell it moved onto*.
+
+That is what a line-discipline erase does. It is not what the BS control
+character does — a program that wants to rub a character out sends `\b \b`,
+backspace, space, backspace, and the separation matters because programs also
+use plain `\b` simply to go back. zsh does, on every mid-line edit:
+
+```
+echo alpha  \b\b  zha  \b\b
+```
+
+Move back two, rewrite the tail, move back two again to leave the cursor where
+the user expects it. Against a destructive backspace that last pair deleted the
+`ha` it had just drawn.
+
+`\b` moves and nothing else now; `0x7f` is ignored, as it is on a real
+terminal; and `consputc()` spells its own erase out as `\b \b`, exactly as it
+already did for the serial line. `ESC[@`, `ESC[P` and `ESC[X` — insert, delete
+and erase characters — were added at the same time, because `TERM=linux`
+declares them and a terminal that drops them silently is the same class of bug
+waiting for a different editor.
+
 ## What it does not do
 
 - **No scrollback.** The grid is exactly the visible screen. Shift+PageUp does

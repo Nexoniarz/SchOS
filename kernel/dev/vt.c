@@ -325,13 +325,32 @@ vt_putc(struct vt *v, int glyph)
     v->cx = 0;
     break;
 
+  // Backspace moves the cursor. It does **not** erase.
+  //
+  // This blanked the cell it moved onto, which is what a line-discipline erase
+  // does, not what the BS control character does. A program that wants to rub
+  // a character out sends `\b \b` -- backspace, space, backspace -- and the
+  // separation matters because programs also use plain `\b` simply to go back.
+  //
+  // zsh does, on every edit of a line you have already typed. Inserting a
+  // character in the middle, it sends:
+  //
+  //     echo alpha  \b\b  zha  \b\b
+  //
+  // -- move back two, rewrite the tail, then move back two again to leave the
+  // cursor where the user expects it. Against a destructive backspace that
+  // last pair deleted the `ha` it had just drawn, so the line appeared to lose
+  // its tail while the buffer was perfectly correct. Which is exactly how it
+  // looked: type in the middle of a line and the end of it vanishes.
   case '\b':
-  case 0x7f:
     v->wrap_pending = 0;
-    if (v->cx > 0) {
+    if (v->cx > 0)
       v->cx--;
-      put_blank_at(v, v->cx, v->cy);
-    }
+    break;
+
+  // DEL is ignored, as it is on a real terminal. It is not a movement and it
+  // is not an erase; it exists to be discarded on a paper tape.
+  case 0x7f:
     break;
 
   case '\t':
@@ -451,6 +470,62 @@ vt_erase_line(struct vt *v, int mode)
   case 1:  erase_run(v, 0, v->cy, v->cx + 1);           break;
   default: erase_run(v, 0, v->cy, v->cols);             break;
   }
+}
+
+// Insert and delete characters within a line: ESC[n@ and ESC[nP.
+//
+// These were missing, and what was missing with them was **editing a line you
+// have already typed**. `TERM=linux` declares `ich1=\E[@` and `dch1=\E[P`, so a
+// line editor that inserts a character in the middle sends one of these and
+// then writes the character -- and against a terminal that silently drops the
+// escape, the text after the cursor is overwritten instead of shifted. What
+// that looks like is the end of the line disappearing as you type into it,
+// with the *buffer* perfectly correct, which is a maddening pair of symptoms
+// because the program is doing nothing wrong.
+//
+// The row is shifted in the grid and then repainted from the cursor to the end
+// of the line. No attempt at a hardware scroll: a line is at most a couple of
+// hundred cells and this happens once per keystroke.
+static void
+vt_shift_line(struct vt *v, int n, int insert)
+{
+  int row = v->cy, start = v->cx, width = v->cols;
+  int i;
+
+  if (n < 1)
+    n = 1;
+  if (n > width - start)
+    n = width - start;
+
+  if (insert) {
+    for (i = width - 1; i >= start + n; i--)
+      *cell_at(v, i, row) = *cell_at(v, i - n, row);
+    for (i = start; i < start + n; i++) {
+      struct vtcell *k = cell_at(v, i, row);
+      k->ch = ' '; k->fg = v->fg; k->bg = v->bg; k->attr = 0;
+    }
+  } else {
+    for (i = start; i < width - n; i++)
+      *cell_at(v, i, row) = *cell_at(v, i + n, row);
+    for (i = width - n; i < width; i++) {
+      struct vtcell *k = cell_at(v, i, row);
+      k->ch = ' '; k->fg = v->fg; k->bg = v->bg; k->attr = 0;
+    }
+  }
+
+  for (i = start; i < width; i++)
+    show(v, i, row);
+}
+
+// ESC[nX -- erase n characters where they stand, without moving anything.
+static void
+vt_erase_chars(struct vt *v, int n)
+{
+  if (n < 1)
+    n = 1;
+  if (n > v->cols - v->cx)
+    n = v->cols - v->cx;
+  erase_run(v, v->cx, v->cy, n);
 }
 
 void
@@ -646,6 +721,10 @@ vt_csi(struct vt *v, int final)
 
   case 'J': vt_erase_display(v, n); break;
   case 'K': vt_erase_line(v, n);    break;
+
+  case '@': vt_shift_line(v, n1, 1); break;   // ICH -- insert characters
+  case 'P': vt_shift_line(v, n1, 0); break;   // DCH -- delete characters
+  case 'X': vt_erase_chars(v, n1);   break;   // ECH -- erase characters
 
   case 'm': vt_sgr(v); break;
 

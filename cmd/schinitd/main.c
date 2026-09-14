@@ -650,7 +650,11 @@ main(void)
     // anything printed before this point would come after it on screen. The
     // kernel's whole boot is a kinfo() and is in the klog; this is the part a
     // person is meant to read.
-    if (!verbose_boot)
+    // Only the first supervisor of a boot says it. A replacement adopts
+    // running jobs rather than starting them, so greeting the user again would
+    // be announcing a boot that already happened -- and it printed twice for
+    // real, the day schinitd was replaced during startup.
+    if (!verbose_boot && h.generation <= 1)
         out("\nWelcome to SchOS!"
             "  (F8 at boot for the full log, or dmesg once you are in)\n\n");
 

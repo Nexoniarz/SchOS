@@ -266,10 +266,16 @@ consputc(int c)
   if (cons_logonly)
     return;
 
+  // The kernel's own erase, echoed when you press backspace at a prompt the
+  // line discipline is reading. Now that the terminal's `\b` only moves -- see
+  // the note in vt.c -- this has to spell the erase out, exactly as it already
+  // did for the serial line.
   if (c == BACKSPACE) {
     uartputc('\b'); uartputc(' '); uartputc('\b');
-    if (!cons_serial_only)
-      vt_putc(vt_current(), '\b');
+    if (!cons_serial_only) {
+      struct vt *v = vt_current();
+      vt_putc(v, '\b'); vt_putc(v, ' '); vt_putc(v, '\b');
+    }
     return;
   }
 
@@ -555,6 +561,51 @@ consoleintr(int (*getc)(void))
           v->in.eof = 1;                  // empty line: end of input
         v->in.w = v->in.e;                // otherwise submit what is there
         wakeup(&v->in.r);
+        continue;
+      }
+    }
+
+    // Arrow keys and the rest of the navigation block, as escape sequences.
+    //
+    // These arrive as single keycodes -- KEY_UP is 0xE2 -- and used to be
+    // pushed into the input buffer exactly like that. A terminal has never
+    // worked that way, and 0xE2 in particular is the worst possible choice of
+    // byte: it is a UTF-8 lead byte for a three-byte character, so a reader
+    // decoding UTF-8 swallowed the next two keys waiting for continuations
+    // that never came. Every arrow key corrupted the two keystrokes after it.
+    //
+    // What a terminal sends is `ESC [ A`, and what makes zsh's line editor
+    // work is receiving that. The sequences below are the DEC/xterm ones that
+    // every terminfo entry and every line editor already knows.
+    {
+      const char *esc = 0;
+      switch (c) {
+      case KEY_UP:   esc = "\033[A"; break;
+      case KEY_DN:   esc = "\033[B"; break;
+      case KEY_RT:   esc = "\033[C"; break;
+      case KEY_LF:   esc = "\033[D"; break;
+      case KEY_HOME: esc = "\033[H"; break;
+      case KEY_END:  esc = "\033[F"; break;
+      case KEY_PGUP: esc = "\033[5~"; break;
+      case KEY_PGDN: esc = "\033[6~"; break;
+      case KEY_INS:  esc = "\033[2~"; break;
+      case KEY_DEL:  esc = "\033[3~"; break;
+      }
+      if (esc) {
+        // Not echoed. In raw mode -- which is where a line editor lives, and
+        // the only mode where these mean anything -- nothing is echoed anyway.
+        // In canonical mode echoing them would send the escape straight back
+        // to the renderer and move the cursor for real, which is the other
+        // half of what "weird glitches" looked like.
+        for (const char *q = esc; *q; q++) {
+          if (v->in.e - v->in.r >= VT_INPUT_BUF)
+            break;                        // buffer full: drop the rest
+          v->in.buf[v->in.e++ % VT_INPUT_BUF] = *q;
+        }
+        if (!(v->tio.c_lflag & ICANON)) {
+          v->in.w = v->in.e;
+          wakeup(&v->in.r);
+        }
         continue;
       }
     }

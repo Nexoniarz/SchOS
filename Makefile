@@ -207,7 +207,27 @@ QEMU_DISPLAY_1 = -vga std
 #
 # To point the driver at different hardware once there is a second one, override
 # it: make qemu QEMU_NET='-netdev user,id=net0 -device rtl8139,netdev=net0'
-QEMU_NET = -netdev user,id=net0 -device e1000,netdev=net0
+# The guest's network, and a way in from the host.
+#
+# `-netdev user` is QEMU's NAT: the guest can reach the outside world and
+# nothing outside can reach the guest, which is the safe default and exactly
+# wrong when the thing you are testing is a server. SchOS has an httpd now, and
+# a web server nobody can open is hard to believe in.
+#
+# hostfwd punches three holes, on the ports something is actually likely to be
+# listening on. They bind 127.0.0.1 on purpose: the guest becomes reachable
+# from *this* machine and not from the network this machine is on, which is a
+# development convenience rather than a server somebody forgot about.
+#
+#   http://localhost:8080  -> guest port 80    (httpd's default)
+#   http://localhost:8000  -> guest port 8000
+#   http://localhost:8081  -> guest port 8080
+#
+# Port 80 on the host is not used: binding it needs root, and `make qemu`
+# should not. Override the whole variable for anything else --
+#   make qemu QEMU_NET='-netdev user,id=net0,hostfwd=tcp::9000-:9000 ...'
+QEMU_HOSTFWD = hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:8000-:8000,hostfwd=tcp:127.0.0.1:8081-:8080
+QEMU_NET = -netdev user,id=net0,$(QEMU_HOSTFWD) -device e1000,netdev=net0
 
 # An absolute pointing device, on an xHCI controller.
 #
