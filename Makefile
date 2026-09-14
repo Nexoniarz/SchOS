@@ -108,7 +108,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt pcitest vgpud schdbg schmode netecho
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt pcitest vgpud schdbg schmode netecho ldlsd
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -798,6 +798,23 @@ $(BUILD)/lib/%.o: lib/%.S
 	@mkdir -p $(BUILD)/lib
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# ldlsd links the LDLS core as well as its own main, so it needs a rule of its
+# own -- a specific rule beats the pattern one below. ldls/ko.c, btf.c and
+# stub.c are freestanding and build unchanged for either side, which is the
+# whole point of having written them that way.
+LDLS_GUEST = $(addprefix $(BUILD)/ldls/guest/, ko.o btf.o stub.o)
+
+$(BUILD)/ldls/guest/%.o: ldls/%.c ldls/ko.h ldls/btf.h ldls/stub.h
+	@mkdir -p $(BUILD)/ldls/guest
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/cmd/ldlsd: cmd/ldlsd/main.c $(ULIB) $(LDLS_GUEST)
+	@mkdir -p $(BUILD)/cmd
+	$(CC) $(CFLAGS) -I./ldls -c $< -o $(BUILD)/cmd/ldlsd.o
+	$(LD) $(LDFLAGS) $(LD_LOWBASE) -e _start -Ttext 0x4000 -o $@ \
+	    $(BUILD)/cmd/ldlsd.o $(LDLS_GUEST) $(ULIB)
+	$(OBJCOPY) -S $@
+
 $(BUILD)/cmd/%: cmd/%/main.c $(ULIB)
 	@mkdir -p $(BUILD)/cmd
 	$(CC) $(CFLAGS) -c $< -o $(BUILD)/cmd/$*.o
@@ -959,6 +976,29 @@ $(LDLS_TYPES): ldls/host/types.c ldls/btf.c ldls/btf.h
 	$(HOSTCC) $(HOSTWARN) -O1 -o $@ ldls/host/types.c ldls/btf.c
 
 ldls: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES)
+
+# Put a module and its kernel's BTF into the *local* sysroot, for testing ldlsd
+# in QEMU.
+#
+#     make ldls-stage KO=/path/to/8139too.ko BTF=/sys/kernel/btf/vmlinux
+#
+# This is the model docs/plan/ldls.md describes, carried out on the machine
+# that is doing the testing: the user obtains a module and loads it on their
+# own machine. Deliberately **not** a dependency of `all`, so an ordinary build
+# never picks it up, and `.gitignore` refuses `*.ko` so it cannot be committed
+# by accident. An image built after this has somebody else's GPL code in it and
+# must not be redistributed -- which is exactly what licensing.md §6 says about
+# the combination, and why it is one command you have to type on purpose.
+ldls-stage:
+	@test -n "$(KO)" || { 	  echo "usage: make ldls-stage KO=<module.ko> [BTF=<vmlinux-btf>]"; exit 1; }
+	@mkdir -p $(SYSROOT)/lib/modules
+	cp "$(KO)" $(SYSROOT)/lib/modules/
+	@test -z "$(BTF)" || cp "$(BTF)" $(SYSROOT)/lib/modules/btf
+	@echo "staged into $(SYSROOT)/lib/modules -- this image is now yours alone"
+
+ldls-unstage:
+	rm -rf $(SYSROOT)/lib/modules
+	@echo "removed"
 
 # Load our own object and check the loader got it right. No network, no QEMU,
 # no module from anywhere.

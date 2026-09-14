@@ -424,6 +424,14 @@ main(int argc, char **argv)
     fprintf(stderr, "ldls-run: relocate: %s\n", ko_err(&k));
     return 1;
   }
+  {
+    int g = ko_defuse_gs(&k, "__ref_stack_chk_guard");
+    if (g < 0) g = 0;
+    if (g == 0) g = ko_defuse_gs(&k, "__stack_chk_guard");
+    if (g > 0)
+      printf("  defused %d %%gs stack-guard reference(s)\n", g);
+  }
+
   printf("  loaded  %llu bytes at %p, %d stubs at %p\n\n",
          span, (void *)mem, k.nundef, (void *)code);
 

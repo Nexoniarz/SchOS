@@ -199,6 +199,32 @@ void ko_reltypes(struct ko *k);
 // makes this fail, naming the first one.
 int ko_relocate(struct ko *k, ko_resolver r, void *ctx);
 
+// Neutralise every `%gs:`-relative load of a named symbol.
+//
+// Linux builds modules with `-mstack-protector-guard-reg=gs`, so the stack
+// canary is fetched through the GS segment:
+//
+//     mov %gs:__ref_stack_chk_guard(%rip), %rax     (prologue)
+//     sub %gs:__ref_stack_chk_guard(%rip), %rax     (epilogue, then jne)
+//
+// That is an ABI between the kernel and its own per-CPU area, and a host which
+// is not that kernel cannot provide it. On SchOS the GS base belongs to the
+// kernel, so a user-mode read of it faults on a kernel address -- which is
+// exactly where 8139too's probe stopped the first time it ran there.
+//
+// So the instruction is rewritten to zero the destination register. The canary
+// becomes zero, the check at the end of the function compares zero against
+// zero, and `__stack_chk_fail` is never reached. What is lost is a hardening
+// measure that was never going to work here; what is gained is a driver that
+// runs.
+//
+// Call it **after** ko_relocate(), which will have written a displacement into
+// bytes this then overwrites entirely. Returns how many it patched, or -1 if
+// it found something at that offset it did not recognise -- in which case
+// nothing is modified, because a loader that half-understands an instruction
+// should not be editing it.
+int ko_defuse_gs(struct ko *k, const char *sym);
+
 // A value from the `.modinfo` section -- "license", "description", "author",
 // "alias". Returns 0 if the object has no such key.
 //
