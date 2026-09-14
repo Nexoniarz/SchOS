@@ -916,6 +916,38 @@ crashshot:
 crashqr:
 	$(PYTHON) tools/python/crashqr.py
 
+# -----------------------------------------------------------------------
+# LDLS -- the Linux Driver Layer. docs/plan/ldls.md.
+#
+# ldls/ko.c is freestanding and builds on both sides: here as part of a host
+# tool, and later as part of the SchOS-side host. Same discipline as SchFS,
+# and for the same reason -- the failures at this layer are format failures,
+# and one found on the host costs a second instead of a boot.
+# -----------------------------------------------------------------------
+LDLS_INSPECT = $(BUILD)/tools/ldls-inspect$(EXE)
+LDLS_REFMOD  = $(BUILD)/ldls/refmod.o
+
+$(LDLS_INSPECT): ldls/host/inspect.c ldls/ko.c ldls/ko.h
+	@mkdir -p $(BUILD)/tools
+	$(HOSTCC) $(HOSTWARN) -O1 -o $@ ldls/host/inspect.c ldls/ko.c
+
+# The test object, compiled and never linked. Ours, because docs/plan/ldls.md
+# rule 1 means no .ko is committed here -- see the header of refmod.c.
+#
+# -fno-pic matters: a PIC object routes its data through the GOT, and a GOT is
+# a thing the loader would have to build. A module is built -fno-pic for the
+# same reason, so this matches what the real input looks like.
+$(LDLS_REFMOD): ldls/test/refmod.c
+	@mkdir -p $(BUILD)/ldls
+	$(HOSTCC) -c -O1 -fno-pic -fno-asynchronous-unwind-tables -o $@ $<
+
+ldls: $(LDLS_INSPECT)
+
+# Load our own object and check the loader got it right. No network, no QEMU,
+# no module from anywhere.
+ldls-check: $(LDLS_INSPECT) $(LDLS_REFMOD)
+	$(PYTHON) tools/python/ldls_check.py $(LDLS_INSPECT) $(LDLS_REFMOD)
+
 $(MKFS): tools/mkfs.c include/fs.h include/stat.h include/param.h
 	@mkdir -p $(BUILD)/tools
 	$(HOSTCC) $(HOSTWARN) -I. -o $(MKFS) tools/mkfs.c

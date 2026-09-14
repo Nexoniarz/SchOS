@@ -41,3 +41,10 @@ projects/schcom/schcom-demo
 
 # A built ISO dropped next to the site for download.html. 62 MB; not source.
 docs/Website/releases/
+
+# Kernel modules, ever. docs/plan/ldls.md rule 1: LDLS ships the layer and
+# never the thing it loads, and that applies to this tree as well as to an
+# image. The loader's test input is built from ldls/test/refmod.c, which is
+# ours; a .ko here would be someone else's GPL code in an Apache-2.0 repo.
+*.ko
+*.ko.xz
