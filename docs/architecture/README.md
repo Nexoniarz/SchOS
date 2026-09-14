@@ -94,6 +94,7 @@ Read in this order if you are new:
 | [networking.md](networking.md) | NIC drivers, lwIP, and both socket families. |
 | [init.md](init.md) | `schinit`, PID 1 as a role, and the job manifests. |
 | [debugging.md](debugging.md) | Symbols, a log that outlives the kernel, and asking the kernel a question. |
+| [ldls.md](ldls.md) | Running somebody else's drivers: a Linux `.ko`, in a process, reaching hardware through `/dev/pci`. |
 
 ---
 

@@ -647,7 +647,7 @@ ko_name(const struct ko *k)
 
   // The module's `struct module` lives in `.gnu.linkonce.this_module` and its
   // name is at a fixed offset -- but that offset is a property of the kernel
-  // version, which is exactly the kind of thing docs/plan/ldls.md rule 4 says
+  // version, which is exactly the kind of thing docs/architecture/ldls.md rule 4 says
   // not to assume. The symbol table has the same information portably: the
   // object defines `__this_module`, and `.modinfo` carries the rest.
   for (i = 0; i < k->nsym; i++) {

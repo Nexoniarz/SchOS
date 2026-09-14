@@ -3,7 +3,8 @@
 // Reading BTF: struct layouts and function prototypes, from the kernel that
 // the driver was built for.
 //
-// docs/plan/ldls.md milestone L2, and the thing that makes rule 3 comfortable.
+// docs/architecture/ldls.md, rule 3½ -- the thing that makes rule 3 comfortable.
+//
 // The shim has to agree with a compiled driver about where `pci_driver.probe`
 // sits, and a compiled driver is not negotiable about it. Writing those
 // offsets into our source would mean a field-for-field match with Linux's

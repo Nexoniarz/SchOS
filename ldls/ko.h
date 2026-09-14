@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-// Loading a relocatable object. docs/plan/ldls.md milestone L0.
+// Loading a relocatable object. docs/architecture/ldls.md, "The loader".
 //
 // A Linux `.ko` is an ordinary ELF64 relocatable object -- the same thing
 // `gcc -c` produces -- and loading one is four steps with no mystery in any of

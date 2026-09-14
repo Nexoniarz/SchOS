@@ -2,7 +2,7 @@
 //
 // The loader's test object. **Ours, on purpose.**
 //
-// docs/plan/ldls.md rule 1 says nothing GPL ever enters an image we build, and
+// docs/architecture/ldls.md rule 1 says nothing GPL ever enters an image we build, and
 // the same rule applies to the tree itself: there is no `.ko` committed here
 // and there never will be. So the thing `make ldls-check` loads is this file,
 // compiled with `-c`, which produces exactly what a `.ko` is -- an ELF64

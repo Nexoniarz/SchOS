@@ -86,7 +86,7 @@ therefore hands the process the whole page it sits in — forced by the hardware
 rather than chosen. Comparing against the BAR's own size instead meant a
 sub-page BAR could not be mapped at all, which nothing noticed until an
 rtl8139 with 256 bytes of registers turned up; see
-[../plan/ldls.md](../plan/ldls.md), "The bug a foreign driver found in its
+[ldls.md](ldls.md), "The bug a foreign driver found in its
 first minute".
 
 **DMA is a call, not a mapping.** The process is told the *physical* address,

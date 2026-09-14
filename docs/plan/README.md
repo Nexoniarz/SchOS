@@ -43,7 +43,7 @@ And the one the hybrid mechanisms were built for:
 
 | | |
 |---|---|
-| **[ldls.md](ldls.md)** | The Linux Driver Layer for SchOS. Someone else's drivers, in a process, reached through `/dev/pci` — because no project can write a driver for every device that exists. **Not started.** |
+| ~~ldls.md~~ | **Built.** The Linux Driver Layer for SchOS: someone else's drivers, in a process, reached through `/dev/pci`. `ping` works over `8139too`. The description moved to [../architecture/ldls.md](../architecture/ldls.md). |
 
 And one that is a tool rather than a capability:
 
@@ -106,8 +106,9 @@ mechanism rather than a hole shaped like something foreign. The compositor is
 still a demanding consumer — it is no longer the *only* one available.
 
 Four mechanisms, all built. One eviction done, the second withdrawn with its
-reasons recorded, and the foreign driver host — [ldls.md](ldls.md) — is what
-they were for.
+reasons recorded, and the foreign driver host they were for is
+[../architecture/ldls.md](../architecture/ldls.md) — built, and carrying
+packets.
 
 ### 4. `wayland.md` — with the GPU driver either side of the seam
 

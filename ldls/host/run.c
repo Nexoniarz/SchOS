@@ -2,7 +2,7 @@
 //
 // ldls-run -- load a module and call its init, on the build machine.
 //
-// docs/plan/ldls.md milestone L1. L0 answered "what does this driver ask
+// docs/architecture/ldls.md. The loader answered "what does this driver ask
 // for"; this answers "and in what order does it ask", which is the other thing
 // that cannot be guessed and falls straight out of running the thing.
 //
@@ -18,7 +18,7 @@
 // that logs and returns zero, so a driver gets as far as its first real
 // dependency on the kernel doing something, and then says so.
 //
-// **No module is committed to this tree.** See docs/plan/ldls.md rule 1.
+// **No module is committed to this tree.** See docs/architecture/ldls.md rule 1.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -264,7 +264,7 @@ wr64(unsigned long base, unsigned int off, unsigned long v)
 // The PCI resource flag bits. These are not layout and BTF does not carry
 // them -- they are #defines. They are ABI between the kernel and every driver
 // ever written against it, which makes them facts in the sense of
-// docs/plan/ldls.md rule 3, and there are two of them.
+// docs/architecture/ldls.md rule 3, and there are two of them.
 #define LDLS_IORESOURCE_IO  0x00000100
 #define LDLS_IORESOURCE_MEM 0x00000200
 

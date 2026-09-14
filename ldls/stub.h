@@ -2,7 +2,7 @@
 //
 // Stubs: giving every undefined symbol an address that says who it was.
 //
-// docs/plan/ldls.md milestone L1. L0 measured what a module asks for; this is
+// docs/architecture/ldls.md, rule 5. The loader measures what a module asks for; this is
 // what answers. Every name resolves to a small block of generated code, and
 // when the driver calls it the block says which name it was and what arguments
 // it came with.

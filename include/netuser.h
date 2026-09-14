@@ -2,8 +2,8 @@
 
 // /dev/netdev -- being a network interface, from a process.
 //
-// docs/plan/ldls.md calls this "the class bridge", and it is the one new
-// kernel interface that plan needs. A driver hosted by LDLS produces packets
+// docs/architecture/ldls.md calls this "the class bridge", and it is the one
+// kernel interface LDLS needed that did not already exist. A driver hosted by LDLS produces packets
 // in a process; the network stack consumes them through `struct netdev_ops` in
 // the kernel. This is what joins the two.
 //

@@ -2,7 +2,7 @@
 //
 // ldls-inspect -- what is in a relocatable object, and what it wants.
 //
-// docs/plan/ldls.md milestone L0, run on the machine doing the building rather
+// docs/architecture/ldls.md, "The loader", run on the machine doing the building rather
 // than inside SchOS. That is the same arrangement `mkschfs` has with the
 // kernel, for the same reason: the interesting failures here are format
 // failures, and a format failure found on the host costs a second instead of a
@@ -15,7 +15,7 @@
 //     ldls-inspect 8139too.ko
 //
 // **No module is committed to this tree**, and none ever will be; see
-// docs/plan/ldls.md rule 1. `make ldls-check` runs this against an object
+// docs/architecture/ldls.md rule 1. `make ldls-check` runs this against an object
 // built from ldls/test/refmod.c, which is ours.
 
 #include <stdio.h>

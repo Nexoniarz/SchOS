@@ -65,7 +65,7 @@ specification rather than ported.
 
 **"Cannot be adopted" is not the same as "cannot be run."** A driver the *user*
 obtains and loads on their own machine is their act, not a distribution by us —
-see §4 and [plan/ldls.md](plan/ldls.md), which is the layer built on exactly
+see §4 and [architecture/ldls.md](architecture/ldls.md), which is the layer built on exactly
 that distinction and which ships no Linux code of any kind.
 
 ---
@@ -249,7 +249,7 @@ copied file is a file to be understood, attributed and maintained forever.
 
 ## 6. LDLS, and the distribution boundary
 
-[plan/ldls.md](plan/ldls.md) runs Linux drivers. That sounds like it should
+[architecture/ldls.md](architecture/ldls.md) runs Linux drivers. That sounds like it should
 contradict §2, and it does not, because the two questions below are different
 ones and only the first is about us.
 
@@ -257,7 +257,7 @@ ones and only the first is about us.
 
 Every file under `ldls/` is ours. The loader was written from the ELF-64 gABI
 and the x86-64 psABI; the shim is written under the rule in
-[plan/ldls.md](plan/ldls.md) §3. **No Linux code is in it and none ever will
+[architecture/ldls.md](architecture/ldls.md). **No Linux code is in it and none ever will
 be**, which is the same standard the xHCI and USB stacks already meet (§5).
 
 ### The combination is not ours to make

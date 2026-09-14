@@ -2,7 +2,7 @@
 //
 // ldlsd -- LDLS, on SchOS.
 //
-// docs/plan/ldls.md milestone L3b. `ldls-run` did this on the build machine so
+// docs/architecture/ldls.md. `ldls-run` does this on the build machine so
 // that loader failures cost a second instead of a boot; this is the same
 // loader, the same BTF reader and the same trampolines, in a process on the
 // system they were written for.
@@ -96,7 +96,7 @@ streq(const char *a, const char *b)
 // buffers (a kernel's BTF is several megabytes) and memory it can execute --
 // which on SchOS is every mapping, because the kernel never sets EFER.NXE.
 // That is convenient here and is a gap rather than a feature; see the note in
-// docs/plan/ldls.md.
+// docs/architecture/ldls.md.
 //
 // The module lands in the low 2 GB automatically: a process's mmap area starts
 // at 0x40000000 and bumps upward, which is exactly the window R_X86_64_32S

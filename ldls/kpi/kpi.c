@@ -7,7 +7,7 @@
 // and there is no other way to express that. What each one *does* is written
 // here from the published behaviour and from what the driver requires of it.
 // No comment, macro body or implementation has been carried over from
-// anywhere. docs/plan/ldls.md §3.
+// anywhere. docs/architecture/ldls.md §3.
 
 #include "types.h"
 #include "user.h"
@@ -172,7 +172,7 @@ kpi_dma_free_attrs(void *dev, unsigned long size, void *va,
 // *correct* rather than merely convenient: there is nobody to race with.
 //
 // This stops being true the moment a driver has an interrupt thread, and the
-// note in docs/plan/ldls.md about sleeping-context fidelity is about exactly
+// note in docs/architecture/ldls.md about sleeping-context fidelity is about exactly
 // this. It is the deepest unfixed assumption in the whole layer.
 
 void kpi_nop(void) { }

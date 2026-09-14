@@ -2,8 +2,9 @@
 //
 // netecho -- a network, in a process.
 //
-// docs/plan/ldls.md L3a. `/dev/netdev` lets a process be a network interface;
-// this is the program that proves it, and it is deliberately *not* a driver.
+// docs/architecture/ldls.md, "The class bridge". `/dev/netdev` lets a process
+// be a network interface; this is the program that proves it, and it is
+// deliberately *not* a driver.
 // It has no hardware, claims none, and answers every frame itself:
 //
 //   DHCP    so the interface gets an address at all -- lwIP asks the moment
@@ -12,8 +13,8 @@
 //   ARP     so the stack can find us
 //   ICMP    so `ping 10.9.0.1` answers
 //
-// Why a fake network and not the Linux driver straight away: the two halves of
-// L3 fail differently. If `ping` does not work with this, the bridge is wrong.
+// Why a fake network and not the Linux driver straight away: the two halves
+// fail differently. If `ping` does not work with this, the bridge is wrong.
 // If it works with this and not with a driver, the driver's side is wrong. A
 // test that can only fail in one lump tells you nothing about which half.
 //

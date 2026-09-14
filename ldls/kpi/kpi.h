@@ -2,7 +2,7 @@
 //
 // The KPI: the Linux symbols a hosted driver actually calls, implemented.
 //
-// docs/plan/ldls.md milestone L3c. L1 and L2 measured what a driver asks for
+// docs/architecture/ldls.md, "The KPI". The stub passes measured what a driver asks for
 // and in what order; this is what answers, for real, against `/dev/pci` and
 // `/dev/netdev`.
 //

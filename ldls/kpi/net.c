@@ -190,7 +190,7 @@ kpi_dev_addr_mod(void *dev, unsigned int off, const unsigned char *addr,
 
 // Become an interface.
 //
-// /dev/netdev is the bridge docs/plan/ldls.md calls the class bridge, built
+// /dev/netdev is the bridge docs/architecture/ldls.md calls the class bridge, built
 // and proved at L3a by `netecho` with no hardware behind it at all. Here there
 // is: the same four calls, answered by a Linux driver.
 int

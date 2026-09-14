@@ -3,7 +3,7 @@
 #
 # Check the LDLS loader against an object we compiled ourselves.
 #
-# docs/plan/ldls.md milestone L0. The thing being tested is ldls/ko.c; the
+# docs/architecture/ldls.md, "The loader". The thing being tested is ldls/ko.c; the
 # input is ldls/test/refmod.c compiled with -c, which is exactly what a `.ko`
 # is. **No kernel module is involved and none is in this tree**, which is rule
 # 1 applied to the repository as well as to the image.

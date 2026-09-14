@@ -2,15 +2,15 @@
 //
 // ldls-types -- ask a kernel's BTF where its fields are.
 //
-// docs/plan/ldls.md milestone L2. This is the tool that proves the layouts LDLS
-// needs can be read from the kernel the user already has, rather than written
-// into our source from theirs.
+// docs/architecture/ldls.md, rule 3½. This is the tool that proves the layouts
+// LDLS needs can be read from the kernel the user already has, rather than
+// written into our source from theirs.
 //
 //     ldls-types /sys/kernel/btf/vmlinux pci_driver probe id_table
 //     ldls-types /sys/kernel/btf/vmlinux --need
 //
 // `--need` prints every offset the PCI path needs at once, which is both a
-// test and the thing L2's driver code consumes.
+// test and the thing cmd/ldlsd consumes.
 
 #include <stdio.h>
 #include <stdlib.h>
