@@ -18,9 +18,20 @@ include ../mk/port.mk
 # applet replaced the shared inode and every applet became ping; installing
 # the applet over first-party ping put it back and lost the real one.
 #
-# SchOS's ping talks to its own lwIP stack and knows there is no resolver yet.
-# toybox's would be the wrong answer even if it worked.
-TOYBOX_SKIP = ping
+# SchOS's ping talks to its own lwIP stack. toybox's would be the wrong answer
+# even if it worked.
+#
+# The list is generated rather than remembered, because remembering it failed:
+# `ping` was found the hard way, and then `httpd` was found the same hard way
+# months later -- /bin/httpd ran, printed toybox's "Unknown option 'p'" and
+# nobody could see why the web server had no -p flag. Anything in cmd/ that
+# toybox also provides belongs here, and asking the directory is the only
+# version of that which stays true when cmd/ grows.
+#
+# `chvt` is in the list for the same reason and was never noticed: toybox's
+# wants Linux's VT ioctls, ours talks to SchOS's own terminal layer, and which
+# one you got depended on the order two install rules happened to run in.
+TOYBOX_SKIP = $(notdir $(wildcard $(TOPDIR)/cmd/*))
 
 TOYBOX_VERSION := 0.8.12
 TOYBOX_URL     := http://landley.net/toybox/downloads/toybox-$(TOYBOX_VERSION).tar.gz
@@ -130,7 +141,10 @@ $(BUILDDIR)/toybox.installed: $(BUILDDIR)/toybox | $(SYSROOT)/bin
 	    ln $(SYSROOT)/bin/toybox $(SYSROOT)/bin/"$$a" 2>/dev/null \
 	      || cp $< $(SYSROOT)/bin/"$$a"; \
 	done
-	@echo "toybox: installed $$($(BUILDDIR)/toybox | wc -w) applets"
+	@echo "toybox: installed $$($(BUILDDIR)/toybox | wc -w) applets, minus" \
+	      "$$(for a in $$($(BUILDDIR)/toybox); do \
+	            case " $(TOYBOX_SKIP) " in *" $$a "*) echo $$a ;; esac; \
+	          done | tr '\n' ' ')(first-party)"
 	@touch $@
 
 
