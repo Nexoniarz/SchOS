@@ -4,7 +4,7 @@
 
 // The kernel log that outlives the kernel.
 //
-// docs/plan/debugger.md milestone D1. Until this existed, `cprintf` wrote to a
+// docs/architecture/debugging.md milestone D1. Until this existed, `cprintf` wrote to a
 // serial line and a screen and was then gone: a panic's report could be read
 // only by whoever was watching at the time, and a triple fault left nothing at
 // all. panic.c said so in its own header comment -- *"there is no core dump and

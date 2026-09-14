@@ -365,7 +365,7 @@ void            ioapicinit(void);
 // dma.c — see include/dma.h for the full contract
 void            dma_init(void*, void*);
 
-// watch.c -- hardware watchpoints on DR0-DR3. See docs/plan/debugger.md, D4.
+// watch.c -- hardware watchpoints on DR0-DR3. See docs/architecture/debugging.md, D4.
 struct trapframe;
 void            watch_init(void);
 void            watch_sync(void);
@@ -393,7 +393,7 @@ uint64          klog_len(void);
 uint64          klog_prev_bytes(void);
 int             klog_recovered(void);
 
-// ksym.c -- naming a kernel address. See docs/plan/debugger.md, D0.
+// ksym.c -- naming a kernel address. See docs/architecture/debugging.md, D0.
 int             ksym_ready(void);
 const char*     ksym_lookup(uint64 addr, uint64 *off);
 int             ksym_fmt(char *buf, int cap, uint64 addr);

@@ -156,9 +156,19 @@ SYSCALL_DEFINE(socket)
     // letting an unprivileged process do the one thing raw sockets were used
     // for. Anything else is still refused rather than quietly given a socket
     // that speaks a different protocol than the caller asked for.
+    //
+    // IPPROTO_TCP with SOCK_STREAM and IPPROTO_UDP with SOCK_DGRAM name the
+    // default rather than departing from it, and programs do write them out:
+    // toybox's `nc` passes IPPROTO_TCP, and refusing it meant "Protocol not
+    // supported" for TCP on a system whose whole network is TCP.
     if (protocol != 0) {
-        if (!(domain == AF_INET && type == SOCK_DGRAM &&
-              protocol == IPPROTO_ICMP))
+        int redundant =
+            (domain == AF_INET && type == SOCK_STREAM && protocol == IPPROTO_TCP) ||
+            (domain == AF_INET && type == SOCK_DGRAM  && protocol == IPPROTO_UDP);
+        if (redundant)
+            protocol = 0;
+        else if (!(domain == AF_INET && type == SOCK_DGRAM &&
+                   protocol == IPPROTO_ICMP))
             return -EPROTONOSUPPORT;
     }
 

@@ -8,7 +8,7 @@
 //
 // That shape is chosen so the debugger is usable with the tools already on the
 // machine, before `schdbg` is built and on a system where it will not start.
-// docs/plan/debugger.md argues the case at length; the short version is that a
+// docs/architecture/debugging.md argues the case at length; the short version is that a
 // protocol you cannot drive by hand is a protocol you cannot debug.
 //
 // One conversation at a time, deliberately. The answer buffer is global and
@@ -37,6 +37,7 @@ struct view {
   const char *name;
   dbg_view_fn fn;
   const char *what;
+  int         rw;               // changes something; see dbg_register_rw
 };
 
 static struct view views[NVIEW];
@@ -60,8 +61,8 @@ static int         dbglen;
 static struct spinlock dbglock;
 static int         dbginit;
 
-void
-dbg_register(const char *name, dbg_view_fn fn, const char *what)
+static void
+dbg_register_at(const char *name, dbg_view_fn fn, const char *what, int rw)
 {
   if (nview >= NVIEW || !name || !fn)
     return;
@@ -74,7 +75,20 @@ dbg_register(const char *name, dbg_view_fn fn, const char *what)
   views[nview].name = name;
   views[nview].fn   = fn;
   views[nview].what = what ? what : "";
+  views[nview].rw   = rw;
   nview++;
+}
+
+void
+dbg_register(const char *name, dbg_view_fn fn, const char *what)
+{
+  dbg_register_at(name, fn, what, 0);
+}
+
+void
+dbg_register_rw(const char *name, dbg_view_fn fn, const char *what)
+{
+  dbg_register_at(name, fn, what, 1);
 }
 
 void
@@ -105,6 +119,8 @@ do_help(struct sbuf *out)
     sb_puts(out, "  ");
     sb_pad(out, views[i].name, 10);
     sb_puts(out, views[i].what);
+    if (views[i].rw)
+      sb_puts(out, "  [changes state]");
     sb_putc(out, '\n');
   }
   sb_puts(out, "\n  whose <addr>   every subsystem's claim on one page\n");
@@ -258,6 +274,18 @@ do_all(struct sbuf *out)
 int
 dbg_command(const char *line, struct sbuf *out)
 {
+  return dbg_command_ro(line, out, 0);
+}
+
+// `ro` refuses any view that declared itself as changing state.
+//
+// The refusal is driven by the registration rather than by a list here, which
+// is the whole reason dbg_register_rw() exists: a list of dangerous views in
+// this file would go stale in the direction where a new one is treated as
+// safe.
+int
+dbg_command_ro(const char *line, struct sbuf *out, int ro)
+{
   char word[32], arg[64];
   int  n = 0;
 
@@ -291,6 +319,16 @@ dbg_command(const char *line, struct sbuf *out)
 
   for (int i = 0; i < nview; i++) {
     if (streq(word, views[i].name)) {
+      // A view that changes state, asked for through /dev/dbgro. Reading it
+      // with no argument is still allowed, because that is the listing --
+      // `watch` on its own prints what is armed and arms nothing.
+      if (ro && views[i].rw && arg[0] != 0) {
+        sb_puts(out, "'");
+        sb_puts(out, word);
+        sb_puts(out, "' changes state, and this is /dev/dbgro.\n"
+                     "use /dev/dbg from the console for that.\n");
+        return out->len;
+      }
       views[i].fn(out, arg);
       return out->len;
     }
@@ -309,13 +347,13 @@ dbg_command(const char *line, struct sbuf *out)
 // with no explanation reads as a kernel that is broken rather than as a buffer
 // that is full. The last 64 bytes are held back to have somewhere to say it.
 static int
-fill(const char *cmd)
+fill(const char *cmd, int ro)
 {
   struct sbuf sb;
 
   sb.p = dbgbuf; sb.len = 0; sb.cap = DBGBUF - 64;
   if (cmd)
-    dbg_command(cmd, &sb);
+    dbg_command_ro(cmd, &sb, ro);
   else
     do_all(&sb);
 
@@ -332,7 +370,7 @@ fill(const char *cmd)
 //
 // Ctrl-G runs the debugger with no filesystem, no shell and no client program,
 // which is what makes it available *during boot* rather than once userspace is
-// up. docs/plan/debugger.md calls this level 0, and it is the level that
+// up. docs/architecture/debugging.md calls this level 0, and it is the level that
 // matters when the thing you are debugging is the boot.
 //
 // It cannot do the work in the interrupt handler, though, and the reason is
@@ -384,7 +422,7 @@ dbg_dump_all(void)
   if (!dbginit) { initlock(&dbglock, "dbg"); dbginit = 1; }
 
   acquire(&dbglock);
-  dbglen = fill(0);
+  dbglen = fill(0, 0);
   // Printed inside the lock so a second sysrq cannot interleave with this one.
   // cprintf takes cons.lock, which is never held by anything that wants
   // dbglock, so the order is fixed and there is no cycle.
@@ -408,7 +446,7 @@ dbg_write(struct inode *ip, uint64 off, char *src, int n)
   char line[128];
   int i;
 
-  (void)ip; (void)off;
+  (void)off;
 
   if (n <= 0)
     return 0;
@@ -421,7 +459,7 @@ dbg_write(struct inode *ip, uint64 off, char *src, int n)
   if (!dbginit) { initlock(&dbglock, "dbg"); dbginit = 1; }
 
   acquire(&dbglock);
-  dbglen = fill(line);
+  dbglen = fill(line, ip && ip->minor == 1);
   release(&dbglock);
 
   return n;                    // the whole line was consumed either way

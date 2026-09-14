@@ -47,7 +47,7 @@ kstack_check_canary(const char *where)
 
 // --- what the debugger can be told about processes --------------------------
 //
-// docs/plan/debugger.md, D2. These are here rather than in kernel/dev/dbg.c
+// docs/architecture/debugging.md, D2. These are here rather than in kernel/dev/dbg.c
 // because this file owns ptable, and a view written anywhere else would need
 // the lock and the struct exported to get at it. One line at the bottom of the
 // file that owns the data is the whole discipline.

@@ -89,6 +89,12 @@ static const struct devnode devnodes[] = {
   { "fb0",     2, 0,  D_ROOT },
   { "pci",     9, 0,  D_ROOT },
   { "dbg",     10, 0, D_ROOT },
+  // The same device, answering only the views that read. Minor 1 rather than
+  // a flag, because the minor is the one piece of per-open state a character
+  // device already sees -- so which one you opened *is* the permission, and
+  // nothing has to be remembered between the write and the read. See
+  // include/dbg.h and cmd/schdbgd.
+  { "dbgro",   10, 1, D_ROOT },
   { "netdev",  11, 0, D_ROOT },
   { "mouse",   3, 1,  D_ROOT },
 

@@ -8,7 +8,7 @@
 // static to it. The debugger's introspection registry needs the same thing --
 // a subsystem rendering its own state into a caller's buffer, with no
 // allocation and no way to run off the end -- and the choice was to write a
-// second set or to move this one. See docs/plan/debugger.md, D2.
+// second set or to move this one. See docs/architecture/debugging.md, D2.
 //
 // Nothing here can overflow: every writer checks cap, and a full buffer
 // silently drops the rest. That is the right trade for something whose callers

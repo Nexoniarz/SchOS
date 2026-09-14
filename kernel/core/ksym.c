@@ -2,7 +2,7 @@
 //
 // Naming an address.
 //
-// docs/plan/debugger.md milestone D0. It is the least clever thing on that
+// docs/architecture/debugging.md milestone D0. It is the least clever thing on that
 // plan and the one everything else is worth more with: a call chain of six
 // hex numbers has to be resolved by hand against a disassembly that may not
 // be the build that was running, and the resolving is done at exactly the

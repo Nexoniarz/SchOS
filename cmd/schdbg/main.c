@@ -2,7 +2,7 @@
 //
 // schdbg -- ask the kernel a question.
 //
-// docs/plan/debugger.md, milestone D2. The kernel half is /dev/dbg: write a
+// docs/architecture/debugging.md, milestone D2. The kernel half is /dev/dbg: write a
 // line, read the answer. This is the half that makes that pleasant, and it is
 // deliberately almost nothing -- because the protocol is lines of text, and a
 // protocol whose client has to be clever is a protocol you cannot use when the

@@ -119,7 +119,7 @@ struct devsw devsw[] = {
   // everything else through ioctl; see include/pciuser.h.
   [9] = { pciuser_read, pciuser_write },
   // /dev/dbg (major 10) -- ask the kernel a question. Write a line, read the
-  // answer; see include/dbg.h and docs/plan/debugger.md.
+  // answer; see include/dbg.h and docs/architecture/debugging.md.
   [10] = { dbg_read, dbg_write },
   // /dev/netdev (major 11) -- a process, being a network interface. The
   // reverse of major 9: that hands a device to a process, this lets a process

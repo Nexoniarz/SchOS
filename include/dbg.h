@@ -6,7 +6,7 @@ struct sbuf;
 
 // Asking the kernel a question.
 //
-// docs/plan/debugger.md milestone D2. The thing this exists to end is the
+// docs/architecture/debugging.md milestone D2. The thing this exists to end is the
 // ninety-second loop: add a cprintf, rebuild, boot, read the serial log, and
 // learn the answer to exactly the one question you thought of before the
 // rebuild.
@@ -36,6 +36,31 @@ typedef void (*dbg_view_fn)(struct sbuf *out, const char *arg);
 // Safe to call from any subsystem's init, in any order: the table is static
 // and needs no initialisation of its own.
 void dbg_register(const char *name, dbg_view_fn fn, const char *what);
+
+// The same, for a view that **changes something**.
+//
+// Nearly every view only reads, and the few that do not are worth separating
+// because of where this can now be reached from. `watch 0xffff...` arms a debug
+// register; that is a legitimate thing for a debugger to do and an illegitimate
+// thing for a stranger on a TCP socket to do, and milestone D5 put a TCP socket
+// in front of it.
+//
+// The flag lives on the registration and not in a list somewhere, for the same
+// reason the registration exists at all: a central list of which views are
+// dangerous is a list that goes stale, and it goes stale in the direction where
+// a new view is quietly treated as safe.
+void dbg_register_rw(const char *name, dbg_view_fn fn, const char *what);
+
+// Answer only the views that read.
+//
+// `/dev/dbgro` is the same device on minor 1. The minor is the one piece of
+// per-open state a character device already sees, so *which node you opened* is
+// the permission -- there is nothing to latch, nothing to remember between the
+// write and the read, and no way to escalate from one descriptor to the other.
+//
+// `schdbgd` opens that one and never the other, so nothing reachable over the
+// network can arm a watchpoint. See cmd/schdbgd.
+int dbg_command_ro(const char *line, struct sbuf *out, int ro);
 
 // --- whose <addr> -----------------------------------------------------------
 //
@@ -67,7 +92,7 @@ void dbg_register_whose(const char *name, dbg_whose_fn fn);
 // Run one command line and render the answer. Returns the number of bytes
 // written into `out`.
 //
-// The protocol is lines of text -- see docs/plan/debugger.md for why that and
+// The protocol is lines of text -- see docs/architecture/debugging.md for why that and
 // not a typed binary format. Commands:
 //
 //   help            what this kernel can be asked

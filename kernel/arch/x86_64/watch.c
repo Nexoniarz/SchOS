@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Hardware watchpoints. docs/plan/debugger.md milestone D4.
+// Hardware watchpoints. docs/architecture/debugging.md milestone D4.
 //
 // The question this answers is the one no amount of printing gets at:
 // *something wrote to this address -- who?* Adding a print to every writer
@@ -411,6 +411,6 @@ watch_view(struct sbuf *out, const char *arg)
 void
 watch_init(void)
 {
-  dbg_register("watch", watch_view,
+  dbg_register_rw("watch", watch_view,
                "hardware watchpoints -- `watch <addr>` to arm one");
 }

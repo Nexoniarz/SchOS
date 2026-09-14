@@ -42,7 +42,7 @@
 
 // The formatting helpers these files are built out of now live in
 // include/sbuf.h, because the debugger's introspection registry needs exactly
-// the same thing and two copies would have drifted. See docs/plan/debugger.md.
+// the same thing and two copies would have drifted. See docs/architecture/debugging.md.
 
 // --- the files -------------------------------------------------------------
 
@@ -451,7 +451,7 @@ proc_sysrq_cmd(char cmd)
   case 'g':
     // Every registered view, straight to the console.
     //
-    // This is docs/plan/debugger.md's level 0: no process, no filesystem, no
+    // This is docs/architecture/debugging.md's level 0: no process, no filesystem, no
     // client program. If /dev/dbg cannot be opened -- because the filesystem
     // is what is broken -- this still works, and on a machine with only a
     // serial line it is the whole debugger.

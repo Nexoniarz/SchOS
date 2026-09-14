@@ -108,7 +108,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt pcitest vgpud schdbg schmode netecho ldlsd
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt pcitest vgpud schdbg schdbgd schmode netecho ldlsd
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -623,7 +623,7 @@ qemu-iso: schos.iso
 #
 # Pass one exists to be read: tools/ksyms.pl turns its symbol table into a C
 # file, which pass two compiles in, so the kernel can name its own addresses
-# (docs/plan/debugger.md, D0). kernel.ld places .ksym after .text and .rodata
+# (docs/architecture/debugging.md, D0). kernel.ld places .ksym after .text and .rodata
 # precisely so that carrying the table cannot move anything the table records
 # -- which is what makes two passes sufficient instead of the three Linux needs.
 #

@@ -43,6 +43,7 @@
 #define SOL_SOCKET      1
 #define IPPROTO_ICMP    1
 #define IPPROTO_TCP     6
+#define IPPROTO_UDP     17
 
 #define SO_REUSEADDR    2
 #define SO_TYPE         3
