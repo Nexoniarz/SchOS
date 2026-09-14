@@ -21,18 +21,32 @@
 // will happily reorder stores to a ring, so a driver still needs a barrier
 // between filling a descriptor and telling the device about it.
 
-// 16 MB, not 4.
+// 64 MB, and the arithmetic is worth writing down because it has been got
+// wrong twice.
 //
-// 4 MB was one framebuffer at 1280x800, and that was fine while exactly one
-// driver wanted one. It stopped being fine the day a display driver could be
-// handed to userspace (docs/plan/hybrid.md): for the moment either side of the
-// handover both drivers exist, and the incoming one has to allocate its
-// framebuffer before the outgoing one is gone.
+// 4 MB was one framebuffer at 1280x800, which was fine while exactly one driver
+// wanted one. It stopped being fine the day a display driver could be handed to
+// userspace (docs/plan/hybrid.md): either side of that handover **both drivers
+// exist**, and the incoming one has to allocate its framebuffer before the
+// outgoing one lets go of its own. So the real requirement is two framebuffers
+// at once, not one.
 //
-// It is carved off the top of physical memory at boot and never grows, so the
-// cost of being wrong in this direction is 12 MB and the cost of being wrong
-// in the other is a driver that cannot start.
-#define DMA_ARENA_BYTES (16*1024*1024)
+// 16 MB was chosen for two at 1280x800 (4 MB each) and that is what it holds.
+// It does not hold two of anything larger, and virtio-gpu's size is **the size
+// of the host's window**, which the user resizes. A 1920x982 window is 7365 KB
+// a copy, so the handover needs 14.4 MB of a 16 MB arena and then fails on the
+// rings and the alignment:
+//
+//   vgpud: wanted 7365 KB of DMA memory for a 1920x982 framebuffer
+//   vgpud: not enough contiguous DMA memory
+//   schinitd: restarting os.schos.vgpud        (and again, and again)
+//
+// 64 MB is two framebuffers at 2560x1440 with room to spare, which covers any
+// window somebody is likely to drag out on a desktop. It is carved off the top
+// of physical memory at boot and never grows, so it is 64 MB this kernel cannot
+// use for anything else -- 6% of the 1 GB this is usually run with, against a
+// display driver that otherwise cannot start at all.
+#define DMA_ARENA_BYTES (64*1024*1024)
 
 void   dma_init(void *vstart, void *vend);
 

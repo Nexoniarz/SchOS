@@ -589,8 +589,25 @@ do_dma(uint64 argp)
   if (!req)
     return -EFAULT;
 
+  // The cap on one request, and it is the thing that actually said no.
+  //
+  // It was 4 MB, which is one framebuffer at 1280x800 and was chosen when that
+  // was the only thing anybody asked for. virtio-gpu's display size is the size
+  // of the host's *window*, though, and a user who drags that window out to
+  // 1920x1080 is asking for 8100 KB in one piece. The refusal came from here
+  // and not from the arena, which is why it kept happening on an arena with
+  // 61 MB free:
+  //
+  //   vgpud: wanted 7365 KB of DMA memory for a 1920x982 framebuffer
+  //   ...
+  //   65536 KB total, 61847 KB free in 2 extent(s)
+  //
+  // 32 MB is a 2560x1600 framebuffer with room over. The cap is not there to
+  // ration memory -- the arena does that, and says so properly when it runs
+  // out -- it is there so that a wild `size` from a process cannot ask for the
+  // whole arena by accident.
   uint64 size = PGROUNDUP(req->size);
-  if (size == 0 || size > 4 * 1024 * 1024)
+  if (size == 0 || size > 32 * 1024 * 1024)
     return -EINVAL;
 
   struct proc *p = myproc();

@@ -102,6 +102,24 @@ a framebuffer wanting 9 MB then cannot be had on an arena three quarters empty.
 Best fit puts each request in the tightest extent that holds it and leaves the
 large ones whole for the requests with no alternative.
 
+**One request is capped at 32 MB**, and the cap is not there to ration memory —
+the arena does that, and says so properly. It is there so a wild `size` from a
+process cannot ask for the whole arena by accident. It was 4 MB, which is one
+framebuffer at 1280x800, chosen when that was the only thing anyone asked for.
+
+That is worth recording because it produced a failure that pointed somewhere
+else entirely. virtio-gpu's display size is the size of the *host's window*, so
+a user who drags it out to 1920x1080 asks for 8100 KB in one piece — refused by
+the cap, on an arena with 61 MB free:
+
+```
+vgpud: wanted 7365 KB of DMA memory for a 1920x982 framebuffer
+...
+65536 KB total, 61847 KB free in 2 extent(s)
+```
+
+Every number in the diagnostic was about the arena, and the arena was fine.
+
 A failed allocation reports both numbers for the same reason, because they
 point at different fixes — a fragmented arena is cured by whoever holds the
 block in the middle letting go, a full one by `DMA_ARENA_BYTES`:
