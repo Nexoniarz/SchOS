@@ -33,6 +33,7 @@
 #include "lwip/netif.h"
 #include "lwip/dhcp.h"
 #include "lwip/ip4_addr.h"
+#include "lwip/dns.h"
 
 // Wait until the next timer tick. `ticks` advances at 100 Hz, so this is a
 // sleep of up to 10 ms -- and, more importantly, it is the kernel's only timed
@@ -414,6 +415,48 @@ put_field(char *out, const char *name)
 // can parse one can parse any number, which is the whole reason it is not a
 // single flat list of values: with two NICs a flat list has no way to say which
 // address belongs to which.
+// /proc/resolv.conf -- the nameservers, in the format a resolver expects.
+//
+// SchOS has no DNS client of its own and does not need one: musl contains a
+// complete resolver, and it works over ordinary UDP sockets, which this system
+// has. The only thing it was missing was the one fact a process cannot find
+// out for itself -- *which* nameserver -- because that arrives in a DHCP reply
+// the kernel handled.
+//
+// So this is the mechanism and nothing more. It renders resolv.conf's exact
+// syntax so that putting it where the resolver looks is a copy rather than a
+// translation, and deciding whether to do that is userspace's business; see
+// cmd/resolvconf.
+//
+// Empty until DHCP answers, which is the honest report: a file saying nothing
+// is right, and a file naming a server that does not exist is not.
+int
+net_resolv(char *buf, int cap)
+{
+    int len = 0, i;
+
+    if (cap < 64 * DNS_MAX_SERVERS)
+        return 0;
+    if (!net_started)
+        return 0;
+
+    lwip_sys_lock();
+    for (i = 0; i < DNS_MAX_SERVERS; i++) {
+        const ip_addr_t *a = dns_getserver(i);
+
+        if (a == 0 || ip4_addr_isany_val(*ip_2_ip4(a)))
+            continue;
+        // put_field pads to a column, which is right for /proc/netif and
+        // wrong here: this file is not for looking at, it is for copying to
+        // where a resolver reads it.
+        len += put_str(buf + len, "nameserver ");
+        len += put_ip4(buf + len, ip_2_ip4(a));
+        buf[len++] = '\n';
+    }
+    lwip_sys_unlock();
+    return len;
+}
+
 int
 net_info(char *buf, int cap)
 {

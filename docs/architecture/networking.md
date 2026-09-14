@@ -341,6 +341,71 @@ be fixed before `recvfrom` could report a source address at all.
 
 ---
 
+## Names
+
+For a long time nothing on this system could turn a name into an address, and
+the shape of that failure is worth keeping: it did not look like one missing
+feature. `wget` did not work. `telnet` did not work. Anything taking a hostname
+did not work, each in its own way, and each looked like a separate broken
+program — which is a good argument for a userland with fewer applets, and a
+wrong one.
+
+**There is still no DNS client in SchOS, and there does not need to be.** musl
+contains a complete resolver: `getaddrinfo` reads `/etc/resolv.conf`, sends a
+query over an ordinary UDP socket and parses the reply. Every one of those
+pieces already worked. The single missing fact was *which nameserver* — and
+that arrives in a DHCP reply the kernel handled and never told anyone about.
+
+So the mechanism is one file:
+
+```
+# cat /proc/resolv.conf
+nameserver 10.0.2.3
+```
+
+`net_resolv()` renders **resolv.conf's exact syntax**, so that putting it where
+the resolver looks is a copy and not a translation. It is empty until DHCP
+answers, which is the honest report: a file saying nothing is right, and one
+naming a server that does not exist is not.
+
+The policy is `cmd/resolvconf`, run once at boot by a `schinit` job. It waits
+for a nameserver, writes `/etc/resolv.conf` and exits — and **will not
+overwrite an existing one** without `-f`, because a machine with a hand-written
+`resolv.conf` has been configured on purpose.
+
+That division is the usual one here: the kernel knows a fact a process cannot
+find out for itself and publishes it; whether that fact should become
+`/etc/resolv.conf` is not the kernel's business.
+
+```
+# wget -O - http://example.com/ | head -1
+<!doctype html><html lang="en"><head><title>Example Domain</title>
+```
+
+## Serving
+
+`cmd/httpd` is the other direction, and it existed for the same reason this
+section does: a machine that could fetch a page but not serve one is a strange
+shape for something with a TCP stack and a filesystem.
+
+GET and HEAD, static files out of a directory, `index.html` for a directory and
+a generated listing when there is none. A child per connection, so one client
+that stops reading cannot stop the server. No CGI, no keep-alive, no TLS, no
+configuration file — it is a *file server*, and each of those is a decision
+somebody should make on purpose.
+
+**The path check is the only security-relevant code in it**, and it refuses
+rather than normalises. The tempting version resolves `..`, collapses slashes
+and then checks the result — and it has to agree exactly with the kernel's
+resolver, and where it does not, the difference is a file outside the root. So
+no component may be `..` at all. Percent-decoding happens first, because
+`%2e%2e` is `..` and a check that runs before decoding does not see it.
+
+```
+$ curl -s -o /dev/null -w '%{http_code}\n' --path-as-is host/%2e%2e/etc/passwd
+403
+```
+
 ## What it does not do
 
 - **`ping` is a first-party program**, `cmd/ping`, not toybox's. `recvmsg` now
@@ -355,9 +420,24 @@ be fixed before `recvfrom` could report a source address at all.
   Past that `sendmsg` answers `ENOBUFS`. The cap exists because the kernel holds
   a reference to each one until it is received; a sender eight unreceived
   messages ahead of its receiver is not rescued by a ninth slot.
-- **No resolver reachable from userland.** lwIP's DNS client is compiled but
-  nothing exposes it, so `ping` takes a dotted quad. `localhost` is special-cased
-  in the program rather than resolved.
+- **`ping` still takes a dotted quad**, even though names now work. It is a
+  first-party program that does not link musl's resolver, and `localhost` is
+  special-cased in it rather than resolved. Every *ported* program resolves
+  names properly; ours is the one that does not.
+- **Nothing re-runs `resolvconf`.** The nameserver is written once at boot. A
+  lease that changes the DNS server, or a `/dev/pci` handover that brings up a
+  new interface, leaves a stale `/etc/resolv.conf` until somebody runs it again.
+- **lwIP's own DNS client is still unused.** It is compiled in and only
+  `dns_getserver()` is ever called; resolution happens entirely in the process.
+  Nothing in the kernel can resolve a name, which matters the day something in
+  the kernel wants to.
+- **`httpd` does not serve HTTP/1.1.** Every response is HTTP/1.0 with
+  `Connection: close`, because the directory listing is generated straight into
+  the socket and so has no `Content-Length` to give. One request per connection
+  is the cost.
+- **`httpd` has no timeouts.** A client that connects and says nothing ties up
+  a child process until it goes away; `SO_RCVTIMEO` does not exist here (see
+  below), so there is nothing to set.
 - **No routing table**, and no `/proc/net/route` to report one. With two
   interfaces up, the first is the default route and the second is reachable only
   by an address on its own subnet. That is a rule rather than an accident, and it

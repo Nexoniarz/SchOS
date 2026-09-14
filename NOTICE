@@ -37,9 +37,20 @@ toybox 0.8.12                                       Zero-Clause BSD (0BSD)
 --------------------------------------------------------------------------------
 Copyright (c) 2006-2024 Rob Landley and contributors
 
-Built from ports/toybox. Supplies the standard command set in /bin. 0BSD
-imposes no attribution requirement at all; this entry is courtesy, not
-obligation.
+Built from ports/toybox. Supplies the standard command set in /bin -- 268
+applets, which is defconfig's 236 plus a curated set from toys/pending/ (awk,
+bc, diff and the rest); see ports/toybox/Makefile. 0BSD imposes no attribution
+requirement at all; this entry is courtesy, not obligation.
+
+--------------------------------------------------------------------------------
+kilo (commit 323d93b)                                         BSD 2-Clause
+--------------------------------------------------------------------------------
+Copyright (c) 2016 Salvatore Sanfilippo <antirez@gmail.com>
+
+Built from ports/kilo. Supplies /bin/kilo and /bin/edit, the text editor. The
+BSD 2-Clause terms require the copyright notice and disclaimer be retained in
+binary distributions; the full text is installed at
+/usr/share/licenses/kilo/LICENSE in every image.
 
 --------------------------------------------------------------------------------
 mksh R59c                                                     MirOS Licence

@@ -29,7 +29,7 @@ each with its own screen, line discipline and foreground process group. See
 
 ```
       ┌─────────────────────────────────────────────────┐
-      │  toybox   mksh   zsh   musl    first-party cmd/ │   userland
+      │ toybox  kilo  mksh  zsh  musl  first-party cmd/ │   userland
       ├─────────────────────────────────────────────────┤
       │  vgpud — a driver that is an ordinary process   │
       ├─────────────────────────────────────────────────┤

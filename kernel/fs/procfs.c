@@ -94,6 +94,9 @@ static const struct global_file globals[] = {
   { "devices",     13 },
   { "fsstat",      14 },
   { "netif",       15 },
+  // The nameservers DHCP supplied, in resolv.conf's own syntax. See
+  // net_resolv() and cmd/resolvconf.
+  { "resolv.conf", 18 },
   { "kmsg",        17 },
 };
 #define NGLOBALS ((int)(sizeof(globals) / sizeof(globals[0])))

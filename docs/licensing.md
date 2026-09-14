@@ -212,6 +212,43 @@ with SchOS. Keeping the distinction sharp is what stops it eroding:
   rebuild never needs the network; not part of any image, and not all of it is
   redistributable.
 
+### The userland this rules out, and what was done instead
+
+The rule costs something real and it is worth naming the bill rather than only
+the principle.
+
+**BusyBox** is the obvious userland for a system this size — about four hundred
+applets, including a shell, an editor, `less` and an `httpd`. It is
+**GPL-2.0-only**, so §2 applies, and here the consequence is sharper than
+"cannot be linked": `make ramroot` links the root filesystem image *into the
+kernel binary*, so a BusyBox in `sysroot/` would put GPLv2 code inside an
+Apache-2.0 executable. Excluding it from the ramdisk avoids that and leaves the
+ramroot build with no userland at all, which is not a trade worth making.
+
+**nano** is the same answer for the same reason, one version later: GPL-3.0,
+which is incompatible with Apache-2.0 in the other direction.
+
+What was done instead, when the complaint "the userland is too thin" came up:
+
+| wanted | answer |
+|---|---|
+| `awk`, `bc`, `diff`, `more`, `expr`, `tr`, … | already in toybox, in `toys/pending/`, switched off by `defconfig`. Turning 26 of them on took the shipped set from 236 applets to 268, at no licensing cost — it is the same 0BSD tarball. |
+| an editor that is not `vi` | [kilo](https://github.com/antirez/kilo), BSD-2-Clause, one file, no dependencies. Installed as `/bin/edit` as well as `/bin/kilo`. |
+| `wget` that works | not a userland problem at all. See below. |
+| something to host with | `cmd/httpd`, written here, Apache-2.0. |
+
+The `wget` one is worth recording because it was diagnosed wrongly at first,
+and switching userland would not have fixed it: **SchOS had no DNS reachable
+from a process**, so every program taking a hostname failed and each looked
+like its own bug. BusyBox's `wget` would have failed identically. musl already
+contains a complete resolver; the only missing fact was which nameserver, which
+the kernel had all along from DHCP and never published. See
+[architecture/networking.md](architecture/networking.md).
+
+The general shape: **a permissive answer existed for every one of these**, and
+three of the four were already in the tree. That will not always be true, and
+when it is not the answer is still no.
+
 The mechanisms that keep this from eroding, since good intentions have already
 failed once here:
 

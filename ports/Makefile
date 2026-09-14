@@ -5,6 +5,7 @@
 #   ports/musl/    libc — installs headers/libs to build/ports/musl/prefix
 #   ports/mksh/    MirBSD Korn Shell — installed as sysroot/bin/sh
 #   ports/toybox/  core utilities — installed as sysroot/bin/<applet>
+#   ports/kilo/    the text editor — installed as sysroot/bin/{kilo,edit}
 #   ports/ncurses/ terminfo + screen library — link-time only, ships nothing
 #   ports/zsh/     the Z shell — installed as sysroot/bin/zsh, beside /bin/sh
 #
@@ -28,6 +29,7 @@ all: $(PORTS)
 
 mksh:      musl
 toybox:    musl
+kilo:      musl
 fastfetch: musl
 ncurses:   musl
 zsh:       musl ncurses

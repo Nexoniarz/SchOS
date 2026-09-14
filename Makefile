@@ -108,7 +108,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt pcitest vgpud schdbg schdbgd schmode netecho ldlsd
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -379,11 +379,18 @@ CFLAGS_SYS = $(CFLAGS) -I./kernel/sys
 #
 # Links a complete SCHFS image into the kernel and boots from it instead of
 # the IDE disk, so the physical disk can be reformatted from a running system.
-# Off by default because it adds RAMDISK_BLOCKS KB to the kernel, and stage2
-# loads the kernel by PIO one sector at a time -- a 6 MB kernel takes visibly
-# longer to boot than a 350 KB one.
+# Off by default because the image is linked into the kernel binary, and stage2
+# loads that by PIO one sector at a time -- a kernel with a userland inside it
+# takes visibly longer to boot than a 350 KB one.
+#
+# 8000 blocks of 4 KB is 32 MB. It was 6000, which the userland had quietly
+# grown to fill: 5157 of 6000 used, 86%, after toybox gained its pending
+# applets and an editor arrived. That still fit, and the *next* thing added
+# would not have -- and what mkschfs says when an image is full is "try a
+# larger --size", which is a poor way to find out that a build variant you were
+# not using has been broken for a while.
 # -----------------------------------------------------------------------
-RAMDISK_BLOCKS ?= 6000
+RAMDISK_BLOCKS ?= 8000
 
 # RAMDISK_NINODES used to live here, sizing mkfs's preallocated inode table.
 # The ramdisk is a SchFS image now (see $(BUILD)/fs-ram.img) and SchFS allocates
@@ -1051,12 +1058,18 @@ ETC_PLAIN    = $(filter-out etc/schinit etc/zsh,$(ETC_FILES))
 # anything with more room.
 LOGO_ASCII = docs/branding/Ascii/ascii_50.txt
 
-etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(ETC_ZSH) $(LOGO_ASCII)
-	@mkdir -p $(SYSROOT)/etc/schinit $(SYSROOT)/etc/zsh $(SYSROOT)/usr/share/schos
+# What httpd serves, if nobody has said otherwise. One page, whose job is to
+# prove the path works end to end -- a directory listing of an empty /srv
+# proves the same thing far less clearly.
+SRV_FILES = $(wildcard srv/*)
+
+etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(ETC_ZSH) $(LOGO_ASCII) $(SRV_FILES)
+	@mkdir -p $(SYSROOT)/etc/schinit $(SYSROOT)/etc/zsh $(SYSROOT)/usr/share/schos $(SYSROOT)/srv
 	@cp $(ETC_PLAIN) $(SYSROOT)/etc/
 	@cp $(SCHINIT_JOBS) $(SYSROOT)/etc/schinit/
 	@cp $(ETC_ZSH) $(SYSROOT)/etc/zsh/
 	@cp $(LOGO_ASCII) $(SYSROOT)/usr/share/schos/logo.txt
+	@cp $(SRV_FILES) $(SYSROOT)/srv/
 	@echo "installed $(words $(ETC_PLAIN)) /etc file(s), $(words $(ETC_ZSH)) zsh file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
 
 # The mount points. Created here rather than by init, because a mkdir on a
@@ -1213,10 +1226,19 @@ qemu: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 
 # The root filesystem. Built from the staged sysroot; the kernel mounts it as
 # / in forkret().
+#
+# 25600 blocks of 4 KB is 100 MB. It was 8000 (32 MB), which was comfortable
+# when the whole userland was one multicall binary and stopped being so once
+# there was more than one thing in it -- and mkschfs's answer to a full image
+# is "try a larger --size", which is a worse thing to read than a number here
+# is to change. A raw disk image is sparse on any filesystem worth the name,
+# so the unused part costs nothing until it is used.
+SCHFS_BLOCKS ?= 25600
+
 $(BUILD)/schfs.img: $(MKSCHFS) $(BUILD)/sysroot.stamp
 	@mkdir -p $(BUILD)
 	@rm -f $@
-	./$(MKSCHFS) $@ --size 8000 --label schos --sysroot $(SYSROOT)
+	./$(MKSCHFS) $@ --size $(SCHFS_BLOCKS) --label schos --sysroot $(SYSROOT)
 
 # Boot with a SchFS volume attached as the second disk.
 #

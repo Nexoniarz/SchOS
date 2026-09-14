@@ -624,6 +624,7 @@ int             net_info(char *buf, int cap);
 void            lwip_sys_init(void);
 void            lwip_sys_lock(void);
 void            lwip_sys_unlock(void);
+int             net_resolv(char *, int);
 int             net_eth_attach(struct device *);
 int             net_eth_detach(struct device *);
 int             net_detach(struct device *);

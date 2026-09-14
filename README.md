@@ -59,11 +59,14 @@ serial. `/dev/fb0` speaks the Linux fbdev interface.
 
 **Networking** — ARP, IPv4, ICMP, UDP, TCP and DHCP, on lwIP behind a
 driver-agnostic interface class. Verified end to end from the host, both
-directions, rather than by inspection.
+directions, rather than by inspection. Names resolve, so `wget http://host/`
+works; `httpd` serves a directory back the other way.
 
-**Userland** — musl, toybox and mksh, built from source. `ls`, `cat`, `ps`,
-`top`, `wc`, `cp`, `mount` and the rest behave the way you expect, because they
-are the real programs.
+**Userland** — musl, toybox, mksh and zsh, built from source. 268 applets:
+`ls`, `cat`, `ps`, `top`, `wc`, `cp`, `mount`, `awk`, `bc`, `diff` and the rest
+behave the way you expect, because they are the real programs. `edit` is
+[kilo](https://github.com/antirez/kilo) — arrow keys, Ctrl-S, Ctrl-Q, nothing
+to learn.
 
 **Text** — a TrueType rasteriser (`glyf` outlines, composite glyphs, cmap
 format 4) replacing the 8×16 cell grid. JetBrains Mono for the terminal, Roboto
@@ -150,8 +153,11 @@ Another: **syscalls are declared in exactly one place**,
 **Apache-2.0**, copyright Nexoniarz. See [LICENSE](LICENSE).
 
 The kernel derives from xv6, which is MIT — see [LICENSE.MIT](LICENSE.MIT).
-Third-party code redistributed in a built image (musl, toybox, mksh, the fonts)
-keeps its own licence; [NOTICE](NOTICE) carries the attributions.
+Third-party code redistributed in a built image (musl, toybox, mksh, zsh, kilo,
+the fonts) keeps its own licence; [NOTICE](NOTICE) carries the attributions.
+All of it is permissive — there is no GPL in an image this builds, which is why
+the userland is toybox and not BusyBox and the editor is kilo and not nano. See
+[docs/licensing.md](docs/licensing.md).
 
 Drivers may be adapted from BSD sources, which are compatible. Linux drivers are
 not: GPL-2.0-only and Apache-2.0 cannot be combined and redistributed. Reading

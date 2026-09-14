@@ -47,17 +47,63 @@ $(SRCDIR): $(TARBALL)
 	tar -xzf $< -C $(PORTDIR)
 	mv $(PORTDIR)/toybox-$(TOYBOX_VERSION) $@
 
+# Applets toybox has written but leaves out of defconfig.
+#
+# `defconfig` builds the 236 applets upstream considers finished. The other
+# ~50 live in toys/pending/ -- complete enough to use, not yet held to toybox's
+# standard for a release -- and among them are **awk**, **bc** and **diff**,
+# which is a large part of why the shipped userland felt thin. They are the
+# same 0BSD code from the same tarball; the only thing standing between them
+# and the image was a config default.
+#
+# This list is curated rather than "enable everything", because everything does
+# not build: `strace` wants xfork and ptrace, `syslogd` wants BSD's
+# facilitynames[], and `git` wants OpenSSL. Those three break the link, so they
+# are not here. If one of them ever matters, it goes in with the patch it needs
+# rather than by widening a wildcard.
+#
+# `vi` is in pending too and is deliberately **not** on this list. SchOS ships
+# an editor you do not have to be taught -- see ports/kilo.
+TOYBOX_PENDING = \
+	AWK BC DIFF MORE EXPR TR HEXDUMP STTY XZCAT CSPLIT \
+	LSOF MAN LAST FDISK CHSH GETTY \
+	TELNET TRACEROUTE ARP ARPING ROUTE \
+	IPCS IPCRM USERADD USERDEL GROUPADD GROUPDEL
+
 # toybox has no out-of-tree build mode, so its source is copied into $(BUILDDIR)
 # and built in place. $(SRCDIR) is an order-only prerequisite (|): the extracted
 # tarball never changes, and depending on it normally made a directory mtime
 # trigger a rebuild. The rebuild then failed anyway, because `cp -r` over a
 # populated $(BUILDDIR) hits "File exists" on kconfig's symlinks — so wipe it
 # first and always build from a clean copy.
+#
+# Two things happen to the copy before it is built.
+#
+# **The shebangs are rewritten.** toybox's build scripts start `#!/bin/bash`,
+# and on a distribution that does not keep bash at that path -- NixOS, and any
+# other that takes the FHS as a suggestion -- the build fails at the first
+# script with ENOENT. bash is installed and on PATH; it is only the absolute
+# path that is wrong, so `/usr/bin/env bash` fixes it everywhere without
+# needing bash to move. This is not a nicety: without it toybox could not be
+# rebuilt on this machine at all, and the binary in the tree was one nobody
+# could reproduce.
+#
+# **Then the pending applets are switched on**, by editing .config directly.
+# Not via `make oldconfig`, which is the obvious way and does not work: every
+# pending symbol is `default n`, so oldconfig dutifully turns all of them back
+# off again. generated/ is removed so the edit is actually noticed -- toybox
+# caches the expanded config there and will otherwise link the previous set and
+# report success.
 $(BUILDDIR)/toybox: | $(SRCDIR)
 	rm -rf $(BUILDDIR)
 	mkdir -p $(BUILDDIR)
 	cp -r $(SRCDIR)/. $(BUILDDIR)/
+	sed -i '1s|^\#!/bin/bash$$|\#!/usr/bin/env bash|' $(BUILDDIR)/scripts/*.sh
 	$(MAKE) -C $(BUILDDIR) defconfig
+	for c in $(TOYBOX_PENDING); do \
+	    sed -i "s/^\# CONFIG_$$c is not set$$/CONFIG_$$c=y/" $(BUILDDIR)/.config; \
+	done
+	rm -rf $(BUILDDIR)/generated
 	$(MAKE) -C $(BUILDDIR) CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)"
 
 # Install every applet the binary provides, one name per applet.
