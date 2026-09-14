@@ -406,6 +406,36 @@ $ curl -s -o /dev/null -w '%{http_code}\n' --path-as-is host/%2e%2e/etc/passwd
 403
 ```
 
+### A listening socket is a different object
+
+Worth its own note, because it cost a kernel panic and the shape of it is not
+obvious from the API.
+
+`tcp_listen()` does not put a pcb into a listening state. It **frees the
+connection pcb and returns a new, smaller one** — a `struct tcp_pcb_listen`,
+which has no `recv`, `sent`, `err` or `poll` field at all. The two are
+different types behind one `struct tcp_pcb *`, and the only callback a
+listening one has is `accept`.
+
+`inet_close()` did not know that, and cleared the callbacks the same way for
+both. On a listening socket that is a write past the end of the allocation;
+lwIP asserts rather than allowing it, and an assert here is a panic:
+
+```
+lwip assert: invalid socket state for recv callback at tcp.c:2024
+  #1 tcp_recv   #2 inet_close   #3 sockclose
+  #4 fileclose  #5 exit         #6 syscall
+```
+
+Which is **a user process taking the machine down by pressing Ctrl-C** — the
+close path runs from `exit()`, so any program that listened and then died did
+it. Nothing had, because until `cmd/httpd` nothing in the tree listened on TCP
+and exited; `schdbgd` would have done it too, a few days later.
+
+The lesson is not about lwIP. It is that `listening` was already tracked one
+field away in `struct inet_sock` and the close path did not consult it — the
+information was there and the code did not ask.
+
 ## What it does not do
 
 - **`ping` is a first-party program**, `cmd/ping`, not toybox's. `recvmsg` now
@@ -435,6 +465,10 @@ $ curl -s -o /dev/null -w '%{http_code}\n' --path-as-is host/%2e%2e/etc/passwd
   `Connection: close`, because the directory listing is generated straight into
   the socket and so has no `Content-Length` to give. One request per connection
   is the cost.
+- **A queued-but-never-accepted connection is closed without clearing its
+  callbacks.** `inet_close()` clears the argument and closes, which is enough
+  because the pcb is freed — but it is a narrower guarantee than the one the
+  main path makes, and it relies on `tcp_close()` succeeding.
 - **`httpd` has no timeouts.** A client that connects and says nothing ties up
   a child process until it goes away; `SO_RCVTIMEO` does not exist here (see
   below), so there is nothing to set.

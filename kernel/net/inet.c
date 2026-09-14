@@ -955,13 +955,41 @@ inet_close(void *h)
   if (is->tpcb) {
     // Clearing the argument first: lwIP may still deliver a callback for this
     // pcb after tcp_close, and it would otherwise arrive with a pointer to a
-    // socket that has just been freed.
+    // socket that has just been freed. `callback_arg` is in the part of the
+    // structure both kinds of pcb share, so this one is safe either way.
     tcp_arg(is->tpcb, 0);
-    tcp_recv(is->tpcb, 0);
-    tcp_err(is->tpcb, 0);
-    if (tcp_close(is->tpcb) != ERR_OK)
-      tcp_abort(is->tpcb);
+
+    // **A listening pcb is a different, smaller structure.** tcp_listen()
+    // frees the connection pcb and returns a `struct tcp_pcb_listen`, which
+    // has no recv, sent, err or poll field at all -- so tcp_recv() on one does
+    // not merely set something useless, it writes past the end of the
+    // allocation. lwIP asserts rather than allowing that, and the assert is a
+    // kernel panic here:
+    //
+    //   lwip assert: invalid socket state for recv callback  tcp.c:2024
+    //   #1 tcp_recv  #2 inet_close  #3 sockclose  #4 fileclose  #5 exit
+    //
+    // which is a user process taking the machine down by pressing Ctrl-C.
+    // Nothing had ever closed a listening TCP socket before -- the first
+    // program to listen and then exit was cmd/httpd, and it found this on its
+    // first run.
+    //
+    // The callback a listening pcb *does* have is `accept`, and clearing that
+    // is the equivalent gesture.
+    if (is->listening) {
+      tcp_accept(is->tpcb, 0);
+      // Always ERR_OK for a LISTEN pcb, and tcp_abort() would be wrong on one:
+      // it reaches for connection state that a listening pcb does not have.
+      tcp_close(is->tpcb);
+    } else {
+      tcp_recv(is->tpcb, 0);
+      tcp_err(is->tpcb, 0);
+      tcp_sent(is->tpcb, 0);
+      if (tcp_close(is->tpcb) != ERR_OK)
+        tcp_abort(is->tpcb);
+    }
     is->tpcb = 0;
+    is->listening = 0;
   }
   if (is->upcb) {
     udp_recv(is->upcb, 0, 0);
