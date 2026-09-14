@@ -67,6 +67,34 @@ struct kpi_ctx {
 
 extern struct kpi_ctx kpi;
 
+// The struct offsets the KPI needs at run time, read from the kernel's own BTF
+// by the host before the driver starts. See ldls/btf.h -- nothing here is
+// written down, because a compiled driver and this code have to agree about
+// them exactly and only the kernel that driver was built for can say.
+struct kpi_layout {
+  unsigned int nd_netdev_ops;
+  unsigned int nd_dev_addr, nd_perm_addr, nd_addr_len;
+  unsigned int nd_mc, nd_uc;
+  unsigned int nd_tx, nd_num_tx, nd_real_num_tx;
+  unsigned int nq_size, nq_dev;
+  unsigned int nd_state, nd_flags;
+  unsigned int ndo_open, ndo_stop, ndo_start_xmit;
+
+  unsigned int skb_size;
+  unsigned int skb_len, skb_data, skb_head, skb_tail, skb_end, skb_dev;
+};
+
+extern struct kpi_layout kpi_l;
+
+// The driver's NAPI poll, captured when it registers one.
+//
+// A NAPI driver does almost nothing in its interrupt handler: it schedules,
+// and the receive happens later in the poll. LDLS has no softirq to run that
+// from, so it keeps the function pointer and calls it from its own loop --
+// which is what a poll loop is, arrived at from the other direction.
+extern int  (*kpi_napi_poll)(void *napi, int budget);
+extern void *kpi_napi;
+
 // Output. The KPI is inside a process with no libc, and every implementation
 // wants to be able to say what it did.
 void kpi_log(const char *s);
