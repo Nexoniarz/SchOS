@@ -126,6 +126,41 @@ def main():
     need(m is not None and int(m.group(1), 16) != 0,
          "arguments reach the stub intact, not zeroed by the thunk")
 
+    # --- L2: the layouts come from a kernel's own BTF -----------------------
+    #
+    # Conditional, and it says so when it skips. The BTF is the *host's*
+    # kernel type data -- not ours, not shipped, and not present on every
+    # machine. A check that silently passes when it did not run is worse than
+    # one that is honest about being unable to.
+    import os
+    types = os.path.join(os.path.dirname(inspect), "ldls-types")
+    btf = "/sys/kernel/btf/vmlinux"
+    if not (os.path.exists(types) and os.path.exists(btf)):
+        print("ldls-check: %d checks passed "
+              "(L2 skipped -- no %s on this machine)" % (checks, btf))
+        return 0
+
+    r5 = subprocess.run([types, btf, "--need"], capture_output=True, text=True)
+    need(r5.returncode == 0,
+         "every layout the PCI path needs is readable from the kernel's BTF")
+    need("all present" in r5.stdout, "none of them is missing")
+
+    # The offsets are not ours to have guessed, so the check is that they come
+    # back at all and are self-consistent -- pci_driver.probe after .id_table
+    # after .name, which is the order the struct declares them in.
+    o = {}
+    for line in r5.stdout.splitlines():
+        m2 = re.match(r"\s+(\w+)\s+(\w+)\s+offset\s+(\d+)", line)
+        if m2:
+            o[(m2.group(1), m2.group(2))] = int(m2.group(3))
+    need(o.get(("pci_driver", "name")) == 0 and
+         0 < o.get(("pci_driver", "id_table"), -1) <
+             o.get(("pci_driver", "probe"), -1),
+         "the pci_driver offsets come back in declaration order")
+    need(o.get(("resource", "start")) == 0 and
+         o.get(("resource", "end"), -1) == 8,
+         "struct resource reads as the ABI says it is laid out")
+
     print("ldls-check: %d checks passed" % checks)
     return 0
 
