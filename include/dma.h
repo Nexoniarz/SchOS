@@ -51,4 +51,9 @@ void   dma_free(void *p, uint64 size);
 addr_t dma_phys(const void *p);
 
 uint64 dma_free_bytes(void);
+
+// The biggest single block still available. When an allocation fails, the
+// difference between this and dma_free_bytes() is the difference between a
+// full arena and a fragmented one -- see the message in dma_alloc().
+uint64 dma_largest_bytes(void);
 uint64 dma_total_bytes(void);

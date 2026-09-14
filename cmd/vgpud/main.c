@@ -433,9 +433,16 @@ bring_up(void)
     struct pciuser_dma d;
     d.size = fb_bytes;
     if (ioctl(pcifd, PCIIOC_DMA, &d) < 0) {
+        // The kernel has already printed how much is free and how big the
+        // largest piece is, which is the part that says whether this is a full
+        // arena or a fragmented one. All this adds is what was being asked
+        // for, and the resolution that asked for it -- because the usual cause
+        // is a mode nobody realised was this expensive.
         puts("vgpud: wanted "); putn(fb_bytes / 1024);
-        puts(" KB of DMA memory for the framebuffer\n");
-        die("not enough DMA memory -- see DMA_ARENA_BYTES");
+        puts(" KB of DMA memory for a "); putn(width); puts("x"); putn(height);
+        puts(" framebuffer\n");
+        puts("vgpud: `schdbg dma` shows the arena; a smaller mode needs less\n");
+        die("not enough contiguous DMA memory");
     }
     fb_uaddr = d.uaddr;
     fb_paddr = d.paddr;

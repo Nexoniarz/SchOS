@@ -94,6 +94,23 @@ first minute".
 which is precisely what it cannot work out for itself, and the memory comes from
 an arena reserved at boot before the general allocator gets anything.
 
+Everything in that arena has to be **contiguous**, which is the whole reason it
+exists — so the number that matters is not how much is free but how large the
+biggest piece is. `dma_alloc()` is therefore best fit rather than first fit: a
+64 KB ring taken from the middle of a 16 MB arena leaves two 8 MB extents, and
+a framebuffer wanting 9 MB then cannot be had on an arena three quarters empty.
+Best fit puts each request in the tightest extent that holds it and leaves the
+large ones whole for the requests with no alternative.
+
+A failed allocation reports both numbers for the same reason, because they
+point at different fixes — a fragmented arena is cured by whoever holds the
+block in the middle letting go, a full one by `DMA_ARENA_BYTES`:
+
+```
+dma_alloc: no room for 9216000 bytes -- 12591104 free,
+           largest contiguous piece 8495104 (`schdbg dma` for the map)
+```
+
 **Interrupts arrive by `read()`**, the way Linux's uio does it and for the same
 reason: a descriptor composes with `poll`, and a driver that stops reading falls
 behind rather than losing events. The kernel masks the line when the interrupt
