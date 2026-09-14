@@ -238,6 +238,29 @@ immediate wrap, a reverse-video `#` appeared above every prompt.
 Anything that moves the cursor deliberately -- CR, LF, backspace, an escape
 sequence -- clears the debt.
 
+## Ctrl-C used to kill the shell
+
+Worth its own note, because the cause was one character and the effect was a
+machine you could not use.
+
+When Ctrl-C arrives, `consoleread()` discards the partial line and breaks off
+the read in progress. It returned **`-1`** to do so — and `-1` is `-EPERM`. So a
+program that handles `SIGINT` by carrying on saw a permanent error instead of
+an interrupted call, and exited:
+
+```
+zsh: error on TTY read: operation not permitted
+schinitd: restarting os.schos.console-shell
+```
+
+and then the next Ctrl-C did the same thing to the replacement. A shell that
+cannot survive Ctrl-C is a shell nobody can use, and the supervisor faithfully
+restarting it made it a loop.
+
+It returns **`EINTR`** now, which is what a signal-interrupted read is required
+to give: the whole convention — retry, or return to the caller — is built on
+receiving that and not something else.
+
 ## What it does not do
 
 - **No scrollback.** The grid is exactly the visible screen. Shift+PageUp does

@@ -189,7 +189,49 @@ selftest, `t` text specimen, `n` the netdev ARP selftest.
 
 ---
 
+## Errno, and why `return -1` is a bug
+
+A syscall that fails returns a negative errno. `-1` is therefore **`-EPERM`**,
+"operation not permitted" — and about ninety error paths in `kernel/sys/sys_fs.c`
+still say `return -1` because that is what xv6 did, where the convention was
+just "negative means no".
+
+It is not a cosmetic difference. Callers branch on `errno`, and the standard
+shape for removing a file you are not sure about is:
+
+```c
+if (unlink(p) < 0 && errno != ENOENT)
+    complain();
+```
+
+Against `-1` every such test takes the complaining branch. That is how it was
+found — zsh, saving its history, reported failures for things that had
+succeeded:
+
+```
+zsh: locking failed for /root/.zsh_history: operation not permitted
+zsh: failed to write history file /root/.zsh_history.new: operation not permitted
+```
+
+`link`, `unlink`, `rename` and `renameat` return real values now — `ENOENT`,
+`EEXIST`, `EXDEV`, `EISDIR`, `ENOTEMPTY`, `EFAULT`. **The rest of the file does
+not**, and that is the honest state: these four were corrected because these
+four were the ones a program tripped over.
+
 ## What it does not do
+
+- **`rename()` will not replace an existing target.** POSIX says it must, and
+  write-to-a-temporary-then-rename is how every careful program saves a file —
+  so the second save of anything fails with `EEXIST` where it should succeed.
+  It is the reason `zsh: can't rename /root/.zsh_history.new to $HISTFILE`
+  appears on every shell exit after the first.
+
+  An attempt to fix it by unlinking the target first was **reverted**: the
+  directory is an HTree, `dirunlink` followed by `dirlink` of the same name did
+  not behave, and the failure mode was the worst possible one — the old file
+  removed and the new link then refused, losing both. Doing this properly means
+  understanding the HTree's slot reuse, not patching around it.
+
 
 - **No page cache.** `mmap` of a file reads the whole thing in at map time, and
   writable `MAP_SHARED` of a file is refused rather than faked. This is the

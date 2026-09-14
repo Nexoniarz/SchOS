@@ -110,7 +110,11 @@ die(const char *why)
 static void
 nothing_to_do(const char *why)
 {
-    puts("vgpud: "); puts(why); puts("\n");
+    // Quiet on a quiet boot: "this machine has no virtio-gpu" is a fact about
+    // the hardware and not a fault, and it is the same fact every time. It is
+    // still an exit the supervisor is told about, which is what stops it being
+    // restarted fifteen times in forty-five seconds.
+    vputs("vgpud: "); vputs(why); vputs("\n");
     exit_group(SCHINIT_EXIT_NORESTART);
 }
 

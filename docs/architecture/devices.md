@@ -250,6 +250,26 @@ existing mechanisms for keeping that true mechanically rather than by intention.
 
 ---
 
+## `/dev/random` and `/dev/urandom`
+
+Seeded once at boot, from `RDRAND` where the CPU has it and from the cycle
+counter mixed with the wall clock where it does not. A verbose boot says which:
+
+```
+random: seeded from RDRAND
+```
+
+That is worth a section only because of what it replaced. It was a linear
+congruential generator seeded with a **constant**, so every boot produced the
+same bytes in the same order — not weak, *the same*. A program asking for a
+key, a nonce, a temporary filename or a hash seed got one it shared with every
+other SchOS machine that had ever run.
+
+**It is still not a CSPRNG and does not pretend to be.** It is an LCG, re-stirred
+from the cycle counter on each byte so two readers do not continue one
+sequence. What changed is the property that made it dangerous rather than
+merely poor.
+
 ## What it does not do
 
 - **It is a flat list, not a device tree.** There is no parent/child nesting,

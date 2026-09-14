@@ -507,8 +507,11 @@ note_exit(unsigned int cookie, int pid, int status)
     // job that was killed or faulted never matches this and is restarted the
     // way KeepAlive promises. See SCHINIT_EXIT_NORESTART.
     if ((status & 0x7f) == 0 && ((status >> 8) & 0xff) == SCHINIT_EXIT_NORESTART) {
-        out("schinitd: "); out(j->label);
-        out(" has nothing to do on this machine; not restarting\n");
+        // Not a failure: the job looked, found the machine did not have what
+        // it drives, and said so properly. Worth reading once and not every
+        // boot on a machine that will never have one.
+        vout("schinitd: "); vout(j->label);
+        vout(" has nothing to do on this machine; not restarting\n");
         return;
     }
 
@@ -639,6 +642,17 @@ main(void)
     }
 
     vout("schinitd: ready\n");
+
+    // The one line a working boot prints, and the last one.
+    //
+    // Here rather than in the kernel because "the machine is up" is not true
+    // until the jobs that make it usable have been started, and because
+    // anything printed before this point would come after it on screen. The
+    // kernel's whole boot is a kinfo() and is in the klog; this is the part a
+    // person is meant to read.
+    if (!verbose_boot)
+        out("\nWelcome to SchOS!"
+            "  (F8 at boot for the full log, or dmesg once you are in)\n\n");
 
     // From here on this program does two things: answer PID 1's heartbeat, and
     // act on the exits it reports. There is no wait() in this program and

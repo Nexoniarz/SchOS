@@ -221,22 +221,22 @@ kmain(uint32 fb_addr)
   // sinit: kthread_create needs a usable process table. From here on Ctrl-G
   // on the console answers, with no filesystem mounted and nothing in
   // userspace started -- which is the whole point of putting it this early.
+  // After timeinit(), which is what boot_epoch comes from, and before any
+  // program can ask for a random byte.
+  random_init();
   netuser_init();
   dbg_thread_start();
   if (boot_verbose) cprintf("verbose boot: dbg thread started\n");
 
-  // The one line a working boot prints.
+  // The greeting is not printed here.
   //
-  // Everything above this is a kinfo(), which means it is in the klog and not
-  // on the screen -- the whole boot is still there, it is simply not the first
-  // thing anybody has to read every morning. What is left is the fact that the
-  // machine came up, and where the rest went if it did not.
+  // It was, and it landed before userspace had said anything -- so on a quiet
+  // boot it was followed by the last few lines of `schinit` and whatever the
+  // jobs had to say, which is the wrong way round for a line whose whole job is
+  // to be the last thing you read. It belongs at the end of the thing it is
+  // announcing, and the end of the thing it is announcing is in userspace.
   //
-  // A verbose boot has already said thirty other things and does not need a
-  // greeting on top of them.
-  if (!boot_verbose)
-    cprintf("\nWelcome to SchOS!  (F8 at boot for the full log, or dmesg once you are in)\n\n");
-
+  // schinitd prints it, once its RunAtLoad jobs are away. See cmd/schinitd.
   mpmain();
 }
 

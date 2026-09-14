@@ -10,6 +10,7 @@
 #include "irq.h"
 #include "param.h"
 #include "traps.h"
+#include "errno.h"
 #include "spinlock.h"
 #include "sleeplock.h"
 #include "fs.h"
@@ -611,11 +612,27 @@ consoleread(struct inode *ip, uint64 off, char *dst, int n)
         ilock(ip);
         return 0;                       // end of input
       }
+      // Interrupted, not forbidden.
+      //
+      // This returned -1, and -1 is -EPERM. A read broken off by Ctrl-C
+      // therefore reached userspace as "operation not permitted", which is a
+      // permanent error -- so every program that handles SIGINT by carrying on
+      // saw a fatal one instead and exited:
+      //
+      //   zsh: error on TTY read: operation not permitted
+      //   schinitd: restarting os.schos.console-shell
+      //
+      // and then did it again, because the next Ctrl-C did the same thing. A
+      // shell that cannot survive Ctrl-C is a shell nobody can use.
+      //
+      // EINTR is the answer a signal-interrupted read is required to give, and
+      // the whole convention -- retry, or return to the caller -- is built on
+      // getting it rather than something else.
       if (myproc()->killed || v->in.abort_read) {
         v->in.abort_read = 0;
         release(&input_lock);
         ilock(ip);
-        return -1;
+        return -EINTR;
       }
       sleep(&v->in.r, &input_lock);
     }

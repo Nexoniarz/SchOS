@@ -404,6 +404,8 @@ int             ksym_fmt(char *buf, int cap, uint64 addr);
 void           *dma_alloc(uint64 size, uint64 align);
 void            dma_free(void*, uint64 size);
 addr_t          dma_phys(const void*);
+// /dev/random and /dev/urandom. Seeded once at boot; see kernel/dev/cdev.c.
+void            random_init(void);
 uint64          dma_free_bytes(void);
 uint64          dma_total_bytes(void);
 

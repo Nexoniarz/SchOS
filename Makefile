@@ -505,13 +505,53 @@ UEFI_CFLAGS = --target=x86_64-unknown-windows -ffreestanding -fshort-wchar      
 # nothing to do, and the only symptom was a boot screen that disagreed with the
 # kernel about what the logo is. The kernel half never showed it because those
 # objects are built with -MD -MP and pick up header changes on their own.
+#
+# **The loader is the one thing here that GCC cannot build.** It is a PE/COFF
+# binary for the Microsoft ABI, which clang cross-targets and gcc does not, so
+# this rule needs clang and lld-link and no other rule does.
+#
+# That matters more than it reads, because of *where* it sits: `make` stops at
+# the first failed rule, and this one runs before the sysroot is staged and the
+# filesystem image is built. So on a machine without clang, touching the loader
+# does not produce "the loader did not build" -- it produces a new kernel, an
+# old userland, and a boot that behaves like a mix of the two, with the real
+# cause forty lines up the screen. That happened, and it cost an afternoon of
+# looking at the wrong thing.
+#
+# Hence the check and the message. It is worth the four lines.
 $(BUILD)/uefi/BOOTX64.EFI: boot/uefi/main.c boot/uefi/efi.h include/schboot.h \
                            boot/common/ui.c boot/common/ui.h \
                            include/logo.h include/theme.h include/font.h
 	@mkdir -p $(BUILD)/uefi
+	@command -v clang >/dev/null 2>&1 || { \
+	  echo ""; \
+	  echo "  The UEFI loader needs clang and lld-link, and nothing else here does."; \
+	  echo "  It is the only PE/COFF binary in the tree -- gcc cannot target it."; \
+	  echo ""; \
+	  echo "  On NixOS:   nix-shell --run 'NIX_HARDENING_ENABLE=\"\" make'"; \
+	  echo "  Elsewhere:  install clang and lld, then make again"; \
+	  echo ""; \
+	  test -f $@ && { \
+	    echo "  There is an existing loader at $@."; \
+	    echo "  To keep it and build everything else:  make UEFI_KEEP=1"; \
+	    echo ""; }; \
+	  exit 1; }
 	clang $(UEFI_CFLAGS) -c boot/uefi/main.c -o $(BUILD)/uefi/main.obj
 	clang $(UEFI_CFLAGS) -c boot/common/ui.c -o $(BUILD)/uefi/ui.obj
 	lld-link -subsystem:efi_application -entry:EfiMain -nodefaultlib 	    $(BUILD)/uefi/main.obj $(BUILD)/uefi/ui.obj -out:$@
+
+# Keep the loader that is already built and carry on with the rest.
+#
+# For the case the message above describes: a machine with no clang, where the
+# loader has not meaningfully changed and the thing being worked on is the
+# kernel or the userland. It is opt-in and prints what it is doing, because a
+# build that quietly ships a stale bootloader is how you spend an evening
+# debugging code that is not running.
+ifeq ($(UEFI_KEEP),1)
+$(BUILD)/uefi/BOOTX64.EFI:
+	@test -f $@ || { echo "make UEFI_KEEP=1: there is no loader to keep"; exit 1; }
+	@echo "uefi: keeping the existing loader (UEFI_KEEP=1) -- it may be out of date"
+endif
 
 uefi: $(BUILD)/uefi/BOOTX64.EFI
 
