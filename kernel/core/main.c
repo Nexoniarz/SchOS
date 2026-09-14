@@ -221,6 +221,7 @@ kmain(uint32 fb_addr)
   // sinit: kthread_create needs a usable process table. From here on Ctrl-G
   // on the console answers, with no filesystem mounted and nothing in
   // userspace started -- which is the whole point of putting it this early.
+  netuser_init();
   dbg_thread_start();
   if (boot_verbose) cprintf("verbose boot: dbg thread started\n");
   mpmain();

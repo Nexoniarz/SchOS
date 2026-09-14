@@ -177,6 +177,37 @@ htonl_u32(uint v)
     return ntohl_u32(v);
 }
 
+// Attach an interface that appeared after boot.
+//
+// netinit() walks the devices that exist when it runs and starts DHCP on each.
+// An interface created later -- by a process claiming /dev/netdev, which is
+// how an LDLS-hosted driver arrives -- misses that entirely, and would come up
+// with no address and no way to ever get one.
+//
+// It lives here rather than in kernel/dev/netuser.c because this is the only
+// file allowed to include lwIP's headers; reaching into the stack from a
+// device driver would put them on every kernel file's include path. See the
+// note on /proc/netif in kernel/dev/procfs.c, which is the same rule.
+int
+net_attach_late(struct device *d)
+{
+    int idx;
+
+    if (!net_ready)
+        return -1;              // netinit() has not run; it will pick this up
+
+    lwip_sys_lock();
+    idx = net_eth_attach(d);
+    if (idx >= 0)
+        dhcp_start(net_eth_netif(idx));
+    lwip_sys_unlock();
+
+    if (idx >= 0)
+        cprintf("net: %s attached as interface %d, asking for an address\n",
+                d->name, idx);
+    return idx;
+}
+
 static void
 net_thread(void)
 {

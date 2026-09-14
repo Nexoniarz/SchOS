@@ -181,7 +181,10 @@ One device, one process, claimed and released, on the `/dev/pci` discipline.
 | **L0** | **The loader.** Parse a real `.ko`, lay it out, relocate it, and **print every unresolved symbol**. Nothing executes. The output is the measured API surface. | **done** — `ldls/ko.c`, `make ldls-check` |
 | **L1** | **Stubs.** Every symbol resolves, to a function that logs its name. `init_module` runs, which yields the *call order* — the second thing you need and the other thing you cannot guess. | **done** — `ldls/stub.c`, `ldls-run` |
 | **L2** | **The hardware.** `probe()` receives a working `struct pci_dev`, maps its BARs, allocates coherent DMA and registers an interrupt, all through `/dev/pci`. The driver reaches its device. | **done**, except `/dev/pci` — see below |
-| **L3** | **A packet.** The process-backed netdev, wired to the driver's transmit and receive paths. **`ping` over a Linux driver.** This is the milestone that proves the whole idea and the one that cannot be skipped. | |
+| **L3a** | **The class bridge.** `/dev/netdev`: a process claims it and becomes an interface. `ping` over a *process*. | **done** — `kernel/dev/netuser.c`, `cmd/netecho` |
+| **L3b** | The SchOS-side host: `ldls-run`'s loader and BTF work, as a program on SchOS, reaching hardware through `/dev/pci`. | |
+| **L3c** | The fifteen symbols, implemented rather than stubbed, against a real rtl8139. | |
+| **L3** | **A packet.** The two joined: **`ping` over a Linux driver.** This is the milestone that proves the whole idea and the one that cannot be skipped. | |
 | **L4** | **Kill it.** The host process dies, the kernel clears bus mastering and reclaims the DMA, a new host starts and the interface comes back. | free — H2 built all of this |
 
 L4 is listed for completeness rather than as work. `pciuser_stop()`,
@@ -466,6 +469,84 @@ the driver accepts, built from offsets nobody wrote down.
 
 ---
 
+## L3a: a network, in a process
+
+L3 is one sentence in the milestone table and three pieces of work. This is the
+first, and it is the one the rest plugs into: **`/dev/netdev`, an interface
+whose backend is a process.**
+
+The kernel side is `netdev_ops` and nothing else — `transmit`, `receive`,
+`mac`, `link_up`, the same four entries `e1000` publishes. A process claims the
+device, supplies a MAC, and from then on `read()` gives it frames the stack
+wants sent and `write()` hands it frames that arrived. It is `/dev/pci`'s shape
+with the arrows reversed: that hands a device *to* a process, this lets a
+process *be* one.
+
+`cmd/netecho` is the proof, and it is deliberately **not** a driver — it has no
+hardware and claims none. It answers every frame itself: DHCP so the interface
+gets an address at all, ARP so the stack can find it, ICMP so it can be pinged.
+
+```
+# netecho &
+netuser: ldls0 is a process now, 2:4c:44:4c:53:1
+net: ldls0 attached as interface 1, asking for an address
+netecho: this process is now an interface. I am 10.9.0.1 and will offer 10.9.0.2
+netecho: answered DHCP, offering an address
+
+# cat /proc/netif
+interface   ldls0
+driver      netuser
+address     10.9.0.2
+gateway     10.9.0.1
+
+# ping 10.9.0.1 3
+netecho: answered an ARP
+netecho: answered a ping
+64 bytes from 10.9.0.1: icmp_seq=1 time=30 ms
+64 bytes from 10.9.0.1: icmp_seq=2 time=10 ms
+64 bytes from 10.9.0.1: icmp_seq=3 time=10 ms
+3 packets transmitted, 3 received, 0% packet loss
+```
+
+**The interface got its address by DHCP from a process**, and then answered
+ping from one. lwIP never learns that the thing on the other side of
+`netdev_ops` is not a driver — which is the entire property the bridge exists
+to have.
+
+### It dies the way it should
+
+The same test, continued:
+
+```
+# kill 8
+# schdbg netuser
+  interface ldls0  DOWN, nobody holds it
+# ping 10.9.0.1 1
+ping: sendto: -5
+0 packets transmitted, 0 received
+
+# netecho &
+# ping 10.9.0.1 2
+2 packets transmitted, 2 received, 0% packet loss
+```
+
+`link_up()` answers false the moment nobody holds the descriptor, so the stack
+refuses to send rather than swallowing packets into a driver that is not there
+— and when a new process claims it, the *same* interface comes back, keeping
+its address. That is H2's property applied to a network interface, and it came
+free: `netuser_release_all()` sits beside `pciuser_release_all()` in `exit()`
+for exactly the same reason.
+
+### One new thing the kernel needed
+
+`netinit()` starts DHCP on the devices that exist when it runs. An interface
+created later — which is how an LDLS-hosted driver arrives — missed that
+entirely and would have come up with no address and no way to get one. So
+`net_attach_late()` exists, in `kernel/net/net.c` because that is the only file
+allowed to include lwIP's headers.
+
+---
+
 ## What it will not do
 
 - **It is not a security boundary, and here that is worse than usual.** There
@@ -516,6 +597,18 @@ the driver accepts, built from offsets nobody wrote down.
   the module, from the kernel the module was built for. Both are theirs,
   neither is shipped, and a kernel built without `CONFIG_DEBUG_INFO_BTF` has
   neither.
+- **L3a proves the bridge, not the driver.** `ping` works over a *process*;
+  nothing in that test loads a module, and `netecho` is a fake network rather
+  than a NIC. That is the point of doing it first — if `ping` had not worked
+  here the bridge would be wrong, and now a failure with a real driver can only
+  be the driver's side.
+- **One interface, one process.** `/dev/netdev` is a single device and a second
+  claimant gets `-EBUSY`. Two hosted NICs would need it to be indexed like
+  `/dev/input/eventN`, which is a change of shape rather than of size.
+- **The interface is never removed.** Releasing it leaves the device registered
+  with the link down, because nothing in lwIP supports taking an interface out
+  of its list. From the stack's point of view that is the same thing; from
+  `/proc/netif`'s it is a `ldls0` that stays listed after its process is gone.
 - **`probe()` is reached with invented hardware.** The BARs are numbers the
   harness made up and `pci_iomap` returns a zeroed page. A driver that reads a
   status register gets whatever was there, which is why 8139too read a MAC

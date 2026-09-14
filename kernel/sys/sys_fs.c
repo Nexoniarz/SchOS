@@ -18,6 +18,7 @@
 #include "gfx.h"        /* gfx_cols/gfx_rows — TIOCGWINSZ reports them */
 #include "vt.h"         /* the terminals TIOC*/VT_* act on */
 #include "pciuser.h"
+#include "netuser.h"
 
 // -----------------------------------------------------------------------
 // Linux-ABI-compatible struct stat (x86_64 "struct stat" from
@@ -1035,6 +1036,8 @@ addr_t sys_ioctl(void)
         return input_ioctl(f->ip, (int)request, argp);
     if (is_dev && f->ip->major == PCIUSER_MAJOR)
         return pciuser_ioctl(request, argp);
+    if (is_dev && f->ip->major == NETUSER_MAJOR)
+        return netuser_ioctl(request, argp);
 
     int is_tty = (is_dev && f->ip->major == 1);
     if (!is_tty) {

@@ -577,6 +577,9 @@ exit(int status)
   // not keep its hardware locked away from the process that replaces it --
   // that is the entire point of running drivers outside the kernel.
   pciuser_release_all(myproc());
+  // And any interface it was acting as. Same reason: a driver that crashed
+  // must not leave a link that claims to be up. See kernel/dev/netuser.c.
+  netuser_release_all(myproc());
 
   myproc()->xstate = status;
 

@@ -371,6 +371,14 @@ void            watch_init(void);
 void            watch_sync(void);
 int             watch_trap(struct trapframe *tf);
 
+// netuser.c -- /dev/netdev, an interface backed by a process. See netuser.h.
+void            netuser_init(void);
+int             netuser_read(struct inode*, uint64, char*, int);
+int             netuser_write(struct inode*, uint64, char*, int);
+int             netuser_ready(struct inode*);
+int             netuser_ioctl(uint64 request, uint64 argp);
+void            netuser_release_all(struct proc*);
+
 // dbg.c -- /dev/dbg, the introspection registry. See include/dbg.h.
 int             dbg_read(struct inode*, uint64, char*, int);
 void            dbg_request_dump(void);
@@ -617,6 +625,7 @@ void            lwip_sys_init(void);
 void            lwip_sys_lock(void);
 void            lwip_sys_unlock(void);
 int             net_eth_attach(struct device *);
+int             net_attach_late(struct device *);
 int             net_eth_poll(void);
 int             net_eth_count(void);
 void            net_eth_counts(int i, uint64 *rx, uint64 *tx);
