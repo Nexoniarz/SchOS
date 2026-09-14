@@ -23,6 +23,19 @@
 // somewhere to go.
 #define KPI_HEADROOM 64
 
+// Room past `end` for `struct skb_shared_info`.
+//
+// `skb_shinfo(skb)` is `(struct skb_shared_info *)(skb->head + skb->end)` --
+// it is not a field, it lives immediately after the data, and every allocator
+// in Linux reserves space for it. 8139too never looked, so an skb that ended
+// exactly at `end` worked; e1000 reads `nr_frags` on every single transmit,
+// and read it from whatever followed the allocation.
+//
+// The struct is 320 bytes on x86-64 and this is deliberately more. It is not
+// read from BTF only because getting it wrong in the small direction is
+// silent, and a fixed size that is comfortably too large cannot be.
+#define KPI_SHINFO 512
+
 static unsigned int
 rd32(void *base, unsigned int off)
 {
@@ -67,21 +80,74 @@ void *
 kpi_skb_alloc(unsigned int len)
 {
   unsigned char *p;
-  unsigned int total = kpi_l.skb_size + KPI_HEADROOM + len + 64;
+  unsigned int total = kpi_l.skb_size + KPI_HEADROOM + len + 64 + KPI_SHINFO;
   unsigned char *buf;
 
   if (kpi_l.skb_size == 0)
     return 0;
 
-  p = mmap(0, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (p == 0 || (long)p == -1)
+  // From the DMA arena, not from mmap.
+  //
+  // A driver that maps an skb for the device -- e1000 does, 8139too did not --
+  // needs the bus address of its data, and a process can only know that for
+  // memory the kernel handed it through PCIIOC_DMA. Putting the control block
+  // in there too wastes a little arena and keeps one buffer one allocation.
+  p = kpi_dma_heap(total, 64);
+  if (p == 0)
     return 0;
+  {
+    unsigned int i;
+    for (i = 0; i < total; i++)
+      p[i] = 0;                  // the arena is recycled; mmap's zeroes are not
+  }
 
   buf = p + kpi_l.skb_size;
   wrptr(p, kpi_l.skb_head, buf);
   wrptr(p, kpi_l.skb_data, buf + KPI_HEADROOM);
   wr32(p, kpi_l.skb_tail, KPI_HEADROOM);
   wr32(p, kpi_l.skb_end,  KPI_HEADROOM + len + 64);
+  wr32(p, kpi_l.skb_len,  0);
+  return p;
+}
+
+// napi_build_skb(data, frag_len) -- an skb wrapped around a buffer that
+// already exists.
+//
+// The other half of the receive path, and the one that carries anything
+// larger than `copybreak` (256 bytes by default). e1000 hands the device a
+// raw fragment, and when a frame arrives it wraps that same fragment rather
+// than copying it -- so the control block is allocated here and the data is
+// not. A DHCP offer is 590 bytes, which is why nothing larger than a ping
+// reply worked until this existed.
+//
+// `skb_shared_info` lives at the *end of the buffer* in this arrangement,
+// which is what makes `end` smaller than the fragment: the driver picked a
+// fragment size that already includes room for it.
+void *
+kpi_build_skb(void *data, unsigned int frag_len)
+{
+  unsigned char *p;
+  unsigned int i, room;
+
+  if (kpi_l.skb_size == 0 || data == 0 || frag_len <= KPI_SHINFO)
+    return 0;
+
+  p = kpi_dma_heap(kpi_l.skb_size, 64);
+  if (!p)
+    return 0;
+  for (i = 0; i < kpi_l.skb_size; i++)
+    p[i] = 0;
+
+  room = frag_len - KPI_SHINFO;
+  // And zero the shared info, because this buffer is recycled arena and the
+  // driver reads nr_frags out of it without writing it first.
+  for (i = 0; i < KPI_SHINFO; i++)
+    ((unsigned char *)data)[room + i] = 0;
+
+  wrptr(p, kpi_l.skb_head, data);
+  wrptr(p, kpi_l.skb_data, data);
+  wr32(p, kpi_l.skb_tail, 0);
+  wr32(p, kpi_l.skb_end,  room);
   wr32(p, kpi_l.skb_len,  0);
   return p;
 }
@@ -144,6 +210,18 @@ kpi_netif_receive_skb(void *skb)
   if (kpi.netfd >= 0 && n > 0 && n <= 1536)
     write(kpi.netfd, (char *)d, (int)n);
   return 0;
+}
+
+// gro_receive_skb(gro, skb) -- the same thing, with the GRO node in front.
+//
+// `napi_gro_receive` is an inline wrapper in this kernel, so what a module
+// actually calls is this, and the skb is the *second* argument. Taking the
+// first would hand the stack a `struct gro_node` and call it a frame.
+int
+kpi_gro_receive_skb(void *gro, void *skb)
+{
+  (void)gro;
+  return kpi_netif_receive_skb(skb);
 }
 
 // eth_type_trans(skb, dev) -- consume the Ethernet header and report the

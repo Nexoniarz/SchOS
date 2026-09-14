@@ -6,6 +6,7 @@
 #include "memlayout.h"
 #include "mmu.h"
 #include "proc.h"
+#include "ioperm.h"
 
 int mappages(pml4e_t *pgdir, void *va, addr_t size, addr_t pa, int perm);
 static pte_t * walkpgdir(pml4e_t *pml4, const void *va, int alloc);
@@ -68,7 +69,7 @@ seginit(void)
 {
   struct segdesc *gdt;
   uint *tss;
-  uint64 addr;
+  uint64 addr, tsslim;
   void *local;
   struct cpu *c;
 
@@ -91,8 +92,12 @@ seginit(void)
   }
 
   gdt = (struct segdesc*) local;
-  tss = (uint*) (((char*) local) + 1024);
-  tss[16] = 0x00680000;
+
+  // The TSS moved out of this page. It now carries an I/O permission bitmap
+  // (include/ioperm.h) which does not fit here, and it has to be one object
+  // with it. ioperm_tss() returns it and the descriptor limit that reaches the
+  // end of the bitmap.
+  tss = (uint*) ioperm_tss(cpunum(), &tsslim);
 
   kernel_fs_base = ((uint64) local) + 2048;
   wrmsr(0xC0000100, kernel_fs_base);
@@ -157,14 +162,14 @@ seginit(void)
   gdt[SEG_KCPU]  = (struct segdesc) {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
   
   struct tassdesc *td = (struct tassdesc*)(gdt + SEG_TSS);
-  td->lim_15_0 = 0x67;
+  td->lim_15_0 = tsslim & 0xffff;
   td->base_15_0 = addr & 0xffff;
   td->base_23_16 = (addr >> 16) & 0xff;
   td->type = STS_T64A;
   td->s = 0;
   td->dpl = 0;
   td->p = 1;
-  td->lim_19_16 = 0;
+  td->lim_19_16 = (tsslim >> 16) & 0xf;
   td->avl = 0;
   td->l = 0;
   td->d = 0;
@@ -300,10 +305,14 @@ switchuvm(struct proc *p)
   pushcli();
   if(p->pgdir == 0)
     panic("switchuvm: no pgdir");
-  uint *tss = (uint*) (((char*) mycpu()->local) + 1024);
+  void *tss = ioperm_tss_of(cpunum());
   const addr_t stktop = (addr_t)p->kstack + KSTACKSIZE;
-  tss[1] = (uint)stktop;
-  tss[2] = (uint)(stktop >> 32);
+  ioperm_set_rsp0(tss, stktop);
+
+  // Which ports this process may reach. Cheap when nobody uses any, which is
+  // every process that is not hosting a driver.
+  ioperm_switch(p);
+
   lcr3(v2p(p->pgdir));
   popcli();
 }

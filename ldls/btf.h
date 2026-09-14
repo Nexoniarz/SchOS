@@ -127,6 +127,10 @@ int btf_find(struct btf *b, const char *name, int kind);
 int btf_member_off(struct btf *b, int struct_id, const char *member,
                    unsigned int *off_bytes, unsigned int *size_bytes);
 
+// The value of a named enumerator, searched across every enum in the file.
+// Constants a driver depends on are not all struct offsets -- see btf.c.
+int btf_enum_value(struct btf *b, const char *name, long long *val);
+
 // Size in bytes of a type, following typedefs and qualifiers. 0 if unknown.
 unsigned int btf_type_size(struct btf *b, int id);
 

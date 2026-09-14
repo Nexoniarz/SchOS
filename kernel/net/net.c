@@ -208,6 +208,42 @@ net_attach_late(struct device *d)
     return idx;
 }
 
+// Which interfaces have had their address reported. File scope rather than
+// local to net_thread(), because an interface that goes away has to be able to
+// be announced again if one comes back in its slot.
+static int announced[NETIF_MAX];
+
+static void
+net_unannounce(int idx)
+{
+    if (idx >= 0 && idx < NETIF_MAX)
+        announced[idx] = 0;
+}
+
+// The other direction: a device the kernel no longer drives.
+//
+// Called when /dev/pci hands a NIC to a process. Same rule about lwIP headers
+// as net_attach_late above -- the caller is a device file and must not see
+// them.
+int
+net_detach(struct device *d)
+{
+    int idx;
+
+    if (!net_ready)
+        return -1;
+
+    lwip_sys_lock();
+    idx = net_eth_detach(d);
+    lwip_sys_unlock();
+
+    if (idx >= 0) {
+        net_unannounce(idx);
+        cprintf("net: %s is gone; interface %d removed\n", d->name, idx);
+    }
+    return idx;
+}
+
 static void
 net_thread(void)
 {
@@ -253,7 +289,7 @@ net_thread(void)
             attached, attached == 1 ? "" : "s");
 
     // One bit per interface, so a second one binding later is announced too.
-    int announced[NETIF_MAX] = { 0 };
+
 
     for (;;) {
         int moved;
@@ -269,8 +305,14 @@ net_thread(void)
         // Report each address once, when it first arrives. Anyone who has spent
         // an evening wondering whether the guest has an address at all wants
         // this on the console rather than in a file they have to know about.
-        for (int i = 0; i < attached; i++) {
+        // Over every interface there is now, not over the ones there were at
+        // boot: an interface can arrive later. /dev/netdev makes one whenever a
+        // process becomes a network device, and until this counted them an
+        // address on `ldls0` was never reported at all.
+        for (int i = 0; i < net_eth_count() && i < NETIF_MAX; i++) {
             struct netif *nif = net_eth_netif(i);
+            if (nif == 0 || net_eth_device(i) == 0)
+                continue;
             if (announced[i] || ip4_addr_isany_val(*netif_ip4_addr(nif)))
                 continue;
 

@@ -170,6 +170,55 @@ btf_find(struct btf *b, const char *name, int kind)
   return 0;
 }
 
+// The value of a named enumerator, wherever it lives.
+//
+// Not every constant a driver depends on is a struct offset. `netif_carrier_ok`
+// is an inline that tests bit `__LINK_STATE_NOCARRIER` of `net_device.state`,
+// so a host that wants to say "the link is down" has to set the right bit --
+// and getting it wrong means a driver that believes the carrier is already up
+// and skips everything it would have done on link-up. e1000 skips enabling its
+// transmitter, which is not an error anywhere.
+//
+// The enum is anonymous, so there is no type to look up by name; the search is
+// over enumerators rather than over types. Which is the same rule 3½ bargain as
+// the offsets: the number is the installed kernel's, not ours.
+//
+// Returns 0 and sets *val on success, -1 if no enumerator has that name.
+int
+btf_enum_value(struct btf *b, const char *name, long long *val)
+{
+  unsigned int id;
+
+  for (id = 1; id <= b->ntypes; id++) {
+    const struct btf_type *t = (const struct btf_type *)(b->types + b->off[id]);
+    int kind = (int)BTF_INFO_KIND(t->info);
+    unsigned int n = BTF_INFO_VLEN(t->info), i;
+
+    if (kind == BTF_KIND_ENUM) {
+      const unsigned int *e = (const unsigned int *)(t + 1);
+      for (i = 0; i < n; i++) {
+        unsigned int noff = e[i * 2];
+        if (noff < b->str_len && btf_streq(b->str + noff, name)) {
+          *val = (int)e[i * 2 + 1];
+          return 0;
+        }
+      }
+    } else if (kind == BTF_KIND_ENUM64) {
+      const unsigned int *e = (const unsigned int *)(t + 1);
+      for (i = 0; i < n; i++) {
+        unsigned int noff = e[i * 3];
+        if (noff < b->str_len && btf_streq(b->str + noff, name)) {
+          *val = (long long)e[i * 3 + 1] |
+                 ((long long)e[i * 3 + 2] << 32);
+          return 0;
+        }
+      }
+    }
+  }
+  btf_fail(b, "no enumerator named ", name);
+  return -1;
+}
+
 // Follow the things that wrap a type without changing its layout.
 static int
 btf_strip(struct btf *b, int id)

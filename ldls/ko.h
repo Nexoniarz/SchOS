@@ -225,6 +225,35 @@ int ko_relocate(struct ko *k, ko_resolver r, void *ctx);
 // should not be editing it.
 int ko_defuse_gs(struct ko *k, const char *sym);
 
+// Turn every *other* `%gs:`-relative reference into an ordinary one.
+//
+// The stack guard is one per-CPU variable; there are others, and `current` is
+// the one every driver touches. `mov %gs:const_current_task(%rip), %r8` reads
+// a pointer out of the kernel's per-CPU area, and a host that is not that
+// kernel has no such area -- so on SchOS it reads a kernel address from user
+// mode and faults.
+//
+// Defusing is not available here: the guard's *value* is arbitrary, so zeroing
+// a register is a correct answer, and `current`'s is not -- the driver will
+// dereference it.
+//
+// What works instead is that **a per-CPU variable in a single-threaded host is
+// just a variable**. Taking the `%gs` off leaves the same instruction reading
+// the same width in the same direction, from storage the embedder supplies for
+// that name. Eight bytes become seven and a nop, and the driver never learns
+// the difference.
+//
+// `percpu` is asked for an address for each name and should return the same
+// one every time it is asked for that name -- and should initialise it, since
+// the driver now reads its *contents*: zero is right for a counter and wrong
+// for `current`. Returning 0 refuses the object.
+//
+// Call after ko_relocate() and after ko_defuse_gs(), for the same reason.
+// Returns how many it rewrote, or -1.
+int ko_fixup_percpu(struct ko *k,
+                    unsigned long long (*percpu)(void *ctx, const char *name),
+                    void *ctx);
+
 // A value from the `.modinfo` section -- "license", "description", "author",
 // "alias". Returns 0 if the object has no such key.
 //

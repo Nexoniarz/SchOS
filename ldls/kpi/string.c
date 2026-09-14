@@ -58,10 +58,33 @@ kpi_memcmp(const void *x, const void *y, unsigned long n)
   return 0;
 }
 
+// A null string is survivable, and reported.
+//
+// A hosted driver reads names out of structures this host only partly fills
+// in, and the first one it found was `pci_name(pdev)` -- a pointer into a
+// `struct device` that had never been given one. Faulting inside strnlen tells
+// you nothing about which field was missing; answering zero and saying so
+// leaves the driver running and names the problem.
+static long kpi_nullstr;
+
+static int
+str_ok(const char *s, const char *who)
+{
+  if (s)
+    return 1;
+  if (++kpi_nullstr <= 4) {
+    kpi_log("  kpi: "); kpi_log(who);
+    kpi_log(" on a null string -- some field of a struct this host fills in "
+            "only partly\n");
+  }
+  return 0;
+}
+
 unsigned long
 kpi_strlen(const char *s)
 {
   unsigned long n = 0;
+  if (!str_ok(s, "strlen")) return 0;
   while (s[n]) n++;
   return n;
 }
@@ -70,6 +93,7 @@ unsigned long
 kpi_strnlen(const char *s, unsigned long max)
 {
   unsigned long n = 0;
+  if (!str_ok(s, "strnlen")) return 0;
   while (n < max && s[n]) n++;
   return n;
 }
@@ -83,6 +107,7 @@ kpi_sized_strscpy(char *d, const char *s, unsigned long n)
 
   if (n == 0)
     return -7;                   /* -E2BIG */
+  if (!str_ok(s, "strscpy")) { d[0] = 0; return 0; }
   while (i + 1 < n && s[i]) { d[i] = s[i]; i++; }
   d[i] = 0;
   return s[i] ? -7 : (long)i;

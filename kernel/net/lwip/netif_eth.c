@@ -138,6 +138,52 @@ net_eth_attach(struct device *dev)
     return nifs++;
 }
 
+// An interface whose device has gone away.
+//
+// The missing half of net_eth_attach, and it went missing because nothing had
+// ever taken a device back. /dev/pci does: the kernel's e1000 driver hands the
+// NIC to a process, and until this existed the interface stayed in lwIP --
+// up, holding an address, holding the route to its subnet, and attached to a
+// driver that now refuses every frame. Packets went to it and stopped, which
+// looks exactly like a driver that is not working.
+//
+// The slot is left occupied rather than compacted. Interface indices are
+// visible in /proc/netif and in the names the stack has already handed out,
+// and renumbering them because a device left would be worse than a gap.
+int
+net_eth_detach(struct device *dev)
+{
+    int i;
+
+    for (i = 0; i < nifs; i++) {
+        if (!ifs[i].used || ifs[i].dev != dev)
+            continue;
+
+        // Down first, then out. netif_remove() does stop DHCP and send the
+        // release, but a netif removed while still up leaves lwIP's default
+        // route pointing at freed storage if this was interface 0.
+        netif_set_link_down(&ifs[i].netif);
+        netif_set_down(&ifs[i].netif);
+        if (netif_default == &ifs[i].netif)
+            netif_set_default(NULL);
+        netif_remove(&ifs[i].netif);
+
+        ifs[i].used = 0;
+        ifs[i].dev  = 0;
+
+        // Something else becomes the default, if anything can. A machine with
+        // a second interface should not lose its route because the first one
+        // was handed to a driver in a process.
+        if (netif_default == NULL) {
+            int j;
+            for (j = 0; j < nifs; j++)
+                if (ifs[j].used) { netif_set_default(&ifs[j].netif); break; }
+        }
+        return i;
+    }
+    return -1;
+}
+
 int
 net_eth_count(void)
 {

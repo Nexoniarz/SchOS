@@ -2,6 +2,7 @@
 
 #include "types.h"
 #include "traps.h"
+#include "ioperm.h"
 
 // Simultaneous mmap() regions per process.
 //
@@ -191,6 +192,12 @@ struct proc {
   // runs `kfn` forever inside the scheduler's ordinary rotation, which is what
   // makes it able to sleep and to be preempted like anything else.
   void (*kfn)(void);
+
+  // Ports this process may use directly, from the I/O BARs of the PCI devices
+  // it has claimed. Empty for everything that is not hosting a driver, which is
+  // everything. See include/ioperm.h.
+  struct ioport_range ioport[NIOPORT];
+  int nioport;
 
   uint64 signal_mask;
   uint64 pending_signals;

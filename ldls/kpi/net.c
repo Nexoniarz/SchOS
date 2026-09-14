@@ -241,3 +241,28 @@ kpi_unregister_netdev(void *dev)
     kpi.netfd = -1;
   }
 }
+
+// netif_carrier_off / netif_carrier_on.
+//
+// These were no-ops, and it cost a day. `netif_carrier_ok()` is an inline that
+// tests __LINK_STATE_NOCARRIER in `dev->state`, so with the bit never set a
+// driver reads "the carrier is already up" and skips its entire link-up path.
+// e1000's link-up path is where it enables the transmitter, so the visible
+// symptom was frames accepted and mapped and never sent -- and TCTL read back
+// from the chip with every field set but the enable.
+//
+// The bit number comes from the kernel's own BTF; see btf_enum_value().
+void
+kpi_netif_carrier_off(void *dev)
+{
+  unsigned long *st = (unsigned long *)((char *)dev + kpi_l.nd_state);
+  *st |= 1UL << kpi_l.link_nocarrier;
+}
+
+void
+kpi_netif_carrier_on(void *dev)
+{
+  unsigned long *st = (unsigned long *)((char *)dev + kpi_l.nd_state);
+  *st &= ~(1UL << kpi_l.link_nocarrier);
+  kpi_log("kpi: the driver says the link is up\n");
+}

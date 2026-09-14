@@ -310,6 +310,40 @@ resolve(void *ctx, const char *name, unsigned long long *out)
 // x, so it is an ordinary defined global and needs no struct layout to find --
 // which matters, because the struct that *would* hold it is one of the things
 // rule 4 says not to assume.
+
+// See cmd/ldlsd/main.c for what this is for; the harness needs it too, because
+// a driver that reads `current` reads it here as well.
+#define PERCPU_SLOTS 8
+#define PERCPU_SIZE  (16 * 1024)
+static char percpu_mem[PERCPU_SLOTS][PERCPU_SIZE];
+static const char *percpu_name[PERCPU_SLOTS];
+static int percpu_n;
+
+static unsigned long long
+percpu_for(void *ctx, const char *name)
+{
+  int i;
+  (void)ctx;
+  for (i = 0; i < percpu_n; i++)
+    if (strcmp(percpu_name[i], name) == 0)
+      return (unsigned long long)(void *)percpu_mem[i];
+  if (percpu_n == PERCPU_SLOTS)
+    return 0;
+  i = percpu_n++;
+  percpu_name[i] = name;
+  // See cmd/ldlsd/main.c: `current` is read and then dereferenced.
+  if (strcmp(name, "const_current_task") == 0 ||
+      strcmp(name, "current_task") == 0) {
+    *(unsigned long long *)percpu_mem[i] =
+        (unsigned long long)(void *)(percpu_mem[i] + 64);
+    printf("  per-CPU %s -- a task of zeroes\n", name);
+  } else {
+    printf("  per-CPU %s -- 16K of zeroes\n", name);
+  }
+  return (unsigned long long)(void *)percpu_mem[i];
+}
+
+
 static unsigned long long
 find_symbol(struct ko *k, const char *want)
 {
@@ -430,6 +464,15 @@ main(int argc, char **argv)
     if (g == 0) g = ko_defuse_gs(&k, "__stack_chk_guard");
     if (g > 0)
       printf("  defused %d %%gs stack-guard reference(s)\n", g);
+  }
+  {
+    int p = ko_fixup_percpu(&k, percpu_for, 0);
+    if (p < 0) {
+      fprintf(stderr, "ldls-run: per-CPU: %s\n", ko_err(&k));
+      return 1;
+    }
+    if (p > 0)
+      printf("  rehomed %d %%gs per-CPU reference(s)\n", p);
   }
 
   printf("  loaded  %llu bytes at %p, %d stubs at %p\n\n",

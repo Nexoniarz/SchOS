@@ -24,6 +24,7 @@
 #include "memlayout.h"
 #include "mmu.h"
 #include "proc.h"
+#include "ioperm.h"
 #include "pci.h"
 #include "errno.h"
 #include "uaccess.h"
@@ -342,6 +343,10 @@ pciuser_release_all(struct proc *p)
       pciuser_stop(i);
   }
 
+  // And its ports. The bitmap itself is closed by the next switchuvm() on each
+  // CPU; see ioperm_revoke_all().
+  ioperm_revoke_all(p);
+
   acquire(&pciuser_lock);
 
   // And its interrupt line -- unregistered, and left MASKED.
@@ -485,6 +490,56 @@ do_claim(uint64 argp)
   // it back. The two are a pair, and the second driver to run is the one that
   // finds out if they are not.
   pci_enable((struct pci_dev *)d, PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER);
+
+  // And its interrupt line: masked.
+  //
+  // The kernel driver that just let go had a handler on this line and no
+  // longer does, but the device is about to be brought up by a driver in a
+  // process and *will* assert it. With nothing to acknowledge the cause at the
+  // device, every EOI re-enters an empty dispatch immediately:
+  //
+  //   irq 11: 449905 interrupts/second -- a device on this line is not
+  //           acknowledging it.
+  //
+  // which is the machine spending all of its time noticing. The line comes
+  // back when the process asks for it with PCIIOC_IRQ, which is the same
+  // arrangement pciuser_release_all() leaves behind and for the same reason.
+  if (d->irq != 0xFF && d->irq < 24) {
+    ioapicmask(d->irq);
+    acquire(&pciuser_lock);
+    if (irqdev.proc == 0)
+      irqdev.masked = 1;
+    release(&pciuser_lock);
+  }
+
+  // And the ports, if it has any.
+  //
+  // A Linux driver does not always go through a function we can intercept:
+  // e1000's reset path issues `out` directly, because on an 82540 that is the
+  // only way the chip will acknowledge the write. So a process holding a
+  // device gets that device's I/O BARs and nothing else -- see
+  // include/ioperm.h. PCI_CMD_IO goes with them for the same reason memory
+  // space goes with the mapping above.
+  {
+    int granted = 0;
+    for (int b = 0; b < PCIUSER_MAXBAR; b++) {
+      if (!d->bar[b].is_io || !d->bar[b].base || !d->bar[b].size)
+        continue;
+      if (d->bar[b].base > 0xffff || d->bar[b].base + d->bar[b].size > 0x10000)
+        continue;               // above the port space; nothing to grant
+      ioperm_grant(myproc(), (uint16)d->bar[b].base, (uint16)d->bar[b].size);
+      granted = 1;
+    }
+    if (granted) {
+      pci_enable((struct pci_dev *)d, PCI_CMD_IO);
+      // Install them on this CPU now, rather than at the next switchuvm().
+      // The process asked for them in a system call and returns to user mode
+      // from here, which need not go through the scheduler at all.
+      pushcli();
+      ioperm_switch(myproc());
+      popcli();
+    }
+  }
   return 0;
 }
 
@@ -507,8 +562,17 @@ do_release(uint64 argp)
   // politely has usually quiesced its device already, but "usually" is not a
   // property the kernel can check, and the cost of being sure is one config
   // write.
-  if (mine)
+  if (mine) {
     pciuser_stop(idx);
+    // Ports go back too. Coarse on purpose: this drops *every* range the
+    // process had rather than only this device's, and the next claim puts
+    // them back. A process releasing one of several devices is not a case
+    // that exists yet, and a revoke that is too wide fails safe.
+    ioperm_revoke_all(myproc());
+    pushcli();
+    ioperm_switch(myproc());
+    popcli();
+  }
   return 0;
 }
 

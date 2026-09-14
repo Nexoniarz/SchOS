@@ -25,6 +25,57 @@ int               kpi_verbose;
 int  (*kpi_napi_poll)(void *napi, int budget);
 void *kpi_napi;
 
+// --- the driver's interrupt handler ------------------------------------------
+//
+// LDLS has no interrupt to run this from, and for a while that was taken to
+// mean the handler could simply never run: request_irq returned 0, the NAPI
+// poll was called from a loop, and 8139too was perfectly happy.
+//
+// e1000 is not, and the reason is worth writing down because it is not about
+// receiving packets. Its handler does two things -- schedule the NAPI poll,
+// which LDLS was already doing by hand, and, on a link-status change, queue
+// the watchdog. The watchdog is what enables the transmitter. So a driver
+// whose handler never runs was a driver whose transmitter was never switched
+// on, and the symptom was frames accepted, mapped, and silently not sent.
+//
+// Calling the handler from the loop is safe in a way that it would not be in a
+// kernel: a handler's first act is to read its device's cause register, and a
+// device with no cause pending returns IRQ_NONE and does nothing.
+static int (*kpi_irq_fn)(int irq, void *dev);
+static void *kpi_irq_dev;
+static int   kpi_irq_no;
+
+// request_threaded_irq(irq, handler, thread_fn, flags, name, dev)
+int
+kpi_request_irq(unsigned int irq, void *handler, void *thread_fn,
+                unsigned long flags, const char *name, void *dev)
+{
+  (void)thread_fn; (void)flags; (void)name;
+  kpi_irq_no = (int)irq;
+  kpi_irq_fn = (int (*)(int, void *))handler;
+  kpi_irq_dev = dev;
+  kpi_log("kpi: the driver asked for irq "); kpi_lognum((int)irq);
+  kpi_log("; it will be called from the poll loop\n");
+  return 0;
+}
+
+int
+kpi_free_irq(unsigned int irq, void *dev)
+{
+  (void)irq; (void)dev;
+  kpi_irq_fn = 0;
+  return 0;
+}
+
+// Returns 1 if the handler said it was ours, which the loop counts as work.
+int
+kpi_irq_poll(void)
+{
+  if (!kpi_irq_fn)
+    return 0;
+  return kpi_irq_fn(kpi_irq_no, kpi_irq_dev) == 1;
+}
+
 // netif_napi_add_weight_locked(dev, napi, poll, weight)
 //
 // Recorded rather than ignored, because the poll function is the receive path:
@@ -110,6 +161,24 @@ kpi_alloc(unsigned long n)
 void *kpi_kmalloc(unsigned long n, unsigned int flags)
 { (void)flags; return kpi_alloc(n); }
 
+// vmalloc's promise is that the result is virtually contiguous and need not be
+// physically so, which is what mmap already gives. The distinction only matters
+// to a kernel that has both kinds of address, and a process has one kind.
+//
+// This is not a detail: e1000 allocates its per-descriptor bookkeeping with
+// vzalloc, so without it ndo_open fails at the first Tx ring with "Allocation
+// for Tx Queue 0 failed" and -ENOMEM -- an honest error from the driver about
+// a function that was quietly returning zero.
+void *kpi_vmalloc(unsigned long n)          { return kpi_alloc(n); }
+void  kpi_vfree(void *p)                    { (void)p; }
+int   kpi_is_vmalloc_addr(const void *p)    { (void)p; return 0; }
+
+// __kmalloc_cache_noprof(cache, flags, size) -- the slab is somebody else's
+// bookkeeping, and the size is the third argument.
+void *
+kpi_kmalloc_cache(void *cache, unsigned int flags, unsigned long n)
+{ (void)cache; (void)flags; return kpi_alloc(n); }
+
 void kpi_kfree(void *p) { (void)p; }
 
 void *
@@ -156,6 +225,180 @@ kpi_dma_alloc_attrs(void *dev, unsigned long size, unsigned long long *handle,
   return (void *)d.uaddr;
 }
 
+// --- memory a device can be pointed at, in small pieces -----------------------
+//
+// dma_alloc_coherent is one big block per call and PCIIOC_DMA matches it
+// exactly. dma_map_single is the other shape: the driver allocates an ordinary
+// buffer, hands it to the device and expects a bus address back.
+//
+// 8139too never needed this -- it copies each frame into a ring it allocated
+// coherently up front -- so it went unimplemented and the stub returned 0. On
+// e1000 that is a NIC pointed at physical address zero, which is not a fault,
+// not an error, and not something any log would have shown. The first driver
+// to need it is the reason this exists.
+//
+// A process cannot know the physical address of an ordinary page, so the
+// buffers have to come from the arena too: a chunk at a time, handed out by a
+// bump pointer, with the pairing remembered so a virtual address can be turned
+// back into a bus address. Nothing is freed, like everything else here.
+
+#define KPI_DMA_CHUNK   (1024 * 1024)
+#define KPI_DMA_CHUNKS  8
+
+static struct {
+  unsigned long long uaddr, paddr, size, used;
+} kpi_chunk[KPI_DMA_CHUNKS];
+static int kpi_nchunk;
+
+static int
+kpi_chunk_more(void)
+{
+  struct pciuser_dma d;
+
+  if (kpi_nchunk >= KPI_DMA_CHUNKS)
+    return 0;
+  d.size = KPI_DMA_CHUNK;
+  if (ioctl(kpi.pcifd, PCIIOC_DMA, &d) < 0)
+    return 0;
+  kpi_chunk[kpi_nchunk].uaddr = d.uaddr;
+  kpi_chunk[kpi_nchunk].paddr = d.paddr;
+  kpi_chunk[kpi_nchunk].size  = KPI_DMA_CHUNK;
+  kpi_chunk[kpi_nchunk].used  = 0;
+  kpi_nchunk++;
+  return 1;
+}
+
+void *
+kpi_dma_heap(unsigned long n, unsigned long align)
+{
+  int i;
+
+  if (align == 0)
+    align = 64;
+  for (i = 0; i < 2; i++) {
+    int c;
+    for (c = 0; c < kpi_nchunk; c++) {
+      unsigned long long at = kpi_chunk[c].uaddr + kpi_chunk[c].used;
+      unsigned long long pad = (align - (at % align)) % align;
+      if (kpi_chunk[c].used + pad + n > kpi_chunk[c].size)
+        continue;
+      kpi_chunk[c].used += pad + n;
+      return (void *)(unsigned long)(at + pad);
+    }
+    if (!kpi_chunk_more())
+      break;
+  }
+  kpi_log("kpi: out of DMA heap for "); kpi_lognum(n); kpi_log(" bytes\n");
+  return 0;
+}
+
+// The bus address of something the heap handed out, or 0.
+unsigned long long
+kpi_phys_of(const void *va)
+{
+  unsigned long long a = (unsigned long long)(unsigned long)va;
+  int c;
+
+  for (c = 0; c < kpi_nchunk; c++)
+    if (a >= kpi_chunk[c].uaddr && a < kpi_chunk[c].uaddr + kpi_chunk[c].size)
+      return kpi_chunk[c].paddr + (a - kpi_chunk[c].uaddr);
+  return 0;
+}
+
+// The two globals that make the module's own address arithmetic ours.
+//
+// `dma_map_single` is a static inline, so what reaches the shim is already
+// expanded: the module computes `pa = va - page_offset_base`, then
+// `page = vmemmap_base + (pa >> 12) * 64`, and calls dma_map_page_attrs with
+// that. Both bases are undefined *data* symbols, which means the shim supplies
+// them -- and setting both to zero makes the whole computation reversible with
+// no lookup table at all:
+//
+//     page  = (va >> 12) * 64          on the way in
+//     va    = (page / 64) << 12 | off  on the way back
+//
+// The 64 is sizeof(struct page) and is compiled into the module as `shl $0x6`,
+// so it is not a choice either of us gets to make.
+unsigned long kpi_page_offset_base;
+unsigned long kpi_vmemmap_base;
+
+#define KPI_PAGE_TO_VA(p) ((unsigned long)(((unsigned long)(p) >> 6) << 12))
+
+// dma_map_page_attrs(dev, page, offset, size, dir, attrs)
+unsigned long long
+kpi_dma_map_page(void *dev, void *page, unsigned long offset,
+                 unsigned long size, int dir, unsigned long attrs)
+{
+  unsigned long va = KPI_PAGE_TO_VA(page) + offset;
+  unsigned long long pa = kpi_phys_of((const void *)va);
+
+  static int said;
+  (void)dev; (void)size; (void)dir; (void)attrs;
+  if (!said) {
+    said = 1;
+    kpi_log("kpi: the driver mapped its first buffer for the device\n");
+  }
+  if (!pa) {
+    // DMA_MAPPING_ERROR. Saying so is the whole point: a driver checks this
+    // with dma_mapping_error() and drops the buffer, where a zero would have
+    // aimed the device at the bottom of memory.
+    kpi_log("kpi: dma_map of memory that is not in the arena\n");
+    return ~0ULL;
+  }
+  return pa;
+}
+
+void
+kpi_dma_unmap_page(void *dev, unsigned long long h, unsigned long size,
+                   int dir, unsigned long attrs)
+{ (void)dev; (void)h; (void)size; (void)dir; (void)attrs; }
+
+// The arena is uncached-coherent as far as this host is concerned, and x86 is
+// cache-coherent for DMA anyway, so a sync is genuinely nothing.
+void kpi_dma_sync(void *dev, unsigned long long h, unsigned long size, int dir)
+{ (void)dev; (void)h; (void)size; (void)dir; }
+
+// alloc_pages(gfp, order) -> struct page *, in the same fictional page space.
+void *
+kpi_alloc_pages(unsigned int gfp, unsigned int order)
+{
+  unsigned long n = 4096UL << order;
+  void *p;
+
+  static int said;
+  (void)gfp;
+  p = kpi_dma_heap(n, 4096);
+  if (!p)
+    return 0;
+  if (!said) {
+    said = 1;
+    kpi_log("kpi: the driver is allocating pages, order ");
+    kpi_lognum(order); kpi_log("\n");
+  }
+  return (void *)((((unsigned long)p) >> 12) << 6);
+}
+
+void kpi_page_frag_free(void *p) { (void)p; }
+
+// __netdev_alloc_frag_align(fragsz, align_mask)
+void *
+kpi_netdev_alloc_frag(unsigned long fragsz, unsigned long align_mask)
+{
+  static int said;
+  unsigned long align = (~align_mask) + 1;
+  void *p;
+
+  if (align == 0 || align > 4096)
+    align = 64;
+  p = kpi_dma_heap(fragsz, align);
+  if (!said) {
+    said = 1;
+    kpi_log("kpi: the driver is allocating receive buffers, ");
+    kpi_lognum((long long)fragsz); kpi_log(" bytes each\n");
+  }
+  return p;
+}
+
 void
 kpi_dma_free_attrs(void *dev, unsigned long size, void *va,
                    unsigned long long handle, unsigned long attrs)
@@ -163,6 +406,33 @@ kpi_dma_free_attrs(void *dev, unsigned long size, void *va,
   // PCIIOC_DMA has no free; a driver's blocks come back when it exits. See
   // the note in kernel/dev/pciuser.c.
   (void)dev; (void)size; (void)va; (void)handle; (void)attrs;
+}
+
+// --- bitmaps ------------------------------------------------------------------
+
+// _find_next_bit(addr, nbits, start) -- the first set bit at or after `start`,
+// or `nbits` if there is none.
+//
+// A pure function on the caller's own memory, so there is nothing to emulate:
+// this is simply it, written from the signature. It is here because the stub
+// version cost an hour. `for_each_cpu` is a loop whose body is
+// `i = _find_next_bit(mask, nbits, i + 1)` and whose exit test is `i < nbits`,
+// so a stub returning 0 does not mean "nothing found" -- it means "bit zero is
+// set", for ever. ndo_open hung with no error and no fault.
+//
+// The general lesson is the one memcpy taught in docs/architecture/ldls.md,
+// pointed a different way: for a function that *searches*, zero is not a
+// neutral answer, it is the most specific answer there is.
+unsigned long
+kpi_find_next_bit(const unsigned long *addr, unsigned long nbits,
+                  unsigned long start)
+{
+  unsigned long i;
+
+  for (i = start; i < nbits; i++)
+    if (addr[i / 64] & (1UL << (i % 64)))
+      return i;
+  return nbits;
 }
 
 // --- things that only have to not crash ---------------------------------------
@@ -235,15 +505,41 @@ static const unsigned char kpi_byte_rev_table[256] = {
   0x0f,0x8f,0x4f,0xcf,0x2f,0xaf,0x6f,0xef,0x1f,0x9f,0x5f,0xdf,0x3f,0xbf,0x7f,0xff,
 };
 
-// jiffies, also data. Nothing advances it: the drivers hosted so far read it
-// only to compare against a timeout they will never reach, because nothing
-// here runs their watchdog either.
-static unsigned long kpi_jiffies;
+// jiffies, also data -- and now it has to move.
+//
+// It was a static zero for as long as nothing ran a driver's deferred work,
+// and that was honest: a clock nobody reads need not tick. e1000's watchdog
+// reads it, re-arms itself against it, and enables the transmitter from
+// inside it, so a stopped clock is a NIC that never transmits.
+//
+// SchOS's uptime() counts 100 Hz ticks, which is a plausible HZ and is the
+// only monotonic source a process has. What matters to a driver is that it
+// advances and never goes backwards; the exact rate matters only to timeouts,
+// and a timeout measured against a slower clock is a longer timeout.
+unsigned long kpi_jiffies;
+
+unsigned long
+kpi_jiffies_now(void)
+{
+  int t = uptime();
+  if (t > 0)
+    kpi_jiffies = (unsigned long)t;
+  return kpi_jiffies;
+}
 
 // --- the table -----------------------------------------------------------------
 //
 // Names on the left are Linux's and are facts. Everything on the right is ours.
 
+extern void kpi_thunk_rax(void), kpi_thunk_rbx(void), kpi_thunk_rcx(void);
+extern void kpi_thunk_rdx(void), kpi_thunk_rsi(void), kpi_thunk_rdi(void);
+extern void kpi_thunk_rbp(void);
+extern void kpi_thunk_r8(void),  kpi_thunk_r9(void),  kpi_thunk_r10(void);
+extern void kpi_thunk_r11(void), kpi_thunk_r12(void), kpi_thunk_r13(void);
+extern void kpi_thunk_r14(void), kpi_thunk_r15(void);
+extern void kpi_return_thunk(void), kpi_fentry(void);
+extern void kpi_netif_carrier_off(void *dev);
+extern void kpi_netif_carrier_on(void *dev);
 extern void *kpi_pci_iomap(void *pdev, int bar, unsigned long max);
 extern void  kpi_pci_iounmap(void *pdev, void *addr);
 extern int   kpi_pci_enable_device(void *pdev);
@@ -252,6 +548,12 @@ extern void  kpi_pci_release_regions(void *pdev);
 extern void  kpi_pci_set_master(void *pdev);
 extern int   kpi_pci_read_config_word(void *pdev, int where, unsigned short *v);
 extern int   kpi_pci_write_config_word(void *pdev, int where, unsigned short v);
+extern void *kpi_pci_ioremap_bar(void *pdev, int bar);
+extern int   kpi_pci_select_bars(void *pdev, unsigned long flags);
+extern int   kpi_pci_request_selected_regions(void *pdev, int bars, const char *n);
+extern void  kpi_pci_release_selected_regions(void *pdev, int bars);
+extern int   kpi_pci_save_state(void *pdev);
+extern void  kpi_pci_restore_state(void *pdev);
 
 extern unsigned char  kpi_ioread8(void *addr);
 extern unsigned short kpi_ioread16(void *addr);
@@ -268,6 +570,8 @@ extern void  kpi_dev_addr_mod(void *dev, unsigned int off,
                               const unsigned char *addr, unsigned int len);
 
 extern void *kpi_napi_alloc_skb(void *napi, unsigned int len);
+extern void *kpi_build_skb(void *data, unsigned int frag_len);
+extern int kpi_gro_receive_skb(void *gro, void *skb);
 extern void *kpi_netdev_alloc_skb(void *dev, unsigned int len);
 extern void *kpi_skb_put(void *skb, unsigned int n);
 extern void *kpi_skb_reserve(void *skb, int n);
@@ -297,6 +601,12 @@ const struct kpi_sym kpi_table[] = {
   { "pci_set_master",          (void *)kpi_pci_set_master },
   { "pci_iomap",               (void *)kpi_pci_iomap },
   { "pci_iounmap",             (void *)kpi_pci_iounmap },
+  { "pci_ioremap_bar",         (void *)kpi_pci_ioremap_bar },
+  { "pci_select_bars",         (void *)kpi_pci_select_bars },
+  { "pci_request_selected_regions", (void *)kpi_pci_request_selected_regions },
+  { "pci_release_selected_regions", (void *)kpi_pci_release_selected_regions },
+  { "pci_save_state",          (void *)kpi_pci_save_state },
+  { "pci_restore_state",       (void *)kpi_pci_restore_state },
   { "pci_read_config_word",    (void *)kpi_pci_read_config_word },
   { "pci_write_config_word",   (void *)kpi_pci_write_config_word },
 
@@ -309,7 +619,50 @@ const struct kpi_sym kpi_table[] = {
   { "iowrite32",               (void *)kpi_iowrite32 },
 
   // Memory
+  { "netif_carrier_off",       (void *)kpi_netif_carrier_off },
+  { "netif_carrier_on",        (void *)kpi_netif_carrier_on },
+  // The compiler's, not Linux's -- see thunk.c. A stub here is not a missing
+  // feature, it is a discarded jump.
+  { "__x86_indirect_thunk_rax", (void *)kpi_thunk_rax },
+  { "__x86_indirect_thunk_rbx", (void *)kpi_thunk_rbx },
+  { "__x86_indirect_thunk_rcx", (void *)kpi_thunk_rcx },
+  { "__x86_indirect_thunk_rdx", (void *)kpi_thunk_rdx },
+  { "__x86_indirect_thunk_rsi", (void *)kpi_thunk_rsi },
+  { "__x86_indirect_thunk_rdi", (void *)kpi_thunk_rdi },
+  { "__x86_indirect_thunk_rbp", (void *)kpi_thunk_rbp },
+  { "__x86_indirect_thunk_r8",  (void *)kpi_thunk_r8 },
+  { "__x86_indirect_thunk_r9",  (void *)kpi_thunk_r9 },
+  { "__x86_indirect_thunk_r10", (void *)kpi_thunk_r10 },
+  { "__x86_indirect_thunk_r11", (void *)kpi_thunk_r11 },
+  { "__x86_indirect_thunk_r12", (void *)kpi_thunk_r12 },
+  { "__x86_indirect_thunk_r13", (void *)kpi_thunk_r13 },
+  { "__x86_indirect_thunk_r14", (void *)kpi_thunk_r14 },
+  { "__x86_indirect_thunk_r15", (void *)kpi_thunk_r15 },
+  { "__x86_return_thunk",       (void *)kpi_return_thunk },
+  { "__fentry__",               (void *)kpi_fentry },
+
+  { "_find_next_bit",          (void *)kpi_find_next_bit },
+  { "queue_work_on",           (void *)kpi_queue_work_on },
+  { "queue_delayed_work_on",   (void *)kpi_queue_delayed_work_on },
+  { "cancel_work_sync",        (void *)kpi_cancel_work_sync },
+  { "cancel_delayed_work_sync",(void *)kpi_cancel_delayed_work_sync },
+  { "cancel_delayed_work",     (void *)kpi_cancel_delayed_work },
+  { "flush_work",              (void *)kpi_flush_work },
+  { "dma_map_page_attrs",      (void *)kpi_dma_map_page },
+  { "dma_unmap_page_attrs",    (void *)kpi_dma_unmap_page },
+  { "__dma_sync_single_for_cpu",    (void *)kpi_dma_sync },
+  { "__dma_sync_single_for_device", (void *)kpi_dma_sync },
+  { "alloc_pages_noprof",      (void *)kpi_alloc_pages },
+  { "page_frag_free",          (void *)kpi_page_frag_free },
+  { "__netdev_alloc_frag_align", (void *)kpi_netdev_alloc_frag },
+  { "page_offset_base",        (void *)&kpi_page_offset_base },
+  { "vmemmap_base",            (void *)&kpi_vmemmap_base },
   { "__kmalloc_noprof",        (void *)kpi_kmalloc },
+  { "vzalloc_noprof",          (void *)kpi_vmalloc },
+  { "vmalloc_noprof",          (void *)kpi_vmalloc },
+  { "vfree",                   (void *)kpi_vfree },
+  { "is_vmalloc_addr",         (void *)kpi_is_vmalloc_addr },
+  { "__kmalloc_cache_noprof",  (void *)kpi_kmalloc_cache },
   { "kmalloc_noprof",          (void *)kpi_kmalloc },
   { "kfree",                   (void *)kpi_kfree },
   { "krealloc_noprof",         (void *)kpi_krealloc },
@@ -349,6 +702,8 @@ const struct kpi_sym kpi_table[] = {
   { "_dev_err",                (void *)kpi_netdev_print },
 
   // Packets
+  { "napi_build_skb",          (void *)kpi_build_skb },
+  { "build_skb",               (void *)kpi_build_skb },
   { "napi_alloc_skb",          (void *)kpi_napi_alloc_skb },
   { "__napi_alloc_skb",        (void *)kpi_napi_alloc_skb },
   { "__netdev_alloc_skb",      (void *)kpi_netdev_alloc_skb },
@@ -358,15 +713,16 @@ const struct kpi_sym kpi_table[] = {
   { "eth_type_trans",          (void *)kpi_eth_type_trans },
   { "netif_receive_skb",       (void *)kpi_netif_receive_skb },
   { "napi_gro_receive",        (void *)kpi_netif_receive_skb },
+  { "gro_receive_skb",         (void *)kpi_gro_receive_skb },
   { "dev_kfree_skb_any_reason",(void *)kpi_kfree_skb_reason },
   { "consume_skb",             (void *)kpi_kfree_skb },
   { "kfree_skb_reason",        (void *)kpi_kfree_skb_reason },
 
-  // Bringing the interface up. LDLS polls rather than taking interrupts, so
-  // request_irq succeeds and nothing is ever delivered through it -- see the
-  // note in cmd/ldlsd on why a poll loop is the honest shape here.
-  { "request_threaded_irq",    (void *)kpi_zero },
-  { "free_irq",                (void *)kpi_nop },
+  // Bringing the interface up. LDLS polls rather than taking interrupts, but
+  // the handler is kept and called from the loop -- see kpi_request_irq.
+  { "request_threaded_irq",    (void *)kpi_request_irq },
+  { "free_irq",                (void *)kpi_free_irq },
+  { "disable_hardirq",         (void *)kpi_nop },
   { "enable_irq",              (void *)kpi_nop },
   { "disable_irq_nosync",      (void *)kpi_nop },
   { "napi_enable",             (void *)kpi_nop },

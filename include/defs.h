@@ -625,6 +625,8 @@ void            lwip_sys_init(void);
 void            lwip_sys_lock(void);
 void            lwip_sys_unlock(void);
 int             net_eth_attach(struct device *);
+int             net_eth_detach(struct device *);
+int             net_detach(struct device *);
 int             net_attach_late(struct device *);
 int             net_eth_poll(void);
 int             net_eth_count(void);

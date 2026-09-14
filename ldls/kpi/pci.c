@@ -20,6 +20,11 @@
 #include "pciuser.h"
 #include "kpi.h"
 
+// The PCI resource flag bits, which are ABI between the kernel and every
+// driver written against it. Not layout, so BTF does not carry them.
+#define LDLS_IORESOURCE_IO  0x00000100
+#define LDLS_IORESOURCE_MEM 0x00000200
+
 // The device is claimed by the host before the driver runs, because claiming
 // is what enables memory space and bus mastering -- and a BAR read before that
 // can legitimately be zero. So by the time a driver calls this, it has already
@@ -144,6 +149,57 @@ kpi_pci_iomap(void *pdev, int bar, unsigned long max)
   kpi_log(", "); kpi_lognum((long long)len); kpi_log(" bytes\n");
   return p;
 }
+
+// pci_ioremap_bar(pdev, bar) -- the same thing as pci_iomap with no cap. A
+// second spelling, which is the sort of thing a second driver turns up.
+void *
+kpi_pci_ioremap_bar(void *pdev, int bar)
+{
+  return kpi_pci_iomap(pdev, bar, 0);
+}
+
+// pci_select_bars(pdev, flags) -- which BARs match a resource kind.
+//
+// A driver asks this before requesting regions, so the answer decides which
+// BARs it thinks exist. Reporting one that is not there gets it refused later;
+// omitting one it needs gets it to give up here.
+int
+kpi_pci_select_bars(void *pdev, unsigned long flags)
+{
+  int bars = 0, b;
+
+  (void)pdev;
+  for (b = 0; b < 6; b++) {
+    if (!kpi.bar_base[b])
+      continue;
+    if ((kpi.bar_flags[b] & PCIUSER_BAR_IO)  && (flags & LDLS_IORESOURCE_IO))
+      bars |= 1 << b;
+    if ((kpi.bar_flags[b] & PCIUSER_BAR_MMIO) && (flags & LDLS_IORESOURCE_MEM))
+      bars |= 1 << b;
+  }
+  return bars;
+}
+
+int
+kpi_pci_request_selected_regions(void *pdev, int bars, const char *name)
+{
+  (void)pdev; (void)bars; (void)name;
+  return 0;                        // nobody to arbitrate with; see above
+}
+
+void
+kpi_pci_release_selected_regions(void *pdev, int bars)
+{
+  (void)pdev; (void)bars;
+}
+
+// Saving and restoring config space is what a driver does around a reset it
+// expects to clear the BARs. LDLS never resets the device at that level and
+// has no config write to restore with, so there is nothing to save -- and
+// saying so by succeeding is right, because a driver that cannot save state
+// refuses to probe at all.
+int  kpi_pci_save_state(void *pdev)    { (void)pdev; return 0; }
+void kpi_pci_restore_state(void *pdev) { (void)pdev; }
 
 void
 kpi_pci_iounmap(void *pdev, void *addr)

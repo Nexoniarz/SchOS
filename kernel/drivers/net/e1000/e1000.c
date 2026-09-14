@@ -49,6 +49,11 @@ struct e1000 {
   // the two calls are separate, and nothing else connects them.
   struct pci_dev *pdev;
 
+  // And the network device the stack knows it by, so that letting go of the
+  // hardware can also take the interface out of the stack. Set by attached(),
+  // which is where the two are first introduced.
+  struct device *ndev;
+
   struct spinlock lock;
 };
 
@@ -387,6 +392,62 @@ e1000_link_up(struct device *dev)
   return e && e->ready && (rd(e, E1000_STATUS) & E1000_STATUS_LU) != 0;
 }
 
+// Let go of the device, so a userspace driver can have it.
+//
+// The same hook virtio-gpu grew for H1, on a NIC. docs/plan/hybrid.md's rule
+// is that the kernel keeps a minimal driver for everything on the path to a
+// shell -- and a network interface is not on that path, so this one may leave.
+//
+// "Letting go" is more than saying yes. The device is still bus-mastering into
+// descriptor rings this driver allocated, and the process about to claim it
+// will be handed those pages back by the arena. So the receiver and the
+// transmitter are switched off and the interrupt is masked *at the device*
+// before the handler is unregistered: masking after unregistering leaves a
+// window where a level-triggered line is asserted with nobody to clear it,
+// which is the failure docs/history/kernel.md section 13 is about.
+//
+// `ready` going false is what makes the class vtable safe afterwards --
+// transmit, receive and link_up all check it, so the stack sees an interface
+// whose link is down rather than one that swallows packets.
+static int
+e1000_release(struct pci_dev *d)
+{
+  struct e1000 *e = 0;
+
+  // Found by the device it is bound to. struct pci_dev carries no private
+  // pointer -- this driver keeps its instances in a table and matches on
+  // `pdev`, the same way e1000_attached() does.
+  for (int i = 0; i < E1000_MAX_NICS; i++)
+    if (nics[i].pdev == d) { e = &nics[i]; break; }
+
+  if (!e || !e->ready)
+    return 0;                     // never came up, or already let go
+
+  e->ready = 0;
+
+  wr(e, E1000_IMC, 0xFFFFFFFF);            // no more interrupts from it
+  wr(e, E1000_RCTL, 0);                    // stop receiving
+  wr(e, E1000_TCTL, 0);                    // stop transmitting
+  rd(e, E1000_STATUS);                     // post the writes
+
+  if (d->irq != 0xFF)
+    irq_unregister(d->irq, e1000_intr, e);
+
+  // And take the interface out of the stack.
+  //
+  // Leaving it there is worse than it sounds. The netif keeps its address and
+  // the route to its subnet, so the stack goes on choosing it -- and every
+  // frame it sends reaches e1000_transmit, which now correctly refuses. The
+  // packets stop and nothing reports an error, which is indistinguishable
+  // from a driver in a process that does not work. It was mistaken for
+  // exactly that for an afternoon.
+  if (e->ndev)
+    net_detach(e->ndev);
+
+  cprintf("e1000: released to userspace; the interface is down\n");
+  return 0;
+}
+
 // Hang the instance on the device the bus has just published. See the comment
 // on `attached` in include/pci.h for why this cannot happen inside probe().
 static void
@@ -395,6 +456,7 @@ e1000_attached(struct pci_dev *d, struct device *dev)
   for (int i = 0; i < E1000_MAX_NICS; i++)
     if (nics[i].ready && nics[i].pdev == d) {
       dev->priv = &nics[i];
+      nics[i].ndev = dev;
       return;
     }
 }
@@ -414,4 +476,5 @@ const struct pci_driver e1000_driver = {
   .ops   = &e1000_netdev_ops,
   .probe = e1000_probe,
   .attached = e1000_attached,
+  .release = e1000_release,
 };

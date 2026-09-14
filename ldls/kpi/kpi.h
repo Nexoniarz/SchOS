@@ -78,7 +78,17 @@ struct kpi_layout {
   unsigned int nd_tx, nd_num_tx, nd_real_num_tx;
   unsigned int nq_size, nq_dev;
   unsigned int nd_state, nd_flags;
+  unsigned int pd_dev, dev_kobj, kobj_name;
   unsigned int ndo_open, ndo_stop, ndo_start_xmit;
+
+  // work_struct.func -- where a deferred work item keeps the function to call.
+  // `struct delayed_work` starts with a work_struct, so one offset serves both.
+  unsigned int work_func;
+
+  // __LINK_STATE_NOCARRIER, from BTF. `netif_carrier_ok` is an inline that
+  // tests this bit of net_device.state, so it is the one number that decides
+  // whether a driver believes its link came up.
+  unsigned int link_nocarrier;
 
   unsigned int skb_size;
   unsigned int skb_len, skb_data, skb_head, skb_tail, skb_end, skb_dev;
@@ -95,6 +105,29 @@ extern struct kpi_layout kpi_l;
 extern int  (*kpi_napi_poll)(void *napi, int budget);
 extern void *kpi_napi;
 
+// The driver's own interrupt handler, kept and called from the loop. See the
+// note in kpi.c: this is not about receiving packets, it is about everything a
+// driver only ever does from inside its handler.
+int kpi_request_irq(unsigned int irq, void *handler, void *thread_fn,
+                    unsigned long flags, const char *name, void *dev);
+int kpi_free_irq(unsigned int irq, void *dev);
+int kpi_irq_poll(void);
+
+// A driver's deferred work, run from the same loop that polls. See work.c --
+// e1000 enables its transmitter from a watchdog, so this is not optional.
+int kpi_queue_work_on(int cpu, void *q, void *work);
+int kpi_queue_delayed_work_on(int cpu, void *q, void *dwork, unsigned long delay);
+int kpi_cancel_work_sync(void *work);
+int kpi_cancel_delayed_work_sync(void *dwork);
+int kpi_cancel_delayed_work(void *dwork);
+int kpi_flush_work(void *work);
+int kpi_work_run(void);
+
+// The clock those deadlines are measured against, and the `jiffies` a driver
+// reads directly.
+extern unsigned long kpi_jiffies;
+unsigned long kpi_jiffies_now(void);
+
 // Output. The KPI is inside a process with no libc, and every implementation
 // wants to be able to say what it did.
 void kpi_log(const char *s);
@@ -104,6 +137,12 @@ void kpi_loghex(unsigned long long v, int digits);
 // Whether to narrate every call. Register access is far too noisy to print by
 // default -- 538 of 8139too's 552 probe calls are ioread8/iowrite8.
 extern int kpi_verbose;
+
+// Memory a device can be pointed at, in pieces smaller than a PCIIOC_DMA call.
+// The skb path uses it, because a driver that maps an skb for its device needs
+// the bus address of the data. See the long note in kpi.c.
+void *kpi_dma_heap(unsigned long n, unsigned long align);
+unsigned long long kpi_phys_of(const void *va);
 
 // Is this a register address we handed out? Reports the first few that are
 // not, then goes quiet -- a driver that is off the rails produces thousands.

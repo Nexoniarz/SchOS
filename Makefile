@@ -17,7 +17,7 @@ MAKEFLAGS += -j$(NPROC)
 # Kernel object files — organized by subsystem
 KERN_ARCH = $(addprefix $(BUILD)/kernel/arch/x86_64/, \
               acpi.o e820.o entry.o trapasm.o swtch.o \
-              trap.o vm.o lapic.o ioapic.o mp.o watch.o)
+              trap.o vm.o lapic.o ioapic.o mp.o watch.o ioperm.o)
 
 KERN_CORE = $(addprefix $(BUILD)/kernel/core/, \
               main.o kalloc.o dma.o spinlock.o sleeplock.o string.o console.o \
@@ -803,7 +803,7 @@ $(BUILD)/lib/%.o: lib/%.S
 # stub.c are freestanding and build unchanged for either side, which is the
 # whole point of having written them that way.
 LDLS_GUEST = $(addprefix $(BUILD)/ldls/guest/, ko.o btf.o stub.o) \
-             $(addprefix $(BUILD)/ldls/guest/kpi/, kpi.o pci.o io.o net.o skb.o string.o)
+             $(addprefix $(BUILD)/ldls/guest/kpi/, kpi.o pci.o io.o net.o skb.o string.o work.o thunk.o)
 
 $(BUILD)/ldls/guest/%.o: ldls/%.c ldls/ko.h ldls/btf.h ldls/stub.h
 	@mkdir -p $(BUILD)/ldls/guest

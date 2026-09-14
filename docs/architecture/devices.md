@@ -73,8 +73,9 @@ What a driver needs from a kernel, and all it needs:
 | reach its registers | `mmap`, where the offset is a BAR's physical address |
 | memory it can hand to the device | `PCIIOC_DMA` |
 | be told when the device wants attention | `PCIIOC_IRQ`, then `read()` |
+| use its ports, if it has an I/O BAR | nothing — `CLAIM` grants them |
 
-Three of those are worth expanding on, because each encodes a decision:
+Four of those are worth expanding on, because each encodes a decision:
 
 **`mmap` is checked against the caller's claims.** An offset that is not inside
 a BAR of a device this process holds is refused. That is the whole difference
@@ -105,6 +106,15 @@ happened here at 72,000 interrupts a second, and what it looked like from
 userspace was a clock running seven times slow. See §13 of
 [../history/kernel.md](../history/kernel.md).
 
+**Ports come with the claim, and only that device's.** There is no ioctl for
+this because there is no decision left to make: a process holding a device with
+an I/O BAR gets exactly the ports in that BAR, through the TSS I/O permission
+bitmap, and loses them when it releases or exits. Granting it is not optional —
+a driver's `outl` is an instruction compiled into it, not a call anything can
+intercept — and granting it *coarsely* is not acceptable, because `IOPL=3` is
+one flag that hands over the interrupt controller and the disk along with the
+NIC. See [../../include/ioperm.h](../../include/ioperm.h).
+
 ### Handing a device over
 
 `struct pci_driver` has a `release` hook. A driver that does not define one keeps
@@ -121,6 +131,18 @@ console falls back to the VBE framebuffer.
 
 **No syscall on that path knows it is talking about a GPU.** The kernel hands
 over a PCI device; the process decides what it is.
+
+Two things a release has to do beyond quiescing the hardware, both found by
+handing over a NIC the kernel was actively using:
+
+- **Mask the line.** The kernel's handler is gone and the incoming driver is
+  about to enable the device, so for a while nothing will acknowledge the
+  cause. Left unmasked that is an interrupt storm — 450,000 a second, measured.
+- **Give up the class device too.** A NIC's `release` calls `net_detach()`, the
+  missing half of `net_attach_late()`. An interface left in the stack keeps its
+  address and the route to its subnet, so the stack goes on choosing it and
+  every frame reaches a `transmit` that now correctly refuses. Nothing reports
+  an error. See [ldls.md](ldls.md).
 
 It also **changes the display mode**, on a control socket, with `schmode` as the
 client — and that is worth a sentence here because it is the thing the device
