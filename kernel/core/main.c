@@ -224,6 +224,19 @@ kmain(uint32 fb_addr)
   netuser_init();
   dbg_thread_start();
   if (boot_verbose) cprintf("verbose boot: dbg thread started\n");
+
+  // The one line a working boot prints.
+  //
+  // Everything above this is a kinfo(), which means it is in the klog and not
+  // on the screen -- the whole boot is still there, it is simply not the first
+  // thing anybody has to read every morning. What is left is the fact that the
+  // machine came up, and where the rest went if it did not.
+  //
+  // A verbose boot has already said thirty other things and does not need a
+  // greeting on top of them.
+  if (!boot_verbose)
+    cprintf("\nWelcome to SchOS!  (F8 at boot for the full log, or dmesg once you are in)\n\n");
+
   mpmain();
 }
 
@@ -256,7 +269,7 @@ enable_sse(void)
 static void
 mpmain(void)
 {
-  cprintf("cpu%d: starting\n", cpunum());
+  kinfo("cpu%d: starting\n", cpunum());
   enable_sse();    // allow user XMM/SSE instructions
   idtinit();       // load idt register
   syscallinit();   // syscall set up

@@ -533,7 +533,7 @@ kmount_slot(int slot, uint bdev)
   }
 
   m->mounted = 1;
-  cprintf("schfs: mounted '%s' on device %d, %d MB, generation %d\n",
+  kinfo("schfs: mounted '%s' on device %d, %d MB, generation %d\n",
           m->vol.label, bdev,
           (int)(m->vol.total_blocks * SCHFS_BLKSIZE / (1024 * 1024)),
           (int)m->vol.generation);

@@ -96,7 +96,7 @@ time_init(void)
   monotonic(&up, &dummy);
   boot_epoch = now > up ? now - up : now;
 
-  cprintf("time: %d-%d-%d %d:%d:%d UTC from the hardware clock\n",
+  kinfo("time: %d-%d-%d %d:%d:%d UTC from the hardware clock\n",
           (int)year, r.month, r.day, r.hour, r.minute, r.second);
 }
 

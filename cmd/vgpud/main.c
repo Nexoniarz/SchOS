@@ -31,12 +31,49 @@
 
 // --- small output, since lib/ has no printf ---------------------------------
 
+// How the machine was booted. A driver coming up is progress on a boot you are
+// watching and noise on every other one; a driver *failing* is neither, and
+// stays on puts(). See kinfo() in kernel/core/console.c for the same rule one
+// level down.
+static int verbose_boot;
+
+static void
+read_bootmode(void)
+{
+    char b[16];
+    int fd = open("/proc/bootmode", O_RDONLY);
+    int n;
+
+    if (fd < 0)
+        return;
+    n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n > 0) { b[n] = 0; verbose_boot = (b[0] == 'v'); }
+}
+
 static void
 puts(const char *s)
 {
     int n = 0;
     while (s[n]) n++;
     write(1, (void *)s, n);
+}
+
+// Progress, as opposed to news.
+static void
+vputs(const char *s)
+{
+    if (verbose_boot)
+        puts(s);
+}
+
+static void putn(long long v);
+
+static void
+vputn(long long v)
+{
+    if (verbose_boot)
+        putn(v);
 }
 
 static void
@@ -375,7 +412,7 @@ bring_up(void)
     if (width <= 0 || height <= 0)
         die("the device reports no display");
 
-    puts("vgpud: display is "); putn(width); puts("x"); putn(height); puts("\n");
+    vputs("vgpud: display is "); vputn(width); vputs("x"); vputn(height); vputs("\n");
 
     // A 2D resource the size of the screen.
     struct virtio_gpu_resource_create_2d *c =
@@ -431,8 +468,10 @@ bring_up(void)
     if (docmd(sizeof(*so), sizeof(struct virtio_gpu_ctrl_hdr)) < 0 || !resp_ok())
         die("SET_SCANOUT refused");
 
-    puts("vgpud: scanout is ours, framebuffer at physical 0x");
-    puthex(fb_paddr, 16); puts("\n");
+    if (verbose_boot) {
+        puts("vgpud: scanout is ours, framebuffer at physical 0x");
+        puthex(fb_paddr, 16); puts("\n");
+    }
 }
 
 // Push what has been drawn to the host. Two commands, and both are needed:
@@ -735,6 +774,8 @@ control_socket(void)
 int
 main(int argc, char *argv[])
 {
+    read_bootmode();
+
     pcifd = open("/dev/pci", O_RDWR);
     if (pcifd < 0)
         die("cannot open /dev/pci");
@@ -758,17 +799,19 @@ main(int argc, char *argv[])
     if (index_ < 0)
         nothing_to_do("no virtio-gpu on this machine");
 
-    puts("vgpud: virtio-gpu at "); puthex(info.bus, 2); puts(":");
-    puthex(info.slot, 2); puts("."); puthex(info.func, 1);
-    if (info.driver[0]) { puts(", currently held by "); puts(info.driver); }
-    puts("\n");
+    if (verbose_boot) {
+        puts("vgpud: virtio-gpu at "); puthex(info.bus, 2); puts(":");
+        puthex(info.slot, 2); puts("."); puthex(info.func, 1);
+        if (info.driver[0]) { puts(", currently held by "); puts(info.driver); }
+        puts("\n");
+    }
 
     // The kernel driver is asked to let go here. It puts the VBE framebuffer
     // back on screen before returning, so there is never a moment with no
     // display -- see vgpu_release() and vga_fb_restore().
     if (ioctl(pcifd, PCIIOC_CLAIM, &index_) < 0)
         nothing_to_do("claim refused -- the kernel driver would not release it");
-    puts("vgpud: claimed\n");
+    vputs("vgpud: claimed\n");
 
     // The info is re-read because claiming is what enables memory space and
     // bus mastering, and a BAR read before that can legitimately be zero.
@@ -786,9 +829,9 @@ main(int argc, char *argv[])
     draw_test_pattern();
     present();
 
-    puts("vgpud: pid ");
-    putn(getpid());
-    puts(" drew a test pattern from userspace\n");
+    vputs("vgpud: pid ");
+    vputn(getpid());
+    vputs(" drew a test pattern from userspace\n");
 
     if (argc > 1 && argv[1][0] == '-' && argv[1][1] == 'x') {
         // Exit without releasing, to show what a crashed driver leaves behind:
@@ -826,7 +869,7 @@ main(int argc, char *argv[])
             sleep(100);
     }
 
-    puts("vgpud: listening on " VGPUD_SOCKET "\n");
+    vputs("vgpud: listening on " VGPUD_SOCKET "\n");
     for (;;) {
         int c = accept(srv, 0, 0);
         if (c < 0) {

@@ -343,6 +343,7 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_NETIF        15
 #define PROC_KMSG         17
 #define PROC_RESOLV       18
+#define PROC_BOOTMODE     19
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
 //
@@ -378,6 +379,15 @@ proc_gen_global(int id, char *buf, int cap)
   // kernel file's include path.
   case PROC_NETIF:       sb.len = net_info(buf, PROC_BUFSZ); break;
   case PROC_RESOLV:      sb.len = net_resolv(buf, PROC_BUFSZ); break;
+  // How this machine was booted, for the programs that start during one.
+  //
+  // schinit and the jobs it runs have the same problem the kernel does -- most
+  // of what they print is interesting once -- and the same answer only works
+  // if they can find out which kind of boot this is. One word, so reading it
+  // is `if (strcmp(buf, "verbose"))` and not a parser.
+  case PROC_BOOTMODE:
+    sb_puts(&sb, boot_verbose ? "verbose\n" : "quiet\n");
+    break;
   case PROC_DEVICES:     gen_devices(&sb);     break;
   default:               return 0;
   }

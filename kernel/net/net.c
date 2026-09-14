@@ -272,7 +272,7 @@ net_thread(void)
             continue;
         dhcp_start(net_eth_netif(idx));
         attached++;
-        cprintf("net: %s attached as interface %d\n", d->name, idx);
+        kinfo("net: %s attached as interface %d\n", d->name, idx);
     }
 
     if (attached == 0) {
@@ -285,7 +285,7 @@ net_thread(void)
     }
     lwip_sys_unlock();
 
-    cprintf("net: lwIP %d.%d.%d up on %d interface%s, requesting an address\n",
+    kinfo("net: lwIP %d.%d.%d up on %d interface%s, requesting an address\n",
             LWIP_VERSION_MAJOR, LWIP_VERSION_MINOR, LWIP_VERSION_REVISION,
             attached, attached == 1 ? "" : "s");
 

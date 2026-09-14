@@ -507,7 +507,7 @@ vgpu_probe(struct pci_dev *d)
     cprintf("virtio-gpu: no ISR capability; leaving irq %d unclaimed\n", d->irq);
 
   g->ready = 1;
-  cprintf("virtio-gpu: %dx%d, %d KB framebuffer, queue %d, irq %d\n",
+  kinfo("virtio-gpu: %dx%d, %d KB framebuffer, queue %d, irq %d\n",
           g->width, g->height, g->fb_bytes / 1024, g->qsize, d->irq);
   return 0;
 }
@@ -578,7 +578,7 @@ vgpu_release(struct pci_dev *d)
 
   g->ready = 0;
   g->pdev  = 0;
-  cprintf("virtio-gpu: released to userspace; screen is the VBE framebuffer\n");
+  kinfo("virtio-gpu: released to userspace; screen is the VBE framebuffer\n");
   return 0;
 }
 

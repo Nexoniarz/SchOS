@@ -85,18 +85,29 @@ print_int(int64 xx, int base, int sign)
     consputc(buf[i]);
 }
 
-void
-cprintf(char *fmt, ...)
+// Everything in the log; only what matters on the screen.
+//
+// A boot used to print about thirty lines of diagnostics to the serial line
+// and the console, and they are genuinely useful -- once. After that they are
+// the first thing you see every time you start the machine, and the message
+// that actually matters is buried among them.
+//
+// So they are not deleted, they are *routed*. consputc() writes to the klog
+// ring before anything else, so a line can be kept in full while being held
+// back from the two places a person is looking. `dmesg`, /proc/kmsg and the
+// next boot's "carried over from the previous boot" all still have it.
+//
+// Set for the duration of one kinfo() and no longer. Not a mode the system
+// sits in: a panic, a driver failing, anything that is not routine still goes
+// straight to the screen, because those are lines nobody should have to go
+// looking for.
+static int cons_logonly;
+
+static void
+vcprintf(char *fmt, va_list ap)
 {
-  va_list ap;
-  int i, c, locking;
+  int i, c;
   char *s;
-
-  va_start(ap, fmt);
-
-  locking = cons.locking;
-  if (locking)
-    acquire(&cons.lock);
 
   if (fmt == 0)
     panic("null fmt");
@@ -143,9 +154,47 @@ cprintf(char *fmt, ...)
       break;
     }
   }
+}
 
+void
+cprintf(char *fmt, ...)
+{
+  va_list ap;
+  int locking = cons.locking;
+
+  va_start(ap, fmt);
+  if (locking)
+    acquire(&cons.lock);
+  vcprintf(fmt, ap);
   if (locking)
     release(&cons.lock);
+  va_end(ap);
+}
+
+// A line for the log, and for the screen only on a verbose boot.
+//
+// The rule for choosing between this and cprintf is not "how interesting is
+// it" -- everything here was interesting to somebody once. It is: **would you
+// want to see this on a machine that is working?** `pci: 7 devices` is a yes
+// the first time and a no every time after. `e1000: no memory for its rings`
+// is a yes for ever, and stays a cprintf.
+void
+kinfo(char *fmt, ...)
+{
+  va_list ap;
+  int locking = cons.locking;
+
+  va_start(ap, fmt);
+  if (locking)
+    acquire(&cons.lock);
+  if (!boot_verbose)
+    cons_logonly++;
+  vcprintf(fmt, ap);
+  if (!boot_verbose)
+    cons_logonly--;
+  if (locking)
+    release(&cons.lock);
+  va_end(ap);
 }
 
 // Hand the console over to panic().
@@ -211,6 +260,10 @@ consputc(int c)
   // one hook the log needs: cprintf, panic's report, a driver's complaint at
   // three in the morning. See include/klog.h.
   klog_putc(c);
+
+  // Held back from the screen and the wire, kept in the log. See kinfo().
+  if (cons_logonly)
+    return;
 
   if (c == BACKSPACE) {
     uartputc('\b'); uartputc(' '); uartputc('\b');

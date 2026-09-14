@@ -45,6 +45,15 @@ puts_(const char *s)
 }
 
 static int
+same(const char *a, const char *b, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (a[i] != b[i])
+            return 0;
+    return 1;
+}
+
+static int
 slurp(const char *path, char *buf, int cap)
 {
     int fd = open((char *)path, O_RDONLY);
@@ -110,10 +119,24 @@ main(int argc, char *argv[])
     }
 
     // An existing file is somebody's decision until told otherwise.
+    //
+    // Saying so every boot is the wrong volume for it. On a machine that has
+    // been up before, /etc/resolv.conf always exists and always says the same
+    // thing, so this printed a line about having done nothing on every single
+    // start -- which is exactly the kind of message that teaches people to
+    // stop reading their own boot.
+    //
+    // Quiet when the file already says what this would have written. It is
+    // still worth a word when the two *disagree*, because then the nameserver
+    // has changed and the machine is using the old one.
     if (!force) {
         char old[512];
-        if (slurp(DST, old, sizeof(old)) > 0) {
-            puts_("resolvconf: " DST " already exists; -f to replace it\n");
+        int on = slurp(DST, old, sizeof(old));
+        if (on > 0) {
+            if (on == n && same(old, buf, n))
+                return 0;                        // already right; nothing to say
+            puts_("resolvconf: " DST " differs from what DHCP gave;"
+                  " -f to replace it\n");
             return 0;
         }
     }
@@ -130,6 +153,8 @@ main(int argc, char *argv[])
     }
     close(fd);
 
+    // Worth one line the first time, because it is the moment names start
+    // working and somebody may be waiting to know it.
     puts_("resolvconf: ");
     write(1, buf, n);
     return 0;

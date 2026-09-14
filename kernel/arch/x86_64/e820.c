@@ -163,7 +163,7 @@ e820_init(void)
   for (int i = 0; i < nmem_usable; i++)
     usable += mem_usable[i].end - mem_usable[i].base;
 
-  cprintf("e820: %d MB usable in %d region%s, top %d MB (%d entries)\n",
+  kinfo("e820: %d MB usable in %d region%s, top %d MB (%d entries)\n",
           (int)(usable / (1024 * 1024)), nmem_usable,
           nmem_usable == 1 ? "" : "s",
           (int)(phystop / (1024 * 1024)), count);

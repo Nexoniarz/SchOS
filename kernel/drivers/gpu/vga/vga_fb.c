@@ -83,7 +83,7 @@ vga_fb_init(uint64 phys_addr)
   if (fb_height == 0) fb_height = 600;
   if (fb_stride == 0) fb_stride = fb_width * (fb_bpp / 8);
 
-  cprintf("vga: %dx%d, %d bpp, stride %d, LFB: 0x%x\n",
+  kinfo("vga: %dx%d, %d bpp, stride %d, LFB: 0x%x\n",
           fb_width, fb_height, fb_bpp, fb_stride, (uint32)phys_addr);
 
   info.ptr    = fb;

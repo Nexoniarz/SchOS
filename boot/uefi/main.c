@@ -112,6 +112,16 @@ serial_putc(char c)
     __asm__ volatile("outb %0, %1" : : "a"((UINT8)c), "d"((UINT16)0x3F8));
 }
 
+/* Diagnostics: only on a verbose boot.
+ *
+ * These four lines say where the framebuffer is, where the kernel went and
+ * where the ACPI tables are. Worth having when a machine will not boot, and
+ * worth nothing on the thousand boots that work -- and they are the first
+ * thing on the serial line every time, so they set the tone for everything
+ * after. vprint() is print() with that decision built in. */
+static void vprint(const CHAR16 *s);
+static void vprint_hex(UINT64 v);
+
 static void
 print(const CHAR16 *s)
 {
@@ -137,6 +147,20 @@ print_hex(UINT64 v)
         buf[2 + i] = digits[(v >> ((15 - i) * 4)) & 0xf];
     buf[18] = 0;
     print(buf);
+}
+
+static void
+vprint(const CHAR16 *s)
+{
+    if (VERBOSE_BOOT)
+        print(s);
+}
+
+static void
+vprint_hex(UINT64 v)
+{
+    if (VERBOSE_BOOT)
+        print_hex(v);
 }
 
 // A failure here cannot be recovered from and must not be silent: without this
@@ -948,10 +972,10 @@ setup_framebuffer(void)
     // is drawn across the splash.
     SPLASH_UP = ui_active();
 
-    print(L"schos: framebuffer "); print_hex(fb);
-    print(L" "); print_hex(info->HorizontalResolution);
-    print(L"x"); print_hex(info->VerticalResolution);
-    print(L"\r\n");
+    vprint(L"schos: framebuffer "); vprint_hex(fb);
+    vprint(L" "); vprint_hex(info->HorizontalResolution);
+    vprint(L"x"); vprint_hex(info->VerticalResolution);
+    vprint(L"\r\n");
 
     return fb;
 }
@@ -1085,13 +1109,13 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     ui_progress_end();
     file->Close(file);
 
-    print(L"schos: kernel entry "); print_hex(entry); print(L"\r\n");
+    vprint(L"schos: kernel entry "); vprint_hex(entry); vprint(L"\r\n");
 
     // Read while boot services still exist and the system table is guaranteed
     // valid; written to low memory further down, after the firmware has let go
     // of it, for the same reason the e820 map is.
     UINT64 rsdp = find_rsdp();
-    print(L"schos: acpi rsdp "); print_hex(rsdp); print(L"\r\n");
+    vprint(L"schos: acpi rsdp "); vprint_hex(rsdp); vprint(L"\r\n");
 
     // The memory map, and then out. GetMemoryMap must be the last thing before
     // ExitBootServices: the key it returns is invalidated by any allocation,
@@ -1120,7 +1144,7 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     if (nent >= E820_MAXENTRIES)
         print(L"schos: WARNING: memory map truncated, some RAM will be unused\r\n");
 
-    print(L"schos: exiting boot services\r\n");
+    vprint(L"schos: exiting boot services\r\n");
 
     st = BS->ExitBootServices(image, mapkey);
     if (EFI_ERROR(st)) {

@@ -64,6 +64,10 @@ int             proc_reincarnate(int status);
 void            proc_kill_init(void);
 extern uint     init_generation;
 void            cprintf(char*, ...);
+// Boot chatter: always in the klog, on the screen only when boot_verbose.
+// See the note above kinfo() in kernel/core/console.c for which is which.
+void            kinfo(char*, ...);
+extern int      boot_verbose;
 
 // A log line: the serial port only, never the display.
 //

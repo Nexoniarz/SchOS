@@ -89,6 +89,44 @@ out(const char *s)
     write(1, (void *)s, slen(s));
 }
 
+// How the machine was booted, read once.
+//
+// The routine progress lines below -- one per job started, plus the summary --
+// are the userspace half of the same problem the kernel has: worth reading on
+// a boot you are watching, and noise on the several thousand after it. They
+// are not deleted, they are held back, and `make qemu` with F8 or any verbose
+// boot brings all of them back.
+//
+// Failures are never held back. A job that could not start, a channel that
+// closed, a pid 1 that stopped answering: those print either way, because a
+// silent supervisor is worse than a chatty one.
+static int verbose_boot;
+
+static void
+read_bootmode(void)
+{
+    char b[16];
+    int fd = open("/proc/bootmode", O_RDONLY);
+    int n;
+
+    if (fd < 0)
+        return;                       // no procfs: assume quiet
+    n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n > 0) {
+        b[n] = 0;
+        verbose_boot = (b[0] == 'v');
+    }
+}
+
+// Progress, as opposed to news.
+static void
+vout(const char *s)
+{
+    if (verbose_boot)
+        write(1, (void *)s, slen(s));
+}
+
 static void
 outn(int v)
 {
@@ -560,6 +598,8 @@ main(void)
 {
     struct schinit_hello h;
 
+    read_bootmode();
+
     // Version handshake before anything else. A mismatch is a refusal rather
     // than a best-effort interpretation -- see the header for why.
     h.op = SCHINIT_HELLO;
@@ -580,8 +620,9 @@ main(void)
     }
 
     load_jobs();
-    out("schinitd: "); outn(njobs); out(" job(s) loaded, generation ");
-    outn((int)h.generation); out("\n");
+    vout("schinitd: "); if (verbose_boot) outn(njobs);
+    vout(" job(s) loaded, generation ");
+    if (verbose_boot) { outn((int)h.generation); out("\n"); }
 
     // Anything PID 1 is already holding is ours again, not something to start.
     unsigned int highest = adopt();
@@ -593,11 +634,11 @@ main(void)
             continue;
         if (j->pid)
             continue;                  // adopted; it never stopped running
-        out("schinitd: starting "); out(j->label); out("\n");
+        vout("schinitd: starting "); vout(j->label); vout("\n");
         ask_spawn(j);
     }
 
-    out("schinitd: ready\n");
+    vout("schinitd: ready\n");
 
     // From here on this program does two things: answer PID 1's heartbeat, and
     // act on the exits it reports. There is no wait() in this program and

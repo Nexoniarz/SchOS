@@ -148,7 +148,7 @@ lapicinit(void)
   // see the comment above it for why loading a constant here does not work.
   if (lapic_timer_hz == 0) {
     calibrate_timers();
-    cprintf("cpu0: lapic timer %u Hz, tsc %u MHz, tick = %u counts at %d Hz\n",
+    kinfo("cpu0: lapic timer %u Hz, tsc %u MHz, tick = %u counts at %d Hz\n",
             lapic_timer_hz, (uint)(tsc_hz / 1000000),
             lapic_timer_hz / HZ, HZ);
   }

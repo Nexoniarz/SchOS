@@ -40,7 +40,12 @@ uartearlyinit(void)
 
 
 
-  // Announce that we're here.
+  // Announce that we're here -- only when asked for. This is the first thing a serial line ever sees from
+  // SchOS and it says nothing except that the port works -- which is worth a
+  // line on a boot you are watching and not on every boot for ever. It cannot
+  // go through kinfo(): it runs before there is a console to route it to.
+  if (!boot_verbose)
+    return;
   for(p="SchOS UART...\n"; *p; p++)
     uartputc(*p);
 }

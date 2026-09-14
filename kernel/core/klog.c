@@ -250,10 +250,10 @@ klog_init(void *base, uint64 bytes)
   // silently started over" look identical in a file that begins with a boot
   // divider either way.
   if (recovered)
-    cprintf("klog: %d KB at %p, %d bytes carried over from the previous boot\n",
+    kinfo("klog: %d KB at %p, %d bytes carried over from the previous boot\n",
             (int)(bytes / 1024), (uint64)base, (int)prev_bytes);
   else
-    cprintf("klog: %d KB at %p, nothing recoverable was there\n",
+    kinfo("klog: %d KB at %p, nothing recoverable was there\n",
             (int)(bytes / 1024), (uint64)base);
 }
 

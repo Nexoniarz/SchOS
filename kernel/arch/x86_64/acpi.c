@@ -281,7 +281,7 @@ acpi_init(void)
     outb(0x23, inb(0x23) | 1);
   }
 
-  cprintf("acpi: %d cpu%s, lapic at %p, ioapic id %d\n",
+  kinfo("acpi: %d cpu%s, lapic at %p, ioapic id %d\n",
           ncpu, ncpu == 1 ? "" : "s", lapic, ioapicid);
   return 1;
 }

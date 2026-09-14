@@ -102,6 +102,23 @@ ends_with(const char *s, const char *suffix)
     return seq(s + ls - lf, suffix);
 }
 
+// How the machine was booted; see /proc/bootmode and kinfo() in the kernel.
+static int verbose_boot;
+
+static void
+read_bootmode(void)
+{
+    char b[16];
+    int fd = open("/proc/bootmode", O_RDONLY);
+    int n;
+
+    if (fd < 0)
+        return;
+    n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n > 0) { b[n] = 0; verbose_boot = (b[0] == 'v'); }
+}
+
 static void
 out(const char *s)
 {
@@ -522,6 +539,11 @@ main(int argc, char *argv[])
 
     bootstrap();
 
+    // Only now: /proc is what bootstrap() mounts, and this reads a file in it.
+    // Before the mount it silently returned "quiet" every time, which made the
+    // verbose boot quiet in exactly the one process that runs first.
+    read_bootmode();
+
     // A reincarnated PID 1 has the children but not the table.
     //
     // exec() replaced this program's memory and kept everything else -- the
@@ -545,13 +567,21 @@ main(int argc, char *argv[])
         reclaim();
     }
 
-    out("schinit: SchOS process 1");
-    if (generation > 1) {
-        out(", generation ");
-        outn((int)generation);
-        out(" (reincarnated)");
+    // Quiet unless asked, or unless this is not the first pid 1.
+    //
+    // "SchOS process 1" is a line about the system working exactly as designed,
+    // which is the definition of what a quiet boot leaves out. A *reincarnated*
+    // pid 1 is the opposite -- it means the last one died and was replaced --
+    // so that one prints either way.
+    if (verbose_boot || generation > 1) {
+        out("schinit: SchOS process 1");
+        if (generation > 1) {
+            out(", generation ");
+            outn((int)generation);
+            out(" (reincarnated)");
+        }
+        out("\n");
     }
-    out("\n");
 
     // Generation 4 is the safety net: a manifest that kills init must not kill
     // it for ever, so this generation does not read /etc/schinit at all. One
@@ -590,7 +620,8 @@ main(int argc, char *argv[])
     }
 
     publish();
-    out("schinit: ready (pid 1)\n");
+    if (verbose_boot)
+        out("schinit: ready (pid 1)\n");
 
     for (;;) {
         // Two things can happen -- a request arrives, or a child exits -- and

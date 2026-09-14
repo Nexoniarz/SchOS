@@ -59,7 +59,7 @@ vga_pci_probe(struct pci_dev *d)
   pci_enable(d, PCI_CMD_MEMORY);
 
   if (bar == 0) {
-    cprintf("vga: display controller at %x:%x.%x has no framebuffer aperture\n",
+    kinfo("vga: display controller at %x:%x.%x has no framebuffer aperture\n",
             d->bus, d->slot, d->func);
     return 0;                           // still ours; nothing more to do
   }
@@ -73,7 +73,7 @@ vga_pci_probe(struct pci_dev *d)
             (uint32)vbe, (uint32)bar->base);
   }
 
-  cprintf("vga: display controller %x:%x, aperture %x (%d MB)\n",
+  kinfo("vga: display controller %x:%x, aperture %x (%d MB)\n",
           d->vendor, d->device, (uint32)bar->base,
           (uint32)(bar->size / (1024 * 1024)));
   return 0;

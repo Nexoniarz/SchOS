@@ -347,7 +347,7 @@ e1000_probe(struct pci_dev *d)
 
   e->ready = 1;
 
-  cprintf("e1000: %x:%x:%x:%x:%x:%x, link %s, irq %d\n",
+  kinfo("e1000: %x:%x:%x:%x:%x:%x, link %s, irq %d\n",
           e->mac[0], e->mac[1], e->mac[2], e->mac[3], e->mac[4], e->mac[5],
           (rd(e, E1000_STATUS) & E1000_STATUS_LU) ? "up" : "down", d->irq);
   return 0;

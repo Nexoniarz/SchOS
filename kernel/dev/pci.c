@@ -556,7 +556,7 @@ pci_init(void)
   }
 
   scan_bus(0);
-  cprintf("pci: %d device%s\n", ndevs, ndevs == 1 ? "" : "s");
+  kinfo("pci: %d device%s\n", ndevs, ndevs == 1 ? "" : "s");
 
   pci_bind_all();
 }
