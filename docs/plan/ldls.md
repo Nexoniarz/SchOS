@@ -4,6 +4,11 @@ SchOS cannot write a driver for every device that exists. No project can. The
 only route to the hardware support an established system has is to run someone
 else's drivers, and in practice "someone else's drivers" means Linux's.
 
+**LDLS itself is Apache-2.0**, like everything else in this tree, and stays that
+way because it never contains a line of Linux. What the *user* combines it with
+on their own machine is a separate question, and
+[../licensing.md](../licensing.md) §6 is where that one is answered.
+
 [hybrid.md](hybrid.md) built the mechanisms for this and said so in as many
 words — MMIO, DMA, interrupts and config space to a process, with SchOS's own
 drivers as the first consumers so the interface would be general rather than a
@@ -56,7 +61,7 @@ headers. The line LDLS holds:
 | | |
 |---|---|
 | A symbol exists, and takes these arguments | **fact** — reproduce it |
-| A struct has these fields in this order at these offsets | **fact** — a compiled driver indexes them, so there is no other way to express it |
+| A struct has these fields in this order at these offsets | **fact** — a compiled driver indexes them, so there is no other way to express it. And mostly it need not be in our source at all; see BTF below |
 | The comment above it | **expression** — never |
 | The macro body, the inline function body, the implementation | **expression** — never |
 
@@ -74,7 +79,36 @@ entanglement at all"* — applied to a case where the specification is thinner.
 > copyright (EU Software Directive Art. 1(2)) and on *Google v. Oracle* (2021),
 > and neither is a blanket permission.
 
+#### The layouts do not have to be ours to write
+
+The uncomfortable row above is the struct layouts, and it turns out to be
+largely avoidable. Kernels built with `CONFIG_DEBUG_INFO_BTF` publish
+`/sys/kernel/btf/vmlinux`, which carries the layouts *and* the function
+prototypes as generated binary type data about the kernel that is installed:
+
+```
+struct pci_dev {
+        struct list_head           bus_list;      /*     0    16 */
+        struct pci_bus *           bus;           /*    16     8 */
+
+[97814] FUNC 'pci_iomap' type_id=97813 linkage=static
+[97815] FUNC_PROTO '(anon)' ret_type_id=108 vlen=4
+```
+
+So LDLS reads them at load time, on the user's machine, from the user's own
+kernel. Our source contains neither, and there is nothing to have transcribed.
+It also mostly dissolves rule 4 below, because BTF describes the kernel that is
+actually there rather than one we pinned by guessing.
+
+**BTF gives shape, not behaviour.** What `napi_complete_done` *does* is still
+ours to implement from documentation, and that is the whole of the real work.
+A kernel without BTF needs hand-written layouts for a named version, which is
+why this section stays rather than being replaced.
+
 ### 4. One kernel version at a time, pinned and named
+
+*(Mostly superseded by BTF, above — but it still governs any kernel that does
+not carry it.)*
 
 Linux states in writing that it has no stable in-kernel ABI —
 `Documentation/process/stable-api-nonsense.rst` exists to say so. Believing
@@ -253,13 +287,14 @@ that cannot happen by accident.
   between bug and intent is one we are in no position to make at all. This is
   the single strongest argument for an IOMMU that this project has produced,
   and it should be recorded as such rather than waved past.
-- **No answer yet on `EXPORT_SYMBOL_GPL`.** Linux marks much of its internal
-  API GPL-only and modules carry `MODULE_LICENSE`. A layer that supplies those
-  symbols while asserting a licence it does not hold would be a deliberate
-  circumvention, and LDLS must not do that. What it should do instead —
-  refuse such modules, or simply not claim to be Linux and let the user decide
-  what they load on their own machine — is **undecided**, and is the first
-  thing to take real advice on.
+- **It implements no licence check, and that is not circumvention.**
+  `EXPORT_SYMBOL_GPL` is Linux marking *Linux's own* symbols, and the check it
+  drives protects those. Every symbol LDLS provides is ours, reimplemented from
+  facts under Apache-2.0, so there is no gate being bypassed because there is
+  no Linux symbol being exposed. LDLS **reads** the declared licence and prints
+  it before loading anything, because that is the property that decides whether
+  an object belongs on a machine at all. See
+  [../licensing.md](../licensing.md) §6.
 - **No firmware loading.** `request_firmware` is a stub that fails. Many
   drivers need a blob, most blobs are redistributable only under their own
   terms, and that is a second licensing problem which is not this one.
