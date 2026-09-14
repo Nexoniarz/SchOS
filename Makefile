@@ -925,11 +925,20 @@ crashqr:
 # and one found on the host costs a second instead of a boot.
 # -----------------------------------------------------------------------
 LDLS_INSPECT = $(BUILD)/tools/ldls-inspect$(EXE)
+LDLS_RUN     = $(BUILD)/tools/ldls-run$(EXE)
 LDLS_REFMOD  = $(BUILD)/ldls/refmod.o
 
 $(LDLS_INSPECT): ldls/host/inspect.c ldls/ko.c ldls/ko.h
 	@mkdir -p $(BUILD)/tools
 	$(HOSTCC) $(HOSTWARN) -O1 -o $@ ldls/host/inspect.c ldls/ko.c
+
+# L1. Calls a module's init with every symbol stubbed, to read off the call
+# order. -fno-strict-aliasing because this deliberately treats loaded bytes as
+# code, and no optimiser assumption about that is one we want.
+$(LDLS_RUN): ldls/host/run.c ldls/ko.c ldls/stub.c ldls/ko.h ldls/stub.h
+	@mkdir -p $(BUILD)/tools
+	$(HOSTCC) $(HOSTWARN) -O1 -fno-strict-aliasing -o $@ \
+	    ldls/host/run.c ldls/ko.c ldls/stub.c
 
 # The test object, compiled and never linked. Ours, because docs/plan/ldls.md
 # rule 1 means no .ko is committed here -- see the header of refmod.c.
@@ -941,12 +950,12 @@ $(LDLS_REFMOD): ldls/test/refmod.c
 	@mkdir -p $(BUILD)/ldls
 	$(HOSTCC) -c -O1 -fno-pic -fno-asynchronous-unwind-tables -o $@ $<
 
-ldls: $(LDLS_INSPECT)
+ldls: $(LDLS_INSPECT) $(LDLS_RUN)
 
 # Load our own object and check the loader got it right. No network, no QEMU,
 # no module from anywhere.
-ldls-check: $(LDLS_INSPECT) $(LDLS_REFMOD)
-	$(PYTHON) tools/python/ldls_check.py $(LDLS_INSPECT) $(LDLS_REFMOD)
+ldls-check: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_REFMOD)
+	$(PYTHON) tools/python/ldls_check.py $(LDLS_INSPECT) $(LDLS_REFMOD) $(LDLS_RUN)
 
 $(MKFS): tools/mkfs.c include/fs.h include/stat.h include/param.h
 	@mkdir -p $(BUILD)/tools

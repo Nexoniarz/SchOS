@@ -99,6 +99,33 @@ def main():
     r3 = subprocess.run([inspect, sys.argv[0]], capture_output=True, text=True)
     need(r3.returncode != 0, "a non-ELF file is refused, not parsed")
 
+    # --- L1: the object is loaded and its init actually runs ----------------
+    if len(sys.argv) < 4:
+        print("ldls-check: %d checks passed (L0 only -- no ldls-run given)"
+              % checks)
+        return 0
+
+    run = sys.argv[3]
+    r4 = subprocess.run([run, obj], capture_output=True, text=True)
+    out = r4.stdout
+    need(r4.returncode == 0, "ldls-run loads the object and returns cleanly")
+    need("calling init_module" in out, "it finds and calls init_module")
+    need("init_module returned 0" in out,
+         "init runs to the end and returns what it meant to")
+
+    # The call *order*, which is the whole point of L1: a symbol list is a set
+    # and says nothing about sequence.
+    seq = re.findall(r"^\s+\d+\s+(\w+)\(", out, re.M)
+    need(seq == ["ldls_test_print", "ldls_test_alloc", "ldls_test_free"],
+         "the stub calls are reported in the order the code makes them")
+
+    # Arguments survive the trampoline and the thunk. If the register save were
+    # wrong this is where it would show, because the first argument is a real
+    # pointer into the loaded object rather than a small integer.
+    m = re.search(r"ldls_test_print\((0x[0-9a-f]+)", out)
+    need(m is not None and int(m.group(1), 16) != 0,
+         "arguments reach the stub intact, not zeroed by the thunk")
+
     print("ldls-check: %d checks passed" % checks)
     return 0
 

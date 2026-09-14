@@ -77,3 +77,23 @@ MODINFO static const char mi_name[]        = "name=refmod";
 // Modules define this; ko_name() looks for it to tell a kernel module from an
 // ordinary object file.
 int __this_module;
+
+// The entry point, under the name `module_init(x)` gives it.
+//
+// L1 calls this, so it is written to exercise the thing L1 is for: a sequence
+// of calls out to symbols this object does not define, in an order that can be
+// checked. Three calls, always the same three, always in this order -- which
+// is exactly what a real driver's init produces and what no amount of reading
+// the symbol table would tell you.
+//
+// It deliberately does *not* dereference what the stubs return. A real driver
+// does, faults, and that is a useful result; a test that faults every time is
+// a test that cannot tell a fault it expected from one it did not.
+int
+init_module(void)
+{
+  ldls_test_print(greeting);
+  ldls_test_alloc(sizeof(scratch));
+  ldls_test_free(scratch);
+  return 0;
+}
