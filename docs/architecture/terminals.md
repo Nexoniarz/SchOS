@@ -109,16 +109,73 @@ Linux's numbers, because they do Linux's job.
 | `VT_GETSTATE` | active terminal and a bitmask of those in use |
 | `VT_OPENQRY` | the first terminal nobody has open |
 | `VT_GETMODE`/`VT_SETMODE` | accepted and ignored — the kernel drives switching and there is no process mode to set |
+| `VT_GETCHORD`/`VT_SETCHORD` | SchOS's own: which key combination switches. See below |
+| `KB_GETLAYOUT`/`KB_SETLAYOUT`/`KB_LISTLAYOUT` | SchOS's own: the keyboard layout, by name |
 
 ## The keyboard
 
-`kbd.c` recognises Ctrl+Alt+Shift+F1..F6 and returns `KEY_VT_SWITCH + n`, which is above
-0xFF on purpose: every value that fits in a byte is already either a character
-or a UTF-8 continuation byte, and a chord that collided with one would be typed
-into the terminal instead of switching away from it.
+`kbd.c` turns scancodes into characters and chords. `keymap.c` holds the
+layouts. Between them is one rule, and it is the rule the whole keycode space
+is built around:
+
+> **A key produces either a Unicode codepoint or a value above `0x10FFFF`.
+> Nothing in between means anything.**
+
+The chord codes always obeyed it. The navigation keys did not: `KEY_UP` was
+`0xE2`, and `0xE0..0xE9` are exactly the UTF-8 lead bytes for three-byte
+characters. Typing any of U+0800..U+FFFF — most punctuation, every arrow, every
+maths symbol, the whole of CJK — produced a value the console read as an arrow
+key and turned into `ESC [ A`. `∞`, `→`, `≤` and `'` vanished from the input
+line while `ą` and `ę` came through, because those are two-byte sequences whose
+lead byte is `0xC4` and nothing claimed `0xC4`. They are `KBD_*` now and sit
+above every codepoint there is.
 
 What the chord *means* is decided in `console.c`, where the terminals are. The
 keyboard driver names it and stops.
+
+### Layouts
+
+Three, in the kernel: `us`, `pl` (Polish programmers), `de` (QWERTZ). `loadkeys`
+lists and switches them; `/etc/vconsole.conf` records the choice and the
+`os.schos.keymap` job applies it at boot.
+
+**In the kernel, not in files.** Linux's `loadkeys` compiles a text keymap and
+uploads it a key at a time through `KDSKBENT`, which puts the data in userspace
+— and a machine whose `/usr` has not mounted then has no layout at all. Here
+the kernel always has a working keyboard and userspace only names which one.
+
+A layout is four tables of codepoints — plain, Shift, AltGr, Shift+AltGr —
+indexed by scancode. Two things are deliberately *not* tables:
+
+- **Ctrl is derived from the plain codepoint**, not looked up. The table it
+  replaced was indexed by scancode, which quietly assumed US: on QWERTZ the Z
+  and Y keys swap, so Ctrl+Z would have suspended a job only on some layouts.
+- **Caps Lock is a case toggle on the result**, so `ą` from the AltGr level
+  becomes `Ą` — which no second table could have said, because Caps Lock
+  combines with AltGr rather than replacing it.
+
+Codepoints and not bytes is the entire point: `ó` fits in Latin-1 and `ą` does
+not, and half a Polish alphabet is not a Polish layout. `kbdgetc()` encodes to
+UTF-8 and hands the bytes to `consoleintr()` one call at a time, because that
+function's contract is bytes — the serial line delivers UTF-8 already and
+nothing could tell an encoded codepoint from a byte of the same value.
+
+**No dead keys.** On a real German layout the acute and circumflex keys wait
+for the next key and combine; here they type the accent alone. It needs
+per-keyboard pending state that this interface has no room for, so layouts that
+depend on it — French AZERTY, Spanish — are not shipped rather than shipped
+wrong.
+
+### Locale
+
+`/etc/locale.conf`, read by `/etc/profile` and `/etc/zsh/zshenv`, default
+`LANG=C.UTF-8`.
+
+**Only the charset half of it is real.** musl decodes and encodes UTF-8
+whatever the locale says and ships no locale data, so collation stays codepoint
+order and messages stay English whichever language is named. What `LANG` does
+is tell the programs that ask that the terminal is UTF-8 — an unset `LANG`
+reads as "ASCII only", and that is what makes a program fall back to `?`.
 
 ### The chord is a setting, and that is the point
 
@@ -273,13 +330,15 @@ Two bugs, both in the same half-second of using a shell, and both worth
 recording because the symptom pointed away from the cause.
 
 **Arrow keys corrupted the next two keystrokes.** They arrive from the keyboard
-as single keycodes -- `KEY_UP` is `0xE2` -- and were pushed into the input
-buffer exactly like that. No terminal has ever worked that way, and `0xE2` is
-the worst byte to have picked: it is a UTF-8 lead byte for a three-byte
-character, so a reader decoding UTF-8 swallowed the *next two keys* waiting for
-continuations that never came. `consoleintr()` translates them to the DEC/xterm
-sequences now -- `ESC[A`, `ESC[D`, `ESC[5~` and the rest -- which is what every
-terminfo entry and every line editor already expects.
+as single keycodes and were pushed into the input buffer exactly like that. No
+terminal has ever worked that way. `consoleintr()` translates them to the
+DEC/xterm sequences now -- `ESC[A`, `ESC[D`, `ESC[5~` and the rest -- which is
+what every terminfo entry and every line editor already expects.
+
+The *value* those keycodes had was a second bug wearing the same coat, and it
+outlived the fix: `KEY_UP` was `0xE2`, a UTF-8 lead byte, so a character typed
+from the other direction was eaten just as thoroughly. See the keycode rule
+above.
 
 **Then the end of the line vanished as you typed into it.** With the arrows
 working, editing mid-line left the buffer perfectly correct and the screen
@@ -331,7 +390,9 @@ waiting for a different editor.
   advance. Combining marks land on top of their own cell rather than the
   preceding one, and CJK draws at half the width it wants. Both need a
   width table and a cell that can span two columns.
-- **Typed input above U+07FF is unreliable.** Two-byte UTF-8 arrives intact;
-  three-byte sequences typed at the shell come through mangled. The console's
-  own decoder is not the problem — the same characters `cat`ed from a file
-  render correctly — so this belongs with keyboard and locale handling.
+- **No dead keys**, so French and Spanish layouts are absent rather than
+  broken. See above.
+- **No per-terminal layout.** One keyboard, one layout. Switching to tty3 does
+  not move anybody's fingers.
+- **Only three layouts.** Adding one is a table in `keymap.c` and a line in the
+  catalogue; the mechanism is not the limit, the typing is.

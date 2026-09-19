@@ -163,6 +163,22 @@ struct rlimit {
 #define VT_GETCHORD  0x5620
 #define VT_SETCHORD  0x5621
 
+// KB_GETLAYOUT / KB_SETLAYOUT / KB_LISTLAYOUT -- which keyboard layout the
+// console uses. SchOS's own, and deliberately not Linux's KDGKBENT: that
+// interface hands over one key of one table at a time and expects userspace to
+// own the whole map, which means a `loadkeys` that ships its own data files and
+// a boot that is broken until one is loaded. The layouts live in the kernel
+// here, and userspace names the one it wants.
+#define KB_GETLAYOUT   0x5622      // fill in the active layout
+#define KB_SETLAYOUT   0x5623      // switch to the layout named in `name`
+#define KB_LISTLAYOUT  0x5624      // describe layout `index`; -EINVAL past end
+
+struct kb_layout {
+    uint16 index;                  // in for KB_LISTLAYOUT, out for KB_GETLAYOUT
+    char   name[16];               // "us", "pl", "de"
+    char   desc[96];               // human-readable, for `loadkeys -l`
+};
+
 // Modifier bits, matched exactly. These mirror kernel/dev/kbd.h's values so
 // that userspace and the keyboard driver cannot drift apart.
 #define VTC_SHIFT    0x01      // kbd.h SHIFT  (1<<0)

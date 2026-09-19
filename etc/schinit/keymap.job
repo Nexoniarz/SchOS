@@ -1,0 +1,19 @@
+# Apply the console keyboard layout named in /etc/vconsole.conf.
+#
+# RunAtLoad with no KeepAlive: it reads one line, sets one thing and exits. A
+# job that has finished is not a job that failed.
+#
+# Ordering does not matter. The kernel starts on the built-in default, so
+# there is no window in which the keyboard does not work -- this only changes
+# which keys produce which characters, and it lands long before anyone can
+# type. If the file is missing or names a layout the kernel does not have,
+# loadkeys says so and the default stands.
+
+Label     = os.schos.keymap
+Program   = /bin/loadkeys
+Args      = loadkeys -c
+RunAtLoad = yes
+KeepAlive = no
+
+StandardOut   = /dev/tty1
+StandardError = /dev/tty1

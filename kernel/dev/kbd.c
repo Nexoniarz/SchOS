@@ -5,6 +5,7 @@
 #include "posix.h"
 #include "vt.h"   /* NVT -- how many terminals the chords reach */
 #include "input.h"
+#include "keymap.h"
 
 // The chord, settable at run time through VT_SETCHORD.
 //
@@ -21,14 +22,72 @@
 uint vt_chord_mods = RALT;
 uint vt_chord_base = SCAN_F1;
 
+// Which scancodes are modifiers, and which are locks. Hardware facts rather
+// than layout ones -- every layout agrees that 0x2A is a Shift key -- so they
+// stay here while the character tables live in keymap.c.
+static const uchar shiftcode[256] = {
+  [0x1D] = CTL,
+  [0x2A] = SHIFT,
+  [0x36] = SHIFT,
+  [0x38] = ALT,
+  [0x9D] = CTL,
+  [0xB8] = RALT     // right Alt / AltGr -- see RALT in kbd.h
+};
+
+static const uchar togglecode[256] = {
+  [0x3A] = CAPSLOCK,
+  [0x45] = NUMLOCK,
+  [0x46] = SCROLLLOCK
+};
+
+// A key can produce more than one byte.
+//
+// consoleintr's contract with getc() is bytes: the serial line hands it raw
+// UTF-8 already, and it would have no way to tell an encoded codepoint apart
+// from a byte that happened to have the same value. So the keyboard encodes
+// here and hands the bytes over one call at a time -- kbdintr loops until
+// getc() returns negative, so a queue of at most four drains on its own
+// before the next scancode is read.
+static uchar pend[4];
+static int   pend_n, pend_i;
+
+static int
+queue_utf8(uint32 cp)
+{
+  pend_i = 0;
+  if (cp < 0x80) {
+    pend_n = 0;
+    return (int)cp;                     // the common case: no queue at all
+  }
+  if (cp < 0x800) {
+    pend[0] = 0xC0 | (cp >> 6);
+    pend[1] = 0x80 | (cp & 0x3F);
+    pend_n = 2;
+  } else if (cp < 0x10000) {
+    pend[0] = 0xE0 | (cp >> 12);
+    pend[1] = 0x80 | ((cp >> 6) & 0x3F);
+    pend[2] = 0x80 | (cp & 0x3F);
+    pend_n = 3;
+  } else {
+    pend[0] = 0xF0 | (cp >> 18);
+    pend[1] = 0x80 | ((cp >> 12) & 0x3F);
+    pend[2] = 0x80 | ((cp >> 6) & 0x3F);
+    pend[3] = 0x80 | (cp & 0x3F);
+    pend_n = 4;
+  }
+  return pend[pend_i++];
+}
+
 int
 kbdgetc(void)
 {
   static uint shift;
-  static uchar *charcode[4] = {
-    normalmap, shiftmap, ctlmap, ctlmap
-  };
-  uint st, data, c;
+  uint st, data;
+  uint32 cp;
+
+  if (pend_i < pend_n)
+    return pend[pend_i++];              // finish the last key first
+  pend_i = pend_n = 0;
 
   st = inb(KBSTATP);
   if((st & KBS_DIB) == 0)
@@ -81,29 +140,25 @@ kbdgetc(void)
   // terminal". What it means is decided in console.c, which is where the
   // terminals are; this only has to name it. See console_vt_hotkey().
   //
-  // The modifier test is an equality, not a mask. A mask fires on any superset,
-  // so a chord aimed at the host would switch terminals behind your back.
-  //
   // The modifier test is an equality, not a mask. `shift & ALT` would fire on
   // Ctrl+Alt+1 and on AltGr+1 as well, so a chord aimed at the host -- or a
-  // Polish keystroke -- would switch terminals behind your back. Exactly left
-  // Alt, and nothing else held.
+  // Polish keystroke -- would switch terminals behind your back. Exactly the
+  // modifiers named, and nothing else held.
   if (vt_chord_mods != 0 &&
       (shift & (CTL | SHIFT | ALT | RALT)) == vt_chord_mods) {
     if (data >= vt_chord_base && data < vt_chord_base + NVT)
-      return KEY_VT_SWITCH + (data - vt_chord_base);
-    if (data == SCAN_MINUS)  return KEY_VT_PREV;
-    if (data == SCAN_EQUALS) return KEY_VT_NEXT;
+      return KBD_VT_SWITCH + (data - vt_chord_base);
+    if (data == SCAN_MINUS)  return KBD_VT_PREV;
+    if (data == SCAN_EQUALS) return KBD_VT_NEXT;
   }
 
-  c = charcode[shift & (CTL | SHIFT)][data];
-  if(shift & CAPSLOCK){
-    if('a' <= c && c <= 'z')
-      c += 'A' - 'a';
-    else if('A' <= c && c <= 'Z')
-      c += 'a' - 'A';
-  }
-  return c;
+  cp = keymap_lookup(data, shift);
+  if (cp == 0)
+    return 0;
+  if (cp >= KBD_SPECIAL)
+    return (int)cp;                     // arrows and the rest, not characters
+
+  return queue_utf8(cp);
 }
 
 void

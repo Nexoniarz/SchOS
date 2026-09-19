@@ -4,7 +4,7 @@
 #include "klog.h"
 #include "dbg.h"
 #include "vt.h"
-#include "kbd.h"   /* KEY_VT_SWITCH -- the terminal-switch chords */
+#include "kbd.h"   /* KBD_VT_SWITCH -- the terminal-switch chords */
 #include "gfx.h"
 #include "theme.h"
 #include "irq.h"
@@ -434,14 +434,14 @@ erase_one(struct vt *v)
 // ---------------------------------------------------------------------------
 
 // Ctrl+Alt+Shift+F1..F6 switch terminals. kbd.c reports them as
-// KEY_VT_SWITCH+n so that the
+// KBD_VT_SWITCH+n so that the
 // decision of what a chord *means* is made here, where the terminals are,
 // rather than in a driver that should not know they exist.
 int
 console_vt_hotkey(int key)
 {
-  if (key != KEY_VT_PREV && key != KEY_VT_NEXT &&
-      (key < KEY_VT_SWITCH || key >= KEY_VT_SWITCH + NVT))
+  if (key != KBD_VT_PREV && key != KBD_VT_NEXT &&
+      (key < KBD_VT_SWITCH || key >= KBD_VT_SWITCH + NVT))
     return 0;
   // A program that called VT_SETMODE(VT_PROCESS) owns switching on this
   // terminal. Dropping the chord entirely would be worse than not binding it:
@@ -449,9 +449,9 @@ console_vt_hotkey(int key)
   // falls through to the line discipline as an ordinary key.
   if (!vt_kernel_switches())
     return 0;
-  if (key == KEY_VT_PREV)      vt_cycle(-1);
-  else if (key == KEY_VT_NEXT) vt_cycle(+1);
-  else                         vt_switch(key - KEY_VT_SWITCH);
+  if (key == KBD_VT_PREV)      vt_cycle(-1);
+  else if (key == KBD_VT_NEXT) vt_cycle(+1);
+  else                         vt_switch(key - KBD_VT_SWITCH);
   return 1;
 }
 
@@ -467,8 +467,8 @@ consoleintr(int (*getc)(void))
 
     // Terminal switching happens before the line discipline sees anything:
     // the chord is not input for the terminal you are leaving.
-    if (c == KEY_VT_PREV || c == KEY_VT_NEXT ||
-        (c >= KEY_VT_SWITCH && c < KEY_VT_SWITCH + NVT)) {
+    if (c == KBD_VT_PREV || c == KBD_VT_NEXT ||
+        (c >= KBD_VT_SWITCH && c < KBD_VT_SWITCH + NVT)) {
       release(&input_lock);
       int taken = console_vt_hotkey(c);
       acquire(&input_lock);
@@ -481,8 +481,10 @@ consoleintr(int (*getc)(void))
     // terminal a terminal: the keyboard follows the eyes.
     struct vt *v = vt_current();
 
-    // Input mapping, before anything looks at the character.
-    if (v->tio.c_iflag & ISTRIP) c &= 0x7f;
+    // Input mapping, before anything looks at the character. ISTRIP is about
+    // seven-bit lines and applies to characters only -- masking a keycode
+    // would turn an arrow key into whatever letter its low seven bits spell.
+    if ((v->tio.c_iflag & ISTRIP) && c < KBD_SPECIAL) c &= 0x7f;
     if (c == '\r') {
       if (v->tio.c_iflag & IGNCR) continue;
       if (v->tio.c_iflag & ICRNL) c = '\n';
@@ -567,12 +569,13 @@ consoleintr(int (*getc)(void))
 
     // Arrow keys and the rest of the navigation block, as escape sequences.
     //
-    // These arrive as single keycodes -- KEY_UP is 0xE2 -- and used to be
-    // pushed into the input buffer exactly like that. A terminal has never
-    // worked that way, and 0xE2 in particular is the worst possible choice of
-    // byte: it is a UTF-8 lead byte for a three-byte character, so a reader
-    // decoding UTF-8 swallowed the next two keys waiting for continuations
-    // that never came. Every arrow key corrupted the two keystrokes after it.
+    // These arrive as single keycodes and used to be pushed into the input
+    // buffer exactly like that. A terminal has never worked that way, and the
+    // values chosen made it worse: KBD_UP was 0xE2, a UTF-8 lead byte for a
+    // three-byte character, so a reader decoding UTF-8 swallowed the next two
+    // keys waiting for continuations that never came -- every arrow key
+    // corrupted the two keystrokes after it. The keycodes now sit above
+    // U+10FFFF where nothing can collide with them; see include/kbd.h.
     //
     // What a terminal sends is `ESC [ A`, and what makes zsh's line editor
     // work is receiving that. The sequences below are the DEC/xterm ones that
@@ -580,16 +583,16 @@ consoleintr(int (*getc)(void))
     {
       const char *esc = 0;
       switch (c) {
-      case KEY_UP:   esc = "\033[A"; break;
-      case KEY_DN:   esc = "\033[B"; break;
-      case KEY_RT:   esc = "\033[C"; break;
-      case KEY_LF:   esc = "\033[D"; break;
-      case KEY_HOME: esc = "\033[H"; break;
-      case KEY_END:  esc = "\033[F"; break;
-      case KEY_PGUP: esc = "\033[5~"; break;
-      case KEY_PGDN: esc = "\033[6~"; break;
-      case KEY_INS:  esc = "\033[2~"; break;
-      case KEY_DEL:  esc = "\033[3~"; break;
+      case KBD_UP:   esc = "\033[A"; break;
+      case KBD_DN:   esc = "\033[B"; break;
+      case KBD_RT:   esc = "\033[C"; break;
+      case KBD_LF:   esc = "\033[D"; break;
+      case KBD_HOME: esc = "\033[H"; break;
+      case KBD_END:  esc = "\033[F"; break;
+      case KBD_PGUP: esc = "\033[5~"; break;
+      case KBD_PGDN: esc = "\033[6~"; break;
+      case KBD_INS:  esc = "\033[2~"; break;
+      case KBD_DEL:  esc = "\033[3~"; break;
       }
       if (esc) {
         // Not echoed. In raw mode -- which is where a line editor lives, and
@@ -610,12 +613,19 @@ consoleintr(int (*getc)(void))
       }
     }
 
+    // Any keycode still here is a special nobody translated. Dropping it is
+    // the only safe thing: storing it would truncate to a byte and type a
+    // character the user did not press.
+    if (c >= KBD_SPECIAL)
+      continue;
+
     if (v->in.e - v->in.r >= VT_INPUT_BUF)
       continue;                           // buffer full: drop it
 
-    // Everything else goes in, including bytes above 127 -- those are UTF-8
-    // continuation bytes, and the old `c >= 32 && c <= 126` test silently
-    // refused every non-ASCII character anyone tried to type.
+    // Everything else goes in, including bytes above 127 -- those are UTF-8,
+    // arriving a byte at a time from the serial line or encoded by kbdgetc,
+    // and the old `c >= 32 && c <= 126` test silently refused every non-ASCII
+    // character anyone tried to type.
     v->in.buf[v->in.e++ % VT_INPUT_BUF] = c;
     echo(v, c);
 

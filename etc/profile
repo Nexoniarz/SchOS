@@ -4,6 +4,15 @@ export PATH=/bin:/sbin:/usr/bin
 export HOME=/
 export TERM=vt100
 
+# The locale, from /etc/locale.conf if it says anything. Only the charset half
+# of it means much here -- see that file -- but a program that has to guess
+# whether the terminal is UTF-8 guesses ASCII, so saying so matters.
+if [ -f /etc/locale.conf ]; then
+    . /etc/locale.conf
+fi
+: ${LANG:=C.UTF-8}
+export LANG
+
 if [ -f /etc/kshrc ]; then
     . /etc/kshrc
 fi

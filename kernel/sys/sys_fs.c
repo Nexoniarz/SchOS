@@ -18,6 +18,7 @@
 #include "gfx.h"        /* gfx_cols/gfx_rows — TIOCGWINSZ reports them */
 #include "vt.h"         /* the terminals TIOC*/VT_* act on */
 #include "pciuser.h"
+#include "keymap.h"    /* KB_*LAYOUT — the keyboard layout catalogue */
 #include "netuser.h"
 
 // -----------------------------------------------------------------------
@@ -459,6 +460,35 @@ addr_t sys_pipe2(void)
 // Filesystem ops
 // -----------------------------------------------------------------------
 
+// Resolve a symlink opened as the final path component.
+//
+// divesymlink() has been in kernel/fs/fs.c since the fork and nothing ever
+// called it, so a symlink behaved as a small file containing its own target:
+// `cat link` printed the target's *name* rather than its contents, and every
+// program that follows a symlink to find something followed it nowhere.
+//
+// Only the last component. A symlink in the middle of a path -- /a/link/b --
+// is still not resolved; that belongs in namex(), which would have to re-enter
+// path lookup while holding a directory lock, and getting that wrong is a
+// deadlock rather than a wrong answer. Final-component resolution is what
+// open(), exec() and stat() need, which is nearly everything that matters.
+//
+// Takes a locked inode and returns a locked inode, or 0 with everything
+// released -- the same contract divesymlink() already had.
+static struct inode *
+follow_final(struct inode *ip, int omode)
+{
+    if (ip->type != T_SYMLINK)
+        return ip;
+    if (omode & O_NOFOLLOW) {
+        // POSIX: opening a symlink itself is an error unless O_PATH, which
+        // this kernel does not have. Saying so beats handing back the link.
+        iunlockput(ip);
+        return 0;
+    }
+    return divesymlink(ip);
+}
+
 addr_t sys_open(void)
 {
     char *path;
@@ -486,6 +516,7 @@ addr_t sys_open(void)
     } else {
         if (!(ip = namei(path))) { end_op(); return -ENOENT; }
         ilock(ip);
+        if (!(ip = follow_final(ip, omode))) { end_op(); return -ELOOP; }
         // Directories may only be opened for reading, but callers (e.g.
         // opendir()) legitimately OR in flags like O_DIRECTORY/O_CLOEXEC/
         // O_NONBLOCK alongside O_RDONLY — only the access-mode bits matter.
@@ -530,6 +561,7 @@ addr_t sys_openat(void)
     } else {
         if (!(ip = at_namei(dirfd, path))) { end_op(); return -ENOENT; }
         ilock(ip);
+        if (!(ip = follow_final(ip, omode))) { end_op(); return -ELOOP; }
         // Directories may only be opened for reading, but callers (e.g.
         // opendir()) legitimately OR in flags like O_DIRECTORY/O_CLOEXEC/
         // O_NONBLOCK alongside O_RDONLY — only the access-mode bits matter.
@@ -572,16 +604,21 @@ addr_t sys_fstat(void)
     return 0;
 }
 
-addr_t sys_stat(void)
+// stat/lstat differ in exactly one thing: whether a final symlink is followed.
+// They used to be the same function, which was invisible while nothing
+// followed symlinks anywhere and becomes wrong the moment something does.
+static addr_t
+do_stat(int dirfd, char *path, char *st, int follow)
 {
-    char *path;
-    char *st;
     struct inode *ip;
-    int size = myproc()->syscall_map ? sizeof(struct linux_stat) : sizeof(struct stat);
-    if (argstr(0, &path) < 0 || argptr(1, &st, size) < 0) return -1;
+
     begin_op();
-    if (!(ip = namei(path))) { end_op(); return -ENOENT; }
+    if (!(ip = at_namei(dirfd, path))) { end_op(); return -ENOENT; }
     ilock(ip);
+    if (follow && ip->type == T_SYMLINK && !(ip = divesymlink(ip))) {
+        end_op();
+        return -ELOOP;
+    }
     if (myproc()->syscall_map) stati_linux(ip, (struct linux_stat*)st);
     else stati(ip, (struct stat*)st);
     iunlockput(ip);
@@ -589,7 +626,23 @@ addr_t sys_stat(void)
     return 0;
 }
 
-addr_t sys_lstat(void) { return sys_stat(); }
+addr_t sys_stat(void)
+{
+    char *path, *st;
+    int size = myproc()->syscall_map ? sizeof(struct linux_stat) : sizeof(struct stat);
+    if (argstr(0, &path) < 0) return -EFAULT;
+    if (argptr(1, &st, size) < 0) return -EFAULT;
+    return do_stat(AT_FDCWD, path, st, 1);
+}
+
+addr_t sys_lstat(void)
+{
+    char *path, *st;
+    int size = myproc()->syscall_map ? sizeof(struct linux_stat) : sizeof(struct stat);
+    if (argstr(0, &path) < 0) return -EFAULT;
+    if (argptr(1, &st, size) < 0) return -EFAULT;
+    return do_stat(AT_FDCWD, path, st, 0);
+}
 
 addr_t sys_access(void)
 {
@@ -865,31 +918,71 @@ bad_rename:
     ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip); end_op(); return -err;
 }
 
+// symlink(2).
+//
+// The errno matters more here than anywhere else in this file, because the one
+// widespread use of symlink() is as an atomic lock: create a link, and if it
+// already exists someone else holds the lock. zsh's history locking is exactly
+// that, and it distinguishes EEXIST ("contended, wait and retry") from
+// anything else ("this cannot work, give up"). Returning a bare -1 -- which is
+// -EPERM -- put every zsh on the machine in the second bucket, and printed
+//
+//     zsh: locking failed for /root/.zsh_history: operation not permitted
+//
+// on every boot, on a filesystem that supports symlinks perfectly well.
+static addr_t
+do_symlink(int newdirfd, char *target, char *linkpath)
+{
+    struct inode *ip;
+    int len;
+
+    if (*target == 0)
+        return -ENOENT;                 // an empty target resolves to nothing
+
+    begin_op();
+    // Distinguishing the two ways createat() returns 0 -- the name is taken,
+    // or the path to it does not exist -- has to be done before the create,
+    // because createat() does not say which.
+    if ((ip = at_namei(newdirfd, linkpath)) != 0) {
+        iput(ip);
+        end_op();
+        return -EEXIST;
+    }
+    if (!(ip = createat(newdirfd, linkpath, T_SYMLINK, 0, 0))) {
+        end_op();
+        return -ENOENT;
+    }
+    len = strlen(target);
+    if (writei(ip, 0, (uint64)target, 0, len) != len) {
+        iunlockput(ip);
+        end_op();
+        return -EIO;
+    }
+    iunlockput(ip);
+    end_op();
+    return 0;
+}
+
 addr_t sys_symlink(void)
 {
     char *target, *linkpath;
-    if (argstr(0, &target) < 0 || argstr(1, &linkpath) < 0) return -1;
-    begin_op();
-    struct inode *ip = create(linkpath, T_SYMLINK, 0, 0);
-    if (!ip) { end_op(); return -1; }
-    int len = strlen(target);
-    if (writei(ip, 0, (uint64)target, 0, len) != len) { iunlockput(ip); end_op(); return -1; }
-    iunlockput(ip); end_op();
-    return 0;
+    if (argstr(0, &target) < 0 || argstr(1, &linkpath) < 0) return -EFAULT;
+    return do_symlink(AT_FDCWD, target, linkpath);
 }
 
 addr_t sys_readlink(void)
 {
     char *path, *buf;
     int bufsiz;
-    if (argstr(0, &path) < 0 || argint(2, &bufsiz) < 0 || bufsiz <= 0) return -1;
-    if (argptr(1, &buf, bufsiz) < 0) return -1;
+    if (argstr(0, &path) < 0) return -EFAULT;
+    if (argint(2, &bufsiz) < 0 || bufsiz <= 0) return -EINVAL;
+    if (argptr(1, &buf, bufsiz) < 0) return -EFAULT;
     struct inode *ip;
     if (!(ip = namei(path))) return -ENOENT;
     ilock(ip);
     if (ip->type != T_SYMLINK) { iunlockput(ip); return -EINVAL; }
     int n = (int)ip->size < bufsiz ? (int)ip->size : bufsiz;
-    if (readi(ip, 0, (uint64)buf, 0, n) != n) { iunlockput(ip); return -1; }
+    if (readi(ip, 0, (uint64)buf, 0, n) != n) { iunlockput(ip); return -EIO; }
     iunlockput(ip);
     return n;
 }
@@ -1255,6 +1348,32 @@ addr_t sys_ioctl(void)
         return 0;
     }
 
+    // Which keyboard layout the console uses. One layout for the machine, not
+    // one per terminal: there is one keyboard, and a user who switches to
+    // tty3 has not changed which keys their fingers are on.
+    if (request == KB_SETLAYOUT) {
+        struct kb_layout *k = (struct kb_layout*)user_ptr(argp, sizeof(*k));
+        if (!k) return -EFAULT;
+        k->name[sizeof(k->name) - 1] = 0;
+        if (keymap_set(k->name) < 0)
+            return -EINVAL;
+        return 0;
+    }
+    if (request == KB_GETLAYOUT || request == KB_LISTLAYOUT) {
+        struct kb_layout *k = (struct kb_layout*)user_ptr(argp, sizeof(*k));
+        if (!k) return -EFAULT;
+        const struct keylayout *l;
+        if (request == KB_GETLAYOUT) {
+            l = keymap_active();
+        } else {
+            l = keymap_by_index(k->index);
+            if (!l) return -EINVAL;      // the documented end of the list
+        }
+        safestrcpy(k->name, l->name, sizeof(k->name));
+        safestrcpy(k->desc, l->desc, sizeof(k->desc));
+        return 0;
+    }
+
     if (request == VT_GETMODE) {
         struct vt_mode *m = (struct vt_mode*)user_ptr(argp, sizeof(*m));
         if (!m) return -EFAULT;
@@ -1596,18 +1715,10 @@ addr_t sys_symlinkat(void)
 {
     char *target, *linkpath;
     int newdirfd;
-    if (argstr(0, &target) < 0) return -1;
+    if (argstr(0, &target) < 0) return -EFAULT;
     argint(1, &newdirfd);
-    if (argstr(2, &linkpath) < 0) return -1;
-    begin_op();
-    struct inode *ip = createat(newdirfd, linkpath, T_SYMLINK, 0, 0);
-    if (!ip) { end_op(); return -1; }
-    int len = strlen(target);
-    if (writei(ip, 0, (uint64)target, 0, len) != len) {
-        iunlockput(ip); end_op(); return -1;
-    }
-    iunlockput(ip); end_op();
-    return 0;
+    if (argstr(2, &linkpath) < 0) return -EFAULT;
+    return do_symlink(newdirfd, target, linkpath);
 }
 
 addr_t sys_readlinkat(void)
@@ -1616,15 +1727,15 @@ addr_t sys_readlinkat(void)
     char *path, *buf;
     int bufsiz;
     argint(0, &dirfd);
-    if (argstr(1, &path) < 0) return -1;
-    if (argint(3, &bufsiz) < 0 || bufsiz <= 0) return -1;
-    if (argptr(2, &buf, bufsiz) < 0) return -1;
+    if (argstr(1, &path) < 0) return -EFAULT;
+    if (argint(3, &bufsiz) < 0 || bufsiz <= 0) return -EINVAL;
+    if (argptr(2, &buf, bufsiz) < 0) return -EFAULT;
     struct inode *ip;
     if (!(ip = at_namei(dirfd, path))) return -ENOENT;
     ilock(ip);
     if (ip->type != T_SYMLINK) { iunlockput(ip); return -EINVAL; }
     int n = (int)ip->size < bufsiz ? (int)ip->size : bufsiz;
-    if (readi(ip, 0, (uint64)buf, 0, n) != n) { iunlockput(ip); return -1; }
+    if (readi(ip, 0, (uint64)buf, 0, n) != n) { iunlockput(ip); return -EIO; }
     iunlockput(ip);
     return n;
 }
@@ -1670,15 +1781,7 @@ addr_t sys_fstatat(void)
         return 0;
     }
 
-    begin_op();
-    struct inode *ip = at_namei(dirfd, path);
-    if (!ip) { end_op(); return -ENOENT; }
-    ilock(ip);
-    if (myproc()->syscall_map) stati_linux(ip, (struct linux_stat*)st);
-    else stati(ip, (struct stat*)st);
-    iunlockput(ip);
-    end_op();
-    return 0;
+    return do_stat(dirfd, path, st, !(flags & AT_SYMLINK_NOFOLLOW));
 }
 
 // -----------------------------------------------------------------------
