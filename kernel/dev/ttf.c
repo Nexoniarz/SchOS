@@ -176,77 +176,13 @@ struct outline {
   int npts, ncont;
 };
 
+// The simple (non-composite) glyph body, split out from load_outline so that
+// its flags[] array -- 512 bytes -- lives only in the leaf frame. Composite
+// glyphs recurse, and a half-kilobyte local multiplied by the recursion depth
+// is not affordable on a 4 KB kernel stack.
 static int
-load_outline(struct ttf *f, int gid, struct outline *o)
+load_simple(const uint8 *g, int nc, struct outline *o)
 {
-  uint32 g0, g1;
-
-  if (gid < 0 || gid >= f->num_glyphs)
-    return -1;
-  if (f->long_loca) {
-    g0 = rd32(f->data + f->loca + 4 * gid);
-    g1 = rd32(f->data + f->loca + 4 * gid + 4);
-  } else {
-    g0 = (uint32)rd16(f->data + f->loca + 2 * gid) * 2;
-    g1 = (uint32)rd16(f->data + f->loca + 2 * gid + 2) * 2;
-  }
-  o->npts = o->ncont = 0;
-  if (g0 >= g1)
-    return 0;                     // empty glyph, e.g. space -- not an error
-
-  const uint8 *g = f->data + f->glyf + g0;
-  int nc = rs16(g);
-
-  // A negative contour count means a composite: the glyph is other glyphs
-  // placed at offsets. This is not an exotic case to skip -- `i` is built from
-  // a dotless i plus the dot, so skipping composites loses a letter from
-  // "SchOS", which is exactly how the gap was found.
-  //
-  // Only the translated case is handled: components with a scale or a 2x2
-  // matrix are rare outside of synthesised obliques, and applying a transform
-  // wrongly is worse than not applying one.
-  if (nc < 0) {
-    const uint8 *p = g + 10;
-    int flags;
-    do {
-      flags = rd16(p);
-      int cgid = rd16(p + 2);
-      p += 4;
-
-      int dx, dy;
-      if (flags & 0x0001) {                   // ARG_1_AND_2_ARE_WORDS
-        dx = rs16(p); dy = rs16(p + 2); p += 4;
-      } else {
-        dx = (signed char)p[0]; dy = (signed char)p[1]; p += 2;
-      }
-      if (!(flags & 0x0002))                  // ARGS_ARE_XY_VALUES
-        dx = dy = 0;                          // point matching: not supported
-
-      if (flags & 0x0008)      p += 2;        // WE_HAVE_A_SCALE
-      else if (flags & 0x0040) p += 4;        // X_AND_Y_SCALE
-      else if (flags & 0x0080) p += 8;        // TWO_BY_TWO
-
-      // Recurse, then merge the component's contours into ours with the offset
-      // applied. Depth is bounded by the recursion into load_outline, which
-      // rejects anything that would overflow the point arrays.
-      struct outline sub;
-      if (load_outline(f, cgid, &sub) != 0)
-        continue;
-      if (o->npts + sub.npts > MAXPTS || o->ncont + sub.ncont > MAXCONT)
-        break;
-      for (int i = 0; i < sub.npts; i++) {
-        o->x[o->npts + i]  = sub.x[i] + dx;
-        o->y[o->npts + i]  = sub.y[i] + dy;
-        o->on[o->npts + i] = sub.on[i];
-      }
-      for (int i = 0; i < sub.ncont; i++)
-        o->ends[o->ncont + i] = sub.ends[i] + o->npts;
-      o->npts  += sub.npts;
-      o->ncont += sub.ncont;
-    } while (flags & 0x0020);                 // MORE_COMPONENTS
-    return 0;
-  }
-
   if (nc > MAXCONT)
     return -1;
   o->ncont = nc;
@@ -305,6 +241,147 @@ load_outline(struct ttf *f, int gid, struct outline *o)
   return 0;
 }
 
+#define F2DOT14_ONE 16384
+
+// One row of a 2x2 F2Dot14 transform applied to a point, rounded to nearest
+// rather than truncated -- at 16 px a font unit is a sixteenth of a pixel, and
+// truncating every component point biases the whole mark down and left by
+// enough to see.
+//
+// long, not int: a coordinate can reach the em square's bounds and a matrix
+// entry reach two, so each product is comfortably inside 32 bits but the sum
+// of two is not guaranteed to be.
+static int
+f2d14(int m0, int v0, int m1, int v1)
+{
+  long acc = (long)m0 * v0 + (long)m1 * v1;
+  return (int)((acc + (acc >= 0 ? F2DOT14_ONE / 2 : -(F2DOT14_ONE / 2)))
+               / F2DOT14_ONE);
+}
+
+// Composite glyphs nest: an accented letter is a base plus a mark, and the
+// mark can itself be a composite. Real fonts stay within two or three levels,
+// so cap it and refuse rather than let a malformed or hostile font drive the
+// recursion arbitrarily deep.
+#define MAXDEPTH 4
+
+// One scratch outline per recursion level, allocated once. As a local this was
+// 4736 bytes per frame in a recursive function, which overflowed the kernel
+// stack the moment anything composite was drawn -- and composites are exactly
+// A-ogonek, E-ogonek, S-acute and the rest of the Polish alphabet, so the
+// crash only appeared once non-ASCII text reached the console.
+//
+// Static for the same reason and under the same rule as the buffers in
+// ttf_render: every caller is serialised behind cons.lock.
+static struct outline compose[MAXDEPTH];
+
+static int
+load_outline_at(struct ttf *f, int gid, struct outline *o, int depth)
+{
+  uint32 g0, g1;
+
+  if (gid < 0 || gid >= f->num_glyphs)
+    return -1;
+  if (f->long_loca) {
+    g0 = rd32(f->data + f->loca + 4 * gid);
+    g1 = rd32(f->data + f->loca + 4 * gid + 4);
+  } else {
+    g0 = (uint32)rd16(f->data + f->loca + 2 * gid) * 2;
+    g1 = (uint32)rd16(f->data + f->loca + 2 * gid + 2) * 2;
+  }
+  o->npts = o->ncont = 0;
+  if (g0 >= g1)
+    return 0;                     // empty glyph, e.g. space -- not an error
+
+  const uint8 *g = f->data + f->glyf + g0;
+  int nc = rs16(g);
+
+  // A negative contour count means a composite: the glyph is other glyphs
+  // placed at offsets. This is not an exotic case to skip -- `i` is built from
+  // a dotless i plus the dot, so skipping composites loses a letter from
+  // "SchOS", which is exactly how the gap was found.
+  //
+  // The component transform is applied, not ignored. An earlier version read
+  // the offset and stepped over the scale, on the theory that a wrong
+  // transform is worse than none. It is not: a left single quote in this font
+  // is the comma glyph with a scale of -1, which is a 180-degree rotation, and
+  // the offset that goes with it only lands in the right place once the
+  // rotation has happened. Dropping the scale put the mark twelve pixels into
+  // a ten-pixel cell -- clipped away entirely, so the character read as
+  // missing from the font rather than as misplaced.
+  if (nc < 0) {
+    if (depth >= MAXDEPTH)
+      return -1;
+    struct outline *sub = &compose[depth];
+    const uint8 *p = g + 10;
+    int flags;
+    do {
+      flags = rd16(p);
+      int cgid = rd16(p + 2);
+      p += 4;
+
+      int dx, dy;
+      if (flags & 0x0001) {                   // ARG_1_AND_2_ARE_WORDS
+        dx = rs16(p); dy = rs16(p + 2); p += 4;
+      } else {
+        dx = (signed char)p[0]; dy = (signed char)p[1]; p += 2;
+      }
+      if (!(flags & 0x0002))                  // ARGS_ARE_XY_VALUES
+        dx = dy = 0;                          // point matching: not supported
+
+      // The 2x2 in F2Dot14: a fixed-point format with two integer bits and
+      // fourteen fractional, so the unit matrix is 16384 and -1 is -16384.
+      // Identity unless the component says otherwise.
+      int a = F2DOT14_ONE, b = 0, c = 0, d = F2DOT14_ONE;
+      if (flags & 0x0008) {                   // WE_HAVE_A_SCALE
+        a = d = rs16(p); p += 2;
+      } else if (flags & 0x0040) {            // X_AND_Y_SCALE
+        a = rs16(p); d = rs16(p + 2); p += 4;
+      } else if (flags & 0x0080) {            // TWO_BY_TWO
+        a = rs16(p); b = rs16(p + 2);
+        c = rs16(p + 4); d = rs16(p + 6); p += 8;
+      }
+
+      // Whether the offset is itself transformed. Neither bit set means
+      // unscaled, which is what Microsoft's rasteriser does and what every
+      // font in practice is drawn against.
+      if (flags & 0x0800) {                   // SCALED_COMPONENT_OFFSET
+        int tx = dx, ty = dy;
+        dx = f2d14(a, tx, c, ty);
+        dy = f2d14(b, tx, d, ty);
+      }
+
+      // Recurse into the next level's scratch outline, then merge its contours
+      // into ours with the transform applied. `sub` is only read back here,
+      // and the callee only ever touches levels deeper than this one, so the
+      // two never alias.
+      if (load_outline_at(f, cgid, sub, depth + 1) != 0)
+        continue;
+      if (o->npts + sub->npts > MAXPTS || o->ncont + sub->ncont > MAXCONT)
+        break;
+      for (int i = 0; i < sub->npts; i++) {
+        int X = sub->x[i], Y = sub->y[i];
+        o->x[o->npts + i]  = f2d14(a, X, c, Y) + dx;
+        o->y[o->npts + i]  = f2d14(b, X, d, Y) + dy;
+        o->on[o->npts + i] = sub->on[i];
+      }
+      for (int i = 0; i < sub->ncont; i++)
+        o->ends[o->ncont + i] = sub->ends[i] + o->npts;
+      o->npts  += sub->npts;
+      o->ncont += sub->ncont;
+    } while (flags & 0x0020);                 // MORE_COMPONENTS
+    return 0;
+  }
+
+  return load_simple(g, nc, o);
+}
+
+static int
+load_outline(struct ttf *f, int gid, struct outline *o)
+{
+  return load_outline_at(f, gid, o, 0);
+}
+
 // --- rasterising -----------------------------------------------------------
 //
 // Scanline fill with the non-zero winding rule, four sub-scanlines per output
@@ -359,8 +436,25 @@ int
 ttf_render(struct ttf *f, uint32 cp, struct glyph *out, unsigned char *cov,
            int covcap, int *ox, int *oy)
 {
-  struct outline o;
-  struct raster r;
+  // **Static, not automatic.** Together these are about 21 KB -- an outline
+  // holds 512 points as three arrays, and a raster holds 1024 edges -- and
+  // KSTACKSIZE is 4096. As locals they walked straight off the bottom of the
+  // kernel stack and into whatever was underneath, which showed up as
+  // user processes faulting at addresses they never touched and then a panic
+  // in freevm() on a page directory that had been overwritten. None of it
+  // pointed anywhere near a font.
+  //
+  // It never showed in the host harness, where the same code runs on an 8 MB
+  // stack. That is the whole hazard of a rasteriser that builds host-side and
+  // kernel-side from one source: the host is forgiving about exactly the
+  // resource the kernel is strictest about.
+  //
+  // Safe as statics because every caller is serialised: the console path holds
+  // cons.lock across a whole message, and the host harness is single-threaded.
+  // If a second thread ever rasterises concurrently, these have to become a
+  // caller-supplied scratch buffer rather than quietly go back on the stack.
+  static struct outline o;
+  static struct raster r;
   int gid = glyph_index(f, cp);
 
   if (gid == 0 && cp != 0)
@@ -502,22 +596,39 @@ ttf_render(struct ttf *f, uint32 cp, struct glyph *out, unsigned char *cov,
 // worse: the single scratch buffer meant a glyph was only valid until the next
 // call, so a caller could not hold two at once.
 //
-// Direct-mapped over printable ASCII, which is the case that matters and needs
-// no eviction policy, no hashing and no allocation. Anything outside that range
-// still renders, just uncached, through the scratch buffer.
+// Two regions, both direct-mapped and neither needing hashing or allocation.
 //
-// The pool is filled linearly and never freed. A cache that can only fill up is
-// the right shape here because the contents are pure functions of (codepoint,
-// size) -- nothing ever becomes stale -- and the only event that invalidates it
-// is a size change, which drops the whole thing.
+// Printable ASCII gets a reserved slot each, one codepoint per slot, so the
+// characters that make up nearly every line can never be evicted by anything
+// else. Everything above ASCII shares a second block of slots keyed by
+// codepoint modulo the block size. That block was the missing half: with an
+// ASCII-only cache every accented letter re-rasterised on every redraw, so a
+// screenful of Polish did hundreds of bezier flattenings per scroll while the
+// same screenful of English did none.
+//
+// The modulus is chosen so that a run of consecutive codepoints lands in
+// consecutive slots. Latin-1 Supplement and Latin Extended-A together are
+// under 200 codepoints, so a European text in any one language fits without
+// collisions; mixing scripts costs collisions, not correctness.
+//
+// The pool is filled linearly and never freed. A cache that can only fill up
+// is the right shape here because the contents are pure functions of
+// (codepoint, size) -- nothing ever becomes stale. Two events empty it: a size
+// change, which makes every bitmap wrong, and the pool running out, which is
+// the price of letting a slot be re-keyed without being able to reclaim the
+// bytes its previous occupant held. Both are safe because the returned glyph
+// is only promised to be valid until the next call.
 
 #define CACHE_LO    32          // space
 #define CACHE_HI    127         // exclusive
-#define CACHE_N     (CACHE_HI - CACHE_LO)
-#define CACHE_POOL  (48 * 1024)
+#define ASCII_N     (CACHE_HI - CACHE_LO)
+#define EXTRA_N     224         // shared slots for everything above ASCII
+#define CACHE_N     (ASCII_N + EXTRA_N)
+#define CACHE_POOL  (64 * 1024)
 
 struct gcache {
   struct glyph g;
+  uint32 cp;                    // key; meaningful only when `have`
   uint32 off;                   // into pool, valid only when `have`
   int    have;
 };
@@ -545,11 +656,13 @@ ttf_glyph_op(struct font *fo, uint32 cp, struct glyph *out)
     cache_px = f->px;
   }
 
-  if (cp < CACHE_LO || cp >= CACHE_HI)
+  // Control characters are not glyphs and would waste a reserved slot each.
+  if (cp < CACHE_LO)
     return ttf_render(f, cp, out, ttf_cov, (int)sizeof(ttf_cov), 0, 0);
 
-  struct gcache *c = &cache[cp - CACHE_LO];
-  if (c->have) {
+  struct gcache *c = cp < CACHE_HI ? &cache[cp - CACHE_LO]
+                                   : &cache[ASCII_N + cp % EXTRA_N];
+  if (c->have && c->cp == cp) {
     *out = c->g;
     out->cov = cache_pool + c->off;     // rebind: the pool may have moved in
     return 0;                           // a future revision, the offset has not
@@ -560,9 +673,21 @@ ttf_glyph_op(struct font *fo, uint32 cp, struct glyph *out)
     return -1;
 
   uint32 need = (uint32)(g.w * g.h);
+
+  // Out of pool. The bytes held by evicted slots cannot be reclaimed
+  // individually, so reclaim all of them at once and start over rather than
+  // degrading to permanently uncached the first time a page of mixed scripts
+  // goes past. Rebuilding costs one rasterisation per glyph still on screen.
+  if (cache_used + need > CACHE_POOL && need <= CACHE_POOL) {
+    for (int i = 0; i < CACHE_N; i++)
+      cache[i].have = 0;
+    cache_used = 0;
+  }
+
   if (cache_used + need <= CACHE_POOL) {
     memmove(cache_pool + cache_used, g.cov, need);
     c->off  = cache_used;
+    c->cp   = cp;
     c->g    = g;
     c->g.cov = cache_pool + cache_used;   // not the scratch buffer
     c->have = 1;
@@ -571,8 +696,8 @@ ttf_glyph_op(struct font *fo, uint32 cp, struct glyph *out)
     return 0;
   }
 
-  // Pool exhausted. Still correct, just uncached -- and the glyph is in the
-  // scratch buffer, which is exactly the old contract.
+  // A single glyph larger than the whole pool. Still correct, just uncached --
+  // and it is in the scratch buffer, which is exactly the old contract.
   *out = g;
   return 0;
 }

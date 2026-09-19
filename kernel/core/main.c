@@ -69,6 +69,9 @@ kmain(uint32 fb_addr)
     // is a worse failure than staying quiet.
     if (bi.ptr && bi.width && bi.height && bi.stride && bi.bpp >= 16) {
       gfx_attach_scanout(&bi);
+      // Before vt_init, which reads the cell size to work out how many rows
+      // and columns there are. The font is in the kernel image, so this needs
+      // nothing that does not exist yet -- no allocator, no filesystem.
       vt_init();
       gfx_clear(0x0C0E13);          /* SCH_BG; theme.h is not included here */
       cons_serial_only = 0;
@@ -135,10 +138,22 @@ kmain(uint32 fb_addr)
   // Before consoleinit, because the console writes to a terminal and there
   // has to be one. vt_init reads the framebuffer geometry, so it also has to
   // come after whatever attached a scanout.
+  gfx_font_init();                 // no-op if the early path already did it
   vt_init();
   if (boot_verbose) cprintf("verbose boot: vt_init done\n");
   consoleinit();
   if (boot_verbose) cprintf("verbose boot: consoleinit done\n");
+  // Now that there is a console to say it on. gfx_font_init() ran before
+  // vt_init() and deliberately printed nothing; see the note there.
+  {
+    int cw, chh;
+    gfx_cell_size(&cw, &chh);
+    if (gfx_font_ready())
+      kinfo("console: JetBrains Mono, %dx%d cells, %d by %d\n",
+            cw, chh, gfx_cols(), gfx_rows());
+    else
+      kinfo("console: built-in bitmap font (the typeface would not open)\n");
+  }
   uartinit();
   if (boot_verbose) cprintf("verbose boot: uartinit done\n");
   mouseinit();

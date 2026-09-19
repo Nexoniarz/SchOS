@@ -75,7 +75,16 @@ int  gfx_rows(void);
 
 // For the text layer in kernel/dev/vt.c: one cell with its own colours, and
 // a screen scroll that leaves the cursor alone.
-void gfx_draw_cell(int col, int row, uchar glyph, uint32 fg, uint32 bg);
+// One terminal cell. `cp` is a Unicode codepoint, not a byte -- see the note on
+// struct vtcell in vt.h for why that distinction is the whole feature.
+void gfx_draw_cell(int col, int row, uint32 cp, uint32 fg, uint32 bg);
+
+// Bring the console typeface up, once, early. Falls back to the built-in
+// bitmap and says nothing if the font will not open -- see the note in gfx.c
+// on why it cannot print for itself.
+void gfx_font_init(void);
+int  gfx_font_ready(void);
+void gfx_cell_size(int *w, int *h);
 // A filled rectangle in pixels, with the per-pixel checks hoisted out.
 void gfx_fill(int x, int y, int w, int h, uint32 color);
 void gfx_scroll_up(uint32 bg);

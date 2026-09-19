@@ -375,11 +375,16 @@ vt_putc(struct vt *v, int glyph)
     // the prompt on every line.
     if (glyph < 0x20)
       return;
-    if (glyph < 0 || glyph > 255)
-      glyph = '?';
+    // No upper bound any more. The cell holds a codepoint, so a character the
+    // font may not have is stored as itself and the font decides -- which is
+    // the difference between a terminal that cannot show Ą and one whose font
+    // happens not to. It used to be clamped to 255 and replaced with '?' here,
+    // before any font was ever consulted.
+    if (glyph < 0)
+      return;
     wrap_now(v);                     // the previous glyph filled the line
     struct vtcell *k = cell_at(v, v->cx, v->cy);
-    k->ch = (uint8)glyph;
+    k->ch = (uint32)glyph;
     k->fg = v->fg;
     k->bg = v->bg;
     k->attr = (uint8)v->attr;
@@ -802,8 +807,10 @@ vt_feed(struct vt *v, int c)
     v->u8_cp = (v->u8_cp << 6) | (c & 0x3F);
     if (--v->u8_need > 0)
       return;
-    int g = glyph_for(v->u8_cp);
-    vt_putc(v, g ? g : '?');
+    // The codepoint itself, not a CP437 approximation of it. glyph_for() is
+    // still here for the bitmap fallback, but the grid no longer needs it:
+    // what reaches the font is what the program sent.
+    vt_putc(v, (int)v->u8_cp);
     return;
   }
 

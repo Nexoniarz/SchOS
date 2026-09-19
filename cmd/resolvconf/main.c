@@ -44,6 +44,30 @@ puts_(const char *s)
     write(1, (void *)s, n);
 }
 
+// Whether this boot asked to be told what is happening; see /proc/bootmode and
+// kinfo() in kernel/core/console.c for the same distinction one level down.
+//
+// Success here is progress, not news. Names starting to work is the expected
+// outcome of a normal boot, and printing it unconditionally meant a quiet boot
+// still opened with a line about the nameserver -- the one line that was
+// supposed to be "Welcome to SchOS!". Failures stay on puts_(), because a
+// machine where nothing can resolve a hostname should say so at any verbosity.
+static int verbose_boot;
+
+static void
+read_bootmode(void)
+{
+    char b[16];
+    int fd = open("/proc/bootmode", O_RDONLY);
+    int n;
+
+    if (fd < 0)
+        return;
+    n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n > 0) { b[n] = 0; verbose_boot = (b[0] == 'v'); }
+}
+
 static int
 same(const char *a, const char *b, int n)
 {
@@ -73,6 +97,8 @@ main(int argc, char *argv[])
 {
     char buf[512];
     int i, n, fd, wait = 1, force = 0, print = 0;
+
+    read_bootmode();
 
     for (i = 1; i < argc; i++) {
         if (argv[i][0] != '-' || argv[i][2] != 0)
@@ -153,9 +179,11 @@ main(int argc, char *argv[])
     }
     close(fd);
 
-    // Worth one line the first time, because it is the moment names start
-    // working and somebody may be waiting to know it.
-    puts_("resolvconf: ");
-    write(1, buf, n);
+    // Worth one line under -v, because it is the moment names start working
+    // and somebody watching a verbose boot may be waiting to know it.
+    if (verbose_boot) {
+        puts_("resolvconf: ");
+        write(1, buf, n);
+    }
     return 0;
 }

@@ -43,11 +43,23 @@
 // same cell holding two 32-bit colours would be twelve, and the grids are
 // static.
 struct vtcell {
-  uint8 ch;
+  // A Unicode codepoint, not a byte.
+  //
+  // This was a uint8, which is to say the grid could hold 256 distinct glyphs
+  // and every terminal was a CP437 terminal. A codepoint outside that was not
+  // stored wrongly, it was *converted* -- `glyph_for()` mapped what it could
+  // and turned the rest into `?`. Ą, Ę, Ś, Ω, Œ, Ə, ∞ and every other
+  // character anybody actually types were question marks before they reached
+  // the font, so no font could have fixed it.
+  //
+  // Four bytes a cell instead of one. A 1920x1080 screen at 9x18 is 12,720
+  // cells, so the grid costs 100 KB instead of 50 KB per terminal.
+  uint32 ch;
   uint8 fg;
   uint8 bg;
   uint8 attr;         // reserved: bold/underline/reverse, which do not change
-};                    // the glyph and so can be added without touching a grid
+  uint8 pad;          // the glyph and so can be added without touching a grid
+};
 
 #define VT_FG_DEFAULT  16       // SCH_FG from include/theme.h
 #define VT_BG_DEFAULT  17       // SCH_BG

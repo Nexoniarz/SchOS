@@ -724,9 +724,10 @@ qemu-iso: schos.iso
 # where a function is, the table is silently wrong for every address, and a
 # debugger that lies is worse than one that says nothing -- so the build stops.
 KERN_LINK = $(BUILD)/kernel/arch/x86_64/entry.o $(KERN_NOENTRY) \
-	    $(BUILD)/kernel/initcode_obj $(BUILD)/kernel/entryother_obj $(RAMDISK_OBJ)
+	    $(BUILD)/kernel/initcode_obj $(BUILD)/kernel/entryother_obj \
+	    $(BUILD)/kernel/consfont_obj $(RAMDISK_OBJ)
 
-$(BUILD)/kernel/kernel.pass1: $(KERNOBJS) $(BUILD)/kernel/initcode_obj $(BUILD)/kernel/entryother_obj $(RAMDISK_OBJ) kernel/kernel.ld
+$(BUILD)/kernel/kernel.pass1: $(KERNOBJS) $(BUILD)/kernel/initcode_obj $(BUILD)/kernel/entryother_obj $(BUILD)/kernel/consfont_obj $(RAMDISK_OBJ) kernel/kernel.ld
 	@mkdir -p $(BUILD)/kernel
 	$(LD) $(LDFLAGS) -T kernel/kernel.ld -o $@ $(KERN_LINK)
 
@@ -770,6 +771,32 @@ $(BUILD)/kernel/ramdisk_obj: $(BUILD)/fs-ram.img
 	    --redefine-sym _binary_build_fs_ram_img_start=_binary_ramdisk_start \
 	    --redefine-sym _binary_build_fs_ram_img_end=_binary_ramdisk_end     \
 	    --redefine-sym _binary_build_fs_ram_img_size=_binary_ramdisk_size   \
+	    $@
+
+# The console font, linked into the kernel.
+#
+# In the kernel image rather than loaded from disk, because the console has to
+# work before there is a disk: a panic during boot has to be readable, and the
+# only alternative is keeping the 8x16 bitmap around for early messages and
+# switching later, which means two fonts and a seam where they disagree.
+#
+# 115 KB of kernel for every glyph in a modern font is a trade this makes
+# gladly. The 8x16 bitmap it replaces is CP437 -- 256 glyphs, no Ą, no Ę, no Ś,
+# no Ω -- and they did not render as something wrong, they rendered as `?`,
+# because a codepoint the grid could not hold was mapped to one.
+#
+# JetBrains Mono is SIL OFL 1.1, which permits this and requires the name be
+# kept; see NOTICE. The regular static weight, not the variable font -- a
+# variable font needs `fvar`/`gvar` interpolation, which ttf.c does not do and
+# which would render every glyph at the wrong weight without saying so.
+CONSFONT = ports/JetBrains_Mono/static/JetBrainsMono-Regular.ttf
+
+$(BUILD)/kernel/consfont_obj: $(CONSFONT)
+	@mkdir -p $(BUILD)/kernel
+	$(LD) -r -b binary -m elf_x86_64 -o $@ $<
+	$(OBJCOPY) \
+	    --redefine-sym _binary_$(subst .,_,$(subst /,_,$(subst -,_,$(CONSFONT))))_start=_binary_consfont_start \
+	    --redefine-sym _binary_$(subst .,_,$(subst /,_,$(subst -,_,$(CONSFONT))))_end=_binary_consfont_end     \
 	    $@
 
 # AP startup blob

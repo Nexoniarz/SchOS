@@ -45,23 +45,29 @@ switched away from mid-sequence comes back wrong.
 
 ## A cell
 
-Four bytes:
+Eight bytes:
 
 | | |
 |---|---|
-| `ch` | the glyph the font draws — **not** a codepoint |
+| `ch` | the Unicode codepoint, 32 bits |
 | `fg`, `bg` | palette indices, 0-15 ANSI plus two theme defaults |
 | `attr` | reverse video; room for underline and the rest |
+| `pad` | to eight, so the grid indexes without a multiply |
 
-`ch` stores the glyph rather than the codepoint because the console maps UTF-8
-to CP437 before it gets here, and that is what `include/font.h` contains.
-Storing the codepoint would mean re-running the mapping on every repaint and
-getting a different answer for anything the font cannot draw.
+`ch` was one byte holding a CP437 glyph, not a codepoint: the console mapped
+UTF-8 down to CP437 on the way in, because that is what `include/font.h`
+contained. Widening it to the codepoint is what made Ą, Ę, Ś, Ω and the rest
+possible, and no font change could have done it alone — a byte cannot *hold*
+U+0104 whatever is drawing it. Mapping on the way in also meant the decision
+was made once, at write time, and a later font could not revisit it.
 
-The colours are indices rather than RGB because a cell holding two 32-bit
-colours would be twelve bytes instead of four, and the grids are static: six
-terminals at 240x75 is 432 KB of BSS, paid once at link time rather than failed
-to pay at run time. There is no contiguous multi-page allocator to ask.
+The cost is real: the grid went from four bytes per cell to eight, and six
+terminals at 240x75 is 864 KB of BSS rather than 432 KB. Paid once at link
+time, which is the only way to pay it — there is no contiguous multi-page
+allocator to ask.
+
+The colours stay indices rather than RGB, for the same reason they always
+were: a cell holding two 32-bit colours would be sixteen bytes.
 
 ## What is per-terminal
 
@@ -316,5 +322,16 @@ waiting for a different editor.
 - **Only 240x75 of any screen.** Larger framebuffers work; the grid is clamped
   and the remainder stays background. Raising `VT_MAXCOLS`/`VT_MAXROWS` is the
   fix, and costs BSS.
-- **No UTF-8 the font lacks.** CP437 has ~256 glyphs. Anything else draws as
-  `?`, which is deliberate: drawing a *different* character would be worse.
+- **No UTF-8 the font lacks.** The console draws through the TrueType
+  rasteriser now, so the limit is the font's `cmap` rather than a 256-entry
+  table — Latin, Latin Extended, Greek, Cyrillic and the common punctuation and
+  maths symbols all render. Anything genuinely absent still draws as `?`, which
+  is deliberate: drawing a *different* character would be worse.
+- **No shaping, and no wide characters.** One codepoint is one cell of one
+  advance. Combining marks land on top of their own cell rather than the
+  preceding one, and CJK draws at half the width it wants. Both need a
+  width table and a cell that can span two columns.
+- **Typed input above U+07FF is unreliable.** Two-byte UTF-8 arrives intact;
+  three-byte sequences typed at the shell come through mangled. The console's
+  own decoder is not the problem — the same characters `cat`ed from a file
+  render correctly — so this belongs with keyboard and locale handling.

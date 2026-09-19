@@ -99,9 +99,36 @@ So the text layer fixes three things:
 
 ### The TrueType rasteriser
 
-`kernel/dev/ttf.c`: `glyf` outlines, composite glyphs, `cmap` format 4,
-anti-aliased scanline fill, with a host harness at `tools/ttftest.c`. A
-direct-mapped glyph cache over ASCII in a 48 KB pool.
+`kernel/dev/ttf.c`: `glyf` outlines, composite glyphs with their component
+transforms, `cmap` format 4, anti-aliased scanline fill, with a host harness at
+`tools/ttftest.c`. A direct-mapped glyph cache in a 64 KB pool: one reserved
+slot per printable ASCII character, plus 224 shared slots keyed by codepoint
+for everything above it.
+
+**It is the console font.** The regular weight is linked into the kernel image
+by the `consfont` rule in the Makefile and opened at 16 px before `vt_init()`,
+which is why `gfx_font_init()` prints nothing — there is no terminal to print
+to yet. A failure there is not fatal; the 8x16 bitmap font is still the
+fallback, and `gfx_font_ready()` says which one is in use.
+
+**Two bugs here were the same bug.** `KSTACKSIZE` is 4096, and both the render
+path and the composite-glyph path put multi-kilobyte outlines on it as locals.
+They corrupted whatever was below the stack, which surfaced as user processes
+faulting on addresses they never touched and a panic inside `freevm()` — never
+anywhere near a font. Neither showed in the host harness, which has an 8 MB
+stack. That is the standing hazard of a rasteriser built from one source for
+both: the host is most forgiving about exactly the resource the kernel is
+strictest about. The outlines are `static` now, one per recursion level, and
+`load_simple()` is split out so the leaf's 512-byte flag array is not
+multiplied by the recursion depth.
+
+**Component transforms are applied, not skipped.** An earlier version read a
+composite component's offset and stepped over its scale, reasoning that a wrong
+transform is worse than none. The left single quote in JetBrains Mono is the
+comma glyph with a scale of -1 — a 180-degree rotation — and its offset only
+makes sense after the rotation. Dropping the scale put the mark twelve pixels
+into a ten-pixel cell, where it was clipped away completely, so the character
+read as missing from the font rather than as misplaced.
 
 **The typefaces**, both licence-checked at source:
 
@@ -126,8 +153,9 @@ looking at is showing them a developer's log, and that single fact is most of
 what makes an OS look like a hobby project. Everything still goes out the UART.
 `console_takeover()` clears the flag on the first `exec()`.
 
-The console still uses the 8×16 cell grid. Porting it onto the text layer and
-deleting the grid is open work.
+The console uses a cell grid whose size comes from the console font's measured
+advance rather than a hardcoded 8x16. Porting it onto the text layer's
+proportional path and deleting the grid is open work.
 
 Two things the ANSI parser got wrong until a large program nobody here wrote
 exercised it properly:
@@ -249,8 +277,10 @@ makes it mean something.
 
 ## What it does not do
 
-- **The console still has its cell grid.** The text layer exists and the console
-  does not use it; the rasteriser exists and no font is loaded from disk.
+- **The console still has its cell grid.** Cells are now a Unicode codepoint
+  drawn by the TrueType rasteriser rather than a CP437 byte drawn from a bitmap,
+  and the cell size follows the font's measured advance — but it is still a
+  fixed grid, and the text layer's proportional path is unused by it.
 - **No mode setting.** Resolution is whatever the loader asked for. There is no
   `/dev/dri`-style device and no way to change it at runtime.
 - **No double buffering in practice.** `display_ops.acquire` is specified and
@@ -262,8 +292,13 @@ makes it mean something.
   path. TrueType hinting is deliberately out of scope.
 - **No text layout library.** Advance widths exist per glyph; kerning, shaping
   and line breaking do not.
-- **The glyph cache covers ASCII only**, direct-mapped. A codepoint outside it
-  is rasterised every time.
+- **The glyph cache has 224 slots above ASCII**, direct-mapped by codepoint
+  modulo that. One European language fits without collisions; mixing scripts
+  costs collisions, and a full pool is emptied and refilled rather than evicted
+  entry by entry, because a linear pool cannot reclaim one glyph's bytes.
+- **No composite point-matching.** Components positioned by matching a point in
+  the base rather than by an offset are placed at the origin. Fonts that use it
+  are rare and none in the tree do.
 - **PSOGM renders and stops.** The interactive crash mode described in
   [../plan/roadmap.md](../plan/roadmap.md) — walk the stack, read another
   process's memory, dump page tables — is designed and not built.
