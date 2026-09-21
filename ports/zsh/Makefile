@@ -98,6 +98,21 @@ ZSH_LIBS     := -lncursesw $(MUSL)/lib/libc.a $(LIBGCC) $(MUSL)/lib/libc.a \
 # Answers configure cannot work out without running a program on the target.
 # Each one is a fact about SchOS, so each one is written down here rather than
 # guessed by autoconf's cross-compilation defaults.
+#
+# **Read each name as the question configure asks, not as a property.** These
+# are `zsh_cv_*` cache entries for AC_CACHE_CHECK, and the value answers the
+# *check's* wording. `zsh_cv_sys_killesrch` is "does kill(pid, 0) return ESRCH
+# correctly", so `yes` is the healthy answer and `no` means broken.
+#
+# It was `no` here, and that single word cost every `$(command substitution)`
+# in the shell. `no` makes configure emit BROKEN_KILL_ESRCH, and zsh_system.h
+# answers that with `#undef ESRCH / #define ESRCH EINVAL`. zsh's waitforpid()
+# ends its wait on `errno != ESRCH`; with ESRCH redefined to EINVAL (22) and
+# the kernel correctly returning ESRCH (3), that test was true for ever and
+# the shell waited on a child it had already reaped. Every `X=$(...)` hung.
+#
+# The cruel part: autoconf's own cross-compilation default for this one is
+# `yes`. Leaving the line out entirely would have been correct.
 ZSH_CACHE := \
   zsh_cv_shared_environ=yes \
   zsh_cv_shared_tgetent=no \
@@ -107,7 +122,7 @@ ZSH_CACHE := \
   zsh_cv_func_realpath_accepts_null=yes \
   zsh_cv_sys_path_dev_fd=/dev/fd \
   zsh_cv_sys_fifo=yes \
-  zsh_cv_sys_killesrch=no \
+  zsh_cv_sys_killesrch=yes \
   zsh_cv_sys_signal_handler=void \
   zsh_cv_prog_tcsetpgrp=yes \
   ac_cv_func_mmap_fixed_mapped=yes \

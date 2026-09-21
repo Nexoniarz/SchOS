@@ -87,22 +87,27 @@ a 40-second timeout is enough — no typed input needed. `-smp 4` roughly double
 the rate over `-smp 2`.
 
 
-## Found while here: `$(command substitution)` hangs every shell
+## Found while here: `$(command substitution)` hung — fixed 2026-09-22
 
-Unrelated to the above and **still open**. `X=$(echo hi)` never returns, in zsh
-*and* mksh, on 1 CPU and on 4, interactive and not, with `set +m`. Pipelines,
-subshells, background jobs and foreground externals are all fine.
+**It was never the kernel.** `ports/zsh/Makefile` answered configure's
+"does `kill(pid, 0)` return ESRCH correctly?" with `zsh_cv_sys_killesrch=no`,
+which makes zsh `#define ESRCH EINVAL`. `waitforpid()` ends its wait on
+`errno != ESRCH`; with the kernel correctly returning ESRCH (3) and zsh
+comparing against EINVAL (22), the shell waited for ever on a child it had
+already reaped.
 
-Ruled out: `setpgid` (real now), SMP, job control, zsh specifically, and the
-kernel's SIGCHLD/sigsuspend contract — `cmd/sigtest` proves that one and passes
-all eight checks. A full syscall trace of a hang has every return value
-correct.
+Two things to carry forward, both from getting it wrong first:
 
-The contradiction is at `Src/jobs.c:1569`: zsh's `waitforpid()` ends its loop
-on `ESRCH` from `kill(pid, 0)`, and the trace shows that `kill` returning ESRCH
-with the loop entered anyway. Next step is a musl-linked probe that does
-`fork; let the handler reap; kill(pid,0); print errno` — everything upstream of
-that line is known good.
+- **`zsh_cv_*` names answer the check's *question*, not a property.** `no` on
+  a check called "killesrch" reads as reassuring and means "broken".
+  Autoconf's cross-compile default there is `yes` — the line should not have
+  existed.
+- **mksh installs as `/bin/sh`, not `mksh`.** A test invoking `mksh -c` is a
+  `command not found`, and reading that as "mksh hangs too" is what kept the
+  search in the kernel for an extra day.
 
-Documented in full at `docs/history/kernel.md` section 7, which is where to
-start.
+The general lesson: when a probe reproducing a program's exact syscall
+sequence behaves correctly and the program does not, stop looking under the
+syscalls and look at how each was compiled.
+
+Full write-up: `docs/history/kernel.md` section 7.
