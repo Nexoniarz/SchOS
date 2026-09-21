@@ -20,8 +20,16 @@ static pte_t * walkpgdir(pml4e_t *pml4, const void *va, int alloc);
 
 // Kernel FS_BASE set by seginit(); read by trapasm.S to restore after user TLS
 uint64 kernel_fs_base;
-// Single-CPU scratch for syscall_entry FS swap (safe while IF cleared by SYSCALL/SFMASK)
-uint64 _sc_rax, _sc_rcx, _sc_rdx;
+
+// The per-CPU block's layout is shared with trapasm.S, which spells the offsets
+// as literals because there is no way to include a C header from there. These
+// pin the C side: if a slot moves, the assembly keeps reading the old address
+// and the failure is a register quietly holding somebody else's value, which is
+// the hardest possible thing to find. Ask the question at compile time instead.
+_Static_assert(PERCPU_SELF == 0 && PERCPU_SCRATCH == 8 && PERCPU_CPU == 16 &&
+               PERCPU_PROC == 24 && PERCPU_SC_RAX == 32 &&
+               PERCPU_SC_RCX == 40 && PERCPU_SC_RDX == 48,
+               "per-CPU block layout changed -- update kernel/arch/x86_64/trapasm.S");
 
 static pml4e_t *kpml4;
 static pdpe_t *kpdpt;
@@ -116,11 +124,15 @@ seginit(void)
   // particular compiler's TLS optimisation.
   *(uint64 *) kernel_fs_base = kernel_fs_base;
 
-  // Clear the two per-CPU slots before anything can read them. Their offsets
-  // are PERCPU_CPU and PERCPU_PROC in include/proc.h and are shared with
-  // trapasm.S, which reads %gs:16 for proc on the way out to user mode.
+  // Clear the per-CPU slots before anything can read them. Their offsets are
+  // the PERCPU_* constants in include/proc.h and are shared with trapasm.S,
+  // which reads %gs:24 for proc on the way out to user mode and parks three
+  // registers at %gs:32..48 across the FS_BASE swap on the way in.
   ((uint64 *) kernel_fs_base)[2] = 0;      // struct cpu *   (PERCPU_CPU)
   ((uint64 *) kernel_fs_base)[3] = 0;      // struct proc *  (PERCPU_PROC)
+  ((uint64 *) kernel_fs_base)[4] = 0;      // syscall rax    (PERCPU_SC_RAX)
+  ((uint64 *) kernel_fs_base)[5] = 0;      // syscall rcx    (PERCPU_SC_RCX)
+  ((uint64 *) kernel_fs_base)[6] = 0;      // syscall rdx    (PERCPU_SC_RDX)
 
   // The same address in GS base, per CPU.
   //

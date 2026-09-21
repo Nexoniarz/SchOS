@@ -45,14 +45,62 @@ The per-CPU block's base is in **both** `FS_BASE` and `GS_BASE`, set by
   +8   syscall scratch  trapasm.S parks %rsp here across the stack switch
   +16  struct cpu *
   +24  struct proc *
+  +32  syscall rax      the three registers wrmsr destroys, parked across
+  +40  syscall rcx      the FS_BASE swap at the top of syscall_entry
+  +48  syscall rdx
 ```
 
 **These offsets are shared with assembly and must not be reordered.** Offset 8
 is not free: `syscall_entry` uses `%fs:(8)`, and because FS and GS base point at
-the same address, that is the same memory as `%gs:8`.
+the same address, that is the same memory as `%gs:8`. A `_Static_assert` in
+`vm.c` pins all seven, because assembly spells them as literals and a slot that
+moves leaves a register quietly holding somebody else's value.
 
 Reached through `mycpu()` and `myproc()`, which compile to a single
 `movq %gs:16` / `%gs:24` with no cached base.
+
+### The three words at +32, and what they cost before they were here
+
+`syscall_entry` has to swap `FS_BASE` from the user's TLS to the kernel's
+before it can touch any `%fs:` data, and `wrmsr` destroys `rax`, `rcx` and
+`rdx`. Those three have to be parked somewhere first — not on the user stack,
+which is untrusted and has not been switched away from yet.
+
+They were parked in **three globals**, `_sc_rax`, `_sc_rcx` and `_sc_rdx`,
+under a comment reading:
+
+> Single-CPU scratch for syscall_entry FS swap (safe while IF cleared by
+> SYSCALL/SFMASK)
+
+`IF` being clear answers for an interrupt arriving on *this* CPU. It says
+nothing about a second CPU executing the same three stores at the same instant,
+and with more than one processor entering syscalls that is not a rare
+interleaving — it is the ordinary one.
+
+**`%rcx` is the user return address.** `SYSCALL` puts the user's `rip` there and
+`SYSRET` takes it back from there. So the CPU that lost the race returned its
+process into *another process's* instruction stream, and `%rax` — the syscall
+number on the way in, the return value on the way out — was swapped with it.
+
+The symptom was one to four processes per boot dying at `rip 0x0` (an
+instruction fetch at zero, which a process does not branch to; it is handed a
+zero and follows it) or dereferencing `0xffffffffffffffea`, which is `-EINVAL`:
+a syscall return value used as a pointer. It hit shells and `schinitd` alike,
+and it had been written off as a mysterious "zsh sometimes jumps into .data".
+
+Measured, at four CPUs, with the same pristine disk image each run:
+
+| | boots | faults |
+|---|---|---|
+| three globals | 10 | **10**, in five of the ten boots |
+| three per-CPU words | 18 | **0** |
+
+This is the *second* bug of exactly this shape in this file. The first was
+`kernel_fs_base`, a single global that every CPU wrote during its own
+`seginit()`, so the last writer won and every CPU restored one CPU's block.
+`RESTORE_KERNEL_FS` reads `%gs:0` now for that reason. The lesson generalises
+and is worth stating plainly: **on the entry path, a global is a bug.** There is
+one per-CPU block and everything that changes per CPU belongs in it.
 
 > **`__thread` is wrong for per-CPU kernel data**, and this is the single most
 > expensive lesson in the tree. `__thread` means per *thread*, and the compiler

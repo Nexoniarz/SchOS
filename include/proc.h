@@ -80,6 +80,9 @@ extern int ncpu_online; // processors actually running
 //     +8   syscall scratch  trapasm.S parks %rsp here across the stack switch
 //     +16  struct cpu *
 //     +24  struct proc *
+//     +32  syscall rax      the three registers wrmsr destroys, parked across
+//     +40  syscall rcx      the FS_BASE swap at the top of syscall_entry
+//     +48  syscall rdx
 //
 // Offset 8 is NOT free. syscall_entry uses %fs:(8) as its scratch slot, and
 // because seginit() sets GS base and FS base to the same address, %fs:8 and
@@ -87,12 +90,23 @@ extern int ncpu_online; // processors actually running
 // it with %rsp -- a #GP in syscall_entry itself, several layers below anything
 // that could report it.
 //
-// trapasm.S reads %gs:24 for proc on the way out to user mode, so these three
-// offsets are shared with assembly and must not be reordered.
+// **Offsets 32..48 were three globals**, `_sc_rax`/`_sc_rcx`/`_sc_rdx` in
+// vm.c, under a comment saying they were safe because SYSCALL clears IF. IF
+// answers for interrupts on *this* CPU and says nothing about another CPU
+// executing the same three stores. Two CPUs entering a syscall together
+// overwrote each other's parked registers, and %rcx is the user return address
+// that sysretq uses -- so one process returned into another's instruction
+// stream. See the note on syscall_entry in trapasm.S.
+//
+// trapasm.S reads all of these, so the offsets are shared with assembly and
+// must not be reordered.
 #define PERCPU_SELF   0
 #define PERCPU_SCRATCH 8
 #define PERCPU_CPU    16
 #define PERCPU_PROC   24
+#define PERCPU_SC_RAX 32
+#define PERCPU_SC_RCX 40
+#define PERCPU_SC_RDX 48
 
 static inline struct cpu *
 cpu_get(void)

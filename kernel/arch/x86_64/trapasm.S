@@ -157,15 +157,37 @@ trapret:
 # -----------------------------------------------------------------------
 .global syscall_entry
 syscall_entry:
-    # Swap FS_BASE to kernel value BEFORE any %fs: access.
-    # Save rax/rcx/rdx to single-CPU scratch globals (IF is off, no race).
-    movq    %rax, _sc_rax(%rip)
-    movq    %rcx, _sc_rcx(%rip)   # user rip (SYSCALL stores it here)
-    movq    %rdx, _sc_rdx(%rip)
+    # Swap FS_BASE to the kernel value BEFORE any %fs: access. wrmsr destroys
+    # rax, rcx and rdx, so they have to be parked somewhere first -- not on the
+    # user stack, which is untrusted and has not been switched away from yet.
+    #
+    # **Per CPU, at %gs:32..48.** These were three globals, `_sc_rax`,
+    # `_sc_rcx` and `_sc_rdx`, under a comment reading "single-CPU scratch for
+    # syscall_entry FS swap (safe while IF cleared by SYSCALL/SFMASK)". IF
+    # being clear answers for an interrupt arriving on *this* CPU. It says
+    # nothing whatever about a second CPU executing these same three stores at
+    # the same moment -- and with two processors entering syscalls
+    # concurrently, that is not a rare interleaving, it is the common one.
+    #
+    # %rcx is the user return address: SYSCALL puts the user's rip there and
+    # SYSRET takes it back from there. So the CPU that lost the race returned
+    # its process to *the other process's* instruction pointer. The symptom was
+    # one to three processes per boot dying at `rip 0x0` or dereferencing
+    # 0xffffffffffffffea (-EINVAL, a syscall return value used as a pointer,
+    # because %rax was swapped too) -- never on -smp 1, one to three times on
+    # -smp 2, and in any process rather than one.
+    #
+    # %gs is usable here, before the FS swap, for the same reason
+    # RESTORE_KERNEL_FS can read %gs:0: GS base is per-CPU in hardware, is set
+    # once by seginit(), and userspace cannot change it -- sys_arch_prctl()
+    # implements ARCH_SET_FS and ARCH_GET_FS and rejects ARCH_SET_GS.
+    movq    %rax, %gs:32
+    movq    %rcx, %gs:40         # user rip (SYSCALL stores it here)
+    movq    %rdx, %gs:48
     RESTORE_KERNEL_FS              # clobbers rax, rcx, rdx — that's OK
-    movq    _sc_rax(%rip), %rax
-    movq    _sc_rcx(%rip), %rcx
-    movq    _sc_rdx(%rip), %rdx
+    movq    %gs:32, %rax
+    movq    %gs:40, %rcx
+    movq    %gs:48, %rdx
 
     # Switch to kernel stack: store user rsp at top of proc->kstack.
     #
