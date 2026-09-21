@@ -11,7 +11,7 @@ docs.html     the documentation reader
 style.css     the palette, transcribed from include/theme.h
 app.js        the front page: the boot log types, sections fade in
 docs.js       the Markdown renderer and the doc index
-Assets/       shift.svg (logo), uberblock.svg (SchFS), guru.svg (PSOGM),
+Assets/       shift.svg (logo), uberblock.svg (SchFS),
               usb.svg (downloads), pride.svg
 ```
 

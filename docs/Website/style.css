@@ -326,7 +326,16 @@ header.top {
   align-items: start;
 }
 @media (max-width: 44rem) { .crash .wrap { grid-template-columns: 1fr; } }
-.crash img { width: 100%; max-width: 8rem; height: auto; }
+/* Flat white, not the logo's own violets. This is what the kernel actually
+   draws: PSOGM composites the coverage mask in one colour, so a full-colour
+   mark here would show something the crash screen never shows -- and those
+   violets are close enough to this purple to half-disappear against it. */
+.crash img {
+  width: 100%;
+  max-width: 8rem;
+  height: auto;
+  filter: brightness(0) invert(1);
+}
 .crash .eyebrow { color: #C3AEEC; }
 .crash h2 { color: #fff; }
 .crash p { color: #DBCEF5; }

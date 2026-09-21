@@ -5,15 +5,16 @@
 // The name is a nod to the Amiga's "Guru Meditation", but nothing else about
 // this is a nod to 1985. Three things it is built around:
 //
-// *It does not clear the screen.* Whatever was being displayed stays there,
-// dimmed and pushed back, with the report floating over it. A crash screen that
-// wipes the display tells you the machine is gone; one that leaves your work
-// visible underneath tells you it stopped, which is both truer and much less
-// alarming.
+// *It takes the whole screen.* An earlier version dimmed what was there and
+// floated a panel over it, on the argument that a crash screen which wipes the
+// display tells you the machine is gone while one that leaves your work visible
+// tells you it stopped. That looked good and was wrong: the thing is called a
+// Purple Screen, and half a screen of somebody's abandoned work behind the
+// report is a distraction at the worst possible moment.
 //
-// *It is not frightening.* No red, no capitals, no "FATAL". A calm sentence, a
-// face that is obviously a cartoon, and then the facts. Whoever is reading this
-// is already having a bad time.
+// *It is not frightening.* No red, no capitals, no "FATAL". A calm sentence,
+// the system's own mark, and then the facts. Whoever is reading this is
+// already having a bad time.
 //
 // *It says considerably more than it needs to.* The screen is the only artefact
 // of a kernel panic — there is no core dump and no log to go back to — so
@@ -40,6 +41,7 @@
 // same names but with different values, which meant theme.h described a crash
 // screen nobody had ever seen.
 #include "theme.h"
+#include "logo.h"   /* LOGO_H -- the mark's height, for the layout below */
 #include "qr.h"
 
 extern uint ticks;
@@ -85,80 +87,6 @@ put_hex(char *p, char *end, uint64 v, int digits)
     *p++ = d[(v >> (i * 4)) & 0xF];
   *p = '\0';
   return p;
-}
-
-/* ------------------------------------------------------------------ */
-/* The face                                                            */
-/*                                                                     */
-/* Guru: a chamfered head with two eyes and a flat mouth. See           */
-/* docs/branding/ -- it is the system's icon, and the only place it is  */
-/* allowed to appear is here.                                          */
-/*                                                                     */
-/* This replaced ":(", two dots and a parenthesis, whose argument was  */
-/* that it is "legible as a mood without being a picture of anything,   */
-/* and does not pretend the machine has feelings about what just        */
-/* happened." That reasoning was good and is recorded because it is     */
-/* the thing being traded away: a face is a louder claim than a         */
-/* punctuation mark, and it has to earn the volume.                     */
-/*                                                                     */
-/* What it buys is identity. ":(" is Microsoft's, recognisably, and a   */
-/* crash screen is the single screenshot most likely to leave the       */
-/* machine -- so it is the worst place to be wearing somebody else's    */
-/* face. The octagon also quotes the chamfered corners of the old       */
-/* SchOS letterforms, which is the only part of that mark still in use. */
-/*                                                                     */
-/* Still drawn from primitives rather than stored as a bitmap, for the  */
-/* original reason: it scales with the display and costs no space in a  */
-/* kernel image. Two rectangles and a run of spans -- no allocation, no */
-/* locks, nothing that can fail halfway. */
-/* ------------------------------------------------------------------ */
-
-/* Geometry, in the 200-unit box docs/branding/guru.svg is drawn in, so the
- * two cannot drift apart without somebody editing a number here on purpose.
- * The head spans 24..176 of that box; everything is expressed against it. */
-#define GURU_BOX_LO    24           /* head's left/top edge in the SVG box   */
-#define GURU_BOX_SPAN 152           /* head's width and height there         */
-#define GURU_CHAMFER   34           /* corner cut                            */
-
-/* SVG coordinate -> pixel offset within a head `h` tall. */
-static int
-gmap(int v, int h)
-{
-  return (v - GURU_BOX_LO) * h / GURU_BOX_SPAN;
-}
-
-static void
-draw_guru(int x, int y, int h, uint32 color, uint32 bg)
-{
-  /* The head, as horizontal spans. A scanline fill rather than a polygon
-   * routine: the shape is convex and its left edge is one subtraction, so
-   * this is the whole of it. */
-  for (int py = 0; py < h; py++) {
-    int sy = GURU_BOX_LO + py * GURU_BOX_SPAN / h;     /* back to SVG space */
-    int inset = 0;
-    if (sy < GURU_BOX_LO + GURU_CHAMFER)
-      inset = (GURU_BOX_LO + GURU_CHAMFER) - sy;
-    else if (sy > GURU_BOX_LO + GURU_BOX_SPAN - GURU_CHAMFER)
-      inset = sy - (GURU_BOX_LO + GURU_BOX_SPAN - GURU_CHAMFER);
-
-    int x0 = gmap(GURU_BOX_LO + inset, h);
-    int x1 = gmap(GURU_BOX_LO + GURU_BOX_SPAN - inset, h);
-    if (x1 > x0)
-      gfx_fill_rect(x + x0, y + py, x1 - x0, 1, color);
-  }
-
-  /* The eyes and the mouth are knocked out of the head rather than drawn on
-   * top of it, which is what keeps them legible when the head is small: a
-   * hole in a solid reads at sizes a stroke does not. */
-  int ey  = gmap(82, h),  eh = gmap(104, h) - gmap(82, h);
-  int e1x = gmap(74, h),  e2x = gmap(110, h);
-  int ew  = gmap(90, h) - gmap(74, h);
-  gfx_fill_rect(x + e1x, y + ey, ew, eh, bg);
-  gfx_fill_rect(x + e2x, y + ey, ew, eh, bg);
-
-  int mx = gmap(72, h), mw = gmap(128, h) - gmap(72, h);
-  int my = gmap(128, h), mh = gmap(139, h) - gmap(128, h);
-  gfx_fill_rect(x + mx, y + my, mw, mh, bg);
 }
 
 /* ------------------------------------------------------------------ */
@@ -458,9 +386,24 @@ paint(char *reason, addr_t *pcs, int npcs)
   if (left > 110) left = 110;
   int y = sh / 8;
 
-  int face_h = 96;
-  draw_guru(left, y, face_h, PSOGM_FG, PSOGM_BG);
-  y += face_h + ch * 2;
+  // Shift, the system's own mark, from the same include/logo.h the loader
+  // splash and the boot console draw. It replaces Guru, a chamfered face that
+  // lived only here and was drawn from primitives a few lines up this file.
+  //
+  // Guru was an *icon*: a pictogram denoting one state, with a face. The
+  // argument for it was identity -- ":(" is recognisably Microsoft's, and a
+  // crash screen is the single screenshot most likely to leave the machine, so
+  // it is the worst place to be wearing somebody else's face. That argument
+  // holds. It just does not follow that the answer is a second mark. The logo
+  // already signs the system, it is already the thing on the splash the
+  // machine started with, and a reader who has seen it twice before the crash
+  // recognises it faster than a face they have never seen.
+  //
+  // A fixed 128 px rather than scaled: the mask is 128x128 and there is no
+  // resampler here. The face was scalable and that bought nothing -- it was
+  // drawn at one size.
+  gfx_draw_logo(left, y, PSOGM_FG, PSOGM_BG);
+  y += LOGO_H + ch * 2;
 
   // Left-aligned, not centred. Centred text reads as a poster; this is a
   // report, and a report is read down the left edge.

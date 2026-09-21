@@ -39,8 +39,16 @@
 // its own metrics. These start at the bitmap's size because the console has to
 // work from the first panic onwards -- before gfx_font_init() has run there is
 // no font, and 8x16 against font_data is exactly what there always was.
-static int cell_w = 8;
-static int cell_h = 16;
+// The bitmap's own geometry, which is fixed forever: font_data is
+// `uchar[256][16]` and each row is eight bits. Naming it separately from the
+// cell size is not pedantry -- the two were the same number, then one of them
+// started moving, and the code that kept indexing font_data by the moving one
+// read straight off the end of every glyph.
+#define BITMAP_W 8
+#define BITMAP_H 16
+
+static int cell_w = BITMAP_W;
+static int cell_h = BITMAP_H;
 
 #define CHAR_WIDTH  cell_w
 #define CHAR_HEIGHT cell_h
@@ -52,6 +60,7 @@ static struct font *cfont;
 static int          cfont_baseline;
 
 static uint32 blend(uint32 bg, uint32 fg, uint a);
+static void   draw_glyph_px(int x, int y, uint32 cp, uint32 fg, uint32 bg);
 
 // The scanout, as published by whichever driver owns the display. Zeroed until
 // one does, and every entry point checks `fb` before touching memory -- a
@@ -141,20 +150,10 @@ gfx_clear(uint32 color)
 void
 gfx_draw_char(int x, int y, uchar c, uint32 color)
 {
-  // No `c > 127` rejection any more: font_data holds 256 Latin-1 glyphs, and
-  // a uchar cannot index past them.
-  if (!fb) return;
-
-  for (int row = 0; row < CHAR_HEIGHT; row++) {
-    uchar row_data = font_data[c][row];
-    for (int col = 0; col < CHAR_WIDTH; col++) {
-      if (row_data & (0x80 >> col)) {
-        gfx_draw_pixel(x + col, y + row, color);
-      } else {
-        gfx_draw_pixel(x + col, y + row, gfx_bg);
-      }
-    }
-  }
+  // Pixel-positioned rather than on the grid -- the crash screen lays itself
+  // out in pixels because it is a report, not a terminal. Same glyph path as
+  // the grid uses, which it did not used to be; see draw_glyph_px().
+  draw_glyph_px(x, y, c, color, gfx_bg);
 }
 
 void
@@ -246,13 +245,21 @@ gfx_putc(int c, uint32 color)
 // gfx_draw_char paints its background from the file-static gfx_bg, which is
 // right for a console that has one background and wrong for a terminal where
 // every cell carries its own.
-void
-gfx_draw_cell(int col, int row, uint32 cp, uint32 fg, uint32 bg)
+// One glyph, at a pixel position, in a cell-sized box.
+//
+// Both the console grid and the pixel-positioned text in the crash screen come
+// through here, which is the point: they used to be two implementations, and
+// only one of them was updated when the cell size stopped being 8x16.
+// gfx_draw_char() still walked `font_data[c][row]` for `row < CHAR_HEIGHT` --
+// and CHAR_HEIGHT is the *TrueType* cell height now, while font_data has
+// exactly 16 rows per glyph. Every line of PSOGM therefore drew five rows of
+// the *next character's* bitmap underneath itself. It looked like each line
+// had been printed twice.
+static void
+draw_glyph_px(int x, int y, uint32 cp, uint32 fg, uint32 bg)
 {
   if (!fb)
     return;
-
-  int x = col * cell_w, y = row * cell_h;
   if (x < 0 || y < 0 ||
       x + cell_w > (int)scanout.width || y + cell_h > (int)scanout.height)
     return;
@@ -261,11 +268,15 @@ gfx_draw_cell(int col, int row, uint32 cp, uint32 fg, uint32 bg)
   // drawn as a space rather than as the wrong glyph -- `?` was at least honest
   // about being a substitute, and a CP437 picture of something unrelated is
   // not.
+  //
+  // BITMAP_W/H and not cell_w/h: the bitmap's geometry is a property of
+  // font_data, not of whatever the console decided a cell is. They agree
+  // whenever cfont is null, and the assert below is what keeps that true.
   if (!cfont) {
     uchar g = cp < 256 ? (uchar)cp : ' ';
-    for (int r = 0; r < cell_h; r++) {
+    for (int r = 0; r < BITMAP_H; r++) {
       uchar bits = font_data[g][r];
-      for (int c = 0; c < cell_w; c++)
+      for (int c = 0; c < BITMAP_W; c++)
         gfx_draw_pixel(x + c, y + r, (bits & (0x80 >> c)) ? fg : bg);
     }
     return;
@@ -301,6 +312,12 @@ gfx_draw_cell(int col, int row, uint32 cp, uint32 fg, uint32 bg)
       gfx_draw_pixel(px, py, a == 255 ? fg : blend(bg, fg, a));
     }
   }
+}
+
+void
+gfx_draw_cell(int col, int row, uint32 cp, uint32 fg, uint32 bg)
+{
+  draw_glyph_px(col * cell_w, row * cell_h, cp, fg, bg);
 }
 
 // Bring the console typeface up. Called once, early, from the display path.

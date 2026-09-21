@@ -198,14 +198,22 @@ matter more than the feature:
 `kernel/core/panic.c`. The Purple Screen of Guru Meditation. Built around three
 decisions:
 
-**It does not clear the screen.** Whatever was displayed stays, dimmed and
-pushed back, with the report floating over it. A crash screen that wipes the
-display tells you the machine is gone; one that leaves your work visible tells
-you it stopped — which is both truer and much less alarming.
+**It takes the whole screen.** It used to dim what was there and float a panel
+over it, on the argument that a crash screen which wipes the display tells you
+the machine is gone while one that leaves your work visible tells you it
+stopped. That looked good and was wrong: the thing is called a Purple Screen,
+and half a screen of abandoned work behind the report is a distraction at the
+worst possible moment.
 
-**It is not frightening.** No red, no capitals, no "FATAL". A calm sentence, a
-face that is obviously a cartoon, then the facts. Whoever is reading this is
-already having a bad time.
+**It is not frightening.** No red, no capitals, no "FATAL". A calm sentence,
+the Shift mark — the same one the machine drew on the splash it started with —
+then the facts. Whoever is reading this is already having a bad time.
+
+The mark replaced **Guru**, a chamfered face drawn from primitives that lived
+only here. Guru's argument was identity: `:(` is recognisably Microsoft's, and
+a crash screen is the screenshot most likely to leave the machine. That holds.
+What does not follow is that the answer is a *second* mark — see
+[../branding/README.md](../branding/README.md).
 
 **It says considerably more than it needs to.** Everything cheap to collect is
 collected: stop code, fault address, which CPU, which process, how far into the

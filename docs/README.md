@@ -109,7 +109,7 @@ good chance it is in there.
 
 | | |
 |---|---|
-| [README](branding/README.md) | Shift the logo, Guru the icon, SchCotie the mascot: what each is for, the colour rule, and why a raster is committed next to its SVG. |
+| [README](branding/README.md) | Shift, the one mark: what it is for, the colour rule, why an icon and a mascot were removed, and why a raster is committed next to its SVG. |
 
 ## history/ — why it is the way it is
 

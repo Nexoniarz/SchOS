@@ -1,18 +1,29 @@
 # Branding
 
-Three marks, three different jobs. They are not interchangeable and the
-difference is not stylistic.
+One mark.
 
 | | | |
 |---|---|---|
 | **Shift** | *the logo* | An abstract mark. Non-human, non-animal. Signs the system. |
-| **Guru** | *the icon* | A pictogram. Denotes one state. Has a face; has no body. |
-| **SchCotie** | *the mascot* | A character. Has a body, poses and expressions. |
 
-The distinction that decides everything else: **a mascot has to be able to
-do things.** An icon works once, at one size, in one state. A character has to
-work confused, pleased, asleep and from behind — which is why it costs more and
-why it is drawn last.
+There were three. **Guru**, an icon — a pictogram with a face, denoting one
+state — lived on the crash screen and nowhere else. **SchCotie**, a mascot —
+a character with a body, poses and expressions — was a brief and was never
+drawn. Both are gone for now, and may come back.
+
+The reasoning that retired Guru is worth keeping, because it is the argument
+against any second mark. Guru existed to give the crash screen an identity:
+`:(` is recognisably Microsoft's, and a crash screen is the single screenshot
+most likely to leave the machine, so it is the worst place to be wearing
+somebody else's face. That part holds. What does not follow is that the answer
+is a *new* mark. Shift already signs the system, it is already what the machine
+drew on the splash it started with, and a reader who has seen it twice before
+the crash recognises it faster than a face they have never seen.
+
+SchCotie went for a simpler reason: **a mascot has to be able to do things.**
+An icon works once, at one size, in one state. A character has to work
+confused, pleased, asleep and from behind — which is why it costs more, and why
+a brief for one is not worth carrying until somebody is going to draw it.
 
 ---
 
@@ -46,61 +57,8 @@ the kernel's name (**SchIFT**) as a shape.
 - **With or without a wordmark.** Set "SchOS" beside it in **Roboto Bold**,
   which is already in the tree (`ports/Roboto`), already Apache-2.0, and already
   in `NOTICE`.
-- Non-human and non-animal, permanently. The character work belongs to
-  SchCotie; a logo that starts growing a face has taken the mascot's job.
-
-## Guru — the icon
-
-`guru.svg`
-
-The crash face. Mythic rather than cartoon — closer to a temple carving than a
-character — square or nearly so, with an expression that stays in the
-`:(` / `:|` register.
-
-**Purple, and only purple, and only here.** `theme.h` states the rule it
-enforces:
-
-> normal states are calm and dark; only failure is loud. PSOGM keeps the
-> full-bleed purple entirely to itself, which is what makes it mean something.
-
-That purple is `PSOGM_BG #4B1D9A`, and it is deliberately **not** the accent
-`#7C5CFF`. If Guru ever appears in accent violet on a splash, a sticker or a
-README header, the deep purple stops meaning *the machine stopped* — and it is
-the only colour in the system that means anything at all.
-
-So: Guru does not leave the crash screen.
-
-## SchCotie — the mascot
-
-*Not drawn yet.*
-
-A daemon: **the process that works while nobody is watching.** The horns are a
-pun on the word; the meaning is the background job that keeps running after you
-have walked away — which is `schinit` supervising, restarting what dies, awake
-at 3am. Patient and watchful rather than mischievous.
-
-Horns carry **X** — POSIX, Unix, X11 — one substitution reading three ways.
-
-Two constraints that follow from the section above. A thin X is two diagonal
-strokes and dissolves at small sizes, so it wants to be **solid wedges with the
-X notched out as negative space**: the horn silhouette survives downscaling and
-the X appears as you get closer. And it needs a **turnaround** — front, side,
-three-quarter, matching heights on shared construction lines — because a
-character drawn once at one angle only ever works at that angle.
-
-### The licensing point, which is not optional here
-
-**The BSD daemon is copyrighted.** Marshall Kirk McKusick holds it and the terms
-are not a free licence. A character that reads as "Beastie, but purple, with X
-horns" is a derivative-work argument, and this mark would be in every image
-SchOS ships, beside a `NOTICE` file this project has been careful about.
-
-The concept is not the problem. A daemon is a Greek *daimon* and a Unix
-background process — neither is ownable. What belongs to Beastie is the
-execution: the pitchfork, the sneakers, that red, that face, that pose. Horns, a
-tail and a small imp are generic and thousands of years old.
-
-**Draw from the idea. Do not have a picture of Beastie open while you do it.**
+- Non-human and non-animal, permanently. If a character is ever drawn it gets
+  its own mark; a logo that starts growing a face has taken that job.
 
 ---
 
@@ -114,8 +72,18 @@ value it does not already define.
 | `SCH_BG` | `#0C0E13` | Ground. Near-black with a blue cast, because pure black reads as "switched off". |
 | `SCH_FG` | `#E6E8EC` | Primary text |
 | `SCH_DIM` | `#707784` | Secondary |
-| `SCH_ACCENT` | `#7C5CFF` | The one accent. Shift, SchCotie, anything calm. |
-| `PSOGM_BG` | `#4B1D9A` | **Failure only.** Guru's ground and nothing else's. |
+| `SCH_ACCENT` | `#7C5CFF` | The one accent. Shift, and anything calm. |
+| `PSOGM_BG` | `#4B1D9A` | **Failure only.** The crash screen's ground and nothing else's. |
+
+`PSOGM_BG` is deliberately **not** the accent. `theme.h` states the rule it
+enforces:
+
+> normal states are calm and dark; only failure is loud. PSOGM keeps the
+> full-bleed purple entirely to itself, which is what makes it mean something.
+
+If that purple ever appears on a splash, a sticker or a README header, it stops
+meaning *the machine stopped* — and it is the only colour in the system that
+means anything at all.
 
 ## File formats
 
@@ -154,7 +122,6 @@ shift.svg               the logo, in colour
 shift-mask.svg          the same geometry in greys -- see below
 shift-mask.png          rasterised from it, committed on purpose
 uberblock.svg           SchFS
-guru.svg                the crash icon
 superseded-*.png        the old wordmark, kept for reference only
 ```
 
@@ -189,8 +156,8 @@ If either is edited, edit both.
 |---|---|
 | Loader splash | Shift, from `include/logo.h`, shaded per row by `metal()` in `boot/common/ui.c` — silver, not accent. |
 | Kernel console / early boot | Shift, same mask, composited flat in a theme colour by `gfx_draw_logo`. |
-| PSOGM | Guru, drawn from primitives by `draw_guru()` in `kernel/core/panic.c`. Never a bitmap: it scales with the display and costs nothing in the kernel image. |
-| Serial crash report | `:(`, as text. Guru cannot be drawn in ASCII, and a mood marker in a log is not the icon. |
+| PSOGM | Shift, the same mask again, by `gfx_draw_logo()` from `kernel/core/panic.c`. At its native 128 px — there is no resampler in the crash path, and the mark was only ever drawn at one size there anyway. |
+| Serial crash report | `:(`, as text. The mark cannot be drawn in ASCII, and a mood marker in a log is not a mark. |
 | SchFS | **Nowhere yet.** `uberblock.svg` has no consumer; it is waiting for `projects/schfs-linux/` to have a README worth heading. |
 
 One trap, since it has already been stepped in: `boot/common/ui.c` includes
@@ -207,10 +174,8 @@ loader must actually relink**, and that needs `clang` and `lld-link`.
   has registered or defended.
 - **No usage rules for third parties** — nothing says what someone else may do
   with them. Worth writing before anything is published.
-- **SchCotie does not exist.** Everything above it is a brief, not a
-  description.
-- **Guru is drawn but not wired in.** `panic.c` still renders `:(` from
-  primitives, and there is a real argument for keeping it — see the note in that
-  file about being "legible as a mood without being a picture of anything".
+- **There is no icon and no mascot.** Both were removed rather than left
+  half-specified. If either comes back it starts from the argument at the top
+  of this file, not from what used to be here.
 - **No wordmark lockup is specified.** "Roboto Bold beside it" is not a spacing
   rule, a size ratio or a clear-space margin, and it will want to be.

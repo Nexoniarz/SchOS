@@ -55,3 +55,27 @@ only ever seen when something is already wrong, and it quietly rots.
 The serial copy is the one that survives, and it is what `tools/bootcheck.ps1`
 reads. It is also all you get when the panic happens before there is a
 framebuffer. See [[schunix-verify-by-driving-shell]].
+
+
+## 2026-09-21: the face is gone, and a bug it exposed
+
+PSOGM draws **Shift**, the system logo, where the Guru face used to be —
+`gfx_draw_logo()` from `include/logo.h`, the same mask the loader splash and
+the boot console use, at its native 128 px. `draw_guru()` and its geometry
+constants are deleted; so are `docs/branding/guru.svg` and the mascot brief.
+The *name* "Purple Screen of Guru Meditation" stays — that is the Amiga nod,
+which was always a separate thing from the mark.
+
+Taking the screenshot to check it caught a real regression from the TTF
+console work: **`gfx_draw_char()` still indexed the 8x16 bitmap with the
+TrueType cell height.** `font_data` has 16 rows per glyph and `CHAR_HEIGHT`
+became ~21, so every line of PSOGM drew five rows of the *next character's*
+bitmap underneath itself — it looked like each line had been printed twice.
+The grid path (`gfx_draw_cell`) had been updated; this one had not, because
+nothing routine draws pixel-positioned text. Both now go through one
+`draw_glyph_px()`, and the bitmap's own geometry is spelled `BITMAP_W/H` so it
+cannot be confused with a cell size again.
+
+**A crash screen is only checked by looking at it**, and nothing else in the
+system exercises `gfx_text_at`. Screenshot it after any font or console change:
+`echo c > /proc/sysrq`, then a QEMU monitor `screendump`.
