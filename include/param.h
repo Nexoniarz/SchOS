@@ -23,7 +23,7 @@
 #define MSEC_PER_TICK (1000 / HZ)
 
 #define NPROC        128  // maximum number of processes
-#define KSTACKSIZE  4096  // size of per-process kernel stack (increased for x64)
+#define KSTACKSIZE  8192  // per-process kernel stack; see kstacks[] in proc.c
 #define KSTACK_CANARY 0xDEADC0DEDEADC0DEULL  // sentinel at kstack[0], see kstack_check_canary()
 #define NCPU          16  // maximum number of CPUs
 #define NOFILE       128  // open files per process

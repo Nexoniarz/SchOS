@@ -294,6 +294,10 @@ mpmain(void)
 
 void entry32mp(void);
 
+// One scheduler stack per possible CPU. See the note at its use below.
+__attribute__((aligned(PGSIZE)))
+static char apstacks[NCPU][KSTACKSIZE];
+
 // Start the non-boot (AP) processors.
 static void
 startothers(void)
@@ -325,7 +329,17 @@ startothers(void)
       memset(c->local, 0, PGSIZE);
     }
 
-    stack = kalloc();
+    // The AP's scheduler stack. Static rather than kalloc(), for the same
+    // reason and by the same argument as kstacks[] in proc.c -- and here there
+    // was a second, sharper problem: this said `kalloc()` for one page and
+    // then handed the AP `stack + KSTACKSIZE` as its stack top. That was
+    // exactly right for as long as KSTACKSIZE happened to equal PGSIZE, and
+    // silently points a whole page past the allocation the moment it does not.
+    //
+    // This is not a throwaway boot stack. The AP runs mpmain() and then
+    // scheduler() on it for the rest of the machine's life, and takes
+    // interrupts on it whenever no process is current.
+    stack = apstacks[c - cpus];
     *(uint32*)(code-4) = 0x8000; // enough stack to get us to entry64mp
     *(uint32*)(code-8) = v2p(entry32mp);
     *(uint64*)(code-16) = (uint64) (stack + KSTACKSIZE);

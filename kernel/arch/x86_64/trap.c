@@ -160,9 +160,31 @@ trap(struct trapframe *tf)
     // investigation is closed and the underlying kernel bugs are fixed, so
     // the allocator-specific part is gone; the registers stay, since they are
     // useful for any fault.
-    if (tf->trapno == T_GPFLT) {
+    // The full picture, for the two faults that mean something went wrong
+    // *elsewhere* rather than here: a general protection fault, and a jump to
+    // an address no code is ever linked at.
+    //
+    // The second case earns its own dump because of what it catches. A process
+    // executing at rip 0 did not branch there; it was handed a zero and
+    // followed it, and the registers say which one. The same dump on a
+    // *faulting address* below a page caught `addr 0xffffffffffffffea` in
+    // schinitd -- which is -22, which is -EINVAL: a call returned an error and
+    // the caller used it as a pointer. Neither of those is visible from the
+    // one-line report.
+    if (tf->trapno == T_GPFLT || tf->rip < PGSIZE || rcr2() + PGSIZE < PGSIZE * 2) {
       cprintf("  rax=%p rbx=%p rcx=%p rdx=%p rsi=%p rdi=%p rbp=%p rsp=%p\n",
               tf->rax, tf->rbx, tf->rcx, tf->rdx, tf->rsi, tf->rdi, tf->rbp, tf->rsp);
+      cprintf("  cs=%p ss=%p rflags=%p r11=%p tf=%p kstack=%p sz=%p\n",
+              tf->cs, tf->ss, tf->rflags, tf->r11, tf,
+              myproc()->kstack, myproc()->sz);
+      // The top of the user stack -- whatever a `ret` was about to use.
+      cprintf("  ustack:");
+      for (int i = -2; i < 4; i++) {
+        addr_t v;
+        if (fetchaddr(tf->rsp + i * 8, &v) == 0) cprintf(" %p", v);
+        else                                     cprintf(" ????");
+      }
+      cprintf("\n");
     }
     myproc()->killed = 1;
     if(myproc()->killsig == 0)

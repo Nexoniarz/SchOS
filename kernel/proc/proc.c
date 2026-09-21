@@ -24,6 +24,40 @@ struct {
   struct proc proc[NPROC];
 } ptable;
 
+// Kernel stacks, one per ptable slot, statically.
+//
+// **They used to be a single kalloc() page**, and a measurement said that was
+// not enough: painting the stack at allocation and scanning it on every trap
+// put the high-water mark at 3736 of 4096 bytes -- 91%, in netd, inside lwIP's
+// input path. 360 bytes of headroom on a kernel that takes interrupts on the
+// current stack is not headroom. A timer landing at that depth pushes a
+// trapframe and runs trap() straight off the bottom of the page and into
+// whatever kalloc handed out next, which is very often another process's
+// kernel stack.
+//
+// That is a precise match for the symptom that had been written off as a
+// mystery: roughly one shell in four boots died with `trap 14 ... rip 0x0`, a
+// user-mode instruction fetch at address zero, having "jumped" somewhere it
+// never branched to. A process does not corrupt itself into that state; it
+// gets corrupted.
+//
+// The canary at kstack[0] did not catch it, and could not have. It is checked
+// on trap entry and exit, and a frame allocated in one `sub $N, %rsp` can step
+// clean over the bottom eight bytes and write below them without ever touching
+// the canary. It catches slow leaks past the bottom, not one deep call.
+//
+// Static and per-slot rather than a bigger kalloc, because kalloc() hands out
+// exactly one page and there is no contiguous multi-page allocator to ask. A
+// process's ptable slot is fixed for its lifetime, so the stack that belongs
+// to that slot is the natural answer: no allocation to fail, no free to
+// forget, and the one kalloc failure path in allocproc() disappears with it.
+//
+// The cost is NPROC * KSTACKSIZE = 1 MB of BSS, paid at link time. That is
+// what a kernel stack per process costs; it was being paid out of kalloc
+// before, one page at a time, and undercounted.
+__attribute__((aligned(PGSIZE)))
+static char kstacks[NPROC][KSTACKSIZE];
+
 static struct proc *initproc;
 
 int nextpid = 1;
@@ -292,13 +326,13 @@ found:
 
   release(&ptable.lock);
 
-  if((p->kstack = kalloc()) == 0){
-    p->state = UNUSED;
-    return 0;
-  }
-  // Canary at the very bottom of the kstack page: if a deep/nested trap
-  // ever overflows this 4096-byte stack, this is the first thing clobbered.
-  // Checked on every trap()/syscall() entry (kstack_check_canary()).
+  // The stack that belongs to this slot. Cannot fail, which is why there is no
+  // failure branch here any more -- see kstacks[] above.
+  p->kstack = kstacks[p - ptable.proc];
+  // Canary at the very bottom: a slow walk past the end clobbers this first,
+  // and it is checked on every trap()/syscall() entry. It does *not* catch a
+  // single frame large enough to step over it, which is the case kstacks[]
+  // being two pages is there to prevent.
   *(uint64*)(p->kstack) = KSTACK_CANARY;
   sp = p->kstack + KSTACKSIZE;
 
@@ -391,8 +425,7 @@ fork(void)
     return -1;
 
   if((np->pgdir = copyuvm(myproc()->pgdir, myproc()->sz)) == 0){
-    kfree(np->kstack);
-    np->kstack = 0;
+    np->kstack = 0;   // the slot keeps its stack; see kstacks[]
     np->state = UNUSED;
     return -1;
   }
@@ -411,8 +444,7 @@ fork(void)
     if(copy_vma_range(np->pgdir, myproc()->pgdir, myproc()->vma[i].addr,
                        myproc()->vma[i].length, myproc()->vma[i].no_free) < 0){
       freevm(np->pgdir);
-      kfree(np->kstack);
-      np->kstack = 0;
+      np->kstack = 0;   // the slot keeps its stack; see kstacks[]
       np->state = UNUSED;
       return -1;
     }
@@ -667,8 +699,7 @@ waitpid(int pid, int *status, int options)
       if(p->state == ZOMBIE){
         int rpid = p->pid;
         int rstatus = p->xstate;   // copy out before the slot is recycled
-        kfree(p->kstack);
-        p->kstack = 0;
+        p->kstack = 0;   // the slot keeps its stack; see kstacks[]
         // Give back anything shared before freevm() decides it owns the
         // pages. See proc_release_shared() in kernel/sys/sys_mem.c.
         proc_release_shared(p);
@@ -884,8 +915,7 @@ kthread_create(void (*fn)(void), const char *name)
     return -1;
 
   if ((p->pgdir = setupkvm()) == 0) {
-    kfree(p->kstack);
-    p->kstack = 0;
+    p->kstack = 0;   // the slot keeps its stack; see kstacks[]
     p->state = UNUSED;
     return -1;
   }
