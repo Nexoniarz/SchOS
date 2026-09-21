@@ -396,6 +396,7 @@ int             klog_read(uint64 off, char *dst, int n);
 uint64          klog_len(void);
 uint64          klog_prev_bytes(void);
 int             klog_recovered(void);
+int             klog_render_syslog(char *dst, int cap);
 
 // ksym.c -- naming a kernel address. See docs/architecture/debugging.md, D0.
 int             ksym_ready(void);

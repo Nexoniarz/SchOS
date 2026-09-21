@@ -14,6 +14,7 @@
 #include "posix.h"
 #include "uaccess.h"
 #include "errno.h"
+#include "klog.h"   /* KLOG_BYTES, for syslog(2) action 10 */
 
 extern int linux_syscall_map[];
 extern int linux_syscall_map_size;
@@ -126,8 +127,71 @@ sys_uname(void)
 // socket/bind/listen/accept/connect live in sys_net.c now that they do
 // something.
 
-// syslog: kernel logging facility — no-op for user processes.
-addr_t sys_syslog(void) { return 0; }
+// syslog(2) -- what `dmesg` actually calls.
+//
+// This returned 0 for every action, and 0 to action 10 means "the log buffer
+// is zero bytes". So `dmesg` printed nothing, on a system whose boot banner
+// says *"or dmesg once you are in"* and whose entire quiet-boot design is
+// "put the detail in the kernel log and tell them how to read it". The detail
+// was there the whole time -- `cat /proc/kmsg` has always worked -- but the
+// one command anybody would reach for could not see it.
+//
+// dmesg does not read /proc/kmsg. It calls klogctl(10) for the buffer size and
+// klogctl(3) to read, which is this syscall, and a stub that answers 0 is
+// indistinguishable from a machine that logged nothing.
+//
+// Only the actions that mean something here are implemented. The rest say so
+// rather than returning 0: a console log level this kernel does not have is
+// not a request that succeeded.
+#define SYSLOG_CLOSE        0
+#define SYSLOG_OPEN         1
+#define SYSLOG_READ         2
+#define SYSLOG_READ_ALL     3
+#define SYSLOG_CLEAR        5
+#define SYSLOG_SIZE_UNREAD  9
+#define SYSLOG_SIZE_BUFFER 10
+
+addr_t sys_syslog(void)
+{
+    int type, len;
+    addr_t bufaddr;
+
+    argint(0, &type);
+    argaddr(1, &bufaddr);
+    argint(2, &len);
+
+    switch (type) {
+    case SYSLOG_CLOSE:
+    case SYSLOG_OPEN:
+        return 0;                       // genuinely nothing to do, as on Linux
+
+    case SYSLOG_SIZE_BUFFER:
+        return KLOG_BYTES;
+
+    case SYSLOG_SIZE_UNREAD:
+        return (addr_t)klog_len();
+
+    case SYSLOG_READ_ALL: {
+        char *dst;
+
+        if (len < 0)
+            return -EINVAL;
+        if (len == 0 || klog_len() == 0)
+            return 0;
+        if (argptr(1, &dst, len) < 0)
+            return -EFAULT;
+        return (addr_t)klog_render_syslog(dst, len);
+    }
+
+    // Reading destructively needs a per-reader cursor the ring does not carry,
+    // and clearing needs the ring to forget -- which is the one thing it exists
+    // not to do, since its whole purpose is surviving the kernel that wrote it.
+    case SYSLOG_READ:
+    case SYSLOG_CLEAR:
+    default:
+        return -EINVAL;
+    }
+}
 
 // getrandom: fill buffer with pseudo-random bytes.
 addr_t sys_getrandom(void)

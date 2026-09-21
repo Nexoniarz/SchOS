@@ -296,3 +296,95 @@ klog_read(uint64 off, char *dst, int n)
 
   return n;
 }
+
+// Render the ring as syslog(2) records, for dmesg.
+//
+// The ring holds plain readable text -- `[     0.00] e820: ...` -- because it
+// is also what a person reads with `cat /proc/kmsg`, and what PSOGM points at
+// after a crash. syslog(2)'s callers expect Linux's record format, which is
+// the same line with a priority in front:
+//
+//     <6>[     0.00] e820: 1017 MB usable in 8 regions
+//
+// toybox's dmesg parses each line with
+//
+//     sscanf(msg, "<%u>[%llu.%llu] %n", ...) != 3 -> return
+//
+// and *silently drops* anything that does not match. So a working syslog(2)
+// handing back the ring verbatim produced an empty dmesg with no error: every
+// line was parsed, rejected and discarded. Only the `<6>` was missing -- the
+// bracketed timestamp already matches, because scanf skips the leading spaces.
+//
+// Rendering here rather than storing the prefix in the ring: the write path
+// runs in panic context and from every cprintf, and the stored form is read by
+// humans. An ABI detail belongs at the boundary that has the ABI, which is the
+// same rule sigset_from_user() follows one directory over.
+//
+// <6> is KERN_INFO. There are no per-message levels to derive one from, and
+// inventing severity from the text would be a worse lie than a constant.
+int
+klog_render_syslog(char *dst, int cap)
+{
+  uint64 have = klog_len(), off = 0;
+  int out = 0, atline = 1;
+  char chunk[128];
+
+  if (!klog || cap <= 0 || have == 0)
+    return 0;
+
+  // Linux returns the *most recent* `cap` bytes. The prefix makes the output
+  // longer than the source, so find the first whole line that lets the rest
+  // fit: count what a render from `off` would cost, and drop lines from the
+  // front until it does. Whole lines, because half a record is worse to a
+  // parser than a missing one.
+  for (;;) {
+    uint64 scan = off;
+    int need = 0, nl = 1;         // nl: next byte starts a line
+    while (scan < have) {
+      int got = klog_read(scan, chunk, sizeof(chunk));
+      if (got <= 0)
+        break;
+      for (int i = 0; i < got; i++) {
+        if (nl) { need += 3; nl = 0; }
+        need++;
+        if (chunk[i] == '\n') nl = 1;
+      }
+      scan += got;
+    }
+    if (need <= cap || off >= have)
+      break;
+    // Advance past one line.
+    uint64 p = off;
+    int done = 0;
+    while (p < have && !done) {
+      int got = klog_read(p, chunk, sizeof(chunk));
+      if (got <= 0) { off = have; break; }
+      for (int i = 0; i < got; i++) {
+        p++;
+        if (chunk[i] == '\n') { off = p; done = 1; break; }
+      }
+      if (!done) off = p;
+    }
+    if (!done && off >= have)
+      break;
+  }
+
+  while (off < have && out < cap) {
+    int got = klog_read(off, chunk, sizeof(chunk));
+    if (got <= 0)
+      break;
+    for (int i = 0; i < got && out < cap; i++) {
+      if (atline) {
+        if (out + 3 > cap)
+          return out;             // never emit half a prefix
+        dst[out++] = '<'; dst[out++] = '6'; dst[out++] = '>';
+        atline = 0;
+      }
+      dst[out++] = chunk[i];
+      if (chunk[i] == '\n')
+        atline = 1;
+    }
+    off += got;
+  }
+  return out;
+}
