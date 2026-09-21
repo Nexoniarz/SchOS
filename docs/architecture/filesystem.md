@@ -269,6 +269,16 @@ both need the `..` fixup and the ancestor-loop check that are not written.
   a deadlock rather than a wrong answer.
 - **`rename()` does not move directories**, and will not replace one. `EISDIR`
   either way.
+- **No named pipes.** `mkfifo()` does not fail — it *succeeds* and produces a
+  character device, because `mknod()` turns `S_IFIFO` into a `T_DEV` and keeps
+  the major/minor. `ls -l` shows `crw-rw-rw- 438, 0` where a `p` belongs, and
+  nothing written to it comes back out. Succeeding wrongly is worse than
+  refusing: the zsh port was configured with `zsh_cv_sys_fifo=yes` on the
+  strength of it, and process substitution failed at the point of use rather
+  than being reported as unavailable.
+- **No `/dev/fd`, and no `/proc/self`.** A process cannot reach its own open
+  descriptors by path. `<(cmd)` needs one or the other — zsh now knows it has
+  neither and says so.
 - **No `AF_UNIX` socket inodes.** Socket names live in a table in
   `kernel/net/unix.c`, so `bind()` creates nothing that can be `stat()`ed or
   `unlink()`ed.

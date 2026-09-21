@@ -113,6 +113,25 @@ ZSH_LIBS     := -lncursesw $(MUSL)/lib/libc.a $(LIBGCC) $(MUSL)/lib/libc.a \
 #
 # The cruel part: autoconf's own cross-compilation default for this one is
 # `yes`. Leaving the line out entirely would have been correct.
+#
+# Two more in this block claimed capabilities SchOS does not have, found by
+# checking the rest after the one above. Both were `yes`, and both are facts
+# that can simply be measured on the running system:
+#
+#   zsh_cv_sys_path_dev_fd   /dev/fd and /proc/self/fd do not exist. Telling
+#                            zsh otherwise made `<(cmd)` fail at the point of
+#                            use with `cat: /dev/fd/11: No such file or
+#                            directory`, which reads as a broken command
+#                            rather than an unimplemented feature.
+#
+#   zsh_cv_sys_fifo          mkfifo() "succeeds" and produces a *character
+#                            device*: the kernel's mknod turns S_IFIFO into a
+#                            T_DEV, so `ls -l` shows `crw-rw-rw- 438, 0`, and
+#                            nothing written to it comes back out. Named pipes
+#                            are not implemented.
+#
+# With both `no`, zsh knows it cannot do process substitution and says so,
+# which is the honest state until FIFOs exist.
 ZSH_CACHE := \
   zsh_cv_shared_environ=yes \
   zsh_cv_shared_tgetent=no \
@@ -120,8 +139,8 @@ ZSH_CACHE := \
   zsh_cv_sys_nis=no \
   zsh_cv_sys_nss=no \
   zsh_cv_func_realpath_accepts_null=yes \
-  zsh_cv_sys_path_dev_fd=/dev/fd \
-  zsh_cv_sys_fifo=yes \
+  zsh_cv_sys_path_dev_fd=no \
+  zsh_cv_sys_fifo=no \
   zsh_cv_sys_killesrch=yes \
   zsh_cv_sys_signal_handler=void \
   zsh_cv_prog_tcsetpgrp=yes \
