@@ -5,6 +5,7 @@
 #include "syscall.h"
 #include "uaccess.h"
 #include "errno.h"
+#include "posix.h"   /* SIG_BLOCK, SIG_UNBLOCK, SIG_SETMASK, signal numbers */
 
 // Linux sigset_t puts signal N at bit N-1; kernel-internal masks
 // (pending_signals / signal_mask / deliver_signals) put signal N at bit N.
@@ -44,9 +45,9 @@ sys_sigprocmask(void)
         uint64 uset;
         if (copy_from_user(&uset, setp, sizeof(uset)) == 0) {
             uint64 set = sigset_from_user(uset);
-            if (how == 0)      myproc()->signal_mask |= set;   // SIG_BLOCK
-            else if (how == 1) myproc()->signal_mask &= ~set;  // SIG_UNBLOCK
-            else               myproc()->signal_mask  = set;   // SIG_SETMASK
+            if (how == SIG_BLOCK)        myproc()->signal_mask |= set;
+            else if (how == SIG_UNBLOCK) myproc()->signal_mask &= ~set;
+            else                         myproc()->signal_mask  = set;
         }
     }
     return 0;
@@ -201,10 +202,26 @@ deliver_signals(struct trapframe *tf)
         uint64 *retaddr = (uint64*)uva2ka(myproc()->pgdir, (char*)sp);
         if (!retaddr) continue;
 
-        // mov eax, 15 ; syscall
-        tramp[0] = 0xb8; tramp[1] = 0x0f; tramp[2] = 0x00;
-        tramp[3] = 0x00; tramp[4] = 0x00;
-        tramp[5] = 0x0f; tramp[6] = 0x05;
+        // The return trampoline: `mov eax, <rt_sigreturn> ; syscall`.
+        //
+        // **Which number depends on the process's ABI**, and it used to be
+        // hardcoded to 15. Fifteen is Linux's rt_sigreturn, which is right for
+        // anything musl-linked -- every port, and the shells. It is *native*
+        // syscall 15 for a first-party binary, and native 15 is `open`. So a
+        // handler in any cmd/ program ran, returned into the trampoline, called
+        // open() with the handler's leftover registers as arguments, got
+        // -ENOENT, and carried on executing the bytes after the trampoline --
+        // which are stack, not code.
+        //
+        // See table.inc: SYSCALL(97, 15, rt_sigreturn). syscall_map is the
+        // thing that says which numbering this process speaks.
+        uint32 sret = myproc()->syscall_map ? 15 : SYS_rt_sigreturn;
+        tramp[0] = 0xb8;                            // mov eax, imm32
+        tramp[1] = (uint8)(sret      );
+        tramp[2] = (uint8)(sret >>  8);
+        tramp[3] = (uint8)(sret >> 16);
+        tramp[4] = (uint8)(sret >> 24);
+        tramp[5] = 0x0f; tramp[6] = 0x05;           // syscall
         *retaddr = tramp_addr;
 
         myproc()->pending_signals &= ~(1ULL << sig);

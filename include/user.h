@@ -113,6 +113,10 @@ int pipe2(int*, int);
 int clock_gettime(int, void*);
 int getppid(void);
 int rt_sigaction(int, void*, void*, uint64);
+// The syscall, not glibc's wrapper: the argument is a pointer to one 64-bit
+// sigset with signal N at bit N-1, which is Linux's layout and not the
+// kernel's internal one. Returns -EINTR always, as sigsuspend must.
+int rt_sigsuspend(const uint64 *mask);
 int mount(const char *src, const char *tgt, const char *fstype, uint64 flags, void *data);
 
 // Directory reading. The kernel has had getdents64 since the Linux ABI landed,

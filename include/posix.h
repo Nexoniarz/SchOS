@@ -347,6 +347,14 @@ struct statfs {
 #define SIGBUS    7
 #define SIGFPE    8
 #define SIGKILL   9
+// sigprocmask(2)'s `how`. Linux's values. The kernel has always implemented
+// these -- sys_sigprocmask() branches on 0, 1 and 2 with the names in comments
+// -- but never named them, so anything outside the kernel had to spell the
+// number and hope it had the right one.
+#define SIG_BLOCK    0
+#define SIG_UNBLOCK  1
+#define SIG_SETMASK  2
+
 #define SIGUSR1  10
 #define SIGSEGV  11
 #define SIGUSR2  12

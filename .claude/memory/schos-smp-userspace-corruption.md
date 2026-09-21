@@ -85,3 +85,24 @@ Rebuilding between runs dominates the clock. Build both variants once, save
 restore-and-boot. Faults land during boot (six tty shells exec'ing at once), so
 a 40-second timeout is enough — no typed input needed. `-smp 4` roughly doubles
 the rate over `-smp 2`.
+
+
+## Found while here: `$(command substitution)` hangs every shell
+
+Unrelated to the above and **still open**. `X=$(echo hi)` never returns, in zsh
+*and* mksh, on 1 CPU and on 4, interactive and not, with `set +m`. Pipelines,
+subshells, background jobs and foreground externals are all fine.
+
+Ruled out: `setpgid` (real now), SMP, job control, zsh specifically, and the
+kernel's SIGCHLD/sigsuspend contract — `cmd/sigtest` proves that one and passes
+all eight checks. A full syscall trace of a hang has every return value
+correct.
+
+The contradiction is at `Src/jobs.c:1569`: zsh's `waitforpid()` ends its loop
+on `ESRCH` from `kill(pid, 0)`, and the trace shows that `kill` returning ESRCH
+with the loop entered anyway. Next step is a musl-linked probe that does
+`fork; let the handler reap; kill(pid,0); print errno` — everything upstream of
+that line is known good.
+
+Documented in full at `docs/history/kernel.md` section 7, which is where to
+start.
