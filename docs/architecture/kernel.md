@@ -237,6 +237,14 @@ allocation over 8 MB mapped straight into a neighbouring live mapping.
 
 ## What it does not do
 
+- **`ru_stime` is effectively always zero.** CPU time is sampled at the timer
+  tick and split on the interrupted privilege level, but `MSR_SFMASK` includes
+  `FL_IF`, so `SYSCALL` clears interrupts and no tick can land while a process
+  is inside a syscall. User time is real and discriminates properly — a busy
+  loop reports 97%, `sleep 2` reports 0% — but kernel time needs TSC deltas
+  closed and reopened around every `sched()`, which is scheduler accounting
+  rather than sampling, and is not written.
+
 - **No slab allocator.** One page at a time, and every subsystem's fixed-size
   table is a consequence. This is the single change that would most improve the
   rest of the kernel.

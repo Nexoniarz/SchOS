@@ -536,7 +536,7 @@ void            scheduler(void) __attribute__((noreturn));
 void            sched(void);
 void            sleep(void*, struct spinlock*);
 int             wait(void);
-int             waitpid(int, int*, int);
+int             waitpid(int, int*, int, uint64*, uint64*);
 void            wakeup(void*);
 void            yield(void);
 void            sinit(void);

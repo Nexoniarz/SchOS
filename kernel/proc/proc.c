@@ -310,6 +310,7 @@ found:
   memset(p->sig_handler, 0, sizeof(p->sig_handler));
   memset(p->sig_restorer, 0, sizeof(p->sig_restorer));
   p->pending_signals = 0;
+  p->utime = p->stime = p->cutime = p->cstime = 0;
   p->signal_mask = 0;
   p->in_signal = 0;
   p->sigsusp_oldmask = 0;
@@ -659,7 +660,7 @@ exit(int status)
 int
 wait(void)
 {
-  return waitpid(-1, 0, 0);
+  return waitpid(-1, 0, 0, 0, 0);
 }
 
 // waitpid(2)/wait4(2) proper: a specific pid (-1 = any child, matching
@@ -676,7 +677,7 @@ wait(void)
 // this kernel can't wake for a real SIGCHLD (no signal delivery), so it
 // silently retried forever: a real, low-CPU hang with no error printed.
 int
-waitpid(int pid, int *status, int options)
+waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
 {
   struct proc *p;
   int havekids;
@@ -699,6 +700,16 @@ waitpid(int pid, int *status, int options)
       if(p->state == ZOMBIE){
         int rpid = p->pid;
         int rstatus = p->xstate;   // copy out before the slot is recycled
+        // RUSAGE_CHILDREN: the child's own time *and* whatever it had already
+        // reaped, which is what makes the total transitive down a whole tree
+        // of processes rather than one generation deep.
+        myproc()->cutime += p->utime + p->cutime;
+        myproc()->cstime += p->stime + p->cstime;
+        // wait4()'s fourth argument wants the *child's* usage, not the
+        // parent's running total, so it has to be read here -- three lines
+        // further down the slot is UNUSED and these are zero.
+        if (ut) *ut = p->utime + p->cutime;
+        if (st) *st = p->stime + p->cstime;
         p->kstack = 0;   // the slot keeps its stack; see kstacks[]
         // Give back anything shared before freevm() decides it owns the
         // pages. See proc_release_shared() in kernel/sys/sys_mem.c.
@@ -1317,6 +1328,11 @@ proc_snapshot(int idx, struct procinfo *out)
     out->state = p->state;
     out->sz    = p->sz;
     out->killed = p->killed;
+    out->ctty   = p->ctty;
+    out->utime  = p->utime;
+    out->stime  = p->stime;
+    out->cutime = p->cutime;
+    out->cstime = p->cstime;
     safestrcpy(out->name, p->name, sizeof(out->name));
     safestrcpy(out->exe, p->exe, sizeof(out->exe));
     release(&ptable.lock);

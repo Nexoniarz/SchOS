@@ -166,6 +166,9 @@ struct procinfo {
   int    state;             // enum procstate
   uint64 sz;
   int    killed;
+  int    ctty;              // controlling terminal, 1-based; 0 = none
+  uint64 utime, stime;      // CPU time in ticks, this process
+  uint64 cutime, cstime;    // and its reaped children
   char   name[16];
   char   exe[64];           // full path, for /proc/<pid>/exe
 };
@@ -212,6 +215,16 @@ struct proc {
   // everything. See include/ioperm.h.
   struct ioport_range ioport[NIOPORT];
   int nioport;
+
+  // CPU time, in timer ticks, charged by trap() at each tick to whoever was
+  // running. utime/stime split on the interrupted privilege level -- cs & 3 --
+  // which is the only information the tick carries about what it interrupted.
+  //
+  // cutime/cstime accumulate *reaped* children, and only reaped ones: that is
+  // what RUSAGE_CHILDREN means, and it is why they are rolled up in wait()
+  // rather than in exit(). A child still running has not contributed yet.
+  uint64 utime, stime;
+  uint64 cutime, cstime;
 
   uint64 signal_mask;
   uint64 pending_signals;

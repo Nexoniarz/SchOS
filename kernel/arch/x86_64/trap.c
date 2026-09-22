@@ -90,6 +90,26 @@ trap(struct trapframe *tf)
       wakeup(&ticks);
       release(&tickslock);
     }
+    // Charge the tick to whoever it interrupted. Every CPU does this, not just
+    // CPU 0 -- the global clock advances once, but the *work* happened on
+    // whichever processor was running that process.
+    //
+    // The split is by the interrupted privilege level, because that is the
+    // only thing the tick knows about what it interrupted. It is sampling, not
+    // measurement, which is what Linux does too and why these are ticks rather
+    // than microseconds.
+    //
+    // **stime is therefore almost always zero here, and that is structural.**
+    // MSR_SFMASK includes FL_IF (see syscallinit), so SYSCALL clears interrupts
+    // and nothing re-enables them for the duration -- a timer tick cannot land
+    // while a process is executing a syscall. The only ticks that ever reach
+    // the `else` are ones that arrive in a nested trap. Charging real system
+    // time needs TSC deltas closed and reopened around every sched(), which is
+    // scheduler accounting rather than sampling, and is not written.
+    if(myproc()){
+      if((tf->cs & 3) == DPL_USER) myproc()->utime++;
+      else                         myproc()->stime++;
+    }
     // Debug registers are per-CPU, and there is no general IPI here, so this
     // is how a watchpoint armed on one processor reaches the others: each
     // notices the table's generation has moved and reloads. One comparison

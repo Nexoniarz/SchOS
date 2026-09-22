@@ -175,14 +175,28 @@ gen_pid_stat(struct sb *s, const struct procinfo *pi)
   sbputi(s, pi->pgid);   // 5  pgrp
   sbputc(s, ' ');
   sbputi(s, pi->sid);    // 6  session
-  sbputs(s, " 0 -1 0"); // 7 tty_nr, 8 tpgid, 9 flags
+  // 7 tty_nr. Linux's dev_t: major 12 bits above minor's 8. /dev/ttyN is
+  // major 1, minor 10+N in devfs, so a process whose ctty is 1 reports
+  // (1 << 8) | 11. This was hardcoded 0, and that is why plain `ps` printed a
+  // header and nothing else: ps with no arguments shows only the processes on
+  // *this* terminal, and nothing could ever match. `ps -e` always worked.
+  sbputc(s, ' ');
+  sbputi(s, pi->ctty ? ((1 << 8) | (10 + pi->ctty)) : 0);
+  sbputs(s, " -1 0"); // 8 tpgid, 9 flags
 
-  // 10..17: minflt cminflt majflt cmajflt utime stime cutime cstime.
-  // No per-process accounting yet, so these are honestly zero rather than
-  // invented -- a fabricated CPU time is worse than none, because top would
-  // draw a plausible graph of a number nobody measured.
-  for (i = 0; i < 8; i++)
+  // 10..13: minflt cminflt majflt cmajflt. There is no fault accounting, and
+  // a fabricated number is worse than none -- top would draw a plausible graph
+  // of something nobody measured.
+  for (i = 0; i < 4; i++)
     sbputs(s, " 0");
+
+  // 14..17: utime stime cutime cstime, in ticks, which is the unit the field
+  // is defined in. These were zero too, which is why `ps` and `top` showed
+  // 00:00:00 for everything no matter how long it had been running.
+  sbputc(s, ' '); sbputi(s, (int64)pi->utime);
+  sbputc(s, ' '); sbputi(s, (int64)pi->stime);
+  sbputc(s, ' '); sbputi(s, (int64)pi->cutime);
+  sbputc(s, ' '); sbputi(s, (int64)pi->cstime);
 
   sbputs(s, " 20 0 1 0 0 ");  // priority nice num_threads itrealvalue starttime
   sbputi(s, (int64)pi->sz);   // 23 vsize, in bytes
@@ -275,6 +289,27 @@ procfs_iload(struct inode *ip)
     ip->type = T_DIR;
     ip->size = 0;
     ip->nlink = 2;
+    return;
+  }
+
+  // /proc/<pid>/exe is a symlink, as it is on Linux.
+  //
+  // It was a regular file holding the path as text, which reads the same from
+  // `cat` and is wrong to everything that matters: readlink() refused it with
+  // EINVAL, and `ps -o comm` -- which readlinks it -- fell back to the process
+  // name in brackets and printed `[init]` for everything.
+  //
+  // This one file has to report a real size, and every other procfs file
+  // deliberately reports zero. readlink(2) bounds its copy by ip->size, so a
+  // symlink whose size is 0 resolves to the empty string -- which is worse
+  // than the regular file was, because it looks like it worked. Generating it
+  // here costs one small render per stat() of one file.
+  if (!INO_IS_GLOBAL(ino) && INO_FILE(ino) == PF_EXE) {
+    char path[64];
+    int len = gen_file(ino, path, sizeof(path));
+    ip->type = T_SYMLINK;
+    ip->size = len > 0 ? (uint64)len : 0;
+    ip->nlink = 1;
     return;
   }
 
