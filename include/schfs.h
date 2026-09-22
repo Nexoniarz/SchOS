@@ -293,6 +293,11 @@ _Static_assert(__builtin_offsetof(struct schfs_uberblock, next_objectid) == 72,
 #define SCHFS_T_DIR      2
 #define SCHFS_T_DEV      3
 #define SCHFS_T_SYMLINK  4
+// A bound AF_UNIX socket. A *compat* addition by the rule above: a driver that
+// does not know this value maps it to SCHFS_T_FILE and sees a zero-length
+// regular file, which is harmless -- nothing goes stale and nothing becomes
+// unreadable, so it needs no feature flag.
+#define SCHFS_T_SOCK     5
 
 struct schfs_inode {
     uint64_t size;

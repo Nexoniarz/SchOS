@@ -164,6 +164,10 @@ uint            tree_expand(struct inode *ip, uint off);
 void            tree_search(struct inode* dp, char* name, uint* poff, struct dirent* de,uint add);
 void            build_dir_tree(struct inode* dp,uint64 pinum);
 struct inode*   divesymlink(struct inode *);
+// A socket node for AF_UNIX bind(2), and unlink by path for the failure that
+// follows it. See the notes on each in kernel/sys/sys_fs.c.
+struct inode*   create_sock(char *path);
+int             unlink_path(char *path);
 void            readsb(int dev, struct superblock *sb);
 
 // pci.c -- bus enumeration. Drivers that need to *find* their hardware use
@@ -469,10 +473,10 @@ int             sockwrite(struct socket*, char*, int);
 // The same two, carrying descriptors. See kernel/net/unix.c.
 int             sockread_fds(struct socket*, char*, int, struct file**, int*);
 int             sockwrite_fds(struct socket*, char*, int, struct file**, int);
-int             sockbind(struct socket*, const char *path);
+int             sockbind(struct socket*, const char *path, uint dev, uint64 ino);
 int             socklisten(struct socket*, int backlog);
 struct socket*  sockaccept(struct socket*);
-int             sockconnect(struct socket*, const char *path);
+int             sockconnect(struct socket*, uint dev, uint64 ino);
 int             sockreadable(struct socket*);
 int             sock_hup(struct socket*);
 int             sock_shutdown(struct socket*, int how);

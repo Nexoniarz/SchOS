@@ -4,12 +4,20 @@
 #include "types.h"
 #include "user.h"
 
-extern void _xv6_exit(void);
+// The raw syscall. It takes the status in %rdi, and both callers below must
+// pass one: this declaration used to be `void _xv6_exit(void)`, so the status
+// was whatever the caller happened to leave in that register. Every program
+// that ended with a bare exit() reported a random number, which is why
+// `if socktest; then` could not work for any of them.
+extern void _xv6_exit(int status);
 
+// exit(void) in this library means exit(0). A program that wants to report
+// something returns it from main -- lib/start.S passes that through now -- or
+// calls exit_group(n).
 void
 exit(void)
 {
-    _xv6_exit();
+    _xv6_exit(0);
     for (;;);
 }
 
@@ -84,7 +92,9 @@ memcmp(const void *a, const void *b, unsigned long n)
 void
 __stack_chk_fail(void)
 {
-    _xv6_exit();
+    // A smashed stack is not a successful run. 134 is what a shell reports for
+    // SIGABRT, which is the nearest true thing this can say.
+    _xv6_exit(134);
     for (;;);
 }
 

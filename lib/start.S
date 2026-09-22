@@ -39,6 +39,18 @@ _start:
     andq    $-16, %rsp
 
     callq   main                /* main(%rdi = argc, %rsi = argv) */
-    callq   exit                /* exit() is noreturn, but be certain */
+
+    /* main's return value is the exit status, and it used to be thrown away.
+     *
+     * sys_exit() reads the status from %rdi, and nothing put it there -- so
+     * every first-party program exited with whatever happened to be in that
+     * register, and `if socktest; then` could not work for any of them. The
+     * test suites all end in `return failures ? 1 : 0` and none of it reached
+     * the shell.
+     *
+     * %eax, not %rax: the status is the low eight bits, and a `return 0` from
+     * a C function leaves only %eax defined. */
+    movl    %eax, %edi
+    callq   exit_group          /* noreturn, but be certain */
 1:  hlt
     jmp     1b

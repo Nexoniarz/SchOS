@@ -52,6 +52,7 @@ struct linux_stat {
 #define LINUX_S_IFCHR  0020000
 #define LINUX_S_IFREG  0100000
 #define LINUX_S_IFLNK  0120000
+#define LINUX_S_IFSOCK 0140000
 
 // Linux's dev_t: 12 bits of major and 8 of minor packed into the low 32, with
 // the overflow of each above that. Spelled out in full rather than as
@@ -87,6 +88,7 @@ stati_linux(struct inode *ip, struct linux_stat *st)
     case T_DIR:     type_bits = LINUX_S_IFDIR; perm_bits = 0755; break;
     case T_DEV:     type_bits = LINUX_S_IFCHR; perm_bits = 0666; break;
     case T_SYMLINK: type_bits = LINUX_S_IFLNK; perm_bits = 0777; break;
+    case T_SOCK:    type_bits = LINUX_S_IFSOCK; perm_bits = 0755; break;
     default:        type_bits = LINUX_S_IFREG; perm_bits = (ip->rwmode & 2) ? 0755 : 0555; break;
     }
     st->st_mode = type_bits | perm_bits;
@@ -812,28 +814,60 @@ bad_link:
 // is the standard shape -- and against -1/EPERM every such test took the
 // complaining branch. zsh saving its history is one of them, and it went on
 // reporting a failure after the history had in fact been written.
-addr_t sys_unlink(void)
+// A socket node, for bind(2).
+//
+// create() is static because everything that creates a file is in this file;
+// AF_UNIX bind is the one exception, and it gets a named door rather than
+// create() being exported -- the difference matters, because `create` with an
+// arbitrary type is a much bigger thing to hand out than "make me a socket".
+//
+// Returns a locked inode, like create() does.
+struct inode *
+create_sock(char *path)
+{
+    return create(path, T_SOCK, 0, 0);
+}
+
+// The body of unlink(2), by path. Factored out so that a failed bind can take
+// its own node back out without going through the syscall entry, and so there
+// is one implementation of what unlink means rather than two.
+//
+// The caller brackets this with begin_op()/end_op(), the same as sys_unlink.
+int
+unlink_path(char *path)
 {
     struct inode *ip, *dp;
-    char name[DIRSIZ], *path;
+    char name[DIRSIZ];
     uint off;
     int err = EPERM;
-    if (argstr(0, &path) < 0) return -EFAULT;
-    begin_op();
-    if (!(dp = nameiparent(path, name))) { end_op(); return -ENOENT; }
+
+    if (!(dp = nameiparent(path, name))) return -ENOENT;
     ilock(dp);
-    // "." and ".." are refused by name, which is what POSIX asks for.
-    if (namecmp(name, ".") == 0 || namecmp(name, "..") == 0) { err = EINVAL; goto bad_unlink; }
-    if (!(ip = dirlookup(dp, name, &off))) { err = ENOENT; goto bad_unlink; }
+    if (namecmp(name, ".") == 0 || namecmp(name, "..") == 0) { err = EINVAL; goto bad; }
+    if (!(ip = dirlookup(dp, name, &off))) { err = ENOENT; goto bad; }
     ilock(ip);
     if (ip->nlink < 1) panic("unlink: nlink < 1");
-    if (ip->type == T_DIR && dirempty(ip) != 1) { iunlockput(ip); err = ENOTEMPTY; goto bad_unlink; }
-    if (dirunlink(dp, name, off) < 0) { iunlockput(ip); err = EIO; goto bad_unlink; }
+    if (ip->type == T_DIR && dirempty(ip) != 1) { iunlockput(ip); err = ENOTEMPTY; goto bad; }
+    if (dirunlink(dp, name, off) < 0) { iunlockput(ip); err = EIO; goto bad; }
     if (ip->type == T_DIR) { dp->nlink--; iupdate(dp); }
     iunlockput(dp); ip->nlink--; iupdate(ip); iunlockput(ip);
-    end_op(); return 0;
-bad_unlink: iunlockput(dp); end_op(); return -err;
+    return 0;
+bad:
+    iunlockput(dp);
+    return -err;
 }
+
+addr_t sys_unlink(void)
+{
+    char *path;
+    int r;
+    if (argstr(0, &path) < 0) return -EFAULT;
+    begin_op();
+    r = unlink_path(path);
+    end_op();
+    return r;
+}
+
 
 addr_t sys_exec(void)
 {

@@ -133,12 +133,12 @@ alloc_locked(int type)
 
 // Find a socket listening on this name. Caller holds stab.lock.
 static struct socket *
-find_listener(const char *name)
+find_listener_ino(uint dev, uint64 ino)
 {
   struct socket *s;
 
   for(s = stab.sock; s < stab.sock + NSOCK; s++)
-    if(s->state == SS_LISTENING && strncmp(s->name, name, UNIX_PATH_MAX) == 0)
+    if(s->state == SS_LISTENING && s->bind_dev == dev && s->bind_ino == ino)
       return s;
   return 0;
 }
@@ -656,11 +656,22 @@ sockpair(struct socket **pa, struct socket **pb)
   return 0;
 }
 
+// bind(2) for AF_UNIX. The caller has already created the filesystem node and
+// hands over its identity; see sys_bind() in kernel/sys/sys_net.c for why the
+// creation lives there and not here.
+//
+// The name used to live only in this table, so `bind()` created nothing --
+// there was no file to stat(), no `s` in `ls -l`, and nothing to unlink. A
+// Wayland client finds its compositor by bind()ing a real path, and
+// libwayland locks the file beside it; a name table can express neither.
+//
+// **The node is a marker, not the binding.** It holds no data. What makes a
+// socket findable is that connect() resolves the path to an inode and looks
+// for the socket bound to *that inode*, so any spelling of the path arrives
+// at the same place -- which a string comparison could never manage.
 int
-sockbind(struct socket *s, const char *path)
+sockbind(struct socket *s, const char *path, uint dev, uint64 ino)
 {
-  struct socket *other;
-
   if(path[0] == '\0')
     return -EINVAL;
 
@@ -669,14 +680,9 @@ sockbind(struct socket *s, const char *path)
     release(&stab.lock);
     return -EINVAL;
   }
-  for(other = stab.sock; other < stab.sock + NSOCK; other++){
-    if(other != s && other->state >= SS_BOUND &&
-       strncmp(other->name, path, UNIX_PATH_MAX) == 0){
-      release(&stab.lock);
-      return -EADDRINUSE;
-    }
-  }
   safestrcpy(s->name, path, UNIX_PATH_MAX);
+  s->bind_dev = dev;
+  s->bind_ino = ino;
   s->state = SS_BOUND;
   release(&stab.lock);
   return 0;
@@ -753,8 +759,11 @@ sockaccept(struct socket *s)
   return c;
 }
 
+// connect(2) for AF_UNIX. The listener is the socket bound to the inode the
+// path resolved to -- the caller did the resolving, for the same reason
+// sockbind() does not create the node.
 int
-sockconnect(struct socket *s, const char *path)
+sockconnect(struct socket *s, uint dev, uint64 ino)
 {
   struct socket *srv, *peer;
 
@@ -763,7 +772,7 @@ sockconnect(struct socket *s, const char *path)
     release(&stab.lock);
     return -EINVAL;
   }
-  srv = find_listener(path);
+  srv = find_listener_ino(dev, ino);
   if(srv == 0){
     release(&stab.lock);
     return -ECONNREFUSED;

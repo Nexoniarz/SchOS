@@ -97,11 +97,17 @@ carries `shmid` and a `no_free` flag for pages that are not ours to release).
 The general answer — a page cache, and writable `MAP_SHARED` of a real file —
 stays owed. It is a larger project and nothing on this plan needs it.
 
-### 3. `AF_UNIX` sockets in the filesystem namespace
+### 3. `AF_UNIX` sockets in the filesystem namespace — **done**
 
 Clients find a Wayland compositor by `bind()`ing `$XDG_RUNTIME_DIR/wayland-0` as
 a real path, and libwayland `flock()`s the lock file beside it. A name table can
 express neither.
+
+`bind()` creates a `T_SOCK` node and `connect()` resolves the path and matches
+the socket bound to **that inode** — not to a string, which is what made two
+spellings of one path miss each other. `ls -l` shows `srwxr-xr-x`, `stat()`
+reports `S_IFSOCK`, and `unlink()` removes it. Asserted by `cmd/socktest`,
+section 15. `flock()` is still not implemented; see below.
 
 `kernel/net/unix.c`'s own header comment already predicted this:
 
@@ -159,3 +165,7 @@ These belong in `bootcheck` as a new switch, following the `-Sock` model.
 - **`SO_*` coverage is the two options named**, not the full set.
 - **No credential passing** (`SCM_CREDENTIALS`) — only descriptors. Nothing on
   this plan needs it, and a compositor that wants to know who connected will.
+- **No `flock()`.** libwayland locks `wayland-0.lock` beside the socket to stop
+  two compositors claiming one display. The socket itself is now a real path,
+  so the lock file can be created and opened; what is missing is the advisory
+  lock, which is a separate mechanism and has no other caller yet.

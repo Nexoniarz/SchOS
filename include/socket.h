@@ -309,7 +309,21 @@ struct socket {
   // wants a struct socket.
   void *inet;
 
-  char  name[UNIX_PATH_MAX];    // the bound path, for a listener
+  char  name[UNIX_PATH_MAX];    // the bound path, for a listener and getsockname
+  // The filesystem node bind() created, by identity rather than by name.
+  //
+  // Matching on the *path string* was what made these sockets invisible to the
+  // filesystem: two spellings of one path missed each other, a relative path
+  // never matched an absolute one, and there was nothing to stat() or
+  // unlink(). An inode is the thing a path resolves *to*, so connect() can
+  // walk the path however it likes and still arrive at the same socket.
+  //
+  // bind_dev 0 means "no node": a socket bound before this existed, or one
+  // whose file has been unlinked. The socket stays bound and stays usable by
+  // anyone already connected; it is simply no longer findable, which is
+  // exactly what Linux does.
+  uint   bind_dev;
+  uint64 bind_ino;
 
   // A connected socket's peer. Writing to a socket appends to the *peer's*
   // buffer, which is what makes one buffer per socket enough for a

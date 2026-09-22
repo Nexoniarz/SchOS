@@ -1203,6 +1203,7 @@ kp_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
   kp_puts(c->buf, c->cap, c->len,
           type == SCHFS_T_DIR ? "dir     " :
           type == SCHFS_T_SYMLINK ? "symlink " :
+          type == SCHFS_T_SOCK    ? "socket  " :
           type == SCHFS_T_DEV ? "dev     " : "file    ");
   for (unsigned i = 0; i < namelen && *c->len < c->cap - 1; i++)
     c->buf[(*c->len)++] = name[i];

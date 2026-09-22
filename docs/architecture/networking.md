@@ -170,11 +170,41 @@ two-object locking needs an ordering rule every path obeys or it deadlocks.
 Worse, the wakeup races are subtle — a reader testing `peer_closed` under its own
 lock while the closer sets it under the peer's has no interlock at all.
 
-**Names live in a table here, not in the filesystem.** Binding creates no
-directory entry. The table gives the behaviour that matters — a client finds a
-server by a name agreed in advance — and what is lost is `ls -l` showing an `s`,
-and `unlink()` of a socket path working. Both want a VFS change rather than a
-socket change.
+**A bound socket is a file.** `bind()` creates a `T_SOCK` node at the path, and
+`connect()` resolves the path and looks for the socket bound to **that inode**.
+
+Matching on the inode rather than on the path *string* is the part that
+matters. The name used to live only in this table, so two spellings of one path
+missed each other, a relative path never matched an absolute one, and there was
+nothing to `stat()` or `unlink()`. An inode is the thing a path resolves *to* —
+so `connect()` can walk the path however it likes and still arrive at the same
+socket, which is precisely what a string comparison could never do.
+
+```
+# ls -l /tmp
+srwxr-xr-x 1 root root 0 2026-09-22 08:04 socktest
+```
+
+The node is a **marker, not the binding**. It holds no data, and the live
+association is in this table. So a socket file left behind by a crash is what
+Linux leaves behind: a dead file that `connect()` refuses until something binds
+to it again. Conversely, `unlink()`ing a live socket's path does not disturb
+anyone already connected — the socket simply stops being findable.
+
+`EADDRINUSE` comes from the *directory*, not from a scan of this table, and
+that is deliberate: a stale socket file has to refuse a rebind for the same
+reason a running server's does, or two servers both believe they own it. The
+consequence is the one every real server already handles — `unlink()` before
+`bind()`, which `cmd/socktest` now does too.
+
+The creation lives in `sys_bind()` rather than here, because that is the layer
+with both: `kernel/net/unix.c` knows about sockets and has no business calling
+`create()`.
+
+**`flock()` is still missing.** libwayland locks `wayland-0.lock` beside the
+socket so that two compositors cannot claim one display. The lock file can be
+created and opened now that paths are real; the advisory lock itself is a
+separate mechanism with no other caller yet.
 
 ### Descriptor passing
 

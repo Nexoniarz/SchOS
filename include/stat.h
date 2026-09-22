@@ -6,6 +6,13 @@
 #define T_DEV  3   // Device
 #define T_SYMLINK 4   // Divesymlink
 #define T_EXTENT  5   // bmap & itrunc
+// A bound AF_UNIX socket. The node is a *marker*: it is what makes a socket
+// findable by path, stat()able and unlink()able, and it holds no data. The
+// live binding lives in kernel/net/unix.c and is matched by (dev, inum), not
+// by this node's contents -- so a socket file left behind by a crash is
+// exactly what Linux leaves behind, a dead file that connect() refuses until
+// something binds to it again.
+#define T_SOCK    6
 
 struct stat {
   int32  type;      // File type (T_DIR, T_FILE, or T_DEV)

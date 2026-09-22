@@ -19,6 +19,7 @@
 #include "fs.h"
 #include "spinlock.h"
 #include "sleeplock.h"
+#include "stat.h"
 #include "file.h"
 #include "posix.h"
 #include "syscall.h"
@@ -241,7 +242,46 @@ SYSCALL_DEFINE(bind)
 
     if ((r = fetch_sun_path(uaddr, ulen, path)) < 0)
         return r;
-    return sockbind(s, path);
+
+    // The node lives in the filesystem now, and it is made here rather than in
+    // sockbind() because this is the layer that has both -- kernel/net/unix.c
+    // knows about sockets and has no business calling create().
+    //
+    // EADDRINUSE comes from the directory, not from a scan of the socket
+    // table: the name being taken is a property of the filesystem, and a
+    // socket file left behind by a crashed server has to refuse a rebind for
+    // the same reason a running one does. Otherwise two servers both believe
+    // they own it.
+    {
+        struct inode *ip;
+        uint   dev;
+        uint64 ino;
+
+        begin_op();
+        if ((ip = namei(path)) != 0) {
+            iput(ip);
+            end_op();
+            return -EADDRINUSE;
+        }
+        if ((ip = create_sock(path)) == 0) {
+            end_op();
+            return -ENOENT;           // the directory does not exist
+        }
+        dev = ip->dev;
+        ino = ip->inum;
+        iunlockput(ip);
+        end_op();
+
+        r = sockbind(s, path, dev, ino);
+        if (r < 0) {
+            // Take the node back out, so a failed bind leaves nothing behind
+            // for the next one to trip over.
+            begin_op();
+            unlink_path(path);
+            end_op();
+        }
+        return r;
+    }
 }
 
 SYSCALL_DEFINE(listen)
@@ -277,7 +317,27 @@ SYSCALL_DEFINE(connect)
 
     if ((r = fetch_sun_path(uaddr, ulen, path)) < 0)
         return r;
-    return sockconnect(s, path);
+
+    // Resolve the path here, for the same reason bind() creates here. A path
+    // that names nothing, or names something that is not a socket, is
+    // ECONNREFUSED -- which is what Linux says and what a client can act on.
+    {
+        struct inode *ip;
+        uint   dev;
+        uint64 ino;
+        short  type;
+
+        if ((ip = namei(path)) == 0)
+            return -ECONNREFUSED;
+        ilock(ip);
+        dev  = ip->dev;
+        ino  = ip->inum;
+        type = ip->type;
+        iunlockput(ip);
+        if (type != T_SOCK)
+            return -ECONNREFUSED;
+        return sockconnect(s, dev, ino);
+    }
 }
 
 // accept(2) and accept4(2) share everything but the flags word.

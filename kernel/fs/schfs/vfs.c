@@ -53,6 +53,7 @@ type_to_vfs(uint16_t t)
   case SCHFS_T_DIR:     return T_DIR;
   case SCHFS_T_DEV:     return T_DEV;
   case SCHFS_T_SYMLINK: return T_SYMLINK;
+  case SCHFS_T_SOCK:    return T_SOCK;
   default:              return T_FILE;
   }
 }
@@ -64,6 +65,7 @@ type_from_vfs(short t)
   case T_DIR:     return SCHFS_T_DIR;
   case T_DEV:     return SCHFS_T_DEV;
   case T_SYMLINK: return SCHFS_T_SYMLINK;
+  case T_SOCK:    return SCHFS_T_SOCK;
   default:        return SCHFS_T_FILE;
   }
 }
@@ -434,6 +436,7 @@ gd_emit(struct gd_ctx *g, uint64 ino, unsigned short type,
   *(uint8  *)(k + 18) = type == SCHFS_T_DIR     ? 4    /* DT_DIR  */
                       : type == SCHFS_T_DEV     ? 2    /* DT_CHR  */
                       : type == SCHFS_T_SYMLINK ? 10   /* DT_LNK  */
+                      : type == SCHFS_T_SOCK    ? 12   /* DT_SOCK */
                       :                           8;   /* DT_REG  */
   memmove(k + 19, name, namelen);
   memset(k + 19 + namelen, 0, reclen - 19 - namelen);
