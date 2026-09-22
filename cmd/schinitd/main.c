@@ -631,9 +631,11 @@ main(void)
     unsigned int highest = adopt();
     next_cookie = highest + 1;
 
+    // Everything except whatever owns the console. That one waits for the
+    // greeting below -- see the comment on it.
     for (int i = 0; i < njobs; i++) {
         struct job *j = &jobs[i];
-        if (j->disabled || !j->run_at_load)
+        if (j->disabled || !j->run_at_load || j->own_tty)
             continue;
         if (j->pid)
             continue;                  // adopted; it never stopped running
@@ -657,6 +659,35 @@ main(void)
     if (!verbose_boot && h.generation <= 1)
         out("\nWelcome to SchOS!"
             "  (F8 at boot for the full log, or dmesg once you are in)\n\n");
+
+    // *Now* the shell on the console.
+    //
+    // It used to be started with everything else, and then this greeting was
+    // printed -- which made the two a race that the shell won about half the
+    // time. A boot that sometimes reads
+    //
+    //     Welcome to SchOS!  (F8 at boot for the full log, ...)
+    //     root@schos / »
+    //
+    // and sometimes reads the same two lines the other way round is not two
+    // orderings of one boot, it is a greeting that looks like it was printed
+    // by mistake.
+    //
+    // Holding it back until after the write is enough to settle it: this
+    // process writes the line, and only then asks PID 1 to spawn the shell, so
+    // the fork cannot even have happened yet. Nothing else waits on it -- the
+    // console shell is the last job to start either way, and starting it a
+    // few microseconds later costs nothing a person can see.
+    //
+    // `own_tty` rather than a name: the job that claims the console as its
+    // controlling terminal is exactly the job whose output lands here.
+    for (int i = 0; i < njobs; i++) {
+        struct job *j = &jobs[i];
+        if (j->disabled || !j->run_at_load || !j->own_tty || j->pid)
+            continue;
+        vout("schinitd: starting "); vout(j->label); vout("\n");
+        ask_spawn(j);
+    }
 
     // From here on this program does two things: answer PID 1's heartbeat, and
     // act on the exits it reports. There is no wait() in this program and

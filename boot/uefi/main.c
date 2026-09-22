@@ -1045,6 +1045,45 @@ mirrors_find(EFI_GRAPHICS_OUTPUT_PROTOCOL *primary)
     }
 }
 
+/* Put every mirror into the primary's mode, if it has one.
+ *
+ * Without this, choosing 1024x768 at the F8 menu changed the screen it was
+ * chosen on and left the other one at whatever the firmware had picked -- so
+ * the menu and then the splash appeared on it as a small rectangle in the
+ * middle of a larger black one. The resolution in that menu is a statement
+ * about the machine's display, not about one adapter of it.
+ *
+ * Cheap to call on every frame: the common case is two integer comparisons and
+ * no mode set at all. A mirror with no matching mode keeps the one it has and
+ * gets the centred-and-cropped treatment below, which is still better than
+ * nothing.
+ */
+static void
+mirrors_match(EFI_GRAPHICS_OUTPUT_PROTOCOL *primary)
+{
+    UINT32 w = primary->Mode->Info->HorizontalResolution;
+    UINT32 h = primary->Mode->Info->VerticalResolution;
+
+    for (UINTN i = 0; i < mirror_n; i++) {
+        EFI_GRAPHICS_OUTPUT_PROTOCOL *g = mirror_gop[i];
+
+        if (g->Mode->Info->HorizontalResolution == w &&
+            g->Mode->Info->VerticalResolution == h)
+            continue;
+
+        for (UINT32 m = 0; m < g->Mode->MaxMode; m++) {
+            EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = 0;
+            UINTN sz = 0;
+            if (EFI_ERROR(g->QueryMode(g, m, &sz, &mi)) || !mi)
+                continue;
+            if (mi->HorizontalResolution == w && mi->VerticalResolution == h) {
+                g->SetMode(g, m);
+                break;
+            }
+        }
+    }
+}
+
 /* Put what is on the primary onto all of them. Centred when the sizes differ,
  * cropped when the other display is smaller -- the same rules the kernel's
  * console mirror and vgpud's both use, because it is the same picture. */
@@ -1057,6 +1096,8 @@ mirrors_show(void)
         return;
     if (!primary->Mode->FrameBufferBase)
         return;                 /* nothing to copy *from* */
+
+    mirrors_match(primary);
 
     UINTN sw    = primary->Mode->Info->HorizontalResolution;
     UINTN sh    = primary->Mode->Info->VerticalResolution;

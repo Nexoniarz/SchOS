@@ -28,6 +28,7 @@
 #include "display.h"
 #include "dma.h"
 #include "virtio.h"
+#include "gfx.h"
 
 // One control queue is enough for 2D: there is also a cursor queue, which is
 // only worth having once there is a hardware cursor to move.
@@ -279,6 +280,18 @@ setup_scanout(struct vgpu *g)
   }
   g->width  = (int)info->pmodes[0].r.width;
   g->height = (int)info->pmodes[0].r.height;
+
+  // But the console's mode wins, when there is a console.
+  //
+  // GET_DISPLAY_INFO answers with the size of the *host's window*, which says
+  // nothing about the machine -- somebody dragged a corner. The resolution
+  // chosen at the F8 menu is the console's, and a second head that shows the
+  // console in a different mode shows it letterboxed for no reason. Same
+  // argument, and the same fix, as in cmd/vgpud/main.c's bring_up().
+  if (gfx_ready() && gfx_width() && gfx_height()) {
+    g->width  = (int)gfx_width();
+    g->height = (int)gfx_height();
+  }
 
   // A host resource to scan out from.
   {

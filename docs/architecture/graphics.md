@@ -138,6 +138,15 @@ system information, the splash, each segment of the kernel load. Blt rather
 than a second framebuffer to draw into, because a virtio GOP does not have one
 — the same fact that made a virtio-only machine reboot-loop.
 
+Each stage puts the other displays into the mode the F8 menu chose, rather than
+leaving them in whatever the firmware picked. Without that, choosing 1024×768
+changed the screen it was chosen on and left the other one at 1280×800, showing
+the menu and then the splash as a small rectangle in the middle of a larger
+black one. The loader sets the mode on each mirror GOP; the kernel's virtio
+driver takes `gfx`'s dimensions over `GET_DISPLAY_INFO`'s, for the same reason
+`vgpud` does — the host window's size is a fact about QEMU, not about the
+machine.
+
 **The kernel.** `display_mirror_console()` copies the console's newly-drawn
 rows to the display class whenever that is a *different screen*. Cheap because
 `gfx` remembers which rows those were: a line of boot text is one cell-row
