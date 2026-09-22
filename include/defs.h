@@ -698,6 +698,10 @@ void            vm_walk_user(pml4e_t*, void (*)(void*, uint64, uint64, uint64), 
 // Shared memory (sys_mem.c). shm_ref/shm_detach maintain the attachment
 // count that decides when a segment's pages go back.
 void            shm_ref(int id);
+char*           shm_page(int id, int pg);
+uint64          memfd_size(int id);
+int             memfd_truncate(int id, uint64 len);
+int             memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing);
 void            shm_detach(int id);
 void            proc_release_shared(struct proc *);
 int             copy_vma_range(pml4e_t *dstpgdir, pml4e_t *srcpgdir, uint64 va, uint64 length, int is_fb);

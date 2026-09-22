@@ -141,6 +141,41 @@ arrangement as `schfs-objtest`, and for the same reason: slab lists, free-list
 threading and whether pages actually come back are all things that can be wrong
 without a kernel to be wrong in.
 
+### Shared memory objects
+
+`shmget`/`shmat`/`shmdt` are System V shared memory: segments of `kalloc`'d
+pages, reference counted, mapped through a VMA with `no_free` set so that
+`freevm()` does not hand another process's pages to `kfree`.
+
+`memfd_create(2)` is the same machinery reached by **descriptor** instead of by
+key. That difference is the whole point and the reason it exists on Linux at
+all: two processes share memory by passing the fd over a socket, so neither has
+to agree on a path or race to invent a key. It is what a Wayland buffer crosses
+on, and it is why descriptor passing (`SCM_RIGHTS`) had to be built first.
+
+| | |
+|---|---|
+| `memfd_create(name, flags)` | a new segment of size 0, and a descriptor owning one reference |
+| `ftruncate(fd, n)` | gives it a size — growing allocates zeroed pages, shrinking frees from the end |
+| `mmap(…, MAP_SHARED, fd, off)` | maps the segment's existing pages, so both mappers get the same physical memory |
+| `read`/`write`/`lseek`/`fstat` | work, so it is a file and not a token only `mmap` understands |
+
+Three things are refused rather than faked, and each refusal is the honest
+version of something this kernel cannot do:
+
+- **`MAP_PRIVATE` on a memfd.** Every caller is sharing on purpose; a private
+  mapping of an anonymous object is an expensive `MAP_ANONYMOUS`.
+- **Mapping past the end.** Linux lets it through and faults the pages in.
+  There is no fault handler here that could, so the range is rejected.
+- **Shrinking while mapped.** Linux truncates the pages out from under the
+  mapper. Here a freed page would simply stay mapped to memory somebody else
+  now owns.
+
+Writable `MAP_SHARED` of a **real file** is still `ENODEV`. That needs a page
+cache, it is a separate project, and nothing in 1.0 asks for it — an anonymous
+object has no such contract to break, which is exactly why `memfd` is the
+narrow answer.
+
 ### What the fixed tables actually cost
 
 The standing claim was that every fixed-size table in the kernel exists to

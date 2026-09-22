@@ -400,16 +400,19 @@ addr_t sys_lseek(void)
     struct file *f;
     addr_t off_raw;
     int whence;
-    if (argfd(0, 0, &f) < 0 || argaddr(1, &off_raw) < 0 || argint(2, &whence) < 0) return (addr_t)-1;
-    if (f->type != FD_INODE) return (addr_t)-1;
+    if (argfd(0, 0, &f) < 0 || argaddr(1, &off_raw) < 0 || argint(2, &whence) < 0) return (addr_t)-EFAULT;
+    if (f->type != FD_INODE && f->type != FD_MEMFD) return (addr_t)-ESPIPE;
     int64 off = (int64)off_raw, newoff;
+    // SEEK_END needs the length, and a memfd's length is not in an inode.
+    int64 end = (f->type == FD_MEMFD) ? (int64)memfd_size(f->memfd_seg)
+                                      : (int64)f->ip->size;
     switch (whence) {
     case 0: newoff = off; break;
     case 1: newoff = (int64)f->off + off; break;
-    case 2: newoff = (int64)f->ip->size + off; break;
-    default: return (addr_t)-1;
+    case 2: newoff = end + off; break;
+    default: return (addr_t)-EINVAL;
     }
-    if (newoff < 0) return (addr_t)-1;
+    if (newoff < 0) return (addr_t)-EINVAL;
     // Seeking past the end is legal and is how a sparse file is made: the gap
     // reads as zeros and costs nothing on a filesystem with extents. This used
     // to clamp to end-of-file, which silently turned "seek to 1 GB and write"
@@ -595,8 +598,29 @@ addr_t sys_fstat(void)
     struct file *f;
     char *st;
     int size = myproc()->syscall_map ? sizeof(struct linux_stat) : sizeof(struct stat);
-    if (argfd(0, 0, &f) < 0 || argptr(1, &st, size) < 0) return -1;
-    if (f->type != FD_INODE) return -1;
+    if (argfd(0, 0, &f) < 0 || argptr(1, &st, size) < 0) return -EFAULT;
+    // A memfd has no inode, and its size is the one field with an answer --
+    // which is the field a caller is asking for when it fstat()s a buffer.
+    // This used to refuse anything that was not FD_INODE, so filestat()'s own
+    // memfd branch was unreachable from the syscall that needs it.
+    if (f->type == FD_MEMFD) {
+        uint64 sz = memfd_size(f->memfd_seg);
+        if (myproc()->syscall_map) {
+            struct linux_stat *ls = (struct linux_stat *)st;
+            memset(ls, 0, sizeof(*ls));
+            ls->st_mode  = LINUX_S_IFREG | 0600;
+            ls->st_nlink = 1;
+            ls->st_size  = (int64)sz;
+        } else {
+            struct stat *ss = (struct stat *)st;
+            memset(ss, 0, sizeof(*ss));
+            ss->type  = T_FILE;
+            ss->nlink = 1;
+            ss->size  = sz;
+        }
+        return 0;
+    }
+    if (f->type != FD_INODE) return -EINVAL;
     ilock(f->ip);
     if (myproc()->syscall_map) stati_linux(f->ip, (struct linux_stat*)st);
     else stati(f->ip, (struct stat*)st);
@@ -852,7 +876,13 @@ addr_t sys_ftruncate(void)
     addr_t length;
     if (argfd(0, 0, &f) < 0 || argaddr(1, &length) < 0) return -1;
     if ((int64)length < 0) return -EINVAL;
-    if (f->type != FD_INODE || !f->writable) return -1;
+    // A memfd starts at size zero and is given its size here. That is the
+    // whole lifecycle a Wayland client performs: memfd_create, ftruncate,
+    // mmap.
+    if (f->type == FD_MEMFD)
+        return f->writable ? memfd_truncate(f->memfd_seg, (uint64)length)
+                           : -EBADF;
+    if (f->type != FD_INODE || !f->writable) return -EINVAL;
     begin_op(); ilock(f->ip);
     itrunc_to(f->ip, (uint64)length);
     iunlock(f->ip); end_op();

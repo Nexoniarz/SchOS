@@ -75,7 +75,9 @@ fileclose(struct file *f)
   FSSTAT_DROP(fsstat.file_used);                          // 1 -> 0
   release(&ftable.lock);
 
-  if(ff.type == FD_PIPE)
+  if(ff.type == FD_MEMFD)
+    shm_detach(ff.memfd_seg);           // the last mapper frees the pages
+  else if(ff.type == FD_PIPE)
     pipeclose(ff.pipe, ff.writable);
   else if(ff.type == FD_SOCKET)
     sockclose(ff.sock);
@@ -96,6 +98,17 @@ fileclose(struct file *f)
 int
 filestat(struct file *f, struct stat *st)
 {
+  // A memfd has no inode, so the size is the only field with an answer. It is
+  // the field that matters: mmap length and ftruncate round-trips are checked
+  // against it, and a caller that fstat()s to find out how big the buffer is
+  // gets the truth.
+  if(f->type == FD_MEMFD){
+    memset(st, 0, sizeof(*st));
+    st->type = T_FILE;
+    st->size = memfd_size(f->memfd_seg);
+    st->nlink = 1;
+    return 0;
+  }
   if(f->type == FD_INODE){
     ilock(f->ip);
     stati(f->ip, st);
@@ -112,6 +125,17 @@ fileread(struct file *f, char *addr, int n)
 
   if(f->readable == 0)
     return -1;
+
+  // A memfd is a file: read() and write() move bytes in and out of the shared
+  // pages, and the descriptor carries its own offset like any other. mmap is
+  // what it is usually for, but a descriptor that refuses read() is a surprise
+  // nobody needs.
+  if(f->type == FD_MEMFD){
+    r = memfd_rw(f->memfd_seg, 1, (uint64)addr, f->off, n, 0);
+    if(r > 0)
+      f->off += r;
+    return r;
+  }
 
   // O_NONBLOCK on a pipe or a socket. Reported here rather than inside
   // piperead/sockread so that the blocking implementations stay unchanged:
@@ -194,6 +218,13 @@ filewrite(struct file *f, char *addr, int n)
 
   if(f->writable == 0)
     return -1;
+
+  if(f->type == FD_MEMFD){
+    r = memfd_rw(f->memfd_seg, 1, (uint64)addr, f->off, n, 1);
+    if(r > 0)
+      f->off += r;
+    return r;
+  }
 
   if(f->type == FD_PIPE)
     return pipewrite(f->pipe, addr, n);

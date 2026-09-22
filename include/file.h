@@ -1,5 +1,9 @@
 struct file {
-  enum { FD_NONE, FD_PIPE, FD_INODE, FD_SOCKET } type;
+  // FD_MEMFD: an anonymous shared memory object, the thing memfd_create(2)
+  // returns. It is a descriptor with no name and no inode behind it, which is
+  // the entire reason memfd exists -- two processes share memory by passing
+  // the descriptor, not by agreeing on a path or a System V key.
+  enum { FD_NONE, FD_PIPE, FD_INODE, FD_SOCKET, FD_MEMFD } type;
   int ref; // reference count
   char readable;
   char writable;
@@ -11,6 +15,11 @@ struct file {
   struct pipe *pipe;
   struct inode *ip;
   struct socket *sock;
+  // The shared segment behind an FD_MEMFD, as an index into the table in
+  // kernel/sys/sys_mem.c. Not a pointer, because the segment table is where
+  // the reference counting lives and handing out pointers into it would
+  // invite somebody to keep one.
+  int memfd_seg;
   uint64 off;
 };
 

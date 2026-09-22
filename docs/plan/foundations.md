@@ -79,10 +79,14 @@ Two bugs fell out of building it, neither in the new code:
   an end that had already happened. `sockreadable()` always had the equivalent
   condition; the pipe path did not.
 
-### 2. A shareable memory object
+### 2. A shareable memory object — **done**
 
 `memfd_create`, plus `mmap(MAP_SHARED)` on it genuinely working between two
-processes.
+processes. Described in
+[../architecture/kernel.md](../architecture/kernel.md#shared-memory-objects);
+asserted by `cmd/memfdtest`, seventeen checks including the one that matters —
+a descriptor sent over a socket, mapped by a receiver that has closed every
+inherited copy, with stores visible in both directions.
 
 Narrower than a general page cache, and sufficient. An anonymous shared object
 needs no file behind it, which is exactly why `memfd` exists on Linux at all —
