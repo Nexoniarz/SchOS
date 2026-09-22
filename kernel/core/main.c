@@ -59,7 +59,23 @@ kmain(uint32 fb_addr)
   // the only time anyone sees this is the only time anyone needs it.
   {
     struct fb_info bi;
-    bi.ptr    = (volatile uchar *)P2V((uint64)*(uint32*)P2V(SCHBOOT_VBE_LFB));
+    // The *physical* address, tested before it is translated.
+    //
+    // This used to be `if (bi.ptr && ...)` with bi.ptr already run through
+    // P2V -- and P2V(0) is KERNBASE, which is not zero, so the guard could
+    // not fail. The comment below was right and the test could never enforce
+    // it.
+    //
+    // It matters on any machine whose only display is a virtio-gpu. OVMF's
+    // virtio GOP implements Blt and nothing else: there is no linear
+    // aperture to report, so it publishes width and height and a
+    // FrameBufferBase of **zero**. The kernel took that at face value, and
+    // gfx_clear() then wrote four megabytes over physical address 0 -- the
+    // real-mode IVT, the BIOS data area, the AP trampoline at 0x7000 and the
+    // early page tables. The machine reset before printing anything and came
+    // back round to the firmware, for ever.
+    uint32 fb_phys = *(uint32*)P2V(SCHBOOT_VBE_LFB);
+    bi.ptr    = (volatile uchar *)P2V((uint64)fb_phys);
     bi.width  = *(uint16*)P2V(SCHBOOT_VBE_WIDTH);
     bi.height = *(uint16*)P2V(SCHBOOT_VBE_HEIGHT);
     bi.stride = *(uint16*)P2V(SCHBOOT_VBE_STRIDE);
@@ -67,7 +83,7 @@ kmain(uint32 fb_addr)
     // Only if the loader actually described something. A zero here means the
     // BIOS path or a firmware that gave no GOP, and drawing into address zero
     // is a worse failure than staying quiet.
-    if (bi.ptr && bi.width && bi.height && bi.stride && bi.bpp >= 16) {
+    if (fb_phys && bi.width && bi.height && bi.stride && bi.bpp >= 16) {
       gfx_attach_scanout(&bi);
       // Before vt_init, which reads the cell size to work out how many rows
       // and columns there are. The font is in the kernel image, so this needs

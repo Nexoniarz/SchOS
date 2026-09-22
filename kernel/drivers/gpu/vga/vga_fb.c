@@ -83,6 +83,23 @@ vga_fb_init(uint64 phys_addr)
   if (fb_height == 0) fb_height = 600;
   if (fb_stride == 0) fb_stride = fb_width * (fb_bpp / 8);
 
+  // A framebuffer at physical zero is not a framebuffer.
+  //
+  // The loader publishes what the firmware's GOP reported, and on a machine
+  // whose only display is a virtio-gpu that is a width, a height and a
+  // FrameBufferBase of **zero**: OVMF's virtio GOP implements Blt and nothing
+  // else, because virtio-gpu has no linear aperture to hand out. Attaching it
+  // anyway pointed the scanout at P2V(0) and every subsequent draw wrote over
+  // the real-mode IVT, the BIOS data area and the AP trampoline.
+  //
+  // Refusing leaves the machine with no graphical console, which is the truth
+  // about it. The serial line still has everything.
+  if (phys_addr == 0) {
+    cprintf("vga: firmware reported a %dx%d display with no framebuffer "
+            "address; no graphical console\n", fb_width, fb_height);
+    return;
+  }
+
   kinfo("vga: %dx%d, %d bpp, stride %d, LFB: 0x%x\n",
           fb_width, fb_height, fb_bpp, fb_stride, (uint32)phys_addr);
 
