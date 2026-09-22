@@ -39,6 +39,24 @@ int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
 // renumbers it afterwards.
 static struct proc *owner[NPCI];
 
+// What used to drive each device, for the one thing a kernel driver is still
+// needed for after it has been told to let go: the crash screen.
+//
+// d->drv is cleared when the claim succeeds, deliberately -- a driver that has
+// handed a device over must not be reachable through the device it no longer
+// drives. This is the exception, and it is narrow: nothing calls through here
+// except panic(), the device is reset first, and by then the process that was
+// driving it is not going to run again.
+static const struct pci_driver *released_drv[NPCI];
+
+// Where a userspace display driver is scanning out, so panic() can put the
+// report there. See PCIIOC_PANICFB in include/pciuser.h.
+struct panicfb {
+  uint64 paddr;
+  uint32 width, height, stride;
+};
+static struct panicfb panicfb[NPCI];
+
 static struct spinlock pciuser_lock;
 
 // Interrupt delivery, one device per process.
@@ -339,8 +357,10 @@ pciuser_release_all(struct proc *p)
     if (mine)
       owner[i] = 0;
     release(&pciuser_lock);
-    if (mine)
+    if (mine) {
+      panicfb[i].paddr = 0;
       pciuser_stop(i);
+    }
   }
 
   // And its ports. The bitmap itself is closed by the next switchuvm() on each
@@ -469,6 +489,7 @@ do_claim(uint64 argp)
       return -EBUSY;
     if (d->drv->release((struct pci_dev *)d) != 0)
       return -EBUSY;
+    released_drv[idx] = d->drv;
     ((struct pci_dev *)d)->driver = 0;
     ((struct pci_dev *)d)->drv    = 0;
   }
@@ -554,8 +575,10 @@ do_release(uint64 argp)
 
   acquire(&pciuser_lock);
   int mine = (owner[idx] == myproc());
-  if (mine)
+  if (mine) {
     owner[idx] = 0;
+    panicfb[idx].paddr = 0;
+  }
   release(&pciuser_lock);
 
   // Same halt as the death path, for the same reason. A driver that releases
@@ -685,6 +708,84 @@ do_dma(uint64 argp)
   return 0;
 }
 
+// Register where this process is scanning out, so panic() can draw there.
+//
+// The check is the whole of the security of this call: the range has to lie
+// inside a block this process got from PCIIOC_DMA. Without it, a claimed
+// device would be a way to nominate any physical address in the machine as the
+// place the kernel writes four megabytes of crash report -- page tables, the
+// kernel's own text -- at the one moment nothing is left to notice.
+static int
+do_panicfb(uint64 argp)
+{
+  struct pciuser_panicfb req;
+  struct proc *p = myproc();
+
+  if (copy_from_user(&req, argp, sizeof(req)) < 0)
+    return -EFAULT;
+  if ((int)req.index >= pci_count() || (int)req.index >= NPCI)
+    return -ENODEV;
+  if (owner[req.index] != p)
+    return -EACCES;               // claim it first
+
+  if (req.paddr == 0) {           // unregister
+    acquire(&pciuser_lock);
+    panicfb[req.index].paddr = 0;
+    release(&pciuser_lock);
+    return 0;
+  }
+
+  if (req.width == 0 || req.height == 0 || req.stride < req.width * 4)
+    return -EINVAL;
+
+  uint64 need = (uint64)req.height * req.stride;
+  uint64 end  = req.paddr + need;
+  if (end < req.paddr)
+    return -EINVAL;
+
+  int ok = 0;
+  acquire(&pciuser_lock);
+  for (int i = 0; i < PCIUSER_MAXDMA; i++) {
+    uint64 base, lim;
+    if (dmablk[i].proc != p || !dmablk[i].kva)
+      continue;
+    base = dma_phys(dmablk[i].kva);
+    lim  = base + dmablk[i].size;
+    if (req.paddr >= base && end <= lim) { ok = 1; break; }
+  }
+  if (ok) {
+    panicfb[req.index].paddr  = req.paddr;
+    panicfb[req.index].width  = req.width;
+    panicfb[req.index].height = req.height;
+    panicfb[req.index].stride = req.stride;
+  }
+  release(&pciuser_lock);
+
+  // Not EINVAL: the argument is fine, the memory is not this process's to
+  // nominate. EACCES is the difference between "you asked wrong" and "no".
+  return ok ? 0 : -EACCES;
+}
+
+// The panic path's view of the above. Called with interrupts off, from a
+// machine that is already dead: no locks, because whoever held one is not
+// going to release it, and a crash screen that deadlocks is worse than no
+// crash screen.
+int
+pciuser_panic_surface(int idx, uint64 *paddr, int *w, int *h, uint32 *stride,
+                      const struct pci_driver **drv)
+{
+  if (idx < 0 || idx >= NPCI || owner[idx] == 0 || panicfb[idx].paddr == 0)
+    return 0;
+  if (!released_drv[idx] || !released_drv[idx]->panic_present)
+    return 0;
+  *paddr  = panicfb[idx].paddr;
+  *w      = (int)panicfb[idx].width;
+  *h      = (int)panicfb[idx].height;
+  *stride = panicfb[idx].stride;
+  *drv    = released_drv[idx];
+  return 1;
+}
+
 // Hand a device's interrupts to the calling process.
 static int
 do_irq(uint64 argp)
@@ -795,6 +896,7 @@ pciuser_ioctl(uint64 request, uint64 argp)
   case PCIIOC_DMA:     return do_dma(argp);
   case PCIIOC_IRQ:     return do_irq(argp);
   case PCIIOC_CFG:     return do_cfg(argp);
+  case PCIIOC_PANICFB: return do_panicfb(argp);
   default:             return -ENOTTY;
   }
 }

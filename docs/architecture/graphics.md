@@ -337,6 +337,40 @@ when the crash happens before there is a framebuffer at all.
 Once painted, `panicked` is set and `consputc` spins rather than writing, so
 nothing can scribble over the report.
 
+### It reaches every display, including the ones the kernel gave away
+
+The report used to go to the console framebuffer and stop there. On a machine
+with two heads that meant one screen saying the kernel was dead and another
+showing a shell prompt from a few seconds earlier — the most misleading thing
+a screen can do.
+
+`display_panic_present()` in `kernel/dev/device.c` walks the rest of them, and
+there are two cases:
+
+**The kernel still drives it.** `display_acquire()` hands back a buffer; the
+report is copied in and presented. This is the ordinary path, and it does
+nothing at all when the display class's buffer *is* the console's — a machine
+with one screen does not get the work done twice.
+
+**A process drives it.** Harder, and the one worth having. The kernel let go of
+the device deliberately, and the process holding it will never run again —
+there is no scheduling after a panic. So `vgpud` registers its scanout in
+advance (`PCIIOC_PANICFB`), the kernel paints the report into that memory, and
+the driver the device was taken from is asked to put it on screen one last
+time: `panic_present` in `struct pci_driver`.
+
+For virtio-gpu that means resetting the device out from under a driver that is
+still nominally running — safe here and nowhere else, because nothing is going
+to run again — and rebuilding one queue from 20 KB of static memory. No
+allocation, no locks, no sleeping, and every spin bounded: a crash screen that
+hangs has taken away the serial log's last chance to be read.
+
+Both cases say so on the serial line:
+
+```
+    The report is on the virtio-gpu display too.
+```
+
 ### It is no longer the only copy
 
 This screen used to be the only artefact of a panic — this file said so, and so

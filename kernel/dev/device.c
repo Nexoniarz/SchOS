@@ -18,6 +18,10 @@
 #include "netdev.h"
 #include "theme.h"
 #include "text.h"
+#include "gfx.h"
+#include "pci.h"
+#include "mmu.h"
+#include "memlayout.h"
 
 static struct device devices[NDEVICE];
 static int ndevices;
@@ -184,6 +188,104 @@ display_wait_vblank(void)
   if (!d || !d->ops || !((struct display_ops *)d->ops)->wait_vblank)
     return;
   ((struct display_ops *)d->ops)->wait_vblank(d);
+}
+
+// --- the crash screen, on every display the machine has ---------------------
+//
+// panic() paints the report into the console framebuffer, which is one screen
+// on a machine that may have several. The others showed whatever they were
+// showing when the machine died -- a shell prompt, most misleadingly -- and
+// this is what walks them and puts the report there instead.
+//
+// Called from panic(), with interrupts off and everything the rules of that
+// place imply: no allocation, no locks, no sleeping. It is deliberately the
+// last thing the paint path does, so that a fault in here cannot cost the
+// screen that was already drawn correctly.
+//
+// Two cases, and they are not the same:
+//
+//   the kernel still drives it   display_acquire() hands back a buffer; copy
+//                                and present, the ordinary path
+//   userspace drives it          the kernel let go of the device and the
+//                                process holding it will not run again, so
+//                                the driver it was taken from is asked to
+//                                take it back for one frame
+//
+// The second is the one worth having. It is also the one that only works
+// because the userspace driver said in advance where it was scanning out --
+// see PCIIOC_PANICFB in include/pciuser.h.
+
+// Copy the console framebuffer into a surface, with the same rules vgpud's
+// mirror uses: the overlap, centred if the surface is larger, top-left if it
+// is smaller. Both sides are XRGB8888; anything else is refused by whoever
+// registered it.
+static void
+panic_copy_console(volatile uchar *dst, int dw, int dh, uint32 dstride)
+{
+  const volatile uchar *src = gfx_fb_ptr();
+  int sw = (int)gfx_width(), sh = (int)gfx_height();
+  uint32 sstride = gfx_fb_stride();
+  int cw = sw < dw ? sw : dw;
+  int ch = sh < dh ? sh : dh;
+  int x0 = (dw - cw) / 2, y0 = (dh - ch) / 2;
+
+  if (!src || gfx_fb_bpp() != 32)
+    return;
+
+  for (int y = 0; y < ch; y++) {
+    const volatile uint32 *s = (const volatile uint32 *)(src + (uint64)y * sstride);
+    volatile uint32 *d = (volatile uint32 *)(dst + (uint64)(y0 + y) * dstride);
+    for (int x = 0; x < cw; x++)
+      d[x0 + x] = s[x];
+  }
+}
+
+void
+display_panic_present(void)
+{
+  if (!gfx_ready())
+    return;
+
+  // The kernel's own display, when it is not the console's. On a machine where
+  // the console is the VBE framebuffer and a virtio-gpu is the display class,
+  // these are two different screens and only one of them has the report.
+  {
+    struct display_mode m;
+    uint32 stride = 0;
+    struct device *d = display_get();
+    volatile uchar *buf = display_acquire(&stride);
+
+    if (buf && display_mode(&m) == 0 && m.bpp == 32 &&
+        (uint64)buf != (uint64)gfx_fb_ptr()) {
+      panic_copy_console(buf, m.width, m.height, stride ? stride : m.stride);
+      display_present(0, 0, m.width, m.height);
+      cprintf("    The report is on the %s display too.\n",
+              d ? d->name : "second");
+    }
+  }
+
+  // And every display the kernel handed to a process. The report is painted
+  // into memory that process registered, then its old kernel driver is asked
+  // to put it on screen -- which means resetting the device out from under a
+  // driver that is still nominally running. That is safe here and nowhere
+  // else: nothing is going to run again.
+  for (int i = 0; i < pci_count() && i < NPCI; i++) {
+    const struct pci_driver *drv = 0;
+    uint64 paddr = 0;
+    uint32 stride = 0;
+    int w = 0, h = 0;
+
+    if (!pciuser_panic_surface(i, &paddr, &w, &h, &stride, &drv))
+      continue;
+    // A packed surface, because that is what the device is about to be told it
+    // is. A padded one would shear, which is worse than not appearing.
+    if (stride != (uint32)w * 4)
+      continue;
+
+    panic_copy_console((volatile uchar *)P2V(paddr), w, h, stride);
+    if (drv->panic_present((struct pci_dev *)pci_get(i), paddr, w, h) == 0)
+      cprintf("    The report is on the %s display too.\n", drv->name);
+  }
 }
 
 // Drive the whole display path once and report what happened: find the class,

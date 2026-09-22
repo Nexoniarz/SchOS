@@ -132,4 +132,21 @@ struct pci_driver {
     // implement it keeps its device: refusing is always safe, and for anything
     // on the path to a shell it is also correct.
     int (*release)(struct pci_dev *);
+    // Put one last frame on a device this driver was told to let go of.
+    //
+    // Called from panic(), and only from there: interrupts are off, no other
+    // CPU is coming back, and the process that was driving the device will not
+    // run again. The framebuffer is one the userspace driver registered with
+    // PCIIOC_PANICFB and the kernel has already painted the report into; all
+    // that is left is to make the device show it.
+    //
+    // The contract is what panic context allows: **no allocation, no locks, no
+    // sleeping.** Whatever memory this needs has to already exist, because the
+    // allocator may be exactly what was being held when the machine died. A
+    // driver that cannot meet that leaves this null, and the screen it handed
+    // over stays frozen -- which is what happens today and is not a
+    // regression.
+    //
+    // Returns 0 if something was put on screen.
+    int (*panic_present)(struct pci_dev *, uint64 fb_paddr, int w, int h);
 };

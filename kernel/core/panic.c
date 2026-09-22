@@ -525,8 +525,13 @@ panic(char *s)
   gather(s, pcs, 10);
   report_serial(s, pcs, 10);
 
-  if (gfx_ready())
+  if (gfx_ready()) {
     paint(s, pcs, 10);
+    // And on every other display the machine has, including the ones the
+    // kernel handed to a process. Deliberately after the console's copy: a
+    // fault in there must not cost the screen that is already right.
+    display_panic_present();
+  }
 
   panicked = 1;
   for (;;)

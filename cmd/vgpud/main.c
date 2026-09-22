@@ -802,6 +802,37 @@ mirror_pass(void)
         present_rect(mirror_x, mirror_y + first, mirror_w, last - first + 1);
 }
 
+// Tell the kernel where the scanout is, so it can put a crash screen there.
+//
+// The one thing a userspace display driver cannot do for itself. When the
+// machine panics this process does not get another turn -- there is no
+// scheduling after a panic -- so the head it owns would sit there showing a
+// shell prompt from before the crash, which is the most misleading thing a
+// screen can do.
+//
+// So the kernel is told, in advance, where to paint: it writes the report into
+// this framebuffer and asks the kernel driver it took this device from to
+// reset it and flush one frame. See PCIIOC_PANICFB in include/pciuser.h.
+//
+// Called again after every modeset, because the size is half of what was
+// registered. Failing is not fatal to anything: it costs the crash screen on
+// this head and nothing else, which is exactly what the situation was before
+// the kernel could do this at all.
+static void
+register_panic_fb(void)
+{
+    struct pciuser_panicfb pfb;
+
+    pfb.index  = (unsigned int)index_;
+    pfb.paddr  = fb_paddr;
+    pfb.width  = (unsigned int)width;
+    pfb.height = (unsigned int)height;
+    pfb.stride = (unsigned int)width * 4;
+    if (ioctl(pcifd, PCIIOC_PANICFB, &pfb) < 0)
+        vputs("vgpud: the kernel would not take a panic framebuffer; "
+              "a crash will leave this head as it is\n");
+}
+
 // --- the modeset --------------------------------------------------------------
 //
 // docs/plan/hybrid.md milestone H3: *"a modeset API, which is the thing an
@@ -981,6 +1012,7 @@ serve(int fd)
                     // The ground first, then the console re-laid onto it: the
                     // mirror's placement is derived from both sizes, and one
                     // of them just changed.
+                    register_panic_fb();
                     draw_mark();
                     mirror_geometry();
                     mirror_pass();
@@ -1103,6 +1135,7 @@ main(int argc, char *argv[])
     int mirroring = console_open() == 0;
 
     bring_up();
+    register_panic_fb();
     draw_mark();
     if (mirroring)
         mirror_geometry();

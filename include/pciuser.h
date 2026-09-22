@@ -91,6 +91,7 @@ struct pciuser_dma {
 #define PCIIOC_RELEASE  0x9003   // in: int index
 #define PCIIOC_DMA      0x9004   // struct pciuser_dma
 #define PCIIOC_CFG      0x9006   // struct pciuser_cfg -- read config space
+#define PCIIOC_PANICFB  0x9007   // struct pciuser_panicfb -- see below
 #define PCIIOC_IRQ      0x9005   // in: int index -- deliver this device's
                                  //     interrupts to this process
 
@@ -122,6 +123,52 @@ struct pciuser_dma {
 // One device per process. A driver drives one thing; if you need two, run two.
 
 
+
+// --- the crash screen, on a display the kernel no longer drives ------------
+//
+// A userspace display driver leaves a hole the kernel cannot see around: when
+// the machine panics, the screen this process is scanning out is frozen at
+// whatever it last put there. The machine is dead and its second monitor is
+// still showing a shell prompt.
+//
+// The kernel cannot fix that by itself. It let go of the device deliberately
+// (PCIIOC_CLAIM), and the process that took it will not run again -- panic
+// means no scheduling, so there is nobody left to ask.
+//
+// So a userspace display driver tells the kernel, in advance, where its
+// scanout lives:
+//
+//     struct pciuser_panicfb pfb;
+//     pfb.index  = index;         // the device, already claimed
+//     pfb.paddr  = dma.paddr;     // the framebuffer, from PCIIOC_DMA
+//     pfb.width  = 1280;
+//     pfb.height = 800;
+//     pfb.stride = 1280 * 4;      // bytes per row; XRGB8888 only
+//     ioctl(fd, PCIIOC_PANICFB, &pfb);
+//
+// and on a panic the kernel paints the crash report into that memory and asks
+// the driver it handed the device to -- its *kernel* driver, the one that was
+// told to let go -- to put it on screen one last time. That driver resets the
+// device and brings up a minimal queue from static memory: no allocation, no
+// locks, nothing that can fail differently depending on what the machine was
+// doing when it died.
+//
+// Registering is a promise about memory, so it is checked like one: the range
+// must lie inside a block this process got from PCIIOC_DMA on this device.
+// Without that check it would be a way to nominate any physical address in the
+// machine to be overwritten at panic, which is a worse bug than the one it
+// fixes.
+//
+// A zero paddr unregisters. The registration goes away with the claim and with
+// the process, so a driver that exits leaves nothing behind.
+struct pciuser_panicfb {
+    unsigned int       index;    // in: the claimed device
+    unsigned long long paddr;    // in: physical address of the scanout, 0 to
+                                 //     unregister
+    unsigned int       width;    // in: pixels
+    unsigned int       height;
+    unsigned int       stride;   // in: bytes per row
+};
 
 // Registers are reached with mmap() on this device, where the *offset is the
 // physical address of the BAR*:

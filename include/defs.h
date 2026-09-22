@@ -610,6 +610,14 @@ void            fbclose(struct inode*);
 // Called from sys_mmap: a mapping of /dev/fb0 is a licence to draw with no
 // further syscalls, so it is the last the kernel hears about it.
 void            fb_mapped(void);
+
+// The crash screen, on displays other than the console's. kernel/dev/device.c.
+void            display_panic_present(void);
+// Where a userspace display driver said it is scanning out, and which kernel
+// driver it took the device from. kernel/dev/pciuser.c.
+int             pciuser_panic_surface(int idx, uint64 *paddr, int *w, int *h,
+                                      uint32 *stride,
+                                      const struct pci_driver **drv);
 int             fbread(struct inode*, uint64, char*, int);
 int             fbwrite(struct inode*, uint64, char*, int);
 int             fb_ioctl(int request, addr_t arg);

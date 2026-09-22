@@ -241,6 +241,9 @@ VBE, and the driver restarts and takes the device back. During the gap the VBE
 head carries a live console and the virtio-gpu head still shows the dead
 driver's last frame, which is exactly what a device nobody is driving does.
 
+(That last sentence is still true of a *crashed driver*, and no longer true of
+a crashed *kernel* -- see "The clause nobody wrote down" below.)
+
 Reattachment is a Schcom milestone, not a hybrid one, and it is recorded that
 way rather than counted here.
 
@@ -359,6 +362,45 @@ Physically contiguous memory whose physical address the process is told.
 `kernel/core/dma.c` already owns an arena reserved for exactly this, before
 `kalloc` gets anything. It needs a door, a per-device budget, and a way to hand
 the region back.
+
+---
+
+## The clause nobody wrote down: a panic has to reach the screen
+
+Handing a device away costs something that was not on the list. The kernel
+panics, paints the report into the console framebuffer, and halts — and the
+display it gave to a process keeps showing whatever that process last put
+there. On a machine with two heads, one says the kernel is dead and the other
+shows a shell prompt.
+
+It is not a race that can be won by being careful. There is no scheduling after
+a panic, so the process holding the device is never going to run again, and the
+kernel let go of the device deliberately.
+
+**So the userspace driver says in advance where it is scanning out**, with
+`PCIIOC_PANICFB` (see `include/pciuser.h`), and the kernel does the rest:
+
+1. paints the report into that memory,
+2. asks the *kernel* driver the device was taken from to put it on screen —
+   `panic_present` in `struct pci_driver`,
+3. which resets the device and rebuilds one queue from **static** memory: no
+   allocation, no locks, no sleeping, because a corrupted heap is one of the
+   ways a machine gets here in the first place.
+
+The registration is checked like the promise it is: the range must lie inside a
+block that process got from `PCIIOC_DMA` on that device. Without that it would
+be a way to nominate any physical address in the machine to be overwritten at
+panic, which is a worse bug than the one it fixes.
+
+What this buys is a property worth stating plainly: **a device can be evicted
+to userspace without the kernel losing its ability to tell you the machine
+died.** That is the difference between a driver boundary and a blind spot, and
+it is one more thing the in-kernel arrangement got for free and the hybrid one
+has to earn.
+
+It costs 20 KB of static memory in the virtio-gpu driver, paid whether or not
+the machine ever panics. Allocating it on demand would be cheaper and would not
+work.
 
 ---
 
