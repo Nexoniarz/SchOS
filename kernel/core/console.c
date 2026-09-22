@@ -170,6 +170,13 @@ cprintf(char *fmt, ...)
   if (locking)
     release(&cons.lock);
   va_end(ap);
+
+  // The kernel's own output reaches the second display too, and for the same
+  // reason it is done here rather than in consputc(): outside the lock. On a
+  // quiet boot almost nothing comes through this path -- kinfo() goes to the
+  // log -- so this is mostly for a verbose boot, where it is the whole point.
+  if (locking)
+    display_mirror_console();
 }
 
 // A line for the log, and for the screen only on a verbose boot.
@@ -753,6 +760,19 @@ consolewrite(struct inode *ip, uint64 off, char *buf, int n)
   for(i = 0; i < n; i++)
     vt_out(v, buf[i] & 0xff);
   release(&cons.lock);
+
+  // And onto a second display, if the kernel drives one.
+  //
+  // **After the lock, not inside it.** A display driver may have something to
+  // say -- vga_disp_acquire() announces its back buffer, the virtio driver
+  // complains when the device does not answer -- and cprintf() from inside
+  // this lock is a CPU acquiring a lock it already holds, which is a panic
+  // with a very confusing call chain. Found exactly that way.
+  //
+  // Once per write() rather than once per character, which is also the better
+  // batching: a line of output is one transfer instead of eighty.
+  display_mirror_console();
+
   ilock(ip);
 
   return n;

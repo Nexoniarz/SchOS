@@ -69,6 +69,41 @@ static void   draw_glyph_px(int x, int y, uint32 cp, uint32 fg, uint32 bg);
 static struct fb_info scanout;
 static volatile uchar *fb;
 
+// What has been drawn since anyone last asked.
+//
+// The console framebuffer is one screen on a machine that may have two, and
+// the second one is a copy of this that somebody has to make. Copying all of
+// it every time would be four megabytes to move one line of text, so the rows
+// that were touched are remembered as a single span -- not a list of
+// rectangles, because console output is lines and a span is what lines make.
+//
+// Rows rather than pixels: the copy is row-at-a-time anyway, and a column
+// range would save nothing a memcpy cares about.
+static int dmg_y0 = -1, dmg_y1 = -1;
+
+static void
+damage(int y0, int y1)
+{
+  if (y0 < 0) y0 = 0;
+  if (y1 >= (int)scanout.height) y1 = (int)scanout.height - 1;
+  if (y1 < y0) return;
+  if (dmg_y0 < 0 || y0 < dmg_y0) dmg_y0 = y0;
+  if (dmg_y1 < 0 || y1 > dmg_y1) dmg_y1 = y1;
+}
+
+// Hand the span over and forget it. Returns 0 when nothing has changed, which
+// is the common case and the reason the caller can afford to ask often.
+int
+gfx_damage_take(int *y0, int *y1)
+{
+  if (dmg_y0 < 0)
+    return 0;
+  *y0 = dmg_y0;
+  *y1 = dmg_y1;
+  dmg_y0 = dmg_y1 = -1;
+  return 1;
+}
+
 static int cursor_x = 0;
 static int cursor_y = 0;
 // Current fill color for glyph backgrounds, backspace erase, and scroll --
@@ -124,6 +159,8 @@ gfx_draw_pixel(int x, int y, uint32 color)
     return;
 
   uint32 offset = (y * scanout.stride) + (x * (scanout.bpp / 8));
+
+  damage(y, y);
 
   if (scanout.bpp == 32) {
     *(volatile uint32*)(fb + offset) = color;
@@ -404,6 +441,7 @@ gfx_scroll_up(uint32 bg)
   uint32 total_size = scanout.stride * scanout.height;
 
   memmove((void*)fb, (void*)(fb + line_size), total_size - line_size);
+  damage(0, (int)scanout.height - 1);   // a scroll moves every row
 
   for (int y = (int)scanout.height - CHAR_HEIGHT; y < (int)scanout.height; y++)
     for (int x = 0; x < (int)scanout.width; x++)
@@ -565,6 +603,8 @@ gfx_fill_rect(int x0, int y0, int w, int h, uint32 color)
   if (y0 + h > (int)scanout.height) h = (int)scanout.height - y0;
   if (w <= 0 || h <= 0)
     return;
+
+  damage(y0, y0 + h - 1);
 
   // Only the 32bpp case gets the fast path; anything else is rare enough that
   // correctness through gfx_draw_pixel is the better trade.

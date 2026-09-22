@@ -48,6 +48,10 @@ uint32          gfx_fb_stride(void);
 uint32          gfx_fb_bpp(void);
 volatile uchar *gfx_fb_ptr(void);
 
+// The rows drawn since this was last called, for whoever is keeping a second
+// screen in step with this one. Returns 0 when nothing has changed.
+int             gfx_damage_take(int *y0, int *y1);
+
 // Pixels and shapes.
 void gfx_draw_pixel(int x, int y, uint32 color);
 void gfx_clear(uint32 color);

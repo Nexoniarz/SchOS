@@ -37,6 +37,21 @@ struct display_ops {
   // cannot tell leaves this null, and present() then simply tears less than
   // drawing directly would.
   void  (*wait_vblank)(struct device *);
+
+  // The physical address this device is scanning out from.
+  //
+  // Which answers a question acquire() cannot: **is this screen the console's
+  // screen, or another one?** The buffer acquire() returns is not the answer,
+  // because a driver is free to hand back a back buffer it will later copy
+  // onto the console's own framebuffer -- vga_fb does exactly that, and a
+  // console mirror that believed the pointer copied the console onto itself
+  // through two megabytes of intermediate.
+  //
+  // A fact about the hardware rather than a policy, so a driver cannot get it
+  // subtly wrong: compare it with gfx_fb_phys(). Optional; a driver that
+  // leaves it null is assumed to be the console's, which is the safe way round
+  // -- it costs a second screen nothing is drawn on, not a wrong picture.
+  uint64 (*scanout_phys)(struct device *);
 };
 
 // The bound display, or 0. Convenience over device_find_class().

@@ -748,8 +748,8 @@ vt_csi(struct vt *v, int final)
 
 // Feed one output byte to a terminal. The serial side has already had the
 // raw byte; this is the framebuffer's interpretation of it.
-void
-vt_feed(struct vt *v, int c)
+static void
+vt_feed_1(struct vt *v, int c)
 {
   switch (v->esc_state) {
   case VE_ESC:
@@ -897,4 +897,10 @@ vt_cycle(int dir)
       return vt_switch(i);
   }
   return 0;                      // nowhere else to go; not an error
+}
+
+void
+vt_feed(struct vt *v, int c)
+{
+  vt_feed_1(v, c);
 }

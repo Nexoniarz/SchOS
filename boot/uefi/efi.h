@@ -171,7 +171,12 @@ typedef struct {
     void       *OpenProtocolInformation;
 
     void       *ProtocolsPerHandle;
-    void       *LocateHandleBuffer;
+    /* SearchType 2 is ByProtocol: every handle that speaks a given protocol,
+     * which is how the loader finds the displays LocateProtocol does not
+     * return -- it answers with the first one and there is no second call. */
+    EFI_STATUS (*LocateHandleBuffer)(UINTN SearchType, EFI_GUID *Protocol,
+                                     void *SearchKey, UINTN *NoHandles,
+                                     EFI_HANDLE **Buffer);
     EFI_STATUS (*LocateProtocol)(EFI_GUID *Protocol, void *Registration,
                                  void **Interface);
 } EFI_BOOT_SERVICES;
@@ -307,10 +312,26 @@ typedef EFI_STATUS (*EFI_GOP_QUERY_MODE)(
 typedef EFI_STATUS (*EFI_GOP_SET_MODE)(
     struct EFI_GRAPHICS_OUTPUT_PROTOCOL *This, UINT32 ModeNumber);
 
+/* Blt is how you draw on a GOP that has no linear framebuffer to write into --
+ * and there is one of those on every machine with a virtio-gpu, because the
+ * device has no aperture. It is also the only way to put pixels on a *second*
+ * display: the loader draws into the primary's framebuffer directly and then
+ * hands that same memory to the other GOP's Blt as a source buffer. */
+struct EFI_GRAPHICS_OUTPUT_PROTOCOL;
+#define ByProtocol           2
+#define EfiBltVideoFill      0
+#define EfiBltBufferToVideo  2
+
+typedef EFI_STATUS (*EFI_GOP_BLT)(struct EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
+                                  void *BltBuffer, UINTN BltOperation,
+                                  UINTN SourceX, UINTN SourceY,
+                                  UINTN DestinationX, UINTN DestinationY,
+                                  UINTN Width, UINTN Height, UINTN Delta);
+
 typedef struct EFI_GRAPHICS_OUTPUT_PROTOCOL {
     EFI_GOP_QUERY_MODE                 QueryMode;
     EFI_GOP_SET_MODE                   SetMode;
-    void                              *Blt;
+    EFI_GOP_BLT                        Blt;
     EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE *Mode;
 } EFI_GRAPHICS_OUTPUT_PROTOCOL;
 

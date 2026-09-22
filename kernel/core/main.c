@@ -193,6 +193,18 @@ kmain(uint32 fb_addr)
   pciuser_init();
   pci_init();
   if (boot_verbose) cprintf("verbose boot: pci_init done\n");
+
+  // A second display has just appeared, with a black scanout of its own, and
+  // the console it ought to be showing was drawn before it existed -- by the
+  // loader, into a framebuffer this device knows nothing about. So it is
+  // caught up here, once, rather than waiting for the next line of output:
+  // on a quiet boot that is most of a second of one screen showing the splash
+  // and the other showing nothing.
+  //
+  // After pci_init() rather than inside device_add(), because a driver's
+  // attached() hook -- which is what tells the instance apart from its
+  // siblings -- does not run until the device has been published.
+  display_mirror_console();
   pinit();
   if (boot_verbose) cprintf("verbose boot: pinit done\n");
   binit();

@@ -402,11 +402,24 @@ vgpu_present(struct device *d, int x, int y, int w, int h)
 // No wait_vblank. The device presents whole rectangles atomically, so there is
 // nothing to synchronise against -- and a null op is more honest than one that
 // spins and achieves nothing. display_wait_vblank() handles the absence.
+// The guest-side framebuffer, which is this device's own memory and not the
+// console's -- on every machine this driver has run on. It is written as a
+// comparison rather than as `return 0` because a machine whose *only* display
+// is a virtio-gpu would have the console here, and then the honest answer
+// changes without this line needing to.
+static uint64
+vgpu_scanout_phys(struct device *d)
+{
+  struct vgpu *g = vgpu_of(d);
+  return (g && g->fb) ? dma_phys(g->fb) : 0;
+}
+
 const struct display_ops virtio_gpu_display_ops = {
   .mode        = vgpu_mode,
   .acquire     = vgpu_acquire,
   .present     = vgpu_present,
   .wait_vblank = 0,
+  .scanout_phys = vgpu_scanout_phys,
 };
 
 // --- probe -----------------------------------------------------------------

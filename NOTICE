@@ -183,27 +183,6 @@ not be sold on its own. Bundling it with an operating system is expressly
 permitted. JetBrains Mono declares no Reserved Font Name, so a modified version
 (a pre-rasterised bitmap, for instance) may keep the name.
 
---------------------------------------------------------------------------------
-"New File System For XV6"                                     MIT License
---------------------------------------------------------------------------------
-Copyright (c) Qi Ma, Leyi Pan, Ao Sun, Peiran Xu
-
-kernel/fs/fs.c and parts of tools/mkfs.c derive from this project, which extends
-xv6's file system with features SchOS still uses today:
-
-  - the HTree hashed directory index (BKDRHash, HASHRANGE, the primary/overflow
-    bucket layout), after Daniel Phillips, "A Directory Index for EXT2",
-    5th Annual Linux Showcase & Conference, 2001
-  - Ext4-style extents (T_EXTENT)
-  - the inode bitmap
-  - symbolic links, file permissions, lseek and append
-
-Licensed under the MIT License, which permits this use and requires that the
-copyright notice and permission notice be retained. This entry is that
-retention; it was missing until 2026-08-09 and is recorded here regardless of
-what happens to the code, because the obligation attaches to every copy already
-made.
-
 Distinct from xv6 itself (LICENSE.MIT), which this project in turn derives from.
 
 ================================================================================

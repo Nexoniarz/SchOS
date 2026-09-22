@@ -225,11 +225,22 @@ vga_disp_wait_vblank(struct device *d)
       break;
 }
 
+// Whatever acquire() handed out, the pixels end up here: the linear
+// framebuffer this driver published as the console's scanout. Saying so is
+// what keeps the console mirror from copying the console onto itself.
+static uint64
+vga_disp_scanout_phys(struct device *d)
+{
+  (void)d;
+  return fb_phys;
+}
+
 const struct display_ops vga_display_ops = {
   .mode        = vga_disp_mode,
   .acquire     = vga_disp_acquire,
   .present     = vga_disp_present,
   .wait_vblank = vga_disp_wait_vblank,
+  .scanout_phys = vga_disp_scanout_phys,
 };
 
 // Put the VBE framebuffer back on screen.

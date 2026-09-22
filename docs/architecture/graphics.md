@@ -122,6 +122,53 @@ not work**, and that is exactly what it got called.
 
 It shows the console now.
 
+### Before vgpud there is, the kernel and the loader do it
+
+`vgpud` starts several seconds into userspace. Until then the second head used
+to be black — through the splash, through the F8 menu, through every boot
+message — which from the outside is indistinguishable from a display that does
+not work. Three stages now cover the whole boot, and they hand over to each
+other without coordinating:
+
+**The loader.** `LocateProtocol()` answers with the first GOP and offers no way
+to ask for the rest, so the rest are found by handle (`LocateHandleBuffer`,
+`ByProtocol`). Each is fed the *primary's framebuffer* as a `Blt` source, at
+the points where a screen is finished: the F8 menu, the resolution chooser,
+system information, the splash, each segment of the kernel load. Blt rather
+than a second framebuffer to draw into, because a virtio GOP does not have one
+— the same fact that made a virtio-only machine reboot-loop.
+
+**The kernel.** `display_mirror_console()` copies the console's newly-drawn
+rows to the display class whenever that is a *different screen*. Cheap because
+`gfx` remembers which rows those were: a line of boot text is one cell-row
+transfer, not a screen.
+
+Two things about that were learned the hard way, and both are load-bearing:
+
+- **It runs outside the console lock**, at the end of `consolewrite()` and
+  `cprintf()` rather than per character inside them. A display driver is
+  entitled to say something — `vga_disp_acquire()` announces its back buffer —
+  and `cprintf()` from inside that lock is a CPU taking a lock it already
+  holds. The panic's call chain said so plainly, which is the argument for
+  keeping the call chain in the report.
+- **"Is this the console's own screen" is asked of the scanout**, not of the
+  buffer `acquire()` returns. `vga_fb` hands back a back buffer that it later
+  copies onto the console's framebuffer, so comparing pointers answered "a
+  different screen" about the only screen there is — and mirrored the console
+  onto itself through two megabytes of intermediate. `display_ops` grew
+  `scanout_phys` to answer it as a fact about the hardware.
+
+**Then vgpud**, from the same console framebuffer, by the mechanism below. The
+handover needs no coordination in either direction: the moment `vgpud` claims
+the device the kernel's `display_acquire()` returns nothing, and if `vgpud`
+exits the kernel's driver takes it back and the first line of output repaints
+the screen.
+
+There is one visible gap, and it is honest: while the kernel's driver resets
+the device during probe, QEMU shows *"Display output is not active"* for a
+fraction of a second. A device being taken over has no scanout until the new
+driver sets one, and the same blink happens when `vgpud` claims it.
+
 ### A copy with a diff
 
 The console framebuffer is mapped through `/dev/fb0`; the virtio backing store
@@ -365,11 +412,9 @@ to run again — and rebuilding one queue from 20 KB of static memory. No
 allocation, no locks, no sleeping, and every spin bounded: a crash screen that
 hangs has taken away the serial log's last chance to be read.
 
-Both cases say so on the serial line:
-
-```
-    The report is on the virtio-gpu display too.
-```
+Neither announces itself on the serial line. The report says what happened and
+where to read it again; which monitors it reached is not part of that, and a
+crash screen is not the place to narrate the crash screen.
 
 ### It is no longer the only copy
 

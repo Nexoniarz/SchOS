@@ -613,6 +613,10 @@ void            fb_mapped(void);
 
 // The crash screen, on displays other than the console's. kernel/dev/device.c.
 void            display_panic_present(void);
+// Push the console's newly-drawn rows to a second display, if the kernel
+// drives one. kernel/dev/device.c.
+void            display_mirror_console(void);
+uint64          display_scanout_phys(void);
 // Where a userspace display driver said it is scanning out, and which kernel
 // driver it took the device from. kernel/dev/pciuser.c.
 int             pciuser_panic_surface(int idx, uint64 *paddr, int *w, int *h,

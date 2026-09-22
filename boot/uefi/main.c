@@ -79,6 +79,8 @@ static EFI_BOOT_SERVICES *BS;
 // Console. Enough to say what went wrong, and no more.
 // ---------------------------------------------------------------------------
 
+static void mirrors_show(void);   /* see "the other displays", further down */
+
 /* Once the splash is up, nothing may write to the console.
  *
  * ConOut on a graphical firmware renders text into the same framebuffer the
@@ -412,6 +414,7 @@ load_elf(EFI_FILE_PROTOCOL *file)
 
         done += ph.p_memsz;
         ui_progress_tick((ui_u32)done);
+        mirrors_show();     /* once per segment: a handful of times, not a loop */
 
         if (ph.p_paddr < lowest)  lowest = ph.p_paddr;
         if (ph.p_paddr + ph.p_memsz > highest) highest = ph.p_paddr + ph.p_memsz;
@@ -606,6 +609,7 @@ res_read_number(const char *prompt)
 
         const char *rows[1] = { shown };
         ui_menu("Custom resolution", rows, 1, 0, "digits, Enter to accept");
+        mirrors_show();
 
         EFI_INPUT_KEY key;
         for (;;) {
@@ -622,6 +626,8 @@ res_read_number(const char *prompt)
             v /= 10;
     }
 }
+
+
 
 static void
 res_choose(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
@@ -654,6 +660,7 @@ res_choose(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
             serial_item(items, sel, sel, 0);
         }
         echoed = sel;
+        mirrors_show();
 
         EFI_INPUT_KEY key;
         for (;;) {
@@ -702,6 +709,7 @@ res_choose(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
              * and letting the user wonder whether the key registered. */
             const char *msg[1] = { "No such mode -- keeping this one" };
             ui_menu("Resolution", msg, 1, 0, "any key to go back");
+            mirrors_show();
             for (;;) {
                 if (ST->ConIn &&
                     !EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &key)))
@@ -905,6 +913,7 @@ sys_info(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
         serial_puts("\n");
     }
     serial_puts("Any key to go back\n");
+    mirrors_show();
 
     EFI_INPUT_KEY key;
     for (;;) {
@@ -955,6 +964,7 @@ boot_menu(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
             serial_item(items, selected, selected, 1);
         }
         echoed = selected;
+        mirrors_show();
 
         EFI_INPUT_KEY key;
         CHAR16 c = 0;
@@ -985,6 +995,83 @@ boot_menu(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
                 for (;;) __asm__ volatile("hlt");
             }
         }
+    }
+}
+
+/* --- the other displays -----------------------------------------------------
+ *
+ * A machine with two adapters has two screens, and the loader drew on one of
+ * them. The other was black through the splash, black through the F8 menu, and
+ * black until vgpud started several seconds into userspace -- which from the
+ * outside is indistinguishable from a display that does not work.
+ *
+ * LocateProtocol() answers with the first GOP and offers no way to ask for the
+ * rest, so the rest are found by handle. Each one is then fed the *primary's
+ * framebuffer* as a Blt source: the loader keeps drawing into one piece of
+ * memory exactly as before, and this copies it outward at the points where a
+ * screen is finished.
+ *
+ * Blt rather than a second framebuffer to draw into, because a virtio GOP does
+ * not have one -- it reports a FrameBufferBase of zero and implements Blt and
+ * nothing else. Which is the same fact that made a virtio-only machine
+ * reboot-loop; see kernel/core/main.c.
+ */
+#define MAX_MIRRORS 4
+static EFI_GRAPHICS_OUTPUT_PROTOCOL *mirror_gop[MAX_MIRRORS];
+static EFI_GRAPHICS_OUTPUT_PROTOCOL *primary_gop;
+static UINTN mirror_n;
+
+static void
+mirrors_find(EFI_GRAPHICS_OUTPUT_PROTOCOL *primary)
+{
+    EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
+    EFI_HANDLE *handles = 0;
+    UINTN count = 0;
+
+    primary_gop = primary;
+
+    if (!BS->LocateHandleBuffer ||
+        EFI_ERROR(BS->LocateHandleBuffer(ByProtocol, &gop_guid, 0,
+                                         &count, &handles)) || !handles)
+        return;
+
+    for (UINTN i = 0; i < count && mirror_n < MAX_MIRRORS; i++) {
+        EFI_GRAPHICS_OUTPUT_PROTOCOL *g = 0;
+        if (EFI_ERROR(BS->HandleProtocol(handles[i], &gop_guid, (void **)&g)))
+            continue;
+        if (!g || g == primary || !g->Blt || !g->Mode || !g->Mode->Info)
+            continue;
+        mirror_gop[mirror_n++] = g;
+    }
+}
+
+/* Put what is on the primary onto all of them. Centred when the sizes differ,
+ * cropped when the other display is smaller -- the same rules the kernel's
+ * console mirror and vgpud's both use, because it is the same picture. */
+static void
+mirrors_show(void)
+{
+    EFI_GRAPHICS_OUTPUT_PROTOCOL *primary = primary_gop;
+
+    if (!mirror_n || !primary || !primary->Mode || !primary->Mode->Info)
+        return;
+    if (!primary->Mode->FrameBufferBase)
+        return;                 /* nothing to copy *from* */
+
+    UINTN sw    = primary->Mode->Info->HorizontalResolution;
+    UINTN sh    = primary->Mode->Info->VerticalResolution;
+    UINTN delta = (UINTN)primary->Mode->Info->PixelsPerScanLine * 4;
+
+    for (UINTN i = 0; i < mirror_n; i++) {
+        EFI_GRAPHICS_OUTPUT_PROTOCOL *g = mirror_gop[i];
+        UINTN w  = g->Mode->Info->HorizontalResolution;
+        UINTN h  = g->Mode->Info->VerticalResolution;
+        UINTN cw = w < sw ? w : sw;
+        UINTN ch = h < sh ? h : sh;
+
+        g->Blt(g, (void *)(UINTN)primary->Mode->FrameBufferBase,
+               EfiBltBufferToVideo, 0, 0, (w - cw) / 2, (h - ch) / 2,
+               cw, ch, delta);
     }
 }
 
@@ -1026,6 +1113,11 @@ setup_framebuffer(void)
         print(L"schos: no graphics output; console only\r\n");
         return 0;
     }
+
+    // The other displays, before anything is drawn: the F8 menu is the first
+    // thing on screen and there is no reason for it to be the one screen that
+    // does not reach them.
+    mirrors_find(gop);
 
     // F8 first, on whatever mode the firmware left us in, because the menu has
     // to be visible in order to offer a different one. Anything it changes is
@@ -1070,6 +1162,7 @@ setup_framebuffer(void)
 
     ui_init(&uifb);
     ui_splash(0);
+    mirrors_show();
 
     // From here on, diagnostics go to COM1 rather than the console, or each one
     // is drawn across the splash.
