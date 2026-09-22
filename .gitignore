@@ -48,3 +48,9 @@ docs/Website/releases/
 # ours; a .ko here would be someone else's GPL code in an Apache-2.0 repo.
 *.ko
 *.ko.xz
+
+# Core dumps from host-side test harnesses (tools/*test.c run on the build
+# machine). One of these got committed once; the pattern is cheaper than
+# remembering.
+core
+core.*

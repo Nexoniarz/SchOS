@@ -36,6 +36,7 @@
 #include "fsstat.h"
 #include "schfs.h"
 #include "sbuf.h"
+#include "kmem.h"
 #include "dbg.h"
 
 #define PROC_BUFSZ 2048
@@ -344,6 +345,7 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_KMSG         17
 #define PROC_RESOLV       18
 #define PROC_BOOTMODE     19
+#define PROC_SLAB         20
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
 //
@@ -364,6 +366,9 @@ proc_gen_global(int id, char *buf, int cap)
   case PROC_LOADAVG:     gen_loadavg(&sb);     break;
   case PROC_MOUNTS:      gen_mounts(&sb);      break;
   case PROC_FSSTAT:      gen_fsstat(&sb);      break;
+  // The slab allocator renders its own table, for the same reason SchFS and
+  // PCI do: it owns the data and must not depend on this file's helpers.
+  case PROC_SLAB:        kmem_stats(&sb);      break;
   case PROC_FILESYSTEMS: gen_filesystems(&sb); break;
   // SchFS renders straight into the buffer rather than through sbuf, because
   // it lives in kernel/fs/schfs and must not depend on this file's helpers.
@@ -404,15 +409,27 @@ procread(struct inode *ip, uint64 off, char *dst, int n)
   if (ip->minor == PROC_KMSG)
     return klog_read(off, dst, n);
 
-  char buf[PROC_BUFSZ];
-  int len = proc_gen_global(ip->minor, buf, PROC_BUFSZ);
+  // **Not a local.** This is PROC_BUFSZ bytes -- a quarter of the kernel
+  // stack -- on a path that is several frames deep already, and the comment
+  // above has warned about exactly that since it was written. It stayed a
+  // local because a page from kalloc() for 2 KB felt worse; kmalloc is the
+  // answer that was missing.
+  char *buf = kmalloc(PROC_BUFSZ);
+  int len;
 
-  if (len <= 0 || (int)off >= len)
+  if (!buf)
+    return -ENOMEM;
+  len = proc_gen_global(ip->minor, buf, PROC_BUFSZ);
+
+  if (len <= 0 || (int)off >= len) {
+    kmfree(buf);
     return 0;                       // EOF
+  }
   int avail = len - (int)off;
   if (n > avail)
     n = avail;
   memmove(dst, buf + off, n);
+  kmfree(buf);
   return n;
 }
 

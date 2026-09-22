@@ -7,6 +7,7 @@
 #include "spinlock.h"
 #include "sleeplock.h"
 #include "file.h"
+#include "kmem.h"
 #include "posix.h"
 #include "errno.h"
 
@@ -21,6 +22,13 @@ struct pipe {
   int writeopen;  // write fd is still open
 };
 
+// A pipe is about 560 bytes and used to come from kalloc(), which is a whole
+// 4096-byte page -- so every `|` in a shell command burned three and a half
+// kilobytes it never touched. This is what kmem_cache exists for, and the
+// cache is created on first use rather than at boot so a kernel that never
+// opens a pipe holds no page for one.
+static struct kmem_cache *pipe_cache;
+
 int
 pipealloc(struct file **f0, struct file **f1)
 {
@@ -30,7 +38,9 @@ pipealloc(struct file **f0, struct file **f1)
   *f0 = *f1 = 0;
   if((*f0 = filealloc()) == 0 || (*f1 = filealloc()) == 0)
     goto bad;
-  if((p = (struct pipe*)kalloc()) == 0)
+  if(!pipe_cache && !(pipe_cache = kmem_cache_create("pipe", sizeof(*p))))
+    goto bad;
+  if((p = kmem_cache_alloc(pipe_cache)) == 0)
     goto bad;
   p->readopen = 1;
   p->writeopen = 1;
@@ -50,7 +60,7 @@ pipealloc(struct file **f0, struct file **f1)
 //PAGEBREAK: 20
  bad:
   if(p)
-    kfree((char*)p);
+    kmem_cache_free(pipe_cache, p);
   if(*f0)
     fileclose(*f0);
   if(*f1)
@@ -71,7 +81,7 @@ pipeclose(struct pipe *p, int writable)
   }
   if(p->readopen == 0 && p->writeopen == 0){
     release(&p->lock);
-    kfree((char*)p);
+    kmem_cache_free(pipe_cache, p);
   } else
     release(&p->lock);
 }

@@ -30,6 +30,7 @@
 #include "sleeplock.h"
 #include "fs.h"
 #include "file.h"
+#include "kmem.h"
 #include "stat.h"
 #include "uaccess.h"
 #include "errno.h"
@@ -99,6 +100,8 @@ static const struct global_file globals[] = {
   { "resolv.conf", 18 },
   // "quiet" or "verbose" -- how this machine was booted. See cmd/schinitd.
   { "bootmode",    19 },
+  // What the slab allocator is holding. See include/kmem.h.
+  { "slab",        20 },
   { "kmsg",        17 },
 };
 #define NGLOBALS ((int)(sizeof(globals) / sizeof(globals[0])))
@@ -372,12 +375,15 @@ procfs_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
     return r;
   }
 
-  if ((buf = kalloc()) == 0)
+  // kmalloc, not kalloc: this buffer is PROCFS_GENBUF and kalloc's unit is a
+  // whole 4 KB page. The comment above about a page not being wasteful was
+  // written when a page was the only thing there was to ask for.
+  if ((buf = kmalloc(PROCFS_GENBUF)) == 0)
     return -ENOMEM;
 
   len = gen_file(ip->inum, buf, PROCFS_GENBUF);
   if (off >= (uint64)len) {
-    kfree(buf);
+    kmfree(buf);
     return 0;
   }
   if (off + n > (uint64)len)
@@ -391,7 +397,7 @@ procfs_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
     memmove((char *)dst, buf + off, n);
   }
 
-  kfree(buf);
+  kmfree(buf);
   return r;
 }
 

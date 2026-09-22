@@ -21,7 +21,7 @@ KERN_ARCH = $(addprefix $(BUILD)/kernel/arch/x86_64/, \
 
 KERN_CORE = $(addprefix $(BUILD)/kernel/core/, \
               main.o kalloc.o dma.o spinlock.o sleeplock.o string.o console.o \
-              panic.o uaccess.o qr.o time.o ksym.o klog.o sbuf.o)
+              panic.o uaccess.o qr.o time.o ksym.o klog.o sbuf.o kmem.o)
 
 KERN_DEV  = $(addprefix $(BUILD)/kernel/dev/, \
               bio.o cdev.o device.o disk.o fb.o ide.o input.o irq.o kbd.o keymap.o mouse.o \
@@ -1015,6 +1015,19 @@ $(SCHFS_OBJT): tools/schfs_objtest.c $(SCHFS_SRC)
 schfs-objtest: $(SCHFS_OBJT)
 	$(SCHFS_OBJT)
 
+# The slab allocator, on the host. Same argument as schfs-objtest above:
+# kernel/core/kmem.c is written to compile on the build machine, so its
+# bookkeeping -- slab lists, the free list threaded through free objects, the
+# page-to-cache lookup, and whether pages actually come back -- is asserted in
+# a second rather than in a boot.
+KMEMTEST = $(BUILD)/tools/kmemtest$(EXE)
+$(KMEMTEST): tools/kmemtest.c kernel/core/kmem.c include/kmem.h
+	@mkdir -p $(BUILD)/tools
+	$(HOSTCC) $(HOSTCFLAGS) -I include -o $@ tools/kmemtest.c
+
+kmem-test: $(KMEMTEST)
+	$(KMEMTEST)
+
 # The image writer and checker. Both #include the real filesystem sources, so
 # there is exactly one implementation of the on-disk format: a host tool and the
 # kernel cannot drift apart because there is nothing to drift from.
@@ -1458,7 +1471,7 @@ qrcheck: $(QRTEST)
 	$(PYTHON) tools/python/qrcheck.py
 
 .PHONY: all kernel ramroot cmd ports projects sysroot-install qemu qemu-console qemu-kvm schcom-test \
-        schfs-test schfs-objtest schfs-image-test schfs-check mkschfs \
+        schfs-test schfs-objtest schfs-image-test schfs-check kmem-test mkschfs \
         schfs-fsck crashshot qemu-schfs iso qemu-iso clean distclean \
         logo qrtest qrcheck crashqr usb-ids ovmf esp uefi
 .PRECIOUS: $(BUILD)/%.o

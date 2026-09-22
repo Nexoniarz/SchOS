@@ -111,6 +111,54 @@ one per-CPU block and everything that changes per CPU belongs in it.
 > machine with more than one core. `include/proc.h` carries the disassembly that
 > proves it.
 
+## Memory
+
+`kalloc()` hands out one 4096-byte page and `kfree()` takes it back. That is the
+whole page allocator: a free list threaded through the free pages themselves,
+no buddy system, no zones, no page-frame database.
+
+### Small objects
+
+`kernel/core/kmem.c`, `include/kmem.h`. A slab is one page from `kalloc()` with
+a header at the front and objects packed after it; free objects hold the free
+list in their own first eight bytes.
+
+That last detail is the whole design. **An object needs no header and freeing
+needs no search**: the page base of any object *is* its slab, and the slab
+names its cache. It is also why an object cannot exceed a page.
+
+| | |
+|---|---|
+| `kmem_cache_create/alloc/free` | a named cache of one object size, for a subsystem with one kind of thing |
+| `kmalloc` / `kmfree` | power-of-two classes from 16 to 2048, for code with no single type to build a cache around |
+
+Each cache keeps `partial` and `full` lists; a slab that empties completely
+goes straight back to `kalloc()` rather than being kept, so `/proc/slab` never
+overstates what the kernel is holding.
+
+`make kmem-test` asserts the bookkeeping on the build machine — the same
+arrangement as `schfs-objtest`, and for the same reason: slab lists, free-list
+threading and whether pages actually come back are all things that can be wrong
+without a kernel to be wrong in.
+
+### What the fixed tables actually cost
+
+The standing claim was that every fixed-size table in the kernel exists to
+avoid asking `kalloc` for something smaller than a page. Measured, that is only
+partly true:
+
+| | size | table | |
+|---|---|---|---|
+| `struct proc` | 10656 | `NPROC` 128 | larger than a page |
+| `struct socket` | 4928 | `NSOCK` 32 | larger than a page |
+| `struct buf` | 4272 | `NBUF` 256 | larger than a page |
+| `struct inode` | 280 | `NINODE` 200 | a cache, bounded on purpose |
+| `struct device` | 120 | `NDEVICE` 32 | 3.8 KB, never hit |
+| `struct file` | 48 | `NFILE` 512 | 24 KB, never hit |
+
+The three largest cannot go in a page-backed slab at all. Freeing them needs a
+contiguous multi-page allocator, which is a separate thing and is not written.
+
 ## Processes
 
 `struct proc` in [`include/proc.h`](../../include/proc.h). A fixed table of
