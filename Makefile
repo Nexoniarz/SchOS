@@ -180,13 +180,14 @@ endif
 # completely different things:
 #
 #   stdvga      the boot splash, then the text console and your shell
-#   virtio-gpu  whatever vgpud drew, which at the moment is a test pattern
+#   virtio-gpu  the mark, and then the same console, mirrored there by vgpud
 #
-# So a window sitting on the virtio-gpu display shows colour bars and no
-# prompt, and one that opened before vgpud drew shows black. Nothing is wrong
-# when that happens; you are looking at the other screen. `make qemu-console`
-# below boots with one display and no GPU to hand over, which is the quickest
-# way to tell that apart from an actual failure.
+# So the two windows show the same thing once vgpud is up, which is the point:
+# a head showing the running system is a head you can tell is working. Before
+# vgpud starts, the virtio-gpu display is black -- nothing is wrong when that
+# happens, you are looking at a device nobody has drawn on yet. `make
+# qemu-console` below boots with one display and no GPU to hand over, which is
+# the quickest way to tell that apart from an actual failure.
 QEMU_DISPLAY = -vga std -device virtio-gpu-pci
 
 # One display, carrying the console. No virtio-gpu, so vgpud finds nothing to
