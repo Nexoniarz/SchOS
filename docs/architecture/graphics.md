@@ -150,6 +150,24 @@ non-integer ratio is text you cannot read.
 itself, and when there is one, the mirror goes away. Until then the honest
 thing for a working display to show is the system running on it.
 
+### The F8 resolution is the head's resolution
+
+`vgpud` used to size itself from `GET_DISPLAY_INFO`, which answers with the
+size of the *host's window* — a number the person running QEMU sets by dragging
+a corner, and which says nothing about the machine. The resolution the F8 menu
+offered at boot is the one that was actually chosen, and it is the console's.
+
+A head that mirrors the console and ignores that choice shows the right pixels
+in the wrong mode: pick 1024×768 at the menu and the second display stayed at
+whatever the window was, with the console letterboxed inside it. So
+`console_open()` runs *before* `bring_up()`, and the mode comes from the
+console when there is one.
+
+That ordering is the whole of it, and it is not cosmetic: the DMA allocation is
+sized from those numbers and fixed for the life of the process, so a mode
+chosen after the fact could only ever be smaller than the window that was
+already paid for.
+
 ### /run is not a tmpfs
 
 Found while testing the above, and older than it: `schmode` reported *"cannot
