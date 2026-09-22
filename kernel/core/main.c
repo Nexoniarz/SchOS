@@ -284,10 +284,34 @@ enable_sse(void)
 static void
 mpmain(void)
 {
-  kinfo("cpu%d: starting\n", cpunum());
+  // **Set the processor up before saying anything.** This used to announce
+  // itself first, and that reset the machine on any verbose boot with more
+  // than one CPU -- silently, with no panic and no last line, because the
+  // failure is a triple fault and a triple fault prints nothing.
+  //
+  // Two of the three lines below have to come first, and for different
+  // reasons:
+  //
+  //   enable_sse() clears CR0.EM. Until it runs, *any* SSE instruction on
+  //   this CPU faults -- and the kernel is not built with -mno-sse, so the
+  //   compiler emits them freely for struct copies and inline memset. A
+  //   quiet boot got away with it because kinfo() is log-only then and the
+  //   work is a few bytes into a ring; a verbose boot renders the line
+  //   through the TrueType rasteriser, which is where the XMM lands.
+  //
+  //   idtinit() loads this CPU's IDT. Until it runs there is nowhere for a
+  //   fault to go, so the #UD above is not a panic -- it is a double fault
+  //   with no handler, then a triple fault, then the firmware comes back up.
+  //   That is why the only symptom was "F8 verbose reboots into a normal
+  //   boot": the machine really did reboot, and the second one was quiet.
+  //
+  // The general rule this is an instance of: a processor announces that it
+  // is up after it is able to run, not before.
   enable_sse();    // allow user XMM/SSE instructions
   idtinit();       // load idt register
   syscallinit();   // syscall set up
+
+  kinfo("cpu%d: starting\n", cpunum());
   xchg(&mycpu()->started, 1); // tell startothers() we're up
   scheduler();     // start running processes
 }

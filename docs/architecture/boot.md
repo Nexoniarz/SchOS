@@ -144,6 +144,32 @@ Three details survive that fix:
 
 ## 4. SMP
 
+### A processor announces itself after it can run, not before
+
+`mpmain()` used to open with `kinfo("cpu%d: starting")` and *then* call
+`enable_sse()` and `idtinit()`. On a verbose boot with more than one CPU that
+reset the machine — silently, with no panic and no last line, because the
+failure is a triple fault and a triple fault prints nothing.
+
+Two of those three lines have to come first, for different reasons:
+
+- **`enable_sse()` clears `CR0.EM`.** Until it runs, *any* SSE instruction on
+  this CPU faults, and the kernel is not built with `-mno-sse`, so the compiler
+  emits them freely for struct copies and inline `memset`.
+- **`idtinit()` loads this CPU's IDT.** Until it runs there is nowhere for a
+  fault to go — so the `#UD` above is not a panic, it is a double fault with no
+  handler, then a triple fault, then the firmware comes back.
+
+**Why only on a verbose boot**, which is what made it look like an F8 bug
+rather than an SMP one: `kinfo()` is log-only when the boot is quiet, so the
+work is a few bytes into a ring and no XMM is involved. A verbose boot renders
+the same line through the TrueType rasteriser, and that is where the SSE lands.
+
+The symptom was that choosing "Boot SchOS (verbose)" appeared to do nothing:
+the machine really did reboot, and the second boot was quiet, so what you ended
+up looking at was an ordinary boot.
+
+
 `startothers()` wakes each application processor through the local APIC, pointing
 it at a trampoline copied to `0x7000`. Each AP runs `mpenter()` → `mpmain()`,
 reports `cpu%d: starting`, and enters the scheduler.
