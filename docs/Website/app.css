@@ -527,3 +527,16 @@
 .doc li + li {
   margin-block-start: var(--nv-space-2);
 }
+
+/* --- The feature rail --------------------------------------------------------- */
+/*
+   One declaration, because the component already does the rest: the equal
+   heights are the flex default, the snapping, the hidden scrollbar and the
+   fade that marks which end has more behind it are all .nv-scroller's. The
+   only thing it cannot know is how wide a card of *this* content wants to be,
+   and 18rem is a line where these carry a paragraph.
+*/
+
+.features {
+  --nv-scroller-item: 21rem;
+}
