@@ -68,6 +68,74 @@ a missing table.
 **The E820 cap is 40 entries, not 32.** Real UEFI firmware produces far more
 descriptors than QEMU's, and the space was already there.
 
+### Choosing a display, on a machine that has more than one
+
+`LocateProtocol` answers with *a* GOP, and the specification says nothing about
+which. On QEMU with a stdvga and a virtio-gpu there are **three** handles, and
+two of them report `PixelBltOnly` with a framebuffer address of zero:
+
+```
+schos: 3 display adapter(s)
+  gop: 1280x800 BGRX     scanline 1280 fb 0x0000000080000000 size 0x3e8000
+  gop: 1280x800 Blt-only scanline 1280 fb 0x0000000000000000 size 0x0
+  gop: 1280x800 Blt-only scanline 1280 fb 0x0000000000000000 size 0x0
+schos: display 1280x800 BGRX scanline 1280 fb 0x0000000080000000 size 0x3e8000
+```
+
+A laptop with switchable graphics is the same shape: an integrated adapter, a
+discrete one, and often a console splitter over both. Taking the first handle
+means a one-in-three chance of drawing into an adapter with no aperture — a
+black screen with the firmware's own cursor still blinking on it, which looks
+exactly like a loader that crashed.
+
+So every handle is examined and scored: an adapter with no framebuffer address
+is not a candidate at all, one whose current mode is readable beats one that
+would need changing, and size breaks the tie. The report above is printed to
+the firmware's text console, which is cleared a few lines later before the
+splash — so on a boot that works nobody sees it, and on a boot that dies before
+the splash it is the only thing on the screen.
+
+### A framebuffer address is sixty-four bits
+
+The loader used to hand over `(UINT32)gop->Mode->FrameBufferBase`, and the
+kernel used to read a 32-bit field out of a *VBE mode-info block* — a BIOS
+structure the UEFI path had been filling in because the kernel already knew how
+to read one.
+
+Any machine that puts its aperture above 4 GB — which is ordinary on a laptop
+with a discrete GPU — got a truncated address that pointed at nothing. The
+splash was drawn into it, the kernel was handed it, and the screen kept the
+firmware's cursor. There is no error anywhere in that sequence; every step
+succeeded on a number that was wrong.
+
+`SCHBOOT_FB_BASE` is the fix: the loader's own display block, with a 64-bit
+address, a 64-bit size, 32-bit width, height and stride, and the pixel format.
+The VBE block is still written for the BIOS loader and for anything that has
+not been taught to look at the new one, but anything that does not fit is left
+at **zero** rather than wrapped — a truncated address is the bug above, and a
+zero is at least honest about it.
+
+The kernel then has a second problem the loader does not: it runs on its own
+page tables, and its direct map covers the low 4 GB. A framebuffer above that
+needs `ioremap()`, which needs `kpdpt`, which `kvmalloc()` has not allocated
+when the early console is set up. So a low framebuffer is attached exactly as
+before, and a high one is attached a few dozen instructions later, immediately
+after `kvmalloc()` — still thousands of lines before anything else happens.
+
+### Modes a real machine actually has
+
+`mode_usable()` rejected three things it should not have:
+
+| Was rejected | Why it was wrong |
+| --- | --- |
+| `PixelsPerScanLine != HorizontalResolution` | A GPU is entitled to pad each row, and 1920×1080 arriving with a 1984- or 2048-pixel scanline is ordinary. The stride is carried through to the kernel, so this excluded nothing but every machine that pads. |
+| `HorizontalResolution % 8` | Excludes 1366×768, the panel on a very large number of laptops. |
+| resolutions below 800×600 | 640×480 is a legitimate fallback and the only mode some firmware offers over a KVM. |
+
+All three passed on QEMU, which is why they survived. None of them protected
+anything: the drawing code steps by the stride and has done for as long as
+there has been a stride to step by.
+
 ### The entry point
 
 The kernel publishes a `sch64_header` — magic `SCH64BOO`, 8-byte aligned within

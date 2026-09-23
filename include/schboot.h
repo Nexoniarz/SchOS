@@ -112,6 +112,39 @@
 #define SCHBOOT_FONT_ADDR     (SCHBOOT_BASE + 0x608)   /* uint64, physical */
 #define SCHBOOT_FONT_LEN      (SCHBOOT_BASE + 0x610)   /* uint32, bytes    */
 
+// The display, described by the loader in its own words rather than in VBE's.
+//
+// The VBE mode-info block above is a *BIOS* structure, and the UEFI loader has
+// been filling one in because the kernel already knew how to read it. Three of
+// its fields cannot describe a real machine:
+//
+//   - the framebuffer address is **32 bits**. A laptop with a discrete GPU
+//     routinely puts its aperture above 4 GB, and the loader was casting
+//     `(UINT32)gop->Mode->FrameBufferBase` -- so the splash was drawn into a
+//     truncated address, nothing appeared, and the firmware's own text cursor
+//     was left blinking on an otherwise black screen. That is the whole of the
+//     "it boots to a white underscore" report.
+//   - the stride is 16 bits, which runs out at 16383 pixels of 32-bit colour.
+//   - there is nowhere to say whether the pixels are RGBX or BGRX, and GOP
+//     reports both.
+//
+// So the UEFI path says it properly. The VBE block is still written, for the
+// BIOS loader and for any kernel that has not been taught to look here; a
+// non-zero FB_BASE means this block is authoritative and the other is a copy.
+//
+// FB_BASE is *physical*, and deliberately not translated: above 4 GB it is
+// outside the kernel's direct map and has to be ioremap()ed, which cannot
+// happen until there are page tables to put it in.
+#define SCHBOOT_FB_BASE       (SCHBOOT_BASE + 0x618)   /* uint64, physical */
+#define SCHBOOT_FB_SIZE       (SCHBOOT_BASE + 0x620)   /* uint64, bytes    */
+#define SCHBOOT_FB_WIDTH      (SCHBOOT_BASE + 0x628)   /* uint32, pixels   */
+#define SCHBOOT_FB_HEIGHT     (SCHBOOT_BASE + 0x62C)   /* uint32, pixels   */
+#define SCHBOOT_FB_STRIDE     (SCHBOOT_BASE + 0x630)   /* uint32, bytes    */
+// 0 = RGBX8888, 1 = BGRX8888 -- the two GOP formats with a linear layout, in
+// EFI's own numbering. Everything in the kernel draws 0x00RRGGBB, which is
+// BGRX in memory, so format 0 is the one that needs its channels swapped.
+#define SCHBOOT_FB_FORMAT     (SCHBOOT_BASE + 0x634)   /* uint32           */
+
 #ifndef __ASSEMBLER__
 
 struct sch64_header {
