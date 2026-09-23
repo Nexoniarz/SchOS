@@ -122,6 +122,45 @@ when the early console is set up. So a low framebuffer is attached exactly as
 before, and a high one is attached a few dozen instructions later, immediately
 after `kvmalloc()` — still thousands of lines before anything else happens.
 
+### The loader says which stage it is in
+
+After the splash, `print()` goes to the serial port and nowhere else — writing
+text into the framebuffer would scribble it across the splash. On a laptop with
+no serial port that means the last thing on screen is a progress bar, and a
+loader that stops has no way to say where.
+
+So every stage after the kernel load names itself under the bar:
+*Reading the console font*, *Reading the memory map*, *Leaving the firmware*.
+On a machine that works these are invisible — they take microseconds — and on
+one that stops, the label is the last thing on the screen and names the call
+that did not come back. It costs three strings.
+
+Past `ExitBootServices` there is nothing left to report with, so the final
+label stands for the whole of the jump into the kernel.
+
+### Mirroring is a nicety, and booting is not
+
+`mirrors_show()` copies the primary's framebuffer onto every other display
+adapter with `Blt`. Three rules keep a cosmetic feature from being able to stop
+a machine:
+
+**Modes are matched once, at discovery, before anything is drawn.** It used to
+be done inside `mirrors_show()` — which is to say on every menu redraw and
+every segment of the kernel load. Setting a mode is not a cheap call on real
+hardware: it can take the best part of a second, it can blank a panel while it
+happens, and on a laptop the "other" adapter is quite often the *same* panel
+reached through a second GOP. Doing that repeatedly, in the middle of drawing a
+progress bar, produces a machine showing a background colour and nothing else
+while the loader waits on a firmware call.
+
+**One refusal turns it off for the boot.** A `Blt` that fails once will fail
+every time, and retrying it on every screen is how a nicety becomes a hang.
+
+**`\schos
+omirror` disables it entirely.** An empty file whose only job is to
+exist. There is no console to ask a question on and no way to reach a menu if
+the menu is what is broken, so the answer has to already be on the volume.
+
 ### Modes a real machine actually has
 
 `mode_usable()` rejected three things it should not have:
