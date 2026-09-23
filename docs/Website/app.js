@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0
  *
- * Two behaviours, no framework:
+ * Three behaviours, no framework:
  *   1. the hero console types a real boot log
  *   2. sections fade in once, as they arrive
+ *   3. the bar takes a shadow once the page has scrolled under it
  *
- * Both are decoration. If this file fails to load the page is still complete
- * and still readable, which is the test any script on a documentation site
- * should have to pass.
+ * All three are decoration. If this file fails to load the page is still
+ * complete and still readable, which is the test any script on a
+ * documentation site should have to pass.
+ *
+ * Niveus does the rest: its own niveus.js wires the appearance buttons, and
+ * everything visual comes from the stylesheet. Nothing here sets a style.
  */
 (function () {
   "use strict";
@@ -34,6 +38,8 @@
 
   var out = document.getElementById("bootlog");
 
+  /* The classes are Niveus text roles, so the log is coloured by the same
+     tokens as the rest of the page and follows the appearance with it. */
   function span(cls, text) {
     var e = document.createElement("span");
     if (cls) e.className = cls;
@@ -43,28 +49,19 @@
 
   function emit(line) {
     if (line.t) {
-      out.appendChild(span("t", line.t + " "));
-      out.appendChild(span("k", line.k));
+      out.appendChild(span("nv-text-tertiary", line.t + " "));
+      out.appendChild(span("nv-text-accent", line.k));
     }
-    out.appendChild(span(line.g ? "g" : "", line.s));
+    out.appendChild(span(line.g ? "nv-text-success" : "", line.s));
     out.appendChild(document.createTextNode("\n"));
   }
 
-  function cursor() {
-    var c = document.createElement("i");
-    c.className = "cursor";
-    out.appendChild(c);
-  }
-
-  if (!out) {
-    /* nothing to do */
-  } else if (reduced) {
+  if (out && reduced) {
     LINES.forEach(emit);          // the whole log at once, no animation
-    cursor();
-  } else {
+  } else if (out) {
     var i = 0;
     (function step() {
-      if (i >= LINES.length) { cursor(); return; }
+      if (i >= LINES.length) return;
       emit(LINES[i++]);
       /* Uneven on purpose: a boot that ticks out at a metronome's pace reads
          as a progress bar rather than as a machine doing different work. */
@@ -74,20 +71,45 @@
 
   /* ---- 2. reveal on scroll ------------------------------------------ */
 
-  var targets = document.querySelectorAll(".reveal");
+  var targets = document.querySelectorAll("[data-reveal]");
 
   if (reduced || !("IntersectionObserver" in window)) {
-    Array.prototype.forEach.call(targets, function (el) { el.classList.add("in"); });
-    return;
+    Array.prototype.forEach.call(targets, function (el) {
+      el.classList.add("is-revealed");
+    });
+  } else {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("is-revealed");
+        io.unobserve(entry.target);   // once, not on every scroll past
+      });
+    }, { rootMargin: "0px 0px -12% 0px", threshold: 0.05 });
+
+    Array.prototype.forEach.call(targets, function (el) { io.observe(el); });
   }
 
-  var io = new IntersectionObserver(function (entries) {
-    entries.forEach(function (entry) {
-      if (!entry.isIntersecting) return;
-      entry.target.classList.add("in");
-      io.unobserve(entry.target);      // once, not on every scroll past
-    });
-  }, { rootMargin: "0px 0px -12% 0px", threshold: 0.05 });
+  /* ---- 3. the bar, once something has passed under it ---------------- */
 
-  Array.prototype.forEach.call(targets, function (el) { io.observe(el); });
+  var bar = document.querySelector(".nv-nav");
+
+  if (bar) {
+    var onScroll = function () {
+      if (window.scrollY > 8) bar.setAttribute("data-scrolled", "");
+      else bar.removeAttribute("data-scrolled");
+    };
+    addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+  }
+
+  /* ---- and remember the appearance ----------------------------------- */
+  /*
+   * Niveus changes the appearance; which one was chosen is this site's to
+   * keep. The inline script in <head> reads it back before first paint.
+   */
+  document.documentElement.addEventListener("nv:theme", function (event) {
+    try {
+      localStorage.setItem("schos-theme", (event.detail && event.detail.theme) || "system");
+    } catch (e) { /* storage unavailable — the choice lasts this visit */ }
+  });
 })();

@@ -1,0 +1,120 @@
+/* ==========================================================================
+   Niveus — Dark appearance
+   --------------------------------------------------------------------------
+   Values for the dark side of every semantic role, resolved through
+   light-dark() in tokens/color.css. Like the light appearance, almost nothing
+   here is a literal color — every role is derived from --nv-brand.
+
+   Dark Niveus is not the light theme inverted. Surfaces get *lighter* as they
+   rise, shadows deepen rather than disappear, and the top highlight thins to a
+   faint rim so elevation still reads without glare. The accent moves up its
+   own ramp too: a mid-tone that reads as vivid on paper reads as muddy on a
+   dark canvas.
+   ========================================================================== */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root,
+[data-nv-brand] {
+  /* --- Canvas and surfaces ----------------------------------------------- */
+  --nv-dark-background: color-mix(in oklab, #0b0e14, var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-background-subtle: color-mix(in oklab, #10141b, var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-surface: color-mix(in oklab, #171c24, var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-surface-elevated: color-mix(in oklab, #1e242e, var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-surface-inset: color-mix(in oklab, #10141b, var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-surface-hover: color-mix(in oklab, #222835, var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-surface-active: color-mix(in oklab, #2a3140, var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-scrim: rgb(3 5 9 / 0.62);
+
+  /* --- Text --------------------------------------------------------------- */
+  --nv-dark-text-primary: #e9edf4;
+  --nv-dark-text-secondary: color-mix(in oklab, #a3aebf, var(--nv-brand) 8%);
+  --nv-dark-text-tertiary: color-mix(in oklab, #7a8494, var(--nv-brand) 8%);
+  --nv-dark-text-disabled: #58616f;
+  --nv-dark-text-inverted: var(--nv-palette-neutral-975);
+
+  /* --- Borders ------------------------------------------------------------ */
+  --nv-dark-border-subtle: rgb(255 255 255 / 0.06);
+  --nv-dark-border: rgb(255 255 255 / 0.1);
+  --nv-dark-border-strong: rgb(255 255 255 / 0.2);
+
+  /* --- Accent -------------------------------------------------------------
+     Lifted up the ramp and slightly desaturated: saturated mid-tones read as
+     muddy on dark canvases, and fully saturated light ones read as neon. The
+     floor also puts every filled color above the pivot, so on a dark canvas
+     the derived label is always the dark one — which is what makes an accent
+     button read as lit rather than as a hole. */
+  --nv-dark-accent: oklch(from var(--nv-brand) clamp(0.72, calc(l + 0.12), 0.86) clamp(0.02, calc(c * 0.92), 0.2) h);
+  --nv-dark-accent-hover: oklch(from var(--nv-dark-accent) calc(l + 0.05) c h);
+  --nv-dark-accent-active: oklch(from var(--nv-dark-accent) calc(l + 0.09) c h);
+  --nv-dark-accent-subtle: oklch(from var(--nv-dark-accent) l c h / 0.15);
+  --nv-dark-accent-subtle-hover: oklch(from var(--nv-dark-accent) l c h / 0.22);
+  --nv-dark-accent-border: oklch(from var(--nv-dark-accent) l c h / 0.38);
+  --nv-dark-accent-text: oklch(from var(--nv-dark-accent) clamp(0.72, calc(l + 0.08), 0.9) calc(c * 0.9) h);
+  --nv-dark-on-accent: oklch(from var(--nv-dark-accent)
+    calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
+    calc(c * 0.2) h);
+
+  /* --- Success ------------------------------------------------------------ */
+  --nv-dark-success: oklch(from
+    color-mix(in oklab, var(--nv-palette-success-400), var(--nv-brand) var(--nv-brand-harmony))
+    clamp(0.72, calc(l + 0.1), 0.88) clamp(0.02, calc(c * 0.9), 0.18) h);
+  --nv-dark-success-hover: oklch(from var(--nv-dark-success) calc(l + 0.05) c h);
+  --nv-dark-success-subtle: oklch(from var(--nv-dark-success) l c h / 0.15);
+  --nv-dark-success-border: oklch(from var(--nv-dark-success) l c h / 0.35);
+  --nv-dark-success-text: oklch(from var(--nv-dark-success) clamp(0.74, calc(l + 0.08), 0.9) calc(c * 0.9) h);
+  --nv-dark-on-success: oklch(from var(--nv-dark-success)
+    calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
+    calc(c * 0.2) h);
+
+  /* --- Warning ------------------------------------------------------------ */
+  --nv-dark-warning: oklch(from
+    color-mix(in oklab, var(--nv-palette-warning-400), var(--nv-brand) var(--nv-brand-harmony))
+    clamp(0.74, calc(l + 0.1), 0.88) clamp(0.02, calc(c * 0.9), 0.18) h);
+  --nv-dark-warning-hover: oklch(from var(--nv-dark-warning) calc(l + 0.05) c h);
+  --nv-dark-warning-subtle: oklch(from var(--nv-dark-warning) l c h / 0.15);
+  --nv-dark-warning-border: oklch(from var(--nv-dark-warning) l c h / 0.35);
+  --nv-dark-warning-text: oklch(from var(--nv-dark-warning) clamp(0.76, calc(l + 0.08), 0.9) calc(c * 0.9) h);
+  --nv-dark-on-warning: oklch(from var(--nv-dark-warning)
+    calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
+    calc(c * 0.2) h);
+
+  /* --- Danger ------------------------------------------------------------- */
+  --nv-dark-danger: oklch(from
+    color-mix(in oklab, var(--nv-palette-danger-400), var(--nv-brand) var(--nv-brand-harmony))
+    clamp(0.72, calc(l + 0.1), 0.88) clamp(0.02, calc(c * 0.9), 0.18) h);
+  --nv-dark-danger-hover: oklch(from var(--nv-dark-danger) calc(l + 0.05) c h);
+  --nv-dark-danger-active: oklch(from var(--nv-dark-danger) calc(l + 0.09) c h);
+  --nv-dark-danger-subtle: oklch(from var(--nv-dark-danger) l c h / 0.15);
+  --nv-dark-danger-border: oklch(from var(--nv-dark-danger) l c h / 0.35);
+  --nv-dark-danger-text: oklch(from var(--nv-dark-danger) clamp(0.74, calc(l + 0.08), 0.9) calc(c * 0.9) h);
+  --nv-dark-on-danger: oklch(from var(--nv-dark-danger)
+    calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
+    calc(c * 0.2) h);
+
+  /* --- Depth and material -------------------------------------------------- */
+  --nv-dark-shadow-ambient: rgb(0 0 0 / 0.3);
+  --nv-dark-shadow-penumbra: rgb(0 0 0 / 0.4);
+  --nv-dark-shadow-umbra: rgb(0 0 0 / 0.35);
+  --nv-dark-shadow-inset: rgb(0 0 0 / 0.5);
+  --nv-dark-highlight: rgb(255 255 255 / 0.07);
+  --nv-dark-highlight-strong: rgb(255 255 255 / 0.12);
+
+  /* The higher a surface sits, the more light reaches it. */
+  --nv-dark-elevation-tint-1: rgb(255 255 255 / 0.025);
+  --nv-dark-elevation-tint-2: rgb(255 255 255 / 0.042);
+  --nv-dark-elevation-tint-3: rgb(255 255 255 / 0.06);
+  --nv-dark-elevation-tint-4: rgb(255 255 255 / 0.078);
+  --nv-dark-elevation-tint-5: rgb(255 255 255 / 0.095);
+
+  --nv-dark-material-frosted: color-mix(in oklab, rgb(23 28 36 / 0.72), var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-material-glass: color-mix(in oklab, rgb(30 36 46 / 0.55), var(--nv-brand) var(--nv-brand-tint));
+  --nv-dark-material-border: rgb(255 255 255 / 0.1);
+
+  /* --- Interaction ---------------------------------------------------------- */
+  --nv-dark-focus-ring: oklch(from var(--nv-dark-accent) l c h / 0.5);
+  --nv-dark-focus-ring-contrast: rgb(6 8 12 / 0.9);
+  --nv-dark-selection: oklch(from var(--nv-dark-accent) l c h / 0.3);
+}

@@ -1,74 +1,104 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Docs — SchOS</title>
 <meta name="description" content="The SchOS documentation: architecture, guides, plans and the history of the bugs worth remembering.">
 <link rel="icon" href="Assets/shift.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+
+<link rel="stylesheet" href="niveus/dist/niveus.css">
+<script src="niveus/niveus/niveus.js" defer></script>
+<link rel="stylesheet" href="app.css">
+
+<script>
+  try {
+    var saved = localStorage.getItem("schos-theme");
+    if (saved === "system") document.documentElement.removeAttribute("data-theme");
+    else if (saved) document.documentElement.setAttribute("data-theme", saved);
+  } catch (e) { /* storage unavailable — keep the default */ }
+</script>
+
+<style>
+  :root { --nv-brand: #7C5CFF; }
+</style>
 </head>
-<body class="reading">
 
-<header class="top">
-  <div class="wrap">
-    <a class="brand" href="index.html">
-      <img src="Assets/shift.svg" alt="">
-      SchOS
-    </a>
-    <a class="pride" href="#pride-note" title="SchOS stands with the LGBTQIAP+ community — every month of the year">
-      <img src="Assets/pride.svg" alt="Progress Pride flag">
-    </a>
-    <nav>
-      <a href="index.html">Home</a>
-      <a href="download.html">Download</a>
-      <a href="docs.html" class="on">Docs</a>
-    </nav>
+<body>
+
+<nav class="nv-nav" aria-label="Main" style="--nv-selection-name: nv-schos-nav">
+  <a class="nv-nav__brand" href="index.html">
+    <img class="nv-nav__icon" src="Assets/shift.svg" alt="">
+    SchOS
+  </a>
+
+  <ul class="nv-nav__list">
+    <li><a class="nv-nav__item" href="index.html">Home</a></li>
+    <li><a class="nv-nav__item" href="download.html">Download</a></li>
+    <li><a class="nv-nav__item" href="docs.html" aria-current="page">Docs</a></li>
+  </ul>
+
+  <span class="nv-nav__spacer"></span>
+
+  <a class="pride" href="#pride-note"
+     title="SchOS stands with the LGBTQIAP+ community — every month of the year">
+    <img src="Assets/pride.svg" alt="Progress Pride flag">
+  </a>
+
+  <div class="nv-button-group appearance" role="group" aria-label="Appearance">
+    <button class="nv-button nv-button--sm" data-nv-theme="light" aria-pressed="false">Light</button>
+    <button class="nv-button nv-button--sm" data-nv-theme="dark" aria-pressed="true">Dark</button>
+    <button class="nv-button nv-button--sm" data-nv-theme="system" aria-pressed="false">Auto</button>
   </div>
-</header>
+</nav>
 
+<!-- Index, document, contents. Three columns that become one on a narrow
+     screen, in that order, because that is their order of importance when
+     there is only room for the middle one. -->
 <div class="docshell">
-  <aside class="sidebar" aria-label="Documentation index">
-    <div class="sticky">
-      <nav id="docnav"></nav>
-    </div>
+  <aside class="docshell__aside" aria-label="Documentation index">
+    <nav class="nv-nav nv-nav--vertical nv-nav--static docnav" id="docnav"
+         style="--nv-selection-name: nv-docs-index"></nav>
   </aside>
 
-  <main>
-    <article id="doc" class="prose" aria-live="polite">
-      <p class="loading">Loading…</p>
+  <main class="docshell__main">
+    <article class="nv-prose doc" id="doc" aria-live="polite">
+      <p class="nv-text-tertiary">Loading…</p>
     </article>
   </main>
 
-  <aside class="rail" aria-label="On this page">
-    <div class="sticky">
-      <nav id="toc" hidden></nav>
-    </div>
+  <aside class="docshell__rail" aria-label="On this page">
+    <nav class="nv-nav nv-nav--vertical nv-nav--static docnav" id="toc"
+         style="--nv-selection-name: nv-docs-toc" hidden></nav>
   </aside>
 </div>
 
-<footer>
-  <div class="wrap">
-    <span>SchOS — kernel <b>SchIFT</b>, filesystem <b>SchFS</b>.</span>
-    <span class="mono">Apache-2.0, with the xv6-derived core under MIT.</span>
-    <span class="pride-note" id="pride-note">
-      <img src="Assets/pride.svg" alt="">
-      Built by, and for, people of every orientation and gender identity.
-      The flag stays up all year.
-    </span>
-    <span class="note" id="ai-note">
-      <b>On AI.</b>
-      Parts of SchOS were written with AI assistance, and that is not the measure
-      of anything. A project is good when the people building it understand what
-      was built, and bad when nobody does — whoever, or whatever, typed it. Vibe
-      your way through and you get something no one can fix. Stay in the loop and
-      you get a system you can explain line by line. The bug writeups in
-      <a href="?doc=history/kernel.md">history/</a> are where that gets
-      checked, including the wrong turns.
-    </span>
+<footer class="shell site-footer">
+  <div class="nv-divider"></div>
+  <div class="site-footer__row">
+    <span class="nv-body">SchOS — kernel <b>SchIFT</b>, filesystem <b>SchFS</b>.</span>
+    <span class="nv-code nv-text-tertiary">Apache-2.0, with the xv6-derived core under MIT.</span>
   </div>
+
+  <p class="nv-body nv-text-secondary pride-note" id="pride-note">
+    <img src="Assets/pride.svg" alt="">
+    Built by, and for, people of every orientation and gender identity.
+    The flag stays up all year.
+  </p>
+
+  <p class="nv-body nv-text-secondary nv-prose" id="ai-note">
+    <b class="nv-text-primary">On AI.</b>
+    Parts of SchOS were written with AI assistance, and that is not the measure
+    of anything. A project is good when the people building it understand what
+    was built, and bad when nobody does — whoever, or whatever, typed it. Vibe
+    your way through and you get something no one can fix. Stay in the loop and
+    you get a system you can explain line by line. The bug writeups in
+    <a href="docs.html?doc=history/kernel.md">history/</a> are where that gets
+    checked, including the wrong turns.
+  </p>
 </footer>
 
 <script src="docs.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

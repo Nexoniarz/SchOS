@@ -1,0 +1,77 @@
+/* ==========================================================================
+   Niveus — Materials
+   --------------------------------------------------------------------------
+   A material is a surface treatment: what it is made of, not where it sits.
+   Elevation answers "how far from the canvas"; material answers "what does
+   light do when it hits this".
+
+     solid      opaque, stable. The default. Content lives here.
+     elevated   solid with depth and a top highlight. Separated from context.
+     inset      recessed into its parent. Fields, wells, tracks.
+     frosted    translucent, heavily blurred. Chrome that sits over content:
+                navigation bars, toolbars, sticky headers.
+     glass      more translucent, less blurred. Contextual layers where the
+                content behind should stay legible: overlays, hover cards.
+
+   Translucency has a cost — it tints whatever is behind it and forces the GPU
+   to composite. Use frosted and glass for layers that move over content, not
+   for content itself.
+   ========================================================================== */
+
+:root {
+  /* --- Blur ---------------------------------------------------------------- */
+  --nv-blur-sm: 8px;
+  --nv-blur-md: 16px;
+  --nv-blur-lg: 28px;
+  --nv-blur-xl: 44px;
+
+  /* Backdrops lose saturation when blurred; a touch of saturate() puts the
+     color back so frosted surfaces do not read as gray films. */
+  --nv-backdrop-saturate: 180%;
+  --nv-backdrop-frosted: blur(var(--nv-blur-lg)) saturate(var(--nv-backdrop-saturate));
+  --nv-backdrop-glass: blur(var(--nv-blur-md)) saturate(var(--nv-backdrop-saturate));
+  --nv-backdrop-scrim: blur(var(--nv-blur-sm)) saturate(120%);
+
+  /* --- Material recipes -----------------------------------------------------
+     Each recipe is the full set of properties that defines the material.
+     Applied by the .nv-material-* classes in components/surface.css. */
+  --nv-material-solid-bg: var(--nv-color-surface);
+  --nv-material-solid-border: var(--nv-color-border);
+  --nv-material-solid-shadow: var(--nv-elevation-0);
+
+  --nv-material-elevated-bg: var(--nv-color-surface-elevated);
+  --nv-material-elevated-border: var(--nv-color-border-subtle);
+  --nv-material-elevated-shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+
+  --nv-material-inset-bg: var(--nv-color-surface-inset);
+  --nv-material-inset-border: var(--nv-color-border-subtle);
+  --nv-material-inset-shadow: var(--nv-elevation-inset-md);
+
+  --nv-material-frosted-bg: var(--nv-color-material-frosted);
+  --nv-material-frosted-border: var(--nv-color-material-border);
+  --nv-material-frosted-shadow: var(--nv-highlight-top), var(--nv-elevation-3);
+
+  --nv-material-glass-bg: var(--nv-color-material-glass);
+  --nv-material-glass-border: var(--nv-color-material-border);
+  --nv-material-glass-shadow: var(--nv-highlight-top-strong), var(--nv-elevation-4);
+}
+
+/* Where translucency cannot be honoured — reduced transparency, or a browser
+   without backdrop-filter — materials fall back to their solid equivalents
+   rather than becoming unreadable washes. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --nv-material-frosted-bg: var(--nv-color-surface-elevated);
+    --nv-material-glass-bg: var(--nv-color-surface-elevated);
+    --nv-backdrop-frosted: none;
+    --nv-backdrop-glass: none;
+    --nv-backdrop-scrim: none;
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  :root {
+    --nv-material-frosted-bg: var(--nv-color-surface-elevated);
+    --nv-material-glass-bg: var(--nv-color-surface-elevated);
+  }
+}

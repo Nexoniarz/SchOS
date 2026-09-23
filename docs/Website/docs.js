@@ -178,7 +178,8 @@
         i++;
         while (i < L.length && !/^\s*```/.test(L[i])) buf.push(L[i++]);
         i++;
-        out.push('<pre class="code"' + (lang ? ' data-lang="' + esc(lang) + '"' : "") +
+        out.push('<pre class="nv-code doc__pre"' +
+                 (lang ? ' data-lang="' + esc(lang) + '"' : "") +
                  "><code>" + esc(buf.join("\n")) + "</code></pre>");
         continue;
       }
@@ -187,7 +188,7 @@
       if (/^\s*\|/.test(line) && /^\s*\|?[\s:|-]+$/.test(L[i + 1] || "") && /-/.test(L[i + 1] || "")) {
         var head = cells(line);
         i += 2;
-        out.push('<div class="tablewrap"><table><thead><tr>');
+        out.push('<div class="nv-table-frame"><table class="nv-table"><thead><tr>');
         head.forEach(function (c) { out.push("<th>" + inline(c, from) + "</th>"); });
         out.push("</tr></thead><tbody>");
         while (i < L.length && /^\s*\|/.test(L[i])) {
@@ -244,13 +245,15 @@
   function buildNav() {
     DOCS.forEach(function (g) {
       var h = document.createElement("p");
-      h.className = "navgroup";
+      h.className = "nv-nav__section";
       h.textContent = g.group;
       nav.appendChild(h);
       var ul = document.createElement("ul");
+      ul.className = "nv-nav__list";
       g.items.forEach(function (it) {
         var li = document.createElement("li");
         var a = document.createElement("a");
+        a.className = "nv-nav__item";
         a.href = docHref(it[0]);
         a.textContent = it[1];
         a.dataset.path = it[0];
@@ -263,7 +266,8 @@
 
   function markCurrent(path) {
     Array.prototype.forEach.call(nav.querySelectorAll("a"), function (a) {
-      a.classList.toggle("on", a.dataset.path === path);
+      if (a.dataset.path === path) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
     });
   }
 
@@ -285,14 +289,16 @@
     if (real.length < 2) { tocEl.hidden = true; return; }
     tocEl.hidden = false;
     var t = document.createElement("p");
-    t.className = "navgroup";
+    t.className = "nv-nav__section";
     t.textContent = "On this page";
     tocEl.appendChild(t);
     var ul = document.createElement("ul");
+    ul.className = "nv-nav__list";
     real.forEach(function (h) {
       var li = document.createElement("li");
-      li.className = "lvl" + h.level;
+      li.className = "toc-lvl" + h.level;
       var a = document.createElement("a");
+      a.className = "nv-nav__item";
       a.href = "#" + h.id;
       a.textContent = plain(h.text);
       li.appendChild(a);
@@ -334,7 +340,7 @@
              "<p>Browsers block <code>fetch()</code> on <code>file://</code> URLs, so the " +
              "reader cannot load the Markdown. The rest of the site works from a file; " +
              "this page does not. Serve the repository root:</p>" +
-             '<pre class="code"><code>cd /home/nexoniarz/Dokumenty/Projects/SchOS\n' +
+             '<pre class="nv-code doc__pre"><code>cd /home/nexoniarz/Dokumenty/Projects/SchOS\n' +
              "python3 -m http.server 8000</code></pre>" +
              "<p>Then open <code>http://localhost:8000/docs/Website/docs.html</code>.</p>" +
              '<p>Or read this one directly: <a href="../' + esc(path) + '">' + esc(path) + "</a></p>");
