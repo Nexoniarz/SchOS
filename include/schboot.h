@@ -89,6 +89,29 @@
 //
 #define SCHBOOT_RSDP_ADDR     (SCHBOOT_BASE + 0x600)
 
+// A console typeface, read off the boot volume by the loader.
+//
+// Zero length means "there was none" and the kernel uses the one linked into
+// its own image. That fallback is not a degraded mode: an early panic has to
+// be readable, and the only font guaranteed to exist before any filesystem
+// does is the one in the image.
+//
+// **Loaded by the loader rather than by the kernel**, which is the whole
+// design decision here. The kernel could read the file itself once the root
+// filesystem is mounted -- but the console is drawing before that, so
+// switching then means re-measuring the cell and re-laying out every terminal
+// mid-boot. That wipes the kernel log off the screen at exactly the moment a
+// machine being brought up for the first time needs it. Choosing the font
+// before the first line is drawn costs one file read and changes nothing
+// afterwards.
+//
+// The pages are allocated as EfiReservedMemoryType, so the E820 handoff marks
+// them reserved and the page allocator never hands them out -- the font is
+// used *in place*, and nothing in the kernel has to find room for 100 KB of
+// contiguous memory.
+#define SCHBOOT_FONT_ADDR     (SCHBOOT_BASE + 0x608)   /* uint64, physical */
+#define SCHBOOT_FONT_LEN      (SCHBOOT_BASE + 0x610)   /* uint32, bytes    */
+
 #ifndef __ASSEMBLER__
 
 struct sch64_header {

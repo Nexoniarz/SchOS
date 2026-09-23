@@ -23,6 +23,9 @@
 #include "gfx.h"
 #include "vt.h"
 #include "text.h"
+#include "schboot.h"
+#include "schboot.h"
+#include "memlayout.h"
 #include "ttf.h"
 
 #define BACKSPACE 0x100
@@ -371,16 +374,50 @@ void
 gfx_font_init(void)
 {
   extern unsigned char _binary_consfont_start[], _binary_consfont_end[];
+  const unsigned char *data = _binary_consfont_start;
   uint32 len = (uint32)(_binary_consfont_end - _binary_consfont_start);
   struct glyph gl;
 
   if (cfont)
     return;
+
+  // A typeface off the boot volume, if the loader found one.
+  //
+  // Tried first and fallen back from silently: the built-in font is not a
+  // degraded mode, it is the same font, and a machine with no console.ttf is
+  // the ordinary case rather than a fault. What this buys is that the font is
+  // *replaceable* -- drop a different TrueType file on the ESP and the console
+  // is drawn with it, with no kernel to rebuild.
+  //
+  // In place, out of memory the loader marked reserved. See SCHBOOT_FONT_ADDR
+  // for why the kernel does not read this file itself.
+  {
+    uint64 font_pa  = *(volatile uint64 *)P2V(SCHBOOT_FONT_ADDR);
+    uint32 font_len = *(volatile uint32 *)P2V(SCHBOOT_FONT_LEN);
+
+    if (font_pa && font_len >= 4096 && font_pa + font_len <= 0x100000000ULL) {
+      data = (const unsigned char *)P2V(font_pa);
+      len  = font_len;
+    }
+  }
+
   // 16 pixels per em. The bitmap it replaces is 16 tall, so the terminal keeps
   // the number of rows it had and nothing that assumed a screenful has to
   // change.
-  if (ttf_open(&consttf, _binary_consfont_start, len, 16) != 0)
-    return;
+  if (ttf_open(&consttf, data, len, 16) != 0) {
+    // A bad file on the ESP must not cost the console its font. Nothing has
+    // been changed yet at this point, so the built-in one is still there to
+    // fall back to -- and it is worth saying, because a font that silently
+    // did not load looks exactly like a font that did.
+    if (data == _binary_consfont_start)
+      return;
+    kinfo("console: the font on the boot volume would not parse; "
+          "using the built-in one\n");
+    data = _binary_consfont_start;
+    len  = (uint32)(_binary_consfont_end - _binary_consfont_start);
+    if (ttf_open(&consttf, data, len, 16) != 0)
+      return;
+  }
 
   struct font *f = ttf_font(&consttf);
   if (!f)

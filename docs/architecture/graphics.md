@@ -264,6 +264,43 @@ So the text layer fixes three things:
   changing — glyphs carry 8-bit coverage, so an anti-aliased outline renderer
   already has somewhere to put its output.
 
+### The font is replaceable
+
+The console draws with the TrueType face linked into the kernel image, and
+will use a different one if the boot volume offers it: `\schos\console.ttf`,
+or `\console.ttf`, on the ESP.
+
+```sh
+cp ports/JetBrains_Mono/static/JetBrainsMono-ExtraBold.ttf \
+   build/esp/schos/console.ttf
+```
+
+Nothing ships one, because the file that would be shipped is the file already
+in the kernel, and two copies of a font are two things that can disagree. What
+this buys is that the typeface is a property of the *installation* rather than
+of the build.
+
+**The loader reads it.** The kernel could open the file itself once the root
+filesystem is mounted, and that is the obvious design and the wrong one: the
+console has been drawing since the kernel's first line, so a font that arrives
+later changes the cell size, which changes the number of columns, which
+re-lays out every terminal — and blanks them. The kernel log would disappear
+off the screen at the moment the root filesystem mounted, which is precisely
+the log a machine being brought up for the first time is being read for.
+
+So the choice is made before anything is drawn. The loader allocates the pages
+as `EfiReservedMemoryType` — not `EfiLoaderData`, which the E820 handoff turns
+into usable memory on the argument that the loader's own pages belong to the
+kernel the moment it runs; true of the loader, not true of this — and hands
+over a physical address and a length in `SCHBOOT_FONT_ADDR`. The kernel reads
+the file where it lies. There is no copy, and no need for the contiguous
+allocator the kernel does not have.
+
+Every failure falls back to the built-in font and keeps going: no file, an
+implausible size, no memory, a short read, or a file that will not parse. The
+last of those says so in the log, because a font that silently did not load
+looks exactly like a font that did.
+
 ### The TrueType rasteriser
 
 `kernel/dev/ttf.c`: `glyf` outlines, composite glyphs with their component
