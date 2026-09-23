@@ -148,6 +148,18 @@ trap(struct trapframe *tf)
 
   unexpected:
     if(myproc() == 0 || (tf->cs&3) == 0){
+      // A kernel-mode trap ends in panic() a dozen lines down, so the console
+      // can be put into its panic mode *now* -- and it has to be, because the
+      // fault may have happened inside the console itself.
+      //
+      // cprintf() takes cons.lock. If the faulting code was already holding
+      // it -- anything under console output, which on a verbose boot is most
+      // of the kernel -- then this report deadlocks on a lock its own call
+      // chain owns, acquire() panics with "acquire", and the trap that
+      // actually happened is never printed. That is a bad trade at the best
+      // of times and a worse one here: the whole point of the report is to
+      // name the fault.
+      cons_panic_mode();
       // The rip is named where it can be. This is a kernel address, so
       // ksym_lookup() has something to say about it -- and the whole reason
       // docs/architecture/debugging.md puts D0 first is that "rip ffff8000001294c2"

@@ -61,6 +61,17 @@ static int cell_h = BITMAP_H;
 // The typeface. Null only until the first glyph is drawn, which fills it in
 // with the built-in bitmap; gfx_font_init() replaces that with a real face
 // when there is one.
+// Whether the font in `cfont` is the built-in bitmap standing in, or a real
+// typeface that was chosen.
+//
+// The distinction was implicit in `cfont == 0` until the built-in became a
+// provider like any other, and losing it cost a boot: draw_glyph_px() installs
+// the fallback lazily, a verbose boot draws before gfx_font_init() runs, and
+// gfx_font_init() then saw a font already installed and returned without
+// loading anything. The console stayed 8x16 for the whole boot while reporting
+// itself as JetBrains Mono.
+static int          cfont_is_builtin;
+
 static struct ttf   consttf;
 static struct font *cfont;
 static int          cfont_baseline;
@@ -318,6 +329,7 @@ draw_glyph_px(int x, int y, uint32 cp, uint32 fg, uint32 bg)
   if (!cfont) {
     cfont = font_builtin();
     cfont_baseline = cfont->ops->baseline(cfont);
+    cfont_is_builtin = 1;
   }
 
   // Background first. A terminal cell owns its rectangle, and leaving the old
@@ -366,7 +378,10 @@ gfx_font_init(void)
   uint32 len = (uint32)(_binary_consfont_end - _binary_consfont_start);
   struct glyph gl;
 
-  if (cfont)
+  // A built-in font standing in is not a font having been chosen. Returning
+  // here on that basis is what kept the bitmap on screen for an entire
+  // verbose boot.
+  if (cfont && !cfont_is_builtin)
     return;
 
   // A typeface off the boot volume, if the loader found one.
@@ -430,6 +445,7 @@ gfx_font_init(void)
   cell_h = h;
   cfont_baseline = f->ops->baseline(f);
   cfont = f;
+  cfont_is_builtin = 0;
 }
 
 // **Nothing here prints.** gfx_font_init() runs before vt_init(), because
@@ -443,7 +459,7 @@ gfx_font_init(void)
 int
 gfx_font_ready(void)
 {
-  return cfont != 0;
+  return cfont != 0 && !cfont_is_builtin;
 }
 
 void

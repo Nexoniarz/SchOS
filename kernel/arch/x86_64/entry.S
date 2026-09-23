@@ -233,7 +233,26 @@ __deadloop:
 entry64mp:
   mov     $0x7000, %rax
   mov     -16(%rax), %rsp
-  jmp     mpenter
+
+  # `call`, not `jmp`, and the difference is an ABI requirement rather than a
+  # style preference.
+  #
+  # x86-64 says rsp is 16-byte aligned immediately before a `call`, so a
+  # function starts with rsp ending in 8 -- the return address the call just
+  # pushed -- and its `push %rbp; mov %rsp,%rbp` prologue therefore leaves
+  # %rbp 16-byte aligned. Compilers rely on that: an aligned SSE store to a
+  # frame slot is `movaps`, and `movaps` to a misaligned address is #GP.
+  #
+  # This was a `jmp` into a 16-byte-aligned stack, so every frame on every
+  # application processor was off by eight, for the life of the machine. It
+  # cost nothing for as long as no function the APs ran happened to need an
+  # aligned vector store -- and then one did, deep in the console, and CPU 1
+  # took a #GP the moment it announced itself on a verbose boot.
+  #
+  # mpenter never returns, so the pushed address is only ever a backtrace
+  # entry. Eight bytes for an ABI the whole toolchain assumes is a bargain.
+  call    mpenter
+  jmp     __deadloop
 
 .global wrmsr
 wrmsr:
