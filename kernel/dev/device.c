@@ -501,7 +501,7 @@ text_selftest(void)
     return;
   }
 
-  struct surface s = { b, stride, m.width, m.height };
+  struct surface s = { b, stride, m.width, m.height, (int)m.bpp };
   struct font *f = font_builtin();
 
   // A background with structure in it, so blending is visible as blending

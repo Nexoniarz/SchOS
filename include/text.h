@@ -2,12 +2,18 @@
 
 // Text rendering.
 //
-// The console draws text by indexing `font_data[256][16]` and stepping the
-// cursor eight pixels. That is a *character cell grid*, and it is the thing in
-// the way -- not the font. A grid cannot do variable-width glyphs, cannot
-// position text anywhere except on a multiple of eight, cannot anti-alias, and
-// cannot represent a codepoint above 255. Swapping the bitmap for a nicer
-// bitmap changes none of that.
+// The console used to draw text by indexing `font_data[256][16]` and stepping
+// the cursor eight pixels. That is a *character cell grid*, and it was the
+// thing in the way -- not the font. A grid like that cannot do variable-width
+// glyphs, cannot position text anywhere except on a multiple of eight, cannot
+// anti-alias, and cannot represent a codepoint above 255. Swapping the bitmap
+// for a nicer bitmap changed none of that.
+//
+// None of it is true any more, and the console draws through this file. What
+// remains a grid is `vt.c`'s model of a terminal, which is not the same claim:
+// a terminal *is* rows and columns -- VT100 escapes address them and
+// TIOCGWINSZ reports them -- and it reaches this renderer by handing it one
+// cell at a time, as a surface.
 //
 // So this is a layer, not a font. Three things it fixes:
 //
@@ -30,10 +36,24 @@ struct font;
 // same code has to work on the virtio-gpu back buffer, on a window's own
 // buffer, and on the VGA aperture, and none of those know about each other.
 struct surface {
-  void  *pixels;      // 32-bit 0x00RRGGBB, the format everything here uses
+  void  *pixels;      // 0x00RRGGBB, at `bpp` bits each
   uint32 stride;      // bytes per row, not pixels -- they differ on real hardware
   int    width, height;
+  // 32 nearly always: a UEFI GOP has no other format and the loader publishes
+  // 32 unconditionally. 24 and 16 are here because a framebuffer is allowed to
+  // be either and a glyph drawn at the wrong depth is not a subtle failure.
+  // Zero means 32, so a caller that does not care does not have to say.
+  int    bpp;
 };
+
+// A rectangle of a surface, as a surface of its own.
+//
+// Which is how a terminal cell is expressed: everything that draws into it is
+// then clipped to it by the same bounds check that clips to a screen, with no
+// second notion of clipping anywhere. A glyph with a tall ascender cannot
+// bleed into the line above, because as far as the renderer is concerned the
+// line above is off the edge of the world.
+struct surface surface_sub(const struct surface *s, int x, int y, int w, int h);
 
 // One rendered glyph. `cov` is 8-bit coverage, not a bitmap: 0 is background,
 // 255 is solid, and everything between is an anti-aliased edge. A bitmap font

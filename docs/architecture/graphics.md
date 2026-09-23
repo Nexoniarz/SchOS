@@ -301,6 +301,35 @@ implausible size, no memory, a short read, or a file that will not parse. The
 last of those says so in the log, because a font that silently did not load
 looks exactly like a font that did.
 
+### One glyph blitter, and a cell is a surface
+
+`gfx.c` used to walk `font_data` and blit glyphs itself, while `text.c` did the
+same job into a `struct surface` for no caller but a self-test. Two
+implementations of the hardest small thing in a renderer — bearings, coverage,
+clipping — that had to agree about a cell size only one of them was told had
+changed. They did not agree, and every line of PSOGM drew the next character's
+bitmap underneath itself.
+
+There is one now. The console hands `text_draw_glyph()` **the cell as a
+surface of its own**: same pixels, same stride, origin moved and bounds set to
+that one cell. Clipping a tall ascender to its line is then the same bounds
+check that clips to the edge of a screen, and there is no second idea of
+clipping anywhere in the tree.
+
+The bitmap font is reached through `font_builtin()` like any other provider,
+so the early console and the real one are one code path with different
+metrics. `gfx.c` does not include `font.h` any more; `text.c` does, being the
+only file that reads the array.
+
+`struct surface` gained a `bpp` for this, because `gfx_draw_pixel` handles 16,
+24 and 32 and a renderer replacing it had to as well. Zero means 32, which is
+what a UEFI GOP always is and what the loader publishes unconditionally.
+
+**What is still a grid is `vt.c`**, and that is not a leftover. A terminal *is*
+rows and columns: VT100 escapes address them, `TIOCGWINSZ` reports them, and
+every program that draws a box assumes both. The grid that was in the way was
+the one in the *drawing* layer, and it is gone.
+
 ### The TrueType rasteriser
 
 `kernel/dev/ttf.c`: `glyf` outlines, composite glyphs with their component

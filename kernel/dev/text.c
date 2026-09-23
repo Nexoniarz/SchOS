@@ -5,11 +5,15 @@
 #include "param.h"
 #include "text.h"
 
-// Declared, not included. include/font.h *defines* font_data rather than
-// declaring it, so including it here as well as in vga.c gives two definitions
-// of the same array and the link fails. The header is generated data; leaving
-// it alone and referring to the symbol is less fragile than editing it.
-extern unsigned char font_data[256][16];
+// Included, now that this is the only file that reads it.
+//
+// It used to be `extern unsigned char font_data[256][16];` with a note
+// explaining that include/font.h *defines* the array rather than declaring
+// it, so a second includer would break the link. The second includer was
+// gfx.c, which walked the bitmap itself when there was no TrueType face --
+// and that was the duplicate glyph path. With it gone, the header can live
+// with its one user.
+#include "font.h"
 
 // --- UTF-8 -----------------------------------------------------------------
 
@@ -160,22 +164,69 @@ font_builtin(void)
 // Reads the destination, which a bitmap font never needs -- but an
 // anti-aliased edge is defined as a blend with what is already there, and a
 // renderer that cannot do it is a renderer that cannot draw a real typeface.
+static uint32
+sur_read(struct surface *s, unsigned char *at)
+{
+  switch (s->bpp) {
+  case 24: return ((uint32)at[2] << 16) | ((uint32)at[1] << 8) | at[0];
+  case 16: {
+    uint16 v = *(uint16 *)at;
+    return (uint32)(((v >> 11) & 0x1F) << 19) |
+           (uint32)(((v >>  5) & 0x3F) << 10) |
+           (uint32)((v & 0x1F) << 3);
+  }
+  default: return *(uint32 *)at;
+  }
+}
+
+static void
+sur_write(struct surface *s, unsigned char *at, uint32 color)
+{
+  switch (s->bpp) {
+  case 24:
+    at[0] = color & 0xFF; at[1] = (color >> 8) & 0xFF; at[2] = (color >> 16) & 0xFF;
+    return;
+  case 16:
+    *(uint16 *)at = (uint16)((((color >> 19) & 0x1F) << 11) |
+                             (((color >> 10) & 0x3F) <<  5) |
+                             ((color >> 3) & 0x1F));
+    return;
+  default:
+    *(uint32 *)at = color;
+    return;
+  }
+}
+
 static void
 blend_px(struct surface *s, int x, int y, uint32 color, unsigned a)
 {
   if (x < 0 || y < 0 || x >= s->width || y >= s->height)
     return;
 
-  uint32 *px = (uint32 *)((unsigned char *)s->pixels + (uint64)y * s->stride) + x;
+  unsigned char *at = (unsigned char *)s->pixels + (uint64)y * s->stride +
+                      (uint64)x * (s->bpp ? s->bpp / 8 : 4);
   if (a >= 255) {
-    *px = color;
+    sur_write(s, at, color);
     return;
   }
-  uint32 dst = *px;
+  uint32 dst = sur_read(s, at);
   uint32 r = (((color >> 16) & 0xFF) * a + ((dst >> 16) & 0xFF) * (255 - a)) / 255;
   uint32 g = (((color >>  8) & 0xFF) * a + ((dst >>  8) & 0xFF) * (255 - a)) / 255;
   uint32 b = (((color      ) & 0xFF) * a + ((dst      ) & 0xFF) * (255 - a)) / 255;
-  *px = (r << 16) | (g << 8) | b;
+  sur_write(s, at, (r << 16) | (g << 8) | b);
+}
+
+struct surface
+surface_sub(const struct surface *s, int x, int y, int w, int h)
+{
+  struct surface out = *s;
+  int bytes = s->bpp ? s->bpp / 8 : 4;
+
+  out.pixels = (unsigned char *)s->pixels + (uint64)y * s->stride +
+               (uint64)x * bytes;
+  out.width  = w;
+  out.height = h;
+  return out;
 }
 
 int
