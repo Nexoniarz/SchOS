@@ -122,6 +122,44 @@ when the early console is set up. So a low framebuffer is attached exactly as
 before, and a high one is attached a few dozen instructions later, immediately
 after `kvmalloc()` — still thousands of lines before anything else happens.
 
+### Two signals for a machine that cannot speak
+
+A laptop has no serial port. When it stops with the loader's splash still on
+screen, three very different things look identical: the jump never landed, the
+kernel started and hung, or the kernel started and *panicked* with a full
+report drawn into a framebuffer nobody can see. Each calls for a different next
+step, so the kernel now produces two signals that need no console at all.
+
+**A bar, as the kernel's first act.** Eight lines of accent colour across the
+top of the framebuffer, written straight through the handoff block before a
+single subsystem exists — no gfx, no scanout, no allocator. If it appears over
+the loader's splash, the jump landed and the kernel is executing; if it does
+not, nothing below that point is worth looking at. It is skipped when the
+framebuffer is above the direct map, because a fault there would leave the
+machine quieter still, and it costs nothing on a boot that works: the console
+clears the screen a few lines later.
+
+**Blinking keyboard lights, on panic.** `panic_blink()` toggles Scroll, Num and
+Caps together, about three times a second, for ever. It is the one output every
+PC has had since before any of this existed: no driver, no interrupt, no
+memory, and it works when the graphics do not. Linux does the same thing for
+the same reason.
+
+Every wait in it is bounded. It runs after `panicked` is set, so there is
+nothing left to protect — but a machine that hangs inside its own death rattle
+tells you less than one that stops quietly, so no loop in there can be entered
+that cannot be left. The delay is `microdelay`, which spins on the TSC and
+needs no timer, no interrupt and no calibration — all three of which a kernel
+that died during boot may not have.
+
+So the three cases separate:
+
+| What you see | What happened |
+| --- | --- |
+| No bar, no blink | The jump did not land. The loader's last label says where. |
+| Bar, no blink | The kernel is executing and hung. Not a panic. |
+| Blinking lights | The kernel panicked. The report is in `/proc/kmsg` after a restart. |
+
 ### The loader says which stage it is in
 
 After the splash, `print()` goes to the serial port and nowhere else — writing

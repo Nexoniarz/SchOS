@@ -27,6 +27,8 @@
 // before there is a framebuffer at all.
 
 #include "types.h"
+#include "kbd.h"
+#include "x86.h"
 #include "defs.h"
 #include "gfx.h"
 #include "param.h"
@@ -506,6 +508,8 @@ report_serial(char *reason, addr_t *pcs, int npcs)
   cprintf("    System halted.\n");
 }
 
+static void panic_blink(void) __attribute__((noreturn));
+
 __attribute__((noreturn))
 void
 panic(char *s)
@@ -534,6 +538,78 @@ panic(char *s)
   }
 
   panicked = 1;
-  for (;;)
-    hlt();
+  panic_blink();
+}
+
+// The last thing a dead kernel can say, on a machine that cannot say anything.
+//
+// A laptop has no serial port. If the panic screen cannot be drawn -- no
+// framebuffer yet, the wrong framebuffer, a display the firmware handed over
+// in a state we did not expect -- then everything above this has produced a
+// black screen and a machine that appears to have hung. "Frozen" and "panicked
+// with a full report nobody can see" look identical, and they call for
+// completely different next steps.
+//
+// So: blink the keyboard lights. It is the one output every PC has had since
+// before any of this existed, it needs no driver, no interrupt and no memory,
+// and it works when the graphics do not. Linux does the same thing and for the
+// same reason.
+//
+// Every wait here is bounded. This runs after `panicked` is set, so there is
+// nothing left to protect and nothing left to return to -- but a machine that
+// hangs inside its own death rattle tells you even less than one that stops
+// quietly, so no loop in here can be entered that cannot be left.
+static void
+kbd_out(uchar byte)
+{
+  // Wait for the controller to have room, then write. Bit 1 of the status
+  // port is "input buffer full"; writing while it is set loses the byte.
+  for (int i = 0; i < 100000; i++) {
+    if (!(inb(KBSTATP) & 0x02)) {
+      outb(KBDATAP, byte);
+      return;
+    }
+    microdelay(10);
+  }
+}
+
+static void
+kbd_drain_ack(void)
+{
+  // The keyboard answers 0xFA. Reading it matters less than not leaving it in
+  // the buffer for the next command to mistake for its own answer.
+  for (int i = 0; i < 100000; i++) {
+    if (inb(KBSTATP) & KBS_DIB) {
+      (void)inb(KBDATAP);
+      return;
+    }
+    microdelay(10);
+  }
+}
+
+// Scroll, Num and Caps, which is bits 0, 1 and 2 of the byte after 0xED.
+#define LED_ALL 0x07
+
+static void
+panic_blink(void)
+{
+  int on = 0;
+
+  for (;;) {
+    kbd_out(0xED);
+    kbd_drain_ack();
+    kbd_out(on ? LED_ALL : 0x00);
+    kbd_drain_ack();
+    on = !on;
+
+    // About a third of a second either way. Slow enough to read across a room
+    // as deliberate rather than as a stuck light, fast enough that nobody
+    // watching a machine they think has hung will have walked away first.
+    //
+    // microdelay spins on the TSC, which needs no timer, no interrupt and no
+    // calibration that may not have happened yet -- all three of which a
+    // kernel that died during boot may be missing.
+    for (int i = 0; i < 300; i++)
+      microdelay(1000);
+  }
 }

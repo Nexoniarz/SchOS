@@ -1509,6 +1509,13 @@ setup_framebuffer(void)
 
     // Re-read after any mode change: Info and FrameBufferBase both describe the mode
     // that is current, and the framebuffer can move when the mode changes.
+    //
+    // And say so again. The description printed before the menu is of the mode
+    // the firmware left; this one is of the mode actually being handed to the
+    // kernel, and on a machine where changing the resolution loses the splash
+    // entirely, the difference between the two lines is the bug report. It
+    // costs nothing on a boot that works -- ClearScreen is a few lines below.
+    describe_gop(gop, L"schos: booting with");
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = gop->Mode->Info;
 
     // **Sixty-four bits, and not truncated.** `(UINT32)FrameBufferBase` is

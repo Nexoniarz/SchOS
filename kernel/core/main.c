@@ -50,6 +50,34 @@ kmain(uint32 fb_addr)
   boot_verbose = *(uchar*)P2V(SCHBOOT_VERBOSE_FLAG);
   boot_debug   = *(uchar*)P2V(SCHBOOT_DEBUG_FLAG);
 
+  // The kernel's first act: put a mark on the screen.
+  //
+  // Eight lines, before a single subsystem exists, because "the loader
+  // finished and the machine froze" has two completely different causes and
+  // nothing else here can tell them apart. If this bar appears over the
+  // loader's splash, the jump landed, the page tables are good and the kernel
+  // is executing; if it does not, none of those are true and everything below
+  // is the wrong place to look.
+  //
+  // It writes straight through the handoff block rather than through gfx,
+  // because gfx needs a scanout attached and attaching one is itself a thing
+  // that can fail. Skipped when the framebuffer is above the direct map -- a
+  // fault here would be a triple fault with the machine even quieter than it
+  // was. It costs nothing on a boot that works: the console clears the screen
+  // a few lines later.
+  {
+    uint64 pa = *(uint64*)P2V(SCHBOOT_FB_BASE);
+    uint32 w  = *(uint32*)P2V(SCHBOOT_FB_WIDTH);
+    uint32 st = *(uint32*)P2V(SCHBOOT_FB_STRIDE);
+
+    if (pa && w && st && pa + (uint64)st * 8 <= 4ULL << 30) {
+      volatile uint32 *px = (volatile uint32 *)P2V(pa);
+      for (uint32 y = 0; y < 8; y++)
+        for (uint32 x = 0; x < w; x++)
+          px[y * (st / 4) + x] = 0x7C5CFF;   /* SCH_ACCENT */
+    }
+  }
+
   // On a verbose boot, put the kernel log on the screen from the first line.
   //
   // Everything below talks to the serial port and nothing else until the first
