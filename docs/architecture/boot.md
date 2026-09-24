@@ -122,6 +122,38 @@ when the early console is set up. So a low framebuffer is attached exactly as
 before, and a high one is attached a few dozen instructions later, immediately
 after `kvmalloc()` — still thousands of lines before anything else happens.
 
+### The memory map does not fit in a guess
+
+`GetMemoryMap` answered **`EFI_BUFFER_TOO_SMALL` (0x5)** on real hardware, and
+the loader stopped there. The buffer was 32 KB — about 680 descriptors — which
+is generous next to QEMU's map and not generous at all next to a firmware that
+has carved out every reserved range it has ever needed. The count is a property
+of the vendor, not of the RAM.
+
+The fix is not a bigger guess. A call with a **zero size** fails on purpose and
+fills in how much is actually needed; it allocates nothing, so the map key from
+the real call immediately after is still valid — which is the constraint this
+whole sequence is written around, and the reason the buffer is static in the
+first place. The buffer is now 256 KB, and if a machine ever exceeds even that,
+it says so with both numbers rather than dying on a status code:
+
+```
+schos: the firmware's memory map needs 5664 bytes and this loader has 512
+schos: memory map larger than the loader's buffer (status 0x8000000000000005)
+```
+
+(That is the failure path deliberately provoked by shrinking the buffer to 512.
+QEMU's own map needs 5664 bytes — 118 descriptors — so the real number on
+hardware is larger still, and 256 KB is 5461 descriptors.)
+
+**A second limit is nearby and is only a warning.** `SCHBOOT_E820_MAX` is 40
+entries, fixed by the hand-off block's layout. `build_e820()` merges adjacent
+regions of the same type, so 40 survives a long map — but if it ever truncates,
+what gets dropped is the *high* end (the map arrives sorted, and `phystop` is
+capped below 4 GB regardless). It now says so on screen as well as on the
+serial line, because by that point `print()` goes to a port a laptop does not
+have.
+
 ### Two signals for a machine that cannot speak
 
 A laptop has no serial port. When it stops with the loader's splash still on
