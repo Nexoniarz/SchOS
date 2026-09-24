@@ -43,6 +43,7 @@ KERN_DRIVERS += $(BUILD)/kernel/drivers/gpu/vga/vga_pci.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/gpu/vga/vga_fb.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/gpu/virtio_gpu/virtio_gpu.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/net/e1000/e1000.o
+KERN_DRIVERS += $(BUILD)/kernel/drivers/net/r8169/r8169.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/audio/ac97.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/xhci/xhci.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/core/usb.o

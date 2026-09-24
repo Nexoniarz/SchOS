@@ -33,6 +33,7 @@ extern const struct pci_driver xhci_driver;
 extern const struct pci_driver virtio_gpu_driver;
 extern const struct pci_driver e1000_driver;
 extern const struct pci_driver ac97_driver;
+extern const struct pci_driver r8169_driver;
 
 // Order matters here in one respect: virtio-gpu is offered the bus before the
 // VBE framebuffer driver, so that on a machine with both, the device with real
@@ -43,6 +44,7 @@ static const struct pci_driver *drivers[] = {
     &virtio_gpu_driver,
     &vga_pci_driver,
     &e1000_driver,
+    &r8169_driver,
     &xhci_driver,
     &ac97_driver,
 };
