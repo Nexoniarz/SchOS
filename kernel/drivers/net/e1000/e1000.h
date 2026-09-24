@@ -26,11 +26,23 @@
 // the sort of second-hand hardware a system like this actually gets run on.
 // These are the cards in every desktop and server of that generation.
 //
-// Deliberately *not* included: the PCIe 8257x parts (82571-82574) and anything
-// newer. They present a similar register map but differ in NVM access and
-// initialisation, and claiming a device this driver has not been shown to
-// initialise is worse than not claiming it -- the card binds, reports a MAC of
-// nonsense, and nothing works for reasons that look nothing like the cause.
+// The PCIe 8257x parts used to be excluded here, on the argument that they
+// "differ in NVM access and initialisation, and claiming a device this driver
+// has not been shown to initialise is worse than not claiming it". That
+// argument was right and the second half of it is now answerable: QEMU
+// emulates the 82574L, so the part can be *shown* to initialise rather than
+// assumed to.
+//
+// What actually differs turned out to be one register's layout. EERD moved its
+// address field and its done bit between the two generations, and everything
+// else this driver touches -- the descriptor rings, RCTL, TCTL, the interrupt
+// cause register -- is the same. So the 8257x parts are matched, with the NVM
+// difference named below and handled, rather than a second copy of four
+// hundred lines of ring code.
+//
+// Still *not* included: the ICH/PCH parts (82562, 82577-82579, I217-I219).
+// Those put the PHY behind a MAC-PHY interconnect and need a genuinely
+// different bring-up, and nothing here can test one.
 #define E1000_DEV_82540EM            0x100E
 #define E1000_DEV_82540EM_LOM        0x1015
 #define E1000_DEV_82540EP_LOM        0x1016
@@ -57,6 +69,17 @@
 #define E1000_DEV_82546GB_COPPER     0x1079
 #define E1000_DEV_82546GB_FIBER      0x107A
 #define E1000_DEV_82546GB_SERDES     0x107B
+// The PCIe generation. 82574L is the one QEMU emulates and therefore the one
+// this driver has been shown to bring up; its siblings share the register map
+// and the NVM layout.
+#define E1000_DEV_82571EB_COPPER     0x105E
+#define E1000_DEV_82572EI_COPPER     0x107D
+#define E1000_DEV_82572EI            0x10B9
+#define E1000_DEV_82573E             0x108B
+#define E1000_DEV_82573L             0x109A
+#define E1000_DEV_82574L             0x10D3
+#define E1000_DEV_82583V             0x150C
+
 #define E1000_DEV_82547EI            0x1019
 
 // --- registers, byte offsets into BAR 0 ------------------------------------
@@ -96,11 +119,20 @@
 // STATUS
 #define E1000_STATUS_LU     (1 << 1)    // link up
 
-// EERD
+// EERD, and the one thing that is not the same across the two generations.
+//
+// On the 8254x the address goes in bits 8-15 and the chip answers with bit 4.
+// On the PCIe 8257x the address is in bits 2-15 and the answer is bit 1. Using
+// the wrong pair does not fail loudly: it reads the wrong word, or waits for a
+// bit that will never be set, and the MAC ends up as zeroes or as somebody
+// else's address.
 #define E1000_EERD_START    (1 << 0)
 #define E1000_EERD_DONE     (1 << 4)
 #define E1000_EERD_ADDR_SHIFT 8
 #define E1000_EERD_DATA_SHIFT 16
+
+#define E1000_EERD_DONE_8257X    (1 << 1)
+#define E1000_EERD_ADDR_SHIFT_8257X 2
 
 // RCTL
 #define E1000_RCTL_EN       (1 << 1)    // receiver enable

@@ -29,6 +29,55 @@ that completes a handshake and drops every byte.
     └────────────────────────────────────┘
 ```
 
+## Intel e1000, and the PCIe generation it used to refuse
+
+`drivers/net/e1000/` matched the 8254x parts and deliberately refused the PCIe
+8257x, with a note saying they "differ in NVM access and initialisation, and
+claiming a device this driver has not been shown to initialise is worse than
+not claiming it".
+
+That was right, and the second half of it is answerable: QEMU emulates the
+**82574L**, so the part can be shown to initialise rather than assumed to. What
+actually differs turned out to be **one register**. `EERD` moved its address
+field from bits 8-15 to bits 2-15 and its done bit from 4 to 1; the descriptor
+rings, `RCTL`, `TCTL` and the interrupt cause register are identical. So the
+8257x ids are matched now, with a per-instance flag for the NVM layout — not a
+second copy of four hundred lines of ring code.
+
+Using the wrong pair of constants does not fail loudly, which is why it is
+named rather than papered over: it reads the wrong word or waits for a bit that
+will never be set, and the MAC comes out as zeroes.
+
+Still refused: the ICH/PCH parts (82562, 82577-82579, I217-I219). Those put the
+PHY behind a MAC-PHY interconnect and need a genuinely different bring-up, and
+nothing here can test one.
+
+
+## Realtek RTL8139 — `drivers/net/rtl8139/`
+
+A separate driver from the RTL8111 next door, despite the neighbouring name,
+because it is a different chip. The 8139 has **no descriptor rings**: the
+receiver is one circular buffer the chip writes packets into back to back, each
+behind a four-byte header, and the transmitter is four fixed slots used
+round-robin. Sharing a driver with the 8169 would put two programming models
+behind one set of function pointers, which is how a mode flag ends up threaded
+through every path.
+
+Three details that are the whole driver:
+
+- **`CAPR` runs sixteen bytes behind.** The register that tells the chip how
+  far the driver has read is offset by 16 — a quirk of the part, not an
+  off-by-one, and the buffer is allocated with that padding in mind.
+- **`WRAP` means the allocation is bigger than the buffer.** With it set the
+  chip runs a packet past the end rather than splitting it, so the 8 KB buffer
+  is allocated as 8 KB + 16 + one maximum frame. Getting that wrong is a chip
+  writing past the allocation at line rate.
+- **A length of `0xFFF0` means "still writing"**, not a length. Copying on it
+  gives a partial packet *and* loses the alignment for everything after.
+
+It is also the one Realtek part QEMU emulates, so unlike the 8169 every line of
+it has run: DHCP completes and `ping` is 4 of 4.
+
 ## Realtek RTL8169/8168/8111 — `drivers/net/r8169/`
 
 The NIC in a very large number of laptops and desktop boards. Every
@@ -59,6 +108,13 @@ blob, and it is not coupled to one Linux version.
 The register layout is a *fact about the hardware*, taken the way
 [ldls.md](ldls.md) §3 says facts may be taken. The expression is this tree's:
 a descriptor-ring driver in the same shape as the e1000 beside it.
+
+### The Chromebox has one of these
+
+The Asus Chromebox CN62 "Guado" turns out to carry an RTL8111 rather than the
+Intel part its spec sheet suggests, so this driver covers it as well as the
+laptop that prompted it — which is the argument for the family match in one
+line rather than a device id per board.
 
 ### It has not run on hardware
 

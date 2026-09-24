@@ -42,6 +42,10 @@ struct e1000 {
 
   uint8 mac[6];
   int   ready;
+  // Which generation's EERD layout this part speaks. See E1000_EERD_DONE_8257X
+  // in e1000.h -- it is the only register whose shape differs between the
+  // 8254x and the PCIe 8257x, and getting it wrong yields a MAC of zeroes.
+  int   nvm_8257x;
   uint64 rx_packets, tx_packets, rx_dropped;
 
   // Which PCI device this instance drives. Kept so that attached() can match
@@ -86,10 +90,14 @@ static inline void   wr(struct e1000 *e, int off, uint32 v) { *(volatile uint32 
 static int
 eeprom_read(struct e1000 *e, int addr, uint16 *out)
 {
-  wr(e, E1000_EERD, (addr << E1000_EERD_ADDR_SHIFT) | E1000_EERD_START);
+  int  shift = e->nvm_8257x ? E1000_EERD_ADDR_SHIFT_8257X
+                            : E1000_EERD_ADDR_SHIFT;
+  uint32 done = e->nvm_8257x ? E1000_EERD_DONE_8257X : E1000_EERD_DONE;
+
+  wr(e, E1000_EERD, (addr << shift) | E1000_EERD_START);
   for (int i = 0; i < 100000; i++) {
     uint32 v = rd(e, E1000_EERD);
-    if (v & E1000_EERD_DONE) {
+    if (v & done) {
       *out = (uint16)(v >> E1000_EERD_DATA_SHIFT);
       return 0;
     }
@@ -287,6 +295,20 @@ e1000_probe(struct pci_dev *d)
     return -1;
 
   e->pdev = d;
+  // Everything from 0x105E upwards in the table is PCIe; the 8254x ids are all
+  // below it. Spelled as a list rather than a comparison because an id is not
+  // a magnitude -- 0x150C is a PCIe part and 0x1078 is not.
+  switch (d->device) {
+  case E1000_DEV_82571EB_COPPER: case E1000_DEV_82572EI_COPPER:
+  case E1000_DEV_82572EI:        case E1000_DEV_82573E:
+  case E1000_DEV_82573L:         case E1000_DEV_82574L:
+  case E1000_DEV_82583V:
+    e->nvm_8257x = 1;
+    break;
+  default:
+    e->nvm_8257x = 0;
+    break;
+  }
   initlock(&e->lock, "e1000");
   pci_enable(d, 0x0006);              // memory space + bus master
   // ioremap rather than P2V: firmware may place a 64-bit BAR above the 4 GB the
@@ -374,6 +396,12 @@ static const struct pci_match e1000_match[] = {
   M(E1000_DEV_82546GB_COPPER), M(E1000_DEV_82546GB_FIBER),
   M(E1000_DEV_82546GB_SERDES),
   M(E1000_DEV_82547EI),
+  // The PCIe generation. 82574L is emulated by QEMU and is what this was
+  // tested against; the others share its register map and NVM layout.
+  M(E1000_DEV_82571EB_COPPER), M(E1000_DEV_82572EI_COPPER),
+  M(E1000_DEV_82572EI),        M(E1000_DEV_82573E),
+  M(E1000_DEV_82573L),         M(E1000_DEV_82574L),
+  M(E1000_DEV_82583V),
   { 0, 0, 0, 0 },
 };
 #undef M
