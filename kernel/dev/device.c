@@ -40,6 +40,7 @@ static const char *class_names[DEVCLASS_NCLASS] = {
   [DEVCLASS_STORAGE] = "storage",
   [DEVCLASS_NET]     = "net",
   [DEVCLASS_BUS]     = "bus",
+  [DEVCLASS_AUDIO]   = "audio",
 };
 
 const char *

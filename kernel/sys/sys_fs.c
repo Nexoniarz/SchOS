@@ -1286,6 +1286,8 @@ addr_t sys_ioctl(void)
         return pciuser_ioctl(request, argp);
     if (is_dev && f->ip->major == NETUSER_MAJOR)
         return netuser_ioctl(request, argp);
+    if (is_dev && f->ip->major == AUDIO_MAJOR)
+        return dsp_ioctl((int)request, argp);
 
     int is_tty = (is_dev && f->ip->major == 1);
     if (!is_tty) {

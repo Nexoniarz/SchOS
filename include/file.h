@@ -187,3 +187,5 @@ extern struct devsw devsw[];
 #define CONSOLE 1
 // Major number of /dev/input/eventN. The minor is the device index.
 #define INPUT_MAJOR 7
+// Major number of /dev/dsp. See include/audio.h.
+#define AUDIO_MAJOR 12

@@ -365,6 +365,7 @@ pci_class_of(const struct pci_dev *d)
   case PCI_CLASS_STORAGE:    return DEVCLASS_STORAGE;
   case PCI_CLASS_NETWORK:    return DEVCLASS_NET;
   case PCI_CLASS_SERIAL_BUS: return DEVCLASS_BUS;
+  case PCI_CLASS_MULTIMEDIA: return DEVCLASS_AUDIO;
   default:                   return DEVCLASS_OTHER;
   }
 }

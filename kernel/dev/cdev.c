@@ -211,4 +211,8 @@ struct devsw devsw[] = {
   // reverse of major 9: that hands a device to a process, this lets a process
   // be one. See include/netuser.h.
   [11] = { netuser_read, netuser_write, netuser_ready },
+  // /dev/dsp (major 12) -- UNIX audio, kernel/dev/audio.c. Write PCM to it.
+  // The close hook plays out what is still queued: a program that writes a
+  // sound and exits expects to hear the end of it.
+  [12] = { dspread,   dspwrite,   0, dspclose },
 };

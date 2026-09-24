@@ -96,6 +96,8 @@ static const struct devnode devnodes[] = {
   // include/dbg.h and cmd/schdbgd.
   { "dbgro",   10, 1, D_ROOT },
   { "netdev",  11, 0, D_ROOT },
+  // Audio, spelled the way UNIX spells it. See include/audio.h.
+  { "dsp",     12, 0, D_ROOT },
   { "mouse",   3, 1,  D_ROOT },
 
   // Raw disks. Created whether or not a drive is present: opening one with no

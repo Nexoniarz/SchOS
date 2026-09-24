@@ -611,6 +611,13 @@ void            fbclose(struct inode*);
 // further syscalls, so it is the last the kernel hears about it.
 void            fb_mapped(void);
 
+// AudioEngine and /dev/dsp. kernel/dev/audio.c, include/audio.h.
+int             dspread(struct inode*, uint64, char*, int);
+int             dspwrite(struct inode*, uint64, char*, int);
+void            dspclose(struct inode*);
+int             dsp_ioctl(int request, uint64 argp);
+void            audio_wait(struct device *);
+
 // The crash screen, on displays other than the console's. kernel/dev/device.c.
 void            display_panic_present(void);
 // Push the console's newly-drawn rows to a second display, if the kernel

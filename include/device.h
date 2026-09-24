@@ -46,6 +46,7 @@ enum dev_class {
   DEVCLASS_STORAGE,
   DEVCLASS_NET,
   DEVCLASS_BUS,          // a controller that finds more devices (xHCI, hubs)
+  DEVCLASS_AUDIO,
   DEVCLASS_NCLASS
 };
 

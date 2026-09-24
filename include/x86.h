@@ -40,6 +40,17 @@ outb(ushort port, uchar data)
   asm volatile("out %0,%1" : : "a" (data), "d" (port));
 }
 
+// 16 bits. Added for AC'97, whose mixer is entirely 16-bit registers: reading
+// one of them a byte at a time returns the low half twice on some codecs,
+// because the read of the low byte is what latches the pair.
+static inline ushort
+inw(ushort port)
+{
+  ushort data;
+  asm volatile("inw %1,%0" : "=a" (data) : "d" (port));
+  return data;
+}
+
 static inline uint
 inl(ushort port)
 {
