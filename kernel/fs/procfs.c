@@ -100,6 +100,7 @@ static const struct global_file globals[] = {
   { "resolv.conf", 18 },
   // "quiet" or "verbose" -- how this machine was booted. See cmd/schinitd.
   { "bootmode",    19 },
+  { "bootdebug",   30 },
   // What the slab allocator is holding. See include/kmem.h.
   { "slab",        20 },
   { "kmsg",        17 },

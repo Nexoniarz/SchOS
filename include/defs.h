@@ -68,6 +68,7 @@ void            cprintf(char*, ...);
 // See the note above kinfo() in kernel/core/console.c for which is which.
 void            kinfo(char*, ...);
 extern int      boot_verbose;
+extern int      boot_debug;
 
 // A log line: the serial port only, never the display.
 //

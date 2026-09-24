@@ -15,6 +15,7 @@
 #include "user.h"
 #include "fcntl.h"
 #include "audio.h"
+#include "errno.h"
 
 // A quarter-amplitude sine, from a table rather than a libm that does not
 // exist here. 64 points is audibly a sine and arithmetically exact.
@@ -86,8 +87,24 @@ main(int argc, char *argv[])
     // Ask, then believe the answer. These are read/write on purpose: the
     // device writes back what it actually set, and a program that ignores
     // that plays at the wrong speed and blames the driver.
-    if (ioctl(fd, SNDCTL_DSP_SETFMT, &fmt) < 0 || fmt != AFMT_S16_LE) {
-        say("tone: the device will not take 16-bit samples\n");
+    //
+    // The two failures are told apart, because they were not and the message
+    // was a lie: a machine with no sound card at all reported "the device will
+    // not take 16-bit samples", which sends you looking at the format code
+    // instead of at the empty PCI slot. The node exists whether or not any
+    // hardware is behind it -- that is deliberate, and it is why the *ioctl*
+    // is where the absence shows up.
+    int r = ioctl(fd, SNDCTL_DSP_SETFMT, &fmt);
+    if (r == -ENODEV) {
+        say("tone: there is no audio device on this machine\n");
+        say("      (/dev/dsp exists on every machine; the hardware does not)\n");
+        close(fd);
+        return 1;
+    }
+    if (r < 0 || fmt != AFMT_S16_LE) {
+        say("tone: the device will not take 16-bit samples (ioctl said ");
+        sayn(r); say(")\n");
+        close(fd);
         return 1;
     }
     ioctl(fd, SNDCTL_DSP_CHANNELS, &channels);

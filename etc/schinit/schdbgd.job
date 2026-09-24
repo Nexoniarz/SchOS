@@ -8,6 +8,11 @@
 #
 #   schinitd enable os.schos.schdbgd       (or: set Disabled = no here)
 #
+# There is now a third way, and it is the one for a machine that will not boot:
+# pick "Remote debugging" in the F8 menu of a build made with DEBUG=1, and
+# schinitd starts this job despite the line below. That entry does not exist in
+# an ordinary build -- see SCHBOOT_DEBUG_FLAG in include/schboot.h.
+#
 # Off rather than loopback-only-and-on, even though loopback-only is already the
 # default bind, because "a listener nobody asked for" is a different kind of
 # thing from "a listener bound somewhere narrow". A debugger that can read the
@@ -19,7 +24,12 @@
 
 Label     = os.schos.schdbgd
 Program   = /bin/schdbgd
-Args      = schdbgd
+# Bound to every interface, *because* the only ways to start it are deliberate.
+# A debugger reachable only from the machine being debugged is no use when the
+# machine being debugged is the one that will not talk to you -- which is the
+# whole reason the boot-menu entry exists. Plug the machine into a router, pick
+# the entry, and connect to port 4444 from the laptop next to it.
+Args      = schdbgd -a 0.0.0.0
 Disabled  = yes
 RunAtLoad = yes
 KeepAlive = yes

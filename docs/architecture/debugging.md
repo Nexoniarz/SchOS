@@ -20,6 +20,51 @@ watchpoints.
 
 ---
 
+## Turning it on at the boot menu
+
+`schdbgd` ships `Disabled`, and the reason is in its manifest: a debugger that
+can read the process table should not be running on a machine whose owner never
+asked for one. That is the right default and it has one bad consequence —
+**the machines that most need debugging are the ones you cannot get a shell on
+to enable it.** A laptop with no serial port that stops before it can draw has
+nowhere to say why, and `schinitd enable` needs a prompt that does not exist.
+
+So a build made with `make DEBUG=1` has a sixth entry in the F8 menu:
+
+```
+  > 6. Remote debugging: off
+```
+
+Picking it toggles the entry, booting carries the choice through
+`SCHBOOT_DEBUG_FLAG`, the kernel publishes it as `/proc/bootdebug`, and
+`schinitd` starts the one job that flag is allowed to un-disable. Plug the
+machine into a router, pick the entry, and connect from the laptop next to it:
+
+```sh
+nc 192.168.1.50 4444
+dma
+```
+
+Four decisions worth stating, because this is a network-reachable debugger:
+
+**It is compiled out, not hidden.** A release build has no way to set the flag,
+because the code that would set it is not in the binary. A menu item that is
+present and refuses is an invitation to work out how to make it not refuse.
+
+**The consent is asked for at the machine.** Somebody standing at the keyboard
+during boot is the strongest consent this system can ask for, and the weakest
+one that is any use on hardware that will not boot.
+
+**One job, named in `schinitd`.** Not a manifest key like `EnableIfDebug` — the
+general version of "the boot menu can start things that ship switched off" is a
+worse idea than the specific one, and this way the list of what the flag can
+start is one line anybody can read.
+
+**The kernel does nothing with the flag but publish it.** A kernel that changed
+behaviour on a debug flag would be a kernel whose bugs could depend on it, and
+a debug build and a release build would stop being the same kernel.
+
+
 ## The rule the shape follows
 
 **It observes; it does not control.** No stepping, no software breakpoints, no

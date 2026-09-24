@@ -22,6 +22,14 @@ extern char end[]; // first address after kernel loaded from ELF file
 // before anything else, so subsystem init can log its own steps.
 int boot_verbose;
 
+// Remote debugging, chosen at the boot menu. See SCHBOOT_DEBUG_FLAG.
+//
+// The kernel does nothing with it beyond publishing /proc/bootdebug: the thing
+// that acts on it is schinitd, because what it turns on is a *job*. A kernel
+// that changed its own behaviour on a debug flag would be a kernel whose bugs
+// could depend on the flag.
+int boot_debug;
+
 // Must match SCHBOOT_VERBOSE_FLAG in boot/bios/stage2main.c exactly: just past
 // the VBE info block, not 0x7000 (startothers() below uses that address for
 // the AP boot trampoline).
@@ -40,6 +48,7 @@ kmain(uint32 fb_addr)
   int    fb_early_ok = 0, fb_attached = 0;
 
   boot_verbose = *(uchar*)P2V(SCHBOOT_VERBOSE_FLAG);
+  boot_debug   = *(uchar*)P2V(SCHBOOT_DEBUG_FLAG);
 
   // On a verbose boot, put the kernel log on the screen from the first line.
   //

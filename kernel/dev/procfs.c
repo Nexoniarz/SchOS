@@ -345,6 +345,7 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_KMSG         17
 #define PROC_RESOLV       18
 #define PROC_BOOTMODE     19
+#define PROC_BOOTDEBUG    30
 #define PROC_SLAB         20
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
@@ -392,6 +393,12 @@ proc_gen_global(int id, char *buf, int cap)
   // is `if (strcmp(buf, "verbose"))` and not a parser.
   case PROC_BOOTMODE:
     sb_puts(&sb, boot_verbose ? "verbose\n" : "quiet\n");
+    break;
+  // Whether the boot menu was asked for a network debugger. Its own file
+  // rather than a second line in bootmode, because bootmode's whole promise
+  // is that reading it is a string compare and not a parser.
+  case PROC_BOOTDEBUG:
+    sb_puts(&sb, boot_debug ? "on\n" : "off\n");
     break;
   case PROC_DEVICES:     gen_devices(&sb);     break;
   default:               return 0;

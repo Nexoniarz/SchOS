@@ -531,7 +531,26 @@ kernel: $(BUILD)/kernel/kernel
 # clobber; leaving it enabled corrupts locals at random.
 # -fshort-wchar makes L"..." UTF-16, which is the only string type UEFI has.
 # -----------------------------------------------------------------------
-UEFI_CFLAGS = --target=x86_64-unknown-windows -ffreestanding -fshort-wchar               -mno-red-zone -fno-stack-protector -Wall -Wextra -O1               -I./include
+# Debug builds.
+#
+#   make DEBUG=1
+#
+# What it turns on is the *boot menu's* remote-debugging entry, and nothing
+# else -- see SCHBOOT_DEBUG_FLAG in include/schboot.h. A release build has no
+# way to switch a network debugger on, because the code that would set the flag
+# is not compiled into it. That is the point: a menu item that is present and
+# refuses is an invitation to find out how to make it not refuse.
+#
+# It is deliberately not a kernel-wide -DDEBUG. Nothing in the kernel changes
+# behaviour on it, so a debug kernel and a release kernel are the same kernel,
+# and a bug that only reproduces on one of them cannot be this flag's fault.
+ifeq ($(DEBUG),1)
+UEFI_DEBUG_FLAGS = -DSCHOS_DEBUG
+else
+UEFI_DEBUG_FLAGS =
+endif
+
+UEFI_CFLAGS = $(UEFI_DEBUG_FLAGS) --target=x86_64-unknown-windows -ffreestanding -fshort-wchar               -mno-red-zone -fno-stack-protector -Wall -Wextra -O1               -I./include
 
 # The three headers at the end are the ones boot/common/ui.c actually includes,
 # and leaving them out meant a new logo did not rebuild the loader: the splash

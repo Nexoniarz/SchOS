@@ -102,6 +102,11 @@ out(const char *s)
 // silent supervisor is worse than a chatty one.
 static int verbose_boot;
 
+// Whether the boot menu was asked for a network debugger. See
+// SCHBOOT_DEBUG_FLAG in include/schboot.h -- the kernel only publishes it, and
+// this is what acts on it, because what it turns on is a job.
+static int debug_boot;
+
 static void
 read_bootmode(void)
 {
@@ -109,13 +114,23 @@ read_bootmode(void)
     int fd = open("/proc/bootmode", O_RDONLY);
     int n;
 
-    if (fd < 0)
-        return;                       // no procfs: assume quiet
-    n = read(fd, b, sizeof(b) - 1);
-    close(fd);
-    if (n > 0) {
-        b[n] = 0;
-        verbose_boot = (b[0] == 'v');
+    if (fd >= 0) {
+        n = read(fd, b, sizeof(b) - 1);
+        close(fd);
+        if (n > 0) {
+            b[n] = 0;
+            verbose_boot = (b[0] == 'v');
+        }
+    }
+
+    fd = open("/proc/bootdebug", O_RDONLY);
+    if (fd >= 0) {
+        n = read(fd, b, sizeof(b) - 1);
+        close(fd);
+        if (n > 0) {
+            b[n] = 0;
+            debug_boot = (b[0] == 'o' && b[1] == 'n');
+        }
     }
 }
 
@@ -635,6 +650,19 @@ main(void)
     // greeting below -- see the comment on it.
     for (int i = 0; i < njobs; i++) {
         struct job *j = &jobs[i];
+        // The one job a boot-menu choice can un-disable.
+        //
+        // Deliberately by label rather than by a manifest key like
+        // `EnableIfDebug`: a key would be a general mechanism, and the general
+        // version of "the boot menu can start things that ship switched off"
+        // is a worse idea than the specific one. One job, named here, where
+        // anybody reading this file can see which.
+        if (debug_boot && j->disabled && seq(j->label, "os.schos.schdbgd")) {
+            out("schinitd: remote debugging was chosen at boot; "
+                "starting schdbgd\n");
+            j->disabled = 0;
+        }
+
         if (j->disabled || !j->run_at_load || j->own_tty)
             continue;
         if (j->pid)

@@ -59,6 +59,25 @@
 // reads through ATAPI rather than ATA; 0 means "not stated", which is what the
 // UEFI loader leaves, since it does not read the kernel through either.
 #define SCHBOOT_MEDIA_FLAG    (SCHBOOT_BASE + 0x101)
+
+// Remote debugging, chosen at the boot menu.
+//
+// A byte, set by the loader when somebody picks it out of the F8 menu, read by
+// the kernel and published as /proc/bootdebug so that schinit can act on it.
+//
+// **It exists because the machines that need debugging are the ones that
+// cannot be debugged.** A laptop has no serial port, so a kernel that stops
+// before it can draw has nowhere to say why; the answer is a debugger reachable
+// over the network, and the answer to "when should that be listening" cannot be
+// "always" -- schdbgd can read the process table, and a listener nobody asked
+// for is not a thing to ship. Choosing it at the boot menu is a deliberate act
+// by somebody standing at the machine, which is the strongest consent this
+// system can ask for and the weakest one that is any use on hardware that will
+// not boot.
+//
+// Zero on every ordinary boot, including every boot of a build made without
+// DEBUG=1 -- where the menu entry does not exist and nothing can set it.
+#define SCHBOOT_DEBUG_FLAG    (SCHBOOT_BASE + 0x102)
 #define SCHBOOT_MEDIA_CD      1
 
 // Real-mode spelling of the same byte, for cdboot.S which has no 32-bit
