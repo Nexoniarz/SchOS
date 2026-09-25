@@ -420,6 +420,7 @@ char*           kalloc(void);
 uint64          kalloc_free_bytes(void);
 void            kfree(char*);
 void            kinit1(void*, void*);
+void            kinit_high(void);
 void            kinit2(void);
 
 // kbd.c

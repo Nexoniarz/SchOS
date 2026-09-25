@@ -23,6 +23,11 @@
 // than in some new way.
 uint64 phystop = PHYSTOP_FALLBACK;
 
+// The top of the low region. See memlayout.h: the DMA arena and everything
+// kinit1() frees live below this, because that is all the loader's page tables
+// map and all a 32-bit device can reach.
+uint64 lowtop = PHYSTOP_FALLBACK;
+
 #include "schboot.h"   /* the hand-off block */
 
 #define E820_USABLE     1
@@ -44,6 +49,8 @@ assume_fallback(void)
   mem_usable[0].base = EXTMEM;
   mem_usable[0].end  = PHYSTOP_FALLBACK;
   nmem_usable = 1;
+  phystop = PHYSTOP_FALLBACK;
+  lowtop  = PHYSTOP_FALLBACK;
 }
 
 struct e820entry {
@@ -81,7 +88,7 @@ e820_init(void)
   // 8 MB, and every byte above it was lost. kalloc now frees region by region,
   // so the holes are skipped instead of being either freed or fatal.
   uint64 largest = 0;
-  uint64 top = 0;
+  uint64 phys_top = 0, low_top = 0;
   nmem_usable = 0;
   for (uint32 i = 0; i < count; i++) {
     if (e[i].type != E820_USABLE)
@@ -91,7 +98,8 @@ e820_init(void)
     uint64 base = (e[i].base + PGSIZE - 1) & ~(uint64)(PGSIZE - 1);
     uint64 end  = (e[i].base + e[i].length) & ~(uint64)(PGSIZE - 1);
 
-    // Above PHYSTOP_MAX the direct map is device memory, not RAM (see below).
+    // More than the direct map will ever cover. Clipped rather than refused:
+    // a machine with more RAM than this should use what it can.
     if (end > PHYSTOP_MAX)
       end = PHYSTOP_MAX;
     if (base >= end)
@@ -101,16 +109,23 @@ e820_init(void)
     mem_usable[nmem_usable].end  = end;
     nmem_usable++;
 
-    // phystop comes from the largest region, not the highest. It has to be a
-    // region that can hold the DMA arena, which is carved off the top of
-    // PHYSTOP and must be physically contiguous; the largest is the only one
-    // that is certain to have room. A small usable region above it is left
-    // unfreed rather than raising the bound past a hole -- kfree() rejects
-    // anything at or above PHYSTOP, and that check is worth more than the
-    // stray page it costs.
-    if (end - base > largest) {
-      largest = end - base;
-      top = end;
+    // Two different questions, which used to be one and should not have been.
+    //
+    // `phystop` is how far RAM goes, and it is simply the highest end: kfree()
+    // uses it as a bound and kvmalloc() maps up to it.
+    if (end > phys_top)
+      phys_top = end;
+
+    // `lowtop` is where the DMA arena goes, and it has to be the largest
+    // region *below the boot direct map* -- contiguous, reachable by a 32-bit
+    // device, and mapped before kvmalloc has run. The largest such region is
+    // the only one certain to have room.
+    {
+      uint64 lo_end = end > DIRECTMAP_BOOT ? DIRECTMAP_BOOT : end;
+      if (base < lo_end && lo_end - base > largest) {
+        largest = lo_end - base;
+        low_top = lo_end;
+      }
     }
   }
 
@@ -121,18 +136,12 @@ e820_init(void)
     return;
   }
 
-  // The PHYSTOP_MAX ceiling is applied per region above, when each one is
-  // clipped. kvmalloc() maps physical 0-4 GB with four 1 GB pages and marks the
-  // top one uncached because that is where PCI BARs and the framebuffer live,
-  // so 3 GB is the ceiling for anything the kernel will treat as RAM: above it
-  // the direct map either does not exist or is device memory that would be
-  // catastrophically slow to allocate from and is not ours to hand out.
-
   // Below this the kernel image, its page tables and the DMA arena do not fit,
   // and continuing produces a failure much harder to read than this line.
-  if (top < PHYSTOP_MIN) {
-    cprintf("e820: only %d MB usable; SchOS needs at least %d MB\n",
-            (int)(top / (1024 * 1024)), (int)(PHYSTOP_MIN / (1024 * 1024)));
+  if (low_top < PHYSTOP_MIN) {
+    cprintf("e820: only %d MB usable below 4 GB; SchOS needs at least %d MB "
+            "there\n",
+            (int)(low_top / (1024 * 1024)), (int)(PHYSTOP_MIN / (1024 * 1024)));
     // Left at the fallback deliberately rather than lowered: a machine this
     // small is going to fail, and it should fail having said why.
     assume_fallback();
@@ -154,7 +163,8 @@ e820_init(void)
     return;
   }
 
-  phystop = top;
+  phystop = phys_top;
+  lowtop  = low_top;
 
   // Report what is actually usable, not phystop: with a fragmented map those
   // are different numbers, and printing the top address as though it were the

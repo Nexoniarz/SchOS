@@ -32,6 +32,16 @@ _Static_assert(PERCPU_SELF == 0 && PERCPU_SCRATCH == 8 && PERCPU_CPU == 16 &&
                "per-CPU block layout changed -- update kernel/arch/x86_64/trapasm.S");
 
 static pml4e_t *kpml4;
+// Where the device windows begin is now decided by kvmalloc(), which knows how
+// much of the address space the direct map took. The constant that used to be
+// here said 4, and would have handed out windows on top of RAM the moment the
+// direct map grew past four gigabytes.
+#define IOREMAP_LAST_PDPT  511
+#define GIGABYTE           (1ULL << 30)
+
+// The first PDPT entry the direct map did not take. Set by kvmalloc().
+static int ioremap_next = 4;
+
 static pdpe_t *kpdpt;
 
 struct tassdesc {
@@ -231,13 +241,33 @@ kvmalloc(void)
   kpml4[0] = v2p(kpdpt) | PTE_P | PTE_W;
   kpml4[PMX(KERNBASE)] = v2p(kpdpt) | PTE_P | PTE_W;
   
-  for(uint64 i = 0; i < 4; i++) {
+  // As many gigabytes as the machine has RAM, not four.
+  //
+  // Four was the number for as long as PHYSTOP was capped at 3 GB, and the cap
+  // existed because this loop stopped at four -- each holding the other up. A
+  // laptop with sixteen gigabytes lost thirteen of them to that circle.
+  //
+  // The 3-4 GB entry stays uncached because that is where the PCI hole is and
+  // always has been. Everything above 4 GB is RAM -- the hole is below it on
+  // every machine this runs on -- so those are cached, and a device BAR up
+  // there still gets its own uncached window from ioremap().
+  uint64 gigs = (phystop + GIGABYTE - 1) / GIGABYTE;
+  if (gigs < 4)
+    gigs = 4;                       // always map the low four
+  if (gigs > IOREMAP_LAST_PDPT - 8)
+    gigs = IOREMAP_LAST_PDPT - 8;   // leave room for device windows
+
+  for(uint64 i = 0; i < gigs; i++) {
     uint64 flags = PTE_PS | PTE_P | PTE_W;
-    if(i >= 3) {
+    if(i == 3) {
       flags |= PTE_PCD | PTE_PWT;
     }
     kpdpt[i] = (i << 30) | flags;
   }
+
+  // ioremap takes what is left. It used to start at a constant 4, which was
+  // correct only while the direct map was exactly four gigabytes.
+  ioremap_next = (int)gigs;
 
   switchkvm();
 }
@@ -261,11 +291,6 @@ kvmalloc(void)
 // Cache-disabled and write-through, for the same reason the top GB of the
 // direct map is: these are registers, and a write that sits in a cache line
 // waiting for company is a write the device never sees.
-#define IOREMAP_FIRST_PDPT 4
-#define IOREMAP_LAST_PDPT  511
-#define GIGABYTE           (1ULL << 30)
-
-static int ioremap_next = IOREMAP_FIRST_PDPT;
 
 void *
 ioremap(uint64 pa, uint64 size)
@@ -285,7 +310,7 @@ ioremap(uint64 pa, uint64 size)
 
   // Already mapped? A second BAR in the same gigabyte should not consume a
   // second window, and drivers do re-map the same device.
-  for (int i = IOREMAP_FIRST_PDPT; i < ioremap_next; i++) {
+  for (int i = 4; i < ioremap_next; i++) {
     // Clearing the low 30 bits drops every flag as well, leaving the frame.
     if ((kpdpt[i] & PTE_P) && (kpdpt[i] & ~(GIGABYTE - 1)) == base)
       return (void *)(KERNBASE + ((uint64)i << 30) + (pa - base));

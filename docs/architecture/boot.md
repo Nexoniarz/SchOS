@@ -122,6 +122,34 @@ when the early console is set up. So a low framebuffer is attached exactly as
 before, and a high one is attached a few dozen instructions later, immediately
 after `kvmalloc()` — still thousands of lines before anything else happens.
 
+### The loader jumped out from under itself
+
+A machine with a lot of RAM froze at "Starting the kernel" — the splash still
+up, no panic, no reset, nothing. It reproduces exactly on QEMU with `-m 8G` and
+never on `-m 1G`, which is why every test here passed for months.
+
+The firmware's own exception handler had the answer all along, once a machine
+was found that printed it:
+
+```
+X64 Exception Type - 0E(#PF - Page-Fault)
+ExceptionData - 0x10   I:1 P:0
+RIP - 0000000140004DEE      <- the loader's own code, at 5.4 GB
+RAX - 0000000000001000      <- the page tables it had just installed
+RCX - 00000000001000F0      <- the kernel it was about to jump to
+```
+
+`I:1 P:0` is an instruction fetch from a page that is not present. The loader
+built page tables covering the low four gigabytes, loaded `cr3` with them — and
+**the firmware had loaded the loader image above four gigabytes**, so the very
+next instruction fetch was unmapped. It jumped out from under itself, between
+one instruction and the next.
+
+The fix costs nothing. The PDPT is one page whether four of its entries are
+filled or all 512, so all 512 are: a 512 GB identity map, which covers any
+machine whose firmware puts us somewhere surprising. The kernel replaces the
+whole thing in `kvmalloc()` a few hundred instructions later.
+
 ### The memory map does not fit in a guess
 
 `GetMemoryMap` answered **`EFI_BUFFER_TOO_SMALL` (0x5)** on real hardware, and

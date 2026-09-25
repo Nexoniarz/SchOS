@@ -37,16 +37,39 @@ struct memregion {
 
 extern struct memregion mem_usable[MEMREGION_MAX];
 extern int nmem_usable;
+
+// The top of the low region: where the DMA arena is carved from, and the
+// ceiling for kinit1(). Always below DIRECTMAP_BOOT, and separate from
+// `phystop` because a device is not obliged to be able to reach the top of
+// memory -- an RTL8139's buffer address register is thirty-two bits wide.
+extern uint64 lowtop;
 #endif
 
 // What to assume when the firmware gives us nothing usable: the old constant,
 // so that path behaves exactly as the kernel always did.
 #define PHYSTOP_FALLBACK 0xE000000ULL
 
-// kvmalloc() maps physical 0-4 GB as four 1 GB pages and marks the top one
-// uncached, because that is where PCI BARs and the framebuffer sit. 3 GB is
-// therefore the most that can be treated as RAM.
-#define PHYSTOP_MAX      0xC0000000ULL
+// The most RAM the kernel will use.
+//
+// This was 0xC0000000 -- three gigabytes -- because kvmalloc() mapped exactly
+// four 1 GB pages and the fourth was marked uncached for the PCI hole. On a
+// laptop with sixteen gigabytes that threw away thirteen of them, silently.
+//
+// kvmalloc() now maps as many 1 GB pages as the machine has RAM, so the limit
+// is the page table rather than a constant: the kernel PDPT has 512 entries
+// and ioremap takes what the direct map does not, so 64 GB of RAM still leaves
+// 448 GB of device window. A machine with more than this gets the rest
+// ignored, with a line saying so.
+#define PHYSTOP_MAX      (64ULL << 30)
+
+// What the *loader's* page tables cover, and therefore the ceiling on anything
+// that runs before kvmalloc() builds the kernel's own.
+//
+// kinit1() frees pages by writing a free-list pointer into each one, so every
+// page it touches has to be mapped at the time. Before kvmalloc that means the
+// low four gigabytes and nothing else, which is why freeing memory happens in
+// two passes -- see kinit_high().
+#define DIRECTMAP_BOOT   (4ULL << 30)
 
 // Below this the kernel image, its page tables and the DMA arena do not fit.
 #define PHYSTOP_MIN      (24ULL * 1024 * 1024)

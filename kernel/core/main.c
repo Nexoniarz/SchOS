@@ -188,12 +188,21 @@ kmain(uint32 fb_addr)
   // is a parameter, so moving it up by KLOG_BYTES is the whole of it.
   klog_base = (void *)PGROUNDUP((addr_t)end);
   klog_init(klog_base, KLOG_BYTES);
-  kinit1((char *)klog_base + KLOG_BYTES, P2V(PHYSTOP - DMA_ARENA_BYTES));
+  // `lowtop`, not PHYSTOP: this runs on the loader's page tables, which map
+  // four gigabytes, and freeing a page writes into it. Everything above that
+  // is added by kinit_high() once kvmalloc has mapped it.
+  kinit1((char *)klog_base + KLOG_BYTES, P2V(lowtop - DMA_ARENA_BYTES));
   if (boot_verbose) cprintf("verbose boot: kinit1 done\n");
-  dma_init(P2V(PHYSTOP - DMA_ARENA_BYTES), P2V(PHYSTOP));
+  // The arena stays low for the same reason it is contiguous: a device is not
+  // obliged to be able to reach the top of memory. An RTL8139's buffer address
+  // register is thirty-two bits wide, and it is not the only one.
+  dma_init(P2V(lowtop - DMA_ARENA_BYTES), P2V(lowtop));
   if (boot_verbose) cprintf("verbose boot: dma_init done\n");
   kvmalloc();
   if (boot_verbose) cprintf("verbose boot: kvmalloc done\n");
+
+  // Now that the direct map reaches it, the rest of RAM can be allocated from.
+  kinit_high();
 
   // The other kind of framebuffer: one the direct map does not reach.
   //

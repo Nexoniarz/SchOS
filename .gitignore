@@ -54,3 +54,15 @@ docs/Website/releases/
 # remembering.
 core
 core.*
+
+# Reference material: somebody else's source tree, read and never shipped.
+#
+# help/ is where a third-party kernel gets cloned when it is worth reading --
+# Zircon, at the time of writing. It is BSD-licensed and this project is
+# Apache-2.0, so the licences are compatible and that is *not* the reason it is
+# ignored: it is ignored because a copy of another project's source inside this
+# one is a copy that will rot, that nobody will update, and that makes the
+# provenance of every file around it a question. Clone it, read it, learn the
+# facts, write our own expression -- the rule docs/architecture/ldls.md section
+# 3 already states for Linux drivers.
+help/

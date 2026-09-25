@@ -163,6 +163,41 @@ mem_whose(struct sbuf *out, struct whose *w)
   }
 }
 
+// The memory the loader's page tables could not reach.
+//
+// kinit1() runs before kvmalloc(), on page tables that map four gigabytes, and
+// freeing a page means writing a free-list pointer *into* it -- so anything
+// higher would fault. kvmalloc() has now mapped as much of physical memory as
+// the machine has, so the rest can be handed over.
+//
+// Two passes rather than one because of that ordering, and the ordering is
+// forced: kvmalloc() calls kalloc() for its own page tables, so the allocator
+// has to be working before the map it needs exists.
+void
+kinit_high(void)
+{
+  uint64 added = 0;
+
+  for (int i = 0; i < nmem_usable; i++) {
+    uint64 lo = mem_usable[i].base;
+    uint64 hi = mem_usable[i].end;
+
+    if (lo < DIRECTMAP_BOOT)
+      lo = DIRECTMAP_BOOT;
+    if (hi > phystop)
+      hi = phystop;
+    if (lo >= hi)
+      continue;
+
+    freerange(P2V(lo), P2V(hi));
+    added += hi - lo;
+  }
+
+  if (added)
+    kinfo("mem: %d MB above 4 GB added to the allocator\n",
+          (int)(added / (1024 * 1024)));
+}
+
 void
 kinit2()
 {
