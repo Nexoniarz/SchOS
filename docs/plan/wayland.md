@@ -135,10 +135,9 @@ in `NOTICE` **before** the file is committed, not after.
 | libxkbcommon | MIT |
 | xkeyboard-config | MIT |
 
-All Apache-2.0 compatible, all needing only a `NOTICE` entry. **Nothing here
-carries the GPL problem that governs drivers**, which is a pleasant change and
-worth noticing: the Wayland ecosystem is permissively licensed almost throughout,
-and that is a genuine argument for it beyond any technical one.
+All GPL-2.0-or-later compatible, all needing only a `NOTICE` entry. The
+Wayland ecosystem is permissively licensed almost throughout, so nothing here
+raises a licensing question at all.
 
 ---
 

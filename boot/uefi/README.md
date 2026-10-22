@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # UEFI loader
 
 The loader. This directory once existed only so the BIOS path could be moved

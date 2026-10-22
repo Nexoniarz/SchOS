@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Retpoline thunks. See ldls/kpi/kpi.h for the provenance rule.
 //

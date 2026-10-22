@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 # toybox — 0BSD-licensed: https://landley.net/toybox/
 # Provides SchOS's core utilities (ls, cat, cp, mv, rm, mkdir, ...) as a
 # single multicall binary, installed under sysroot/bin/ once per applet name.

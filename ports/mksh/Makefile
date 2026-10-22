@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 # mksh (MirBSD Korn Shell) — permissive: https://www.mirbsd.org/mksh.htm
 # Installed as /bin/sh — SchOS standardizes on "sh" as the one shell name;
 # no ksh/dash/other aliases are installed or looked up by init.

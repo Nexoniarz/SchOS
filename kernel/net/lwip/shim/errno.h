@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 // <errno.h> for lwIP, shadowing the host's.
 //
 // Empty on purpose. Everything lwIP would take from this header is supplied by

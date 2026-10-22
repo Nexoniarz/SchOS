@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Run Schcom and a client inside SchOS, then check the actual pixels from the
 # host with QEMU's screendump. The host has no connection to the compositor, so

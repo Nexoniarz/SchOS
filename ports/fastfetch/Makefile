@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 # fastfetch -- system information, MIT: https://github.com/fastfetch-cli/fastfetch
 #
 # Here because it is a good acceptance test, not because SchOS needs a fetch

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // SchFS internals: the volume (uberblock ring, block allocation) and the object
 // layer (inodes, directories, file data) that sit on top of the B-tree.

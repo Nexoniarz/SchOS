@@ -55,7 +55,7 @@ the kernel's name (**SchIFT**) as a shape.
   coverage mask carries none, so the loader draws it in metal and the kernel in
   the theme accent, from the same bytes.
 - **With or without a wordmark.** Set "SchOS" beside it in **Roboto Bold**,
-  which is already in the tree (`ports/Roboto`), already Apache-2.0, and already
+  which is already in the tree (`ports/Roboto`), Apache-2.0, and already
   in `NOTICE`.
 - Non-human and non-animal, permanently. If a character is ever drawn it gets
   its own mark; a logo that starts growing a face has taken that job.

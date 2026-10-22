@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // The PCI half of the KPI. See ldls/kpi/kpi.h for the provenance rule.
 //

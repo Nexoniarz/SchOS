@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0
+/* SPDX-License-Identifier: GPL-2.0-or-later
  * SchOS — process entry point.
  *
  * This has to be assembly, and the reason is worth recording.

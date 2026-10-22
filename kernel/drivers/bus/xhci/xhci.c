@@ -10,9 +10,9 @@
 // the controller is not complicated; BSD is much more valuable as the
 // reference you check yourself against than as the code you paste.
 //
-// (Licensing points the same way. The BSD stacks are BSD-2/3-clause, which is
-// compatible with Apache-2.0 -- Linux's drivers are GPL-2.0-only, which is
-// not. See docs/guides/adding-a-driver.md.)
+// (Licensing no longer decides it: the BSD stacks are BSD-2/3-clause and
+// Linux's drivers are GPL-2.0-only, and both combine with GPL-2.0-or-later.
+// The argument above is the whole reason. See docs/licensing.md.)
 //
 // Enumeration polls the event ring instead of using interrupts. That is not
 // laziness: pci_bind_all() runs from kmain() with interrupts disabled and no

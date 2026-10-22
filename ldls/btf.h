@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Reading BTF: struct layouts and function prototypes, from the kernel that
 // the driver was built for.

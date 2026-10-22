@@ -455,8 +455,8 @@ RAMDISK_BLOCKS ?= 8000
 # rule before it is a size one: the ramdisk image is linked *into the kernel
 # binary*, so anything staged in sysroot/ when it is built becomes part of a
 # distributable artifact. Anything that arrives in sysroot/ under a licence that
-# cannot be combined with Apache-2.0, or that simply is not ours to redistribute,
-# belongs on this list rather than in someone's memory.
+# cannot be combined with GPL-2.0-or-later, or that simply is not ours to
+# redistribute, belongs on this list rather than in someone's memory.
 #
 # This is not hypothetical: a 33 MB test payload once landed here and overflowed
 # the 6 MB image, and mkfs's "increase FSSIZE" message then pointed at a constant

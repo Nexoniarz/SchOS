@@ -54,9 +54,10 @@ ships the layer and never the thing it loads. `.gitignore` refuses `*.ko`,
 is deliberately not part of `all`, and `make ldls-unstage` takes it out again.
 
 [../licensing.md](../licensing.md) §6 is the whole argument. The short form is
-that GPL obligations attach to *distribution*, we distribute Apache-2.0 code
-containing no GPL, and the combination happens in a user process on the user's
-machine — so no combined work is distributed by anyone.
+that the combination happens in a user process on the user's machine, so no
+combined work is distributed by anyone. Since SchOS moved to GPL-2.0-or-later
+that is no longer the only way it *could* be done — it is the way it is done,
+because a module we never ship is a module we never have to answer for.
 
 ### 2. It runs in a process, never in the kernel
 

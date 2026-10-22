@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 # kilo — BSD-2-Clause: https://github.com/antirez/kilo
 #
 # SchOS's text editor, installed as sysroot/bin/kilo with `edit` beside it.
@@ -11,9 +11,9 @@
 #
 # The whole editor is one 1,300-line C file with no dependencies beyond libc --
 # termios and TIOCGWINSZ, both of which SchOS already has because zsh needs
-# them. That is the entire reason it was chosen over nano: nano is GPLv3 and
-# wants ncurses at runtime, and GPLv3 cannot be combined with Apache-2.0 any
-# more than GPLv2 can. See ../../docs/licensing.md.
+# them. That, and licensing at the time, is why it was chosen over nano: nano
+# is GPLv3 and wants ncurses at runtime, and SchOS was then Apache-2.0. Under
+# GPL-2.0-or-later nano is possible, but kilo already does the job.
 #
 # What it does not do: no undo, no multiple buffers, no configuration, no
 # mouse, no UTF-8 beyond passing bytes through. It edits one file.

@@ -90,7 +90,7 @@ make schcom-test     # boots it and checks the pixels
 The protocol is deliberately Wayland-shaped — surfaces rather than windows,
 buffers attached and made visible only on commit, and the compositor telling
 clients when to draw. Wayland is **MIT-licensed**, so it can be linked against
-without any conflict with Apache-2.0 (see `docs/licensing.md`), and
+without any conflict with GPL-2.0-or-later (see `docs/licensing.md`), and
 supporting it later is intended.
 
 The one place v0 knowingly diverges: a buffer handle is a System V shared memory

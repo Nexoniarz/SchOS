@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 # zsh -- the Z shell, MIT-like: https://www.zsh.org/
 #
 # Installed as /bin/zsh, *beside* mksh, which keeps /bin/sh.

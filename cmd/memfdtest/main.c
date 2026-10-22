@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // memfdtest -- two processes map the same memfd, one writes, the other sees it.
 //

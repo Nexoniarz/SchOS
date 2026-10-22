@@ -130,8 +130,8 @@ file protocol, so a 6 MB ramroot kernel is visibly slower to start than the
 **What may go in it is a licensing question, not only a size one.** The image is
 linked into the kernel binary, so anything in `sysroot/` when it is built becomes
 part of a distributable artifact. A file staged there under a licence that
-cannot be combined with Apache-2.0 does not merely ride along — it makes the
-kernel itself undistributable. `RAMDISK_EXCLUDE` in the Makefile is the list of
+is not ours to redistribute does not merely ride along — it makes the kernel
+itself undistributable. `RAMDISK_EXCLUDE` in the Makefile is the list of
 paths kept out, and enforcing it in the build rather than relying on someone
 remembering to unstage something first is deliberate. It has been needed once
 already: a 33 MB test payload landed in `sysroot/` and both overflowed the image

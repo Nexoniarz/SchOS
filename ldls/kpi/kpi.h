@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // The KPI: the Linux symbols a hosted driver actually calls, implemented.
 //

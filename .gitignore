@@ -45,7 +45,8 @@ docs/Website/releases/
 # Kernel modules, ever. docs/plan/ldls.md rule 1: LDLS ships the layer and
 # never the thing it loads, and that applies to this tree as well as to an
 # image. The loader's test input is built from ldls/test/refmod.c, which is
-# ours; a .ko here would be someone else's GPL code in an Apache-2.0 repo.
+# ours; a .ko here would be someone else's code, with its own provenance, in
+# a tree that is otherwise all first-party or attributed in NOTICE.
 *.ko
 *.ko.xz
 
@@ -59,7 +60,7 @@ core.*
 #
 # help/ is where a third-party kernel gets cloned when it is worth reading --
 # Zircon, at the time of writing. It is BSD-licensed and this project is
-# Apache-2.0, so the licences are compatible and that is *not* the reason it is
+# GPL-2.0-or-later, so the licences are compatible and that is *not* the reason it is
 # ignored: it is ignored because a copy of another project's source inside this
 # one is a copy that will rot, that nobody will update, and that makes the
 # provenance of every file around it a question. Clone it, read it, learn the

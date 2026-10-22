@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // SchFS behind the VFS: the fs_ops table that makes SchFS files reachable
 // through open(2), read(2), write(2) and the rest.

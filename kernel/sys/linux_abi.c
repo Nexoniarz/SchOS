@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Linux x86_64 syscall number -> SchOS syscall number translation.
 // Enabled per process by sys_enable_linux_abi (see kernel/sys/sys_compat.c).
 //

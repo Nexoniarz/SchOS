@@ -1,6 +1,6 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 # SchOS ports — third-party software, one directory per port.
-# All ports are permissive-licensed (MIT, BSD, 0BSD, Apache 2.0).
+# Every port's licence must combine with GPL-2.0-or-later; see docs/licensing.md.
 #
 #   ports/musl/    libc — installs headers/libs to build/ports/musl/prefix
 #   ports/mksh/    MirBSD Korn Shell — installed as sysroot/bin/sh
@@ -17,7 +17,7 @@
 
 # Ports that live in this directory but are deliberately not built by `make`.
 # Empty for now; the filter stays because the reason it existed will recur --
-# a port whose licence cannot be combined with Apache-2.0 can be kept here for
+# a port whose licence cannot be combined with GPL-2.0-or-later can be kept here for
 # local testing but must never be built into a SchOS image.
 NOTPORTS :=
 PORTS := $(filter-out $(NOTPORTS), \

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # Building SchOS
 
 Supported hosts: **Linux, macOS, FreeBSD/OpenBSD/NetBSD, and Windows** (under

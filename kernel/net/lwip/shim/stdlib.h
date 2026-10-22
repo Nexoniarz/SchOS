@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // <stdlib.h> for lwIP, shadowing the host's. See shim/string.h for why these
 // files exist at all.

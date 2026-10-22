@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // The bounded string builder. See include/sbuf.h for what it is and why it
 // moved out of kernel/dev/procfs.c.

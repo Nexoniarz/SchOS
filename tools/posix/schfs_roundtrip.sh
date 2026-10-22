@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # SchFS round-trip test: build an image from a directory tree, read it back
 # with a completely separate program, and diff the result against the original.

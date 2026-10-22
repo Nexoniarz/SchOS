@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 // SchOS — first-party userland runtime: _start entry and exit.
 
 #include "types.h"

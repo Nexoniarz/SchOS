@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Virtual terminals. See include/vt.h for why this exists at all; the short
 // version is that switching needs a backing store, and the console drew

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 # lwIP — the TCP/IP stack. BSD-3-clause (no advertising clause); see COPYING in
 # the tarball and docs/licensing.md.
 #

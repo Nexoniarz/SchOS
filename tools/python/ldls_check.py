@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Check the LDLS loader against an object we compiled ourselves.
 #
@@ -47,7 +47,7 @@ def main():
     # straight out of .modinfo. That is the first question anyone should be
     # able to ask about an object before loading it.
     need("module    refmod" in out, "the module names itself from .modinfo")
-    need("license   Apache-2.0" in out,
+    need("license   GPL" in out,
          "the declared licence is read without loading anything")
 
     # Every kind of section the loader has to place.

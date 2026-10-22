@@ -150,20 +150,17 @@ Another: **syscalls are declared in exactly one place**,
 
 ## Licensing
 
-**Apache-2.0**, copyright Nexoniarz. See [LICENSE](LICENSE).
+**GPL-2.0-or-later**, copyright Nexoniarz. See [LICENSE](LICENSE).
 
 The kernel derives from xv6, which is MIT — see [LICENSE.MIT](LICENSE.MIT).
 Third-party code redistributed in a built image (musl, toybox, mksh, zsh, kilo,
 the fonts) keeps its own licence; [NOTICE](NOTICE) carries the attributions.
-All of it is permissive — there is no GPL in an image this builds, which is why
-the userland is toybox and not BusyBox and the editor is kilo and not nano. See
-[docs/licensing.md](docs/licensing.md).
+See [docs/licensing.md](docs/licensing.md).
 
-Drivers may be adapted from BSD sources, which are compatible. Linux drivers are
-not: GPL-2.0-only and Apache-2.0 cannot be combined and redistributed. Reading
-Linux to understand hardware is fine; translating a driver is not. Best of all
-is the public specification — xHCI, virtio, AHCI, e1000 — which carries no
-licence on what you write from it.
+Drivers may be adapted from BSD sources and, since the move to the GPL, from
+Linux — GPL-2.0-only code combines with GPL-2.0-or-later, and the result ships
+under GPLv2. Best of all is still the public specification — xHCI, virtio,
+AHCI, e1000 — which carries no licence on what you write from it.
 
 ---
 

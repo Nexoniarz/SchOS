@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // The loader's test object. **Ours, on purpose.**
 //
@@ -70,7 +70,7 @@ ldls_test_twice(void)
 // own section. A real one is produced by MODULE_LICENSE() and friends; this is
 // the same bytes by hand, because the macros that emit them are not ours.
 #define MODINFO __attribute__((section(".modinfo"), used, aligned(1)))
-MODINFO static const char mi_license[]     = "license=Apache-2.0";
+MODINFO static const char mi_license[]     = "license=GPL";
 MODINFO static const char mi_description[] = "description=LDLS loader test object";
 MODINFO static const char mi_name[]        = "name=refmod";
 

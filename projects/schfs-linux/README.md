@@ -61,12 +61,8 @@ how you end up maintaining two of them.
 
 ## Licence
 
-Apache-2.0. See [LICENSE](LICENSE).
+GPL-2.0-or-later, like the rest of SchOS. See [LICENSE](LICENSE).
 
-Apache-2.0 rather than MIT or BSD for one reason that matters at this level: it
-contains an express patent grant and a patent-retaliation clause. MIT and BSD
-are silent on patents, which means a contributor can hand you code and later
-assert a patent over it.
-
-Note that a Linux **kernel module** is a different licensing question from FUSE,
-and one reason the FUSE implementation comes first.
+That also settles the kernel-module question in advance: a Linux module under a
+GPL-compatible licence can use `EXPORT_SYMBOL_GPL` interfaces and does not taint
+the kernel. The FUSE implementation still comes first, for the reason above.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Schcom builds like any other program that runs *on* SchOS: against the
 # sysroot's libc, never against kernel headers. The top-level Makefile passes

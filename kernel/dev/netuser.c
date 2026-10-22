@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // /dev/netdev -- a network interface whose backend is a process.
 // See include/netuser.h.

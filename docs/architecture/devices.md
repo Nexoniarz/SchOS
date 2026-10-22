@@ -247,10 +247,11 @@ manager or equivalent, and SchOS will load it.
 The licensing reasoning matters and is worth stating exactly, because it is
 easy to get wrong in both directions:
 
-- **Distribution is what triggers the GPL.** Shipping a GPL-2.0-only driver in
-  an Apache-2.0 image is what cannot be done — see [../licensing.md](../licensing.md)
-  §2. A user obtaining a driver themselves and loading it on their own machine
-  is their act, not ours, and is not a distribution by us.
+- **Distribution is what triggers the GPL.** SchOS is GPL-2.0-or-later, so
+  shipping a GPL-2.0-only driver in an image is now *possible* — see
+  [../licensing.md](../licensing.md) §6 — but LDLS still does not, by policy. A
+  user obtaining a driver themselves and loading it on their own machine is
+  their act, not ours, and is not a distribution by us.
 - **Implementing a loader is not copying.** Writing support for a module format
   and a driver ABI from published documentation produces our own work. It is a
   clean-room implementation, and it stays one only if it is written from
@@ -259,8 +260,8 @@ easy to get wrong in both directions:
   identifiers say.
 
 So the rule for this subsystem is the same as everywhere else in the tree: the
-loader is ours and Apache-2.0, what it loads is the user's business, and nothing
-GPL ever enters an image we build. `RAMDISK_EXCLUDE` and `NOTPORTS` are the
+loader is ours and GPL-2.0-or-later, what it loads is the user's business, and
+no third-party module enters an image we build. `RAMDISK_EXCLUDE` and `NOTPORTS` are the
 existing mechanisms for keeping that true mechanically rather than by intention.
 
 ---
