@@ -266,6 +266,57 @@ existing mechanisms for keeping that true mechanically rather than by intention.
 
 ---
 
+## Interrupts
+
+A PCI driver connects its interrupt with one call, `pci_irq_attach()`, and
+does not choose how. In order of preference:
+
+1. **MSI**: the device writes a vector to the local APIC. No pin, no routing,
+   nothing to share.
+2. **MSI-X**, but only if the driver passes `PCI_IRQF_MSIX`. Some parts change
+   how they report interrupt causes in that mode; the 82574 needs its IVAR
+   programmed, which `e1000` does not do, so it does not ask.
+3. **INTx**, on the line named by the device's `INTERRUPT_LINE` register.
+
+MSI comes first because INTx on real hardware is **the wrong pin**.
+`INTERRUPT_LINE` holds the number the firmware gave the 8259. In APIC mode the
+device is wired to an IOAPIC input that only ACPI's `_PRT` describes, and
+reading `_PRT` takes an AML interpreter, which SchOS does not have. Under QEMU
+the two numbers happen to agree, which is why this went unnoticed until the
+drivers were read with a real board in mind.
+
+INTx is therefore backed by the poller in `kernel/dev/irq.c`:
+
+- A level-triggered line that has had a handler for two seconds and has never
+  fired gets its handlers called every tick, from a kernel thread with
+  interrupts off.
+- A line that **storms** (an idle ISA input configured active-low reads as
+  asserted forever) is masked and polled instead of being reported and left
+  running.
+
+Every handler already has to cope with being called when its device is idle,
+because lines are shared, so a spurious call costs only a register read.
+`/proc/interrupts` marks such a line `[polled]`, and an MSI line `msi`.
+
+The vector layout:
+
+| Lines | What they are |
+|---|---|
+| 0–23 | IOAPIC pins |
+| 24–29 | MSI vectors, allocated by `irq_alloc_msi()` |
+| 30 | LAPIC error (it was 19, which is a PCI pin on Intel chipsets) |
+| 31 | spurious |
+
+Nothing goes as high as vector 64, which is `T_SYSCALL`.
+
+Tested under QEMU q35 with the root filesystem on a USB stick, in three
+configurations:
+
+- xHCI and e1000e on MSI.
+- MSI disabled and the INTx line deliberately misrouted. xHCI took no
+  interrupts at all, the poller carried every transfer, and the root still
+  mounted.
+- The old INTx path, unchanged on i440fx.
 
 ---
 

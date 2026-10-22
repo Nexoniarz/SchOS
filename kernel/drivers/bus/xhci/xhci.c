@@ -1169,7 +1169,7 @@ xhci_dump(void)
             rd32(x->rt, XHCI_IR0 + IR_IMAN), rd32(x->rt, XHCI_IR0 + IR_IMOD),
             rd32(x->rt, XHCI_IR0 + IR_ERSTSZ),
             rd64(x->rt, XHCI_IR0 + IR_ERDP), x->ev.deq, x->ev.cycle);
-    cprintf("  pci irq %d\n", x->pci->irq);
+    cprintf("  pci irq %d (%s)\n", x->pci->irq_line, pci_irq_kind(x->pci));
 
     for(p = 1; p <= x->maxports; p++){
       uint32 sc = rd32(x->op, XHCI_PORTSC(p));
@@ -1328,17 +1328,26 @@ xhci_probe(struct pci_dev *d)
   if(x->ndevices == 0)
     cprintf("xhci: no devices attached\n");
 
-  // Probing is over: from here a bulk transfer has a process behind it and
-  // can sleep rather than spin.
-  x->can_sleep = 1;
 
   // Now, and only now, turn interrupts on. The order is: claim the line
   // (which unmasks it and sets level/active-low), clear anything the
   // controller already considers pending so that it drives INTx low, and then
   // let it interrupt. The next event is a genuine low-to-high transition,
   // which is the only thing an interrupt controller can act on.
-  if(d->irq != 0xFF){
-    irq_register(d->irq, xhci_irq, x, "xhci", 1);   // PCI: level, active low
+  //
+  // MSI or MSI-X when the controller has either, which every xHCI does. On
+  // real hardware that is not a refinement: the INTx line the config space
+  // names is the 8259's number, the IOAPIC pin the controller is really on
+  // is a different one, and an xHCI waiting on INTx waited for ever -- the
+  // USB keyboard dead and a USB root never mounted.
+  //
+  // Probing is over: from here a bulk transfer has a process behind it and
+  // can sleep rather than spin -- but only if something will wake it. With
+  // no interrupt at all, transfers go on spinning as they did during probe.
+  if(pci_irq_attach(d, xhci_irq, x, "xhci", PCI_IRQF_MSIX) < 0){
+    cprintf("xhci: no interrupt; transfers will be polled\n");
+  } else {
+    x->can_sleep = 1;
 
     wr32(x->op, XHCI_USBSTS, STS_EINT);
     wr32(x->rt, XHCI_IR0 + IR_IMAN, IMAN_IP | IMAN_IE);

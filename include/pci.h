@@ -74,7 +74,21 @@ struct pci_dev {
     // The driver itself, so it can be asked to release the device. The name
     // alone cannot be called.
     const struct pci_driver *drv;
+    // How pci_irq_attach() connected the interrupt: PCI_IRQ_INTX, _MSI or
+    // _MSIX, and on which line. See kernel/dev/pci.c.
+    uint8  irq_kind;
+    int    irq_line;
 };
+
+#define PCI_IRQ_NONE  0
+#define PCI_IRQ_INTX  1
+#define PCI_IRQ_MSI   2
+#define PCI_IRQ_MSIX  3
+
+// pci_irq_attach() flags. MSI is always tried first; MSI-X only when the
+// driver says it can take it, because some parts change how they report
+// interrupt causes once MSI-X is on (the 82574's IVAR, for one).
+#define PCI_IRQF_MSIX 0x1
 
 // One row of a driver's match table. Terminate the table with a row whose
 // vendor is 0.
@@ -90,6 +104,16 @@ struct pci_match {
 #include "device.h"
 
 enum dev_class pci_class_of(const struct pci_dev *);
+
+// Connect a device's interrupt to a handler: an MSI vector if the device has
+// one, MSI-X if allowed and it has that instead, and its INTx line otherwise.
+// Returns the line, or -1 if there is no way to interrupt at all -- which is
+// not fatal; a driver with a poll path should say so and carry on.
+#include "irq.h"
+int  pci_irq_attach(struct pci_dev *, irq_handler_t, void *arg,
+                    const char *name, int flags);
+void pci_irq_detach(struct pci_dev *, irq_handler_t, void *arg);
+const char *pci_irq_kind(const struct pci_dev *);
 void           pci_describe(const struct pci_dev *, char *out, int cap);
 
 struct pci_driver {

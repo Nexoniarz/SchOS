@@ -360,8 +360,7 @@ rtl8139_probe(struct pci_dev *d)
   wr16(r, R_IMR, ISR_ROK | ISR_RER | ISR_TOK | ISR_TER |
                  ISR_RXOVW | ISR_FOVW | ISR_LINKCHG);
 
-  if (d->irq != 0xFF && d->irq < 24)
-    irq_register(d->irq, rtl8139_intr, r, "rtl8139", 1);
+  pci_irq_attach(d, rtl8139_intr, r, "rtl8139", 0);   // no MSI on this part
 
   r->ready = 1;
   kinfo("rtl8139: %x:%x:%x:%x:%x:%x, %s, irq %d\n",
@@ -405,8 +404,7 @@ rtl8139_release(struct pci_dev *d)
   wr8(r, R_CR, 0);                // receiver and transmitter off
   release(&r->lock);
 
-  if (d->irq != 0xFF && d->irq < 24)
-    irq_unregister(d->irq, rtl8139_intr, r);
+  pci_irq_detach(d, rtl8139_intr, r);
 
   // Reset, and wait for it, so the chip has truly stopped before its buffers
   // are reused. The reset bit clears itself when the chip is done.

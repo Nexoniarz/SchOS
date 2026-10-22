@@ -359,19 +359,20 @@ e1000_probe(struct pci_dev *d)
   wr(e, E1000_RCTL, E1000_RCTL_EN | E1000_RCTL_BAM | E1000_RCTL_SECRC |
                     E1000_RCTL_SZ_2048 | E1000_RCTL_LBM_NONE);
 
-  if (d->irq != 0xFF)
-    // level_low = 1: this is a PCI interrupt, which is level-triggered and
-    // active low. Registering it as edge-triggered makes it fire once and then
-    // wedge, because the device holds the line asserted and no further edge
-    // ever arrives. See the comment on irq_register in include/irq.h.
-    irq_register(d->irq, e1000_intr, e, "e1000", 1);
+  // MSI where the part has it -- the 82574 and the rest of the PCIe
+  // generation do -- and INTx otherwise. MSI-X is not offered: the 82574 in
+  // MSI-X mode routes its causes through IVAR, which this driver does not
+  // program, and its interrupts would go nowhere. If neither works the
+  // network thread still collects frames on its tick.
+  pci_irq_attach(d, e1000_intr, e, "e1000", 0);
   wr(e, E1000_IMS, E1000_ICR_RXT0 | E1000_ICR_RXDMT0 | E1000_ICR_LSC);
 
   e->ready = 1;
 
-  kinfo("e1000: %x:%x:%x:%x:%x:%x, link %s, irq %d\n",
+  kinfo("e1000: %x:%x:%x:%x:%x:%x, link %s, irq %d (%s)\n",
           e->mac[0], e->mac[1], e->mac[2], e->mac[3], e->mac[4], e->mac[5],
-          (rd(e, E1000_STATUS) & E1000_STATUS_LU) ? "up" : "down", d->irq);
+          (rd(e, E1000_STATUS) & E1000_STATUS_LU) ? "up" : "down",
+          d->irq_line, pci_irq_kind(d));
   return 0;
 }
 
@@ -458,8 +459,7 @@ e1000_release(struct pci_dev *d)
   wr(e, E1000_TCTL, 0);                    // stop transmitting
   rd(e, E1000_STATUS);                     // post the writes
 
-  if (d->irq != 0xFF)
-    irq_unregister(d->irq, e1000_intr, e);
+  pci_irq_detach(d, e1000_intr, e);
 
   // And take the interface out of the stack.
   //

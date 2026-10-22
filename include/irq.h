@@ -20,7 +20,16 @@
 // whether its own device actually raised the interrupt and do nothing if it
 // did not.
 
-#define NIRQ    24      // IOAPIC redirection entries on a PC
+// Lines 0-23 are the IOAPIC's pins. 24-29 are MSI vectors, which are not pins
+// at all -- a device writes the vector number to the local APIC directly --
+// and are dispatched through the same table so that a handler cannot tell
+// which kind it is on. 30 and 31 are the LAPIC's error and spurious vectors.
+// Everything stops below vector 64, which is T_SYSCALL: a line there would
+// let a user-mode `int $0x40` dispatch an interrupt and EOI one that is not.
+#define NIRQ_IOAPIC   24
+#define IRQ_MSI_FIRST 24
+#define IRQ_MSI_LAST  29
+#define NIRQ          31
 #define NCHAIN   4      // handlers that may share one line
 
 typedef void (*irq_handler_t)(void *arg);
@@ -41,4 +50,11 @@ int  irq_handler_count(int irq);
 void irq_dispatch(int irq);
 
 void irq_init(void);
+
+// An MSI vector for pci_irq_attach(). -1 when all six are in use.
+int  irq_alloc_msi(void);
+void irq_free_msi(int irq);
+
+// The thread that polls PCI lines which never interrupt. After sinit().
+void irq_poll_start(void);
 int  irq_info(char *buf, int cap);   // /proc/interrupts

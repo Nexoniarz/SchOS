@@ -20,8 +20,14 @@ static struct {
   int  n;               // handlers installed; only ever grows during boot
   int  enabled;
   int  level_low;
+  int  msi;             // an MSI vector, not an IOAPIC pin: nothing to route
+  int  polled;          // handlers run from irq_poll_thread as well
+  uint64 delivered;     // real interrupts, not polls
+  uint64 since;         // ticks when the first handler was attached
   uint64 unhandled;
 } line[NIRQ];
+
+static int msi_used[NIRQ];
 
 // Guards registration against itself. The *dispatch* path deliberately does
 // not take it: an interrupt handler that blocked on a lock held by whoever
@@ -44,10 +50,10 @@ irq_init(void)
 }
 
 // IRQ_ERROR and IRQ_SPURIOUS are not IOAPIC pins -- they are local APIC
-// vectors that xv6 numbered as though they were, so T_IRQ0+19 and T_IRQ0+31
-// are already spoken for. A PCI device routed to pin 19 would deliver on the
-// same vector as the LAPIC error interrupt. Refuse it here rather than let it
-// be debugged later.
+// vectors that xv6 numbered as though they were. The error vector used to be
+// 19, which *is* a pin: one of the four an Intel chipset wires its PCI
+// interrupts to, so a device there would have been refused. It is 30 now,
+// above every pin; see include/traps.h.
 static int
 reserved(int irq)
 {
@@ -91,10 +97,13 @@ irq_register(int irq, irq_handler_t fn, void *arg, const char *name,
   a->count = 0;
   __sync_synchronize();         // publish the entry before it is reachable
   line[irq].n++;
+  if(line[irq].n == 1)
+    line[irq].since = ticks;
 
   if(!line[irq].enabled){
     line[irq].level_low = level_low;
-    ioapicroute(irq, 0, level_low);
+    if(!line[irq].msi)
+      ioapicroute(irq, 0, level_low);
     line[irq].enabled = 1;
   }
 
@@ -117,7 +126,11 @@ irq_unregister(int irq, irq_handler_t fn, void *arg)
       // last handler. Compacting the array moves entries that a dispatcher on
       // another CPU may be walking, so the line has to be quiet for the
       // duration, and then brought back only if anything is left on it.
-      ioapicmask(irq);
+      //
+      // An MSI vector has no pin to mask. Its caller, pci_irq_detach(), has
+      // already switched the device's MSI off, which is the same thing.
+      if(!line[irq].msi)
+        ioapicmask(irq);
       line[irq].enabled = 0;
 
       for(j = i; j + 1 < line[irq].n; j++)
@@ -126,8 +139,12 @@ irq_unregister(int irq, irq_handler_t fn, void *arg)
       __sync_synchronize();
 
       if(line[irq].n > 0){
-        ioapicroute(irq, 0, line[irq].level_low);
+        if(!line[irq].msi && !line[irq].polled)
+          ioapicroute(irq, 0, line[irq].level_low);
         line[irq].enabled = 1;
+      } else {
+        line[irq].polled = 0;
+        line[irq].delivered = 0;
       }
       break;
     }
@@ -189,6 +206,17 @@ storm_check(int irq)
     cprintf("irq %d:   handler '%s' is attached\n", irq, line[irq].act[i].name);
   if(line[irq].n == 0)
     cprintf("irq %d:   no handler is attached at all\n", irq);
+
+  // And stop it. Reporting a storm and carrying on is a machine that spends
+  // every cycle in this handler -- which is what a PCI line configured on the
+  // wrong pin does on real hardware, where an idle ISA input read active-low
+  // is asserted for ever. The handlers move to the poller, so a device that
+  // was really on this line still works, ten milliseconds at a time.
+  if(irq < NIRQ_IOAPIC && !line[irq].msi){
+    ioapicmask(irq);
+    line[irq].polled = 1;
+    cprintf("irq %d: masked; its handlers are polled from now on\n", irq);
+  }
 }
 
 void
@@ -205,6 +233,8 @@ irq_dispatch(int irq)
     storm_check(irq);
     return;
   }
+
+  line[irq].delivered++;
 
   // Every handler on a shared line is offered the interrupt; each one is
   // responsible for recognising that its device is idle and returning.
@@ -267,7 +297,10 @@ irq_info(char *buf, int cap)
       off = emit(buf, cap, off, "(unhandled)");
     if(line[irq].unhandled)
       off = emit(buf, cap, off, " [spurious]");
-    off = emit(buf, cap, off, line[irq].level_low ? " level\n" : " edge\n");
+    if(line[irq].polled)
+      off = emit(buf, cap, off, " [polled]");
+    off = emit(buf, cap, off, line[irq].msi ? " msi\n" :
+                              line[irq].level_low ? " level\n" : " edge\n");
   }
 
   // How many timer interrupts were lost.
@@ -313,4 +346,107 @@ irq_handler_count(int irq)
   if (irq < 0 || irq >= NIRQ)
     return 0;
   return line[irq].n;
+}
+
+// ---------------------------------------------------------------------------
+// MSI vectors
+// ---------------------------------------------------------------------------
+
+// A line that is an MSI vector rather than a pin. They are handed out from
+// IRQ_MSI_FIRST..IRQ_MSI_LAST, which are vectors the IOAPIC never uses; see
+// pci_irq_attach() in kernel/dev/pci.c, which is the only caller.
+int
+irq_alloc_msi(void)
+{
+  acquire(&irqlock);
+  for(int irq = IRQ_MSI_FIRST; irq <= IRQ_MSI_LAST; irq++){
+    if(!msi_used[irq] && !reserved(irq)){
+      msi_used[irq] = 1;
+      line[irq].msi = 1;
+      release(&irqlock);
+      return irq;
+    }
+  }
+  release(&irqlock);
+  return -1;
+}
+
+void
+irq_free_msi(int irq)
+{
+  if(irq < IRQ_MSI_FIRST || irq > IRQ_MSI_LAST)
+    return;
+  acquire(&irqlock);
+  if(line[irq].n == 0){
+    msi_used[irq] = 0;
+    line[irq].msi = 0;
+  }
+  release(&irqlock);
+}
+
+// ---------------------------------------------------------------------------
+// Polling the lines that do not interrupt
+// ---------------------------------------------------------------------------
+//
+// A PCI driver that cannot have MSI learns its line from the device's
+// INTERRUPT_LINE register, and on real hardware that is the wrong answer.
+// The register holds the number firmware gave the *8259* -- 10, 11 -- and in
+// APIC mode the device is wired to an IOAPIC input the firmware only
+// describes in ACPI's _PRT, which takes an AML interpreter to read. So the
+// pin gets unmasked, the device's real pin stays masked, and nothing arrives.
+// Under QEMU the two numbers happen to agree, which is why it never showed.
+//
+// Until there is an AML interpreter, a level-triggered line that has had a
+// handler for two seconds and has not once fired is presumed to be that,
+// and its handlers are called from here every tick. Every handler is already
+// written to be called when its device has nothing to say -- a shared line
+// needs that -- so being called spuriously costs a register read. A storm
+// does the same from the other side; see storm_check().
+//
+// The moment a real interrupt arrives the line stops being polled, unless it
+// was put here for storming.
+#define POLL_AFTER (2 * HZ)
+
+static void
+irq_poll_thread(void)
+{
+  static uchar said[NIRQ];
+
+  for(;;){
+    acquire(&tickslock);
+    uint start = ticks;
+    while(ticks == start)
+      sleep(&ticks, &tickslock);
+    uint now = ticks;
+    release(&tickslock);
+
+    for(int irq = 0; irq < NIRQ_IOAPIC; irq++){
+      if(line[irq].n == 0 || line[irq].msi || reserved(irq))
+        continue;
+      int poll = line[irq].polled ||
+                 (line[irq].level_low && line[irq].delivered == 0 &&
+                  now - line[irq].since > POLL_AFTER);
+      if(!poll)
+        continue;
+      if(!said[irq] && !line[irq].polled){
+        said[irq] = 1;
+        kinfo("irq %d: nothing has arrived on it; polling its handlers\n",
+              irq);
+      }
+      // As an interrupt would: on this CPU, with interrupts off. n is read
+      // once, as irq_dispatch() reads it.
+      pushcli();
+      int n = line[irq].n;
+      for(int i = 0; i < n; i++)
+        line[irq].act[i].fn(line[irq].act[i].arg);
+      popcli();
+    }
+  }
+}
+
+void
+irq_poll_start(void)
+{
+  if(kthread_create(irq_poll_thread, "irqpoll") < 0)
+    cprintf("irq: cannot start the poller; misrouted PCI lines stay silent\n");
 }

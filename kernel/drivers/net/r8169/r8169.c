@@ -468,9 +468,9 @@ r8169_probe(struct pci_dev *d)
   wr16(r, R_IMR, ISR_ROK | ISR_RER | ISR_TOK | ISR_TER |
                  ISR_RDU | ISR_LINKCHG);
 
-  if (d->irq != 0xFF && d->irq < 24)
-    irq_register(d->irq, r8169_intr, r, "r8169", 1);
-  else
+  // MSI first: every 8111 has it, and on the boards these are soldered to it
+  // is the only interrupt that is sure to arrive. See pci_irq_attach().
+  if (pci_irq_attach(d, r8169_intr, r, "r8169", 0) < 0)
     cprintf("r8169: no usable interrupt line; the link will be polled\n");
 
   r->ready = 1;
@@ -487,10 +487,10 @@ r8169_probe(struct pci_dev *d)
     uint32 xid = (rd32(r, R_TCR) >> 20) & 0xFCF;
     int    bmsr = mii_read(r, 1);
 
-    cprintf("r8169: xid %x, %x:%x:%x:%x:%x:%x, irq %d, %s (bmsr %x)\n",
+    cprintf("r8169: xid %x, %x:%x:%x:%x:%x:%x, irq %d (%s), %s (bmsr %x)\n",
             xid,
             r->mac[0], r->mac[1], r->mac[2], r->mac[3], r->mac[4], r->mac[5],
-            d->irq,
+            d->irq_line, pci_irq_kind(d),
             (rd8(r, R_PHYSTATUS) & PHYSTATUS_LINK) ? "link up" : "link down",
             bmsr);
   }

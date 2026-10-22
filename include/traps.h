@@ -30,7 +30,9 @@
 #define IRQ_COM1         4
 #define IRQ_MOUSE       12
 #define IRQ_IDE         14
-#define IRQ_ERROR       19
+// 30, not xv6's 19. Vector T_IRQ0+19 is IOAPIC pin 19, which real chipsets
+// use for PCI; the LAPIC error interrupt would have shared it.
+#define IRQ_ERROR       30
 #define IRQ_SPURIOUS    31
 
 // System call interrupt number for legacy int 0x40 or 0x80 if used
