@@ -48,6 +48,7 @@ KERN_DRIVERS += $(BUILD)/kernel/drivers/net/rtl8139/rtl8139.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/audio/ac97.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/xhci/xhci.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/storage/ahci/ahci.o
+KERN_DRIVERS += $(BUILD)/kernel/drivers/storage/nvme/nvme.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/core/usb.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/hid/usb_hid.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/storage/usb_storage.o

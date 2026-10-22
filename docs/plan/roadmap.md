@@ -19,8 +19,11 @@ root is chosen at boot from what is present (`rootdev_mount()` in
 `kernel/proc/proc.c`), and `make disk` builds a GPT image with an ESP and a SchFS
 partition that a PC boots from a stick or a disk.
 
-**Next: NVMe**, through the same block registry, and an installer that writes
-that layout to a disk.
+NVMe (`kernel/drivers/storage/nvme/`) registers with the same block registry,
+so an NVMe SSD boots the same way.
+
+**Next:** an installer that writes that layout to a disk, and interrupt-driven,
+queued I/O for AHCI and NVMe.
 
 ## 2. Graphics
 
