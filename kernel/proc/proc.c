@@ -14,6 +14,7 @@
 #include "file.h"
 #include "posix.h"
 #include "errno.h"
+#include "blkdev.h"
 
 // Verify myproc()->fs_base offset matches the hardcoded 0x688 in trapasm.S.
 _Static_assert(__builtin_offsetof(struct proc, fs_base) == 0x18,
@@ -884,6 +885,8 @@ rootdev_usable(uint dev)
     return ramdisk_present();
   if (dev == USBDISK_DEV)
     return usb_storage_present();
+  if (dev >= BLKDEV_FIRST)
+    return blkdev_present(dev);
   // iderw() panics on an absent drive rather than failing, so a probe has to
   // ask first. That is the whole reason ide_disk_present() exists.
   return ide_disk_present((int)dev);
@@ -892,16 +895,27 @@ rootdev_usable(uint dev)
 static void
 rootdev_mount(void)
 {
-  static const struct { uint dev; const char *what; } cand[] = {
+  // The fixed devices, with the registered ones -- SATA, NVMe, and every
+  // partition on them -- between USB and IDE. A partition GPT types as SchFS
+  // goes ahead of the rest of the registry, because it was labelled that way
+  // on purpose; the others are probed too, so a volume in an untyped or MBR
+  // partition, or on a whole unpartitioned disk, still boots.
+  struct { uint dev; const char *what; } cand[4 + 2 * NBLKDEV];
+  int ncand = 0;
 #ifdef RAMDISK_ROOT
-    { RAMDISK_DEV, "ramdisk"    },
+  cand[ncand].dev = RAMDISK_DEV; cand[ncand++].what = "ramdisk";
 #endif
-    { USBDISK_DEV, "USB disk"   },
-    { 1,           "IDE disk 1" },
-    { 0,           "IDE disk 0" },
-  };
+  cand[ncand].dev = USBDISK_DEV; cand[ncand++].what = "USB disk";
+  for (int pass = 0; pass < 2; pass++)
+    for (int i = 0, d; (d = blkdev_nth(i)) >= 0; i++)
+      if (blkdev_is_schfs(d) == !pass) {
+        cand[ncand].dev = d;
+        cand[ncand++].what = blkdev_name(d);
+      }
+  cand[ncand].dev = 1; cand[ncand++].what = "IDE disk 1";
+  cand[ncand].dev = 0; cand[ncand++].what = "IDE disk 0";
 
-  for (int i = 0; i < (int)NELEM(cand); i++) {
+  for (int i = 0; i < ncand; i++) {
     if (!rootdev_usable(cand[i].dev))
       continue;
     schfs_kmount(cand[i].dev);
@@ -922,7 +936,7 @@ rootdev_mount(void)
   // which is how the first version of this message came out as
   // `%-11s device 1596400`. See print_int() in kernel/core/console.c.
   cprintf("root: no SchFS volume on any candidate device. Looked at:\n");
-  for (int i = 0; i < (int)NELEM(cand); i++)
+  for (int i = 0; i < ncand; i++)
     cprintf("  device %d, %s: %s\n", cand[i].dev, cand[i].what,
             rootdev_usable(cand[i].dev) ? "present, but no SchFS on it"
                                         : "not present");

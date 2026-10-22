@@ -24,7 +24,7 @@ KERN_CORE = $(addprefix $(BUILD)/kernel/core/, \
               panic.o uaccess.o qr.o time.o ksym.o klog.o sbuf.o kmem.o)
 
 KERN_DEV  = $(addprefix $(BUILD)/kernel/dev/, \
-              bio.o cdev.o device.o disk.o fb.o ide.o input.o irq.o kbd.o keymap.o mouse.o \
+              bio.o blkdev.o cdev.o device.o disk.o fb.o ide.o input.o irq.o kbd.o keymap.o mouse.o \
               pci.o pciuser.o text.o ttf.o uart.o gfx.o vt.o ramdisk.o procfs.o \
               dbg.o netuser.o audio.o)
 
@@ -47,6 +47,7 @@ KERN_DRIVERS += $(BUILD)/kernel/drivers/net/r8169/r8169.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/net/rtl8139/rtl8139.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/audio/ac97.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/xhci/xhci.o
+KERN_DRIVERS += $(BUILD)/kernel/drivers/storage/ahci/ahci.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/core/usb.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/hid/usb_hid.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/storage/usb_storage.o
@@ -735,6 +736,13 @@ iso:
 # sysroot-install because the disc also carries the tree as a real hierarchy.
 schos.iso: $(BUILD)/kernel/kernel $(BUILD)/uefi/BOOTX64.EFI sysroot-install
 	SYSROOT=$(SYSROOT) sh tools/posix/mkiso.sh $@
+
+# A partitioned disk -- GPT, an ESP and a SchFS partition -- which is what a
+# real machine boots from: dd it to a USB stick or a disk. See
+# tools/posix/mkdisk.sh. `make qemu-disk` boots it on q35 as the only disk.
+disk: $(BUILD)/disk.img
+$(BUILD)/disk.img: esp $(BUILD)/schfs.img tools/posix/mkdisk.sh
+	sh tools/posix/mkdisk.sh $(BUILD)/esp $(BUILD)/schfs.img $@
 
 # Boot the ISO the way a machine booting off a disc would: no hard disk at
 # all, so a kernel that still secretly depends on one fails here rather than
@@ -1505,7 +1513,7 @@ qrtest: $(QRTEST)
 qrcheck: $(QRTEST)
 	$(PYTHON) tools/python/qrcheck.py
 
-.PHONY: all kernel ramroot cmd ports projects sysroot-install qemu qemu-console qemu-kvm schcom-test \
+.PHONY: disk all kernel ramroot cmd ports projects sysroot-install qemu qemu-console qemu-kvm schcom-test \
         schfs-test schfs-objtest schfs-image-test schfs-check kmem-test mkschfs \
         schfs-fsck crashshot qemu-schfs iso qemu-iso clean distclean \
         logo qrtest qrcheck crashqr usb-ids ovmf esp uefi

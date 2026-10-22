@@ -27,6 +27,7 @@
 #include "buf.h"
 #include "x86.h"
 #include "fsstat.h"
+#include "blkdev.h"
 
 struct fsstat fsstat;
 
@@ -86,6 +87,12 @@ bdevrw_inner(struct buf *b)
     usb_storage_rw(b);
     return;
   }
+  // SATA, NVMe and every partition: registered at probe time rather than
+  // known at build time. See include/blkdev.h.
+  if(b->dev >= BLKDEV_FIRST){
+    blkdev_rw(b);
+    return;
+  }
   iderw(b);
 }
 
@@ -99,6 +106,8 @@ bdevflush(uint dev)
     return 0;                   // memory has no volatile stage below it
   if(dev == USBDISK_DEV)
     return usb_storage_flush();
+  if(dev >= BLKDEV_FIRST)
+    return blkdev_flush(dev);
   return ideflush(dev);
 }
 

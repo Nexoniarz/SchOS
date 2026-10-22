@@ -25,6 +25,7 @@
 #include "buf.h"
 #include "dma.h"
 #include "usb.h"
+#include "blkdev.h"
 
 #define CBW_SIGNATURE  0x43425355       // "USBC"
 #define CSW_SIGNATURE  0x53425355       // "USBS"
@@ -332,6 +333,40 @@ usb_storage_dump(void)
   brelse(b);
 }
 
+// The same disk, as the block device registry sees it: whole, as "usb0", and
+// with its partitions read and registered behind it. A stick written with
+// tools/posix/mkdisk.sh -- or by any installer -- keeps SchFS in a partition
+// next to its ESP, and the fixed USBDISK_DEV, which is the whole medium, can
+// never see it there.
+static int
+ums_blk_rw(void *priv, uint64 lba, uint32 count, void *buf, int write)
+{
+  int n;
+  (void)priv;
+  if(count * SECTOR_SIZE > BSIZE || lba + count > ums.nsectors)
+    return -1;
+  acquiresleep(&ums.lock);
+  if(write)
+    memmove(ums.xfer, buf, count * SECTOR_SIZE);
+  n = scsi_rw((uint32)lba, count, ums.xfer, write);
+  if(n == (int)(count * SECTOR_SIZE) && !write)
+    memmove(buf, ums.xfer, count * SECTOR_SIZE);
+  releasesleep(&ums.lock);
+  return n == (int)(count * SECTOR_SIZE) ? 0 : -1;
+}
+
+static int
+ums_blk_flush(void *priv)
+{
+  (void)priv;
+  return usb_storage_flush();
+}
+
+static const struct blkdev_ops ums_blk_ops = {
+  .rw    = ums_blk_rw,
+  .flush = ums_blk_flush,
+};
+
 // ---------------------------------------------------------------------------
 
 static int
@@ -407,6 +442,7 @@ storage_probe(struct usb_dev *dev)
   cprintf("usb-storage: %s %s, %d sectors (%d MB)\n",
           vendor, product, ums.nsectors,
           (int)((uint64)ums.nsectors * SECTOR_SIZE / (1024 * 1024)));
+  blkdev_register("usb0", &ums_blk_ops, 0, ums.nsectors, SECTOR_SIZE);
   return 0;
 
 fail:
