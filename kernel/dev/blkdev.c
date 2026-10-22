@@ -222,6 +222,27 @@ blkdev_register(const char *name, const struct blkdev_ops *ops, void *priv,
   return dev;
 }
 
+void
+blkdev_unregister(int dev)
+{
+  struct blkdev *d = lookup(dev);
+  if (!d)
+    return;
+  int disk = dev - BLKDEV_FIRST;
+
+  acquire(&blklock);
+  for (int i = 0; i < NBLKDEV; i++) {
+    if (devs[i].used && (i == disk || devs[i].parent == disk)) {
+      devs[i].used = 0;
+      kinfo("blkdev: %s removed\n", devs[i].name);
+      release(&blklock);
+      binval(BLKDEV_FIRST + i);
+      acquire(&blklock);
+    }
+  }
+  release(&blklock);
+}
+
 // --- I/O ---------------------------------------------------------------------
 
 int

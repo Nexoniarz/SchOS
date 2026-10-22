@@ -36,6 +36,13 @@ struct blkdev_ops {
 int  blkdev_register(const char *name, const struct blkdev_ops *ops,
                      void *priv, uint64 nsectors, uint32 secsize);
 
+// The disk has gone -- a USB stick pulled out. Removes it and every partition
+// on it, and drops whatever the buffer cache still holds for them, so that a
+// different disk given the same number later is not served the old one's
+// blocks. A filesystem still mounted from it fails on its next access.
+void blkdev_unregister(int dev);
+void binval(uint dev);                   // kernel/dev/bio.c
+
 int  blkdev_present(uint dev);
 void blkdev_rw(struct buf *b);
 int  blkdev_flush(uint dev);

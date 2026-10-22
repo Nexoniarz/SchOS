@@ -14,13 +14,13 @@ boxes, is now `usb`, `networking.md`, `graphics.md` and `devices.md` over there.
 
 ## 1. Storage and the boot path
 
-**Make a USB disk mountable and bootable.** The xHCI stack, the bulk-only
-transport, the SCSI layer and the block device all work — a superblock reads back
-through `bread()`. What is missing is that **the root device is compiled in
-rather than selectable**, so nothing can be told to mount it.
+**Done: a USB disk, a SATA disk and their partitions can be booted from.** The
+root is chosen at boot from what is present (`rootdev_mount()` in
+`kernel/proc/proc.c`), and `make disk` builds a GPT image with an ESP and a SchFS
+partition that a PC boots from a stick or a disk.
 
-This is also the first piece of the installer, and it is the single change that
-would most enlarge what SchOS can boot from.
+**Next: NVMe**, through the same block registry, and an installer that writes
+that layout to a disk.
 
 ## 2. Graphics
 

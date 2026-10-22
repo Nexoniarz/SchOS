@@ -114,6 +114,21 @@ bdevflush(uint dev)
 // Look through buffer cache for block on device dev.
 // If not found, allocate a buffer.
 // In either case, return locked buffer.
+// Forget every cached block of a device that is no longer there: clean and
+// invalid, so it is neither served to a reader nor written back on eviction.
+// A buffer somebody is holding is left to them -- they are about to find out.
+void
+binval(uint dev)
+{
+  struct buf *b;
+
+  acquire(&bcache.lock);
+  for(b = bcache.head.next; b != &bcache.head; b = b->next)
+    if(b->dev == dev && b->refcnt == 0)
+      b->flags = 0;
+  release(&bcache.lock);
+}
+
 static struct buf*
 bget(uint dev, uint64 blockno)
 {

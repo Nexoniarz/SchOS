@@ -10,6 +10,7 @@
 #include "irq.h"
 #include "dma.h"
 #include "klog.h"
+#include "usb.h"
 
 static void *klog_base;   // the persistent log, just above the kernel image
 
@@ -365,6 +366,9 @@ kmain(uint32 fb_addr)
   // For the same reason: a kernel thread. See irq_poll_thread() for the
   // lines it is there for, which on real hardware is most PCI INTx.
   irq_poll_start();
+  // After the poller, which is what keeps a USB controller whose INTx
+  // never arrives working, and after the scheduler, which it sleeps in.
+  usb_hotplug_start();
   // The debugger's own thread, for the same reason netinit's comes after
   // sinit: kthread_create needs a usable process table. From here on Ctrl-G
   // on the console answers, with no filesystem mounted and nothing in

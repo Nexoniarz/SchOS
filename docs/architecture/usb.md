@@ -56,18 +56,43 @@ interrupts disabled and no scheduler, so a driver that waited for an interrupt
 during probe would wait forever.
 
 Interrupts are registered afterwards, for when a device is actually delivering
-data.
+data. From then on the interrupt handler is the event ring's only reader:
+command completions and endpoint-0 completions are filed per slot, and whoever
+issued them is woken to collect them. That is what lets enumeration happen
+again later, from a thread, while keyboards are interrupting.
+
+Before reset the driver takes the controller from the firmware (USB Legacy
+Support: OS Owned, wait for BIOS Owned to clear, SMIs off), and on Intel 7/8/9
+series chipsets switches the ports over from the EHCI controllers, which is
+where the firmware leaves them.
+
+### Hot-plug
+
+The `usbhotplug` kernel thread owns every enumeration after boot. It looks at
+the root ports whenever the controller reports a port change and every quarter
+second regardless, and at hubs whenever their status-change endpoint reports
+one. A device that arrives is debounced for 100 ms and enumerated exactly as at
+boot; one that leaves has its endpoints closed (failing any transfer in flight),
+its drivers' `disconnect` called, its slot disabled and its memory freed, and
+the same for everything behind it if it was a hub. A device that will not
+enumerate is left alone until it is unplugged, not retried for ever.
+
+The thread also drives key repeat for USB keyboards, which do not repeat by
+themselves: 500 ms, then about 33 a second, as the PS/2 keyboard's firmware
+does.
 
 ## Class drivers
 
 | | |
 |---|---|
-| **HID** (`usb/hid/`) | Boot protocol keyboard and mouse, driven from the IRQ handler, feeding the same input paths as PS/2. |
-| **Mass storage** (`usb/storage/`) | Bulk-only transport and SCSI, presenting a block device. A superblock reads back through `bread()`. |
-| **Hub** (`usb/hub/`) | Route strings, hub slot contexts, per-port reset and power. |
+| **HID** (`usb/hid/`) | Keyboards in boot protocol. Pointers in report protocol, from their report descriptor: buttons, X, Y and wheel, relative (mice) or absolute (tablets, VM pointers), with report IDs. A boot mouse whose descriptor cannot be used falls back to boot protocol. Feeds the same input paths as PS/2. |
+| **Mass storage** (`usb/storage/`) | Bulk-only transport and SCSI. Up to four sticks, `usb0`..`usb3`, each registered with the block layer with its partitions; pulling one out unregisters it. |
+| **Hub** (`usb/hub/`) | Route strings, hub slot contexts, per-port reset and power, and the status-change endpoint for hot-plug behind the hub. |
 
-Class drivers are offered a device by the core once its interface descriptor has
-been read, from the list in `kernel/drivers/registry.c`. Whichever claims it
+Class drivers are offered **every interface** of a device, each as its own
+`usb_dev`, once the configuration has been read, from the list in
+`kernel/drivers/registry.c` — a wireless receiver's keyboard and mouse are
+interfaces 0 and 1 and get a driver each. Whichever claims it
 publishes a `struct device` in the bus-agnostic list, **with the class the driver
 chose rather than the one the descriptor claimed** — the descriptor says what the
 device says it is, and the driver knows what it made of it.
@@ -100,17 +125,15 @@ working one.
 
 ## What it does not do
 
-- **A USB disk cannot be mounted or booted from.** The block device works and
-  `bread()` reads a superblock off it; the root device is compiled in rather than
-  selectable, so nothing can be told to use it. This is the largest single gap
-  and it is item 1 of [../plan/roadmap.md](../plan/roadmap.md).
-- **Boot protocol only** for HID. No report descriptor parsing, so anything that
-  is not a plain keyboard or mouse is not understood.
+- **Pulling out a stick a filesystem is mounted from panics** on that
+  filesystem's next read, by the rule in `blkdev_rw()`: a filesystem that went on
+  with missing blocks would be guessing.
+- **HID is keyboards and pointers.** Consumer-control interfaces (volume keys),
+  game pads and the rest are declined. Keyboard LEDs are not driven.
+- **USB 3 hubs** are not driven: the hub driver speaks the USB 2 hub protocol.
 - **No isochronous transfers**, so no audio and no cameras.
 - **No USB 3 SuperSpeed-specific features** beyond what enumeration needs — the
   USB2 and USB3 descriptor paths both work, the rest of the difference is unused.
 - **16 device slots**, compile-time.
-- **No hot-unplug.** A device removed is not noticed; the device model has no
-  removal path either.
 - **One controller.** A second xHCI card would bind and then contend for state
   the driver keeps per-driver rather than per-instance.

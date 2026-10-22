@@ -33,6 +33,18 @@
 #define HCC1_CSZ            (1 << 2)    // contexts are 64 bytes, not 32
 #define HCC1_XECP(x)        (((x) >> 16) & 0xFFFF)  // extended caps, in dwords
 
+// Extended capabilities: a chain of dwords, each with an ID in bits 7:0 and
+// the distance to the next, in dwords, in bits 15:8.
+#define XECP_ID(v)          ((v) & 0xFF)
+#define XECP_NEXT(v)        (((v) >> 8) & 0xFF)
+#define XECP_LEGACY         1           // USB Legacy Support
+#define LEGSUP_BIOS_OWNED   (1u << 16)
+#define LEGSUP_OS_OWNED     (1u << 24)
+// USBLEGCTLSTS, the dword after it: the SMI enables to clear and the
+// write-one-to-clear SMI events, as xHCI 1.2 section 7.1.2 lays them out.
+#define LEGCTL_KEEP         ((0x7u << 1) | (0xFFu << 5) | (0x7u << 17))
+#define LEGCTL_EVENTS       (0x7u << 29)
+
 // ---------------------------------------------------------------------------
 // Operational registers -- at BAR0 + CAPLENGTH
 // ---------------------------------------------------------------------------
@@ -71,6 +83,7 @@
 #define PORT_CSC            (1 << 17)
 #define PORT_PEC            (1 << 18)
 #define PORT_PRC            (1 << 21)
+#define PORT_CHANGES        0x00FE0000u // every change bit, 17..23
 #define PORT_RW1C           0x00FE0002u // change bits 17..23, plus PED
 
 // PORTSC speed encoding. These are the same numbers as USB_SPEED_* in usb.h,
