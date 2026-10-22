@@ -25,6 +25,9 @@ int ncpu;
 // working ones, which was a comfortable thing to read and false.
 int ncpu_online = 1;
 uchar ioapicid;
+// Where the I/O APIC's registers are. Every source that describes it -- the
+// MADT, or this table -- says so, and ioapicinit() maps whatever they said.
+uint64 ioapic_phys = IOAPIC_DEFAULT_PHYS;
 
 static uchar
 sum(uchar *addr, int len)
@@ -116,7 +119,9 @@ mpinit(void)
     switch(*p){
     case MPPROC:
       mproc = (struct mpproc*)p;
-      if(ncpu < NCPU) {
+      // Bit 0 is "usable". A disabled entry is a processor that is not
+      // there, and starting it means waiting for an answer that never comes.
+      if((mproc->flags & 0x01) && ncpu < NCPU) {
         cpus[ncpu].apicid = mproc->apicid;  // apicid may differ from ncpu
         ncpu++;
       }
@@ -124,7 +129,10 @@ mpinit(void)
       continue;
     case MPIOAPIC:
       ioapic = (struct mpioapic*)p;
-      ioapicid = ioapic->apicno;
+      if(ioapic_phys == IOAPIC_DEFAULT_PHYS || ioapic->addr_p == IOAPIC_DEFAULT_PHYS){
+        ioapicid = ioapic->apicno;
+        ioapic_phys = ioapic->addr_p;
+      }
       p += sizeof(struct mpioapic);
       continue;
     case MPBUS:

@@ -6,8 +6,11 @@
 #include "defs.h"
 #include "traps.h"
 #include "memlayout.h"
+#include "mmu.h"
+#include "mp.h"
+#include "param.h"
+#include "proc.h"
 
-#define IOAPIC  0xFEC00000   // Default physical address of IO APIC
 
 #define REG_ID     0x00  // Register index: ID
 #define REG_VER    0x01  // Register index: version
@@ -51,7 +54,12 @@ ioapicinit(void)
 {
   int i, id, maxintr;
 
-  ioapic = P2V((volatile struct ioapic*)IOAPIC);
+  // The firmware's address for it, not a constant: see ioapic_phys in mp.c.
+  // ioremap() rather than P2V because nothing obliges it to be in the low
+  // four gigabytes the direct map is sure to cover.
+  ioapic = ioremap(ioapic_phys, PGSIZE);
+  if(!ioapic)
+    panic("ioapicinit: cannot map the I/O APIC");
   maxintr = (ioapicread(REG_VER) >> 16) & 0xFF;
   id = ioapicread(REG_ID) >> 24;
   if(id != ioapicid)
@@ -85,7 +93,12 @@ ioapicroute(int irq, int cpunum, int level_low)
 
   // Program the destination before unmasking, so the entry is never briefly
   // live pointing at CPU 0 when it was meant for another.
-  ioapicwrite(REG_TABLE+2*irq+1, cpunum << 24);
+  //
+  // The destination is an APIC *ID*, not a CPU index. This wrote the index,
+  // which is the same number only when the boot processor's APIC ID is 0 --
+  // true under every emulator and on most boards, and not promised: an
+  // interrupt aimed at an ID nobody has is an interrupt nobody receives.
+  ioapicwrite(REG_TABLE+2*irq+1, (uint)cpus[cpunum].apicid << 24);
   ioapicwrite(REG_TABLE+2*irq, lo);
 }
 

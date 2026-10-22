@@ -52,3 +52,8 @@ struct mpioapic {       // I/O APIC table entry
 #define MPIOINTR  0x03  // One per bus interrupt source
 #define MPLINTR   0x04  // One per system interrupt source
 
+
+// The I/O APIC's registers, as the firmware described them. 0xFEC00000 is
+// only where they usually are; see kernel/arch/x86_64/mp.c.
+#define IOAPIC_DEFAULT_PHYS 0xFEC00000ULL
+extern uint64 ioapic_phys;

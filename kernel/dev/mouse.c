@@ -223,7 +223,19 @@ mouseinit(void)
   mouse_state.x = 400;
   mouse_state.y = 300;
 
-  while(inb(KBD_S_STAT) & 0x01)
+  // No 8042 at all: the port floats and reads 0xFF. That is a machine with
+  // USB input only -- most laptops and desktops built in the last few years,
+  // whenever the firmware's legacy emulation is off -- and every bit set means
+  // "output full" for ever, so the flush below never ended and boot stopped
+  // here. There is no mouse to set up, so do not.
+  if(inb(KBD_S_STAT) == 0xFF){
+    kinfo("ps2: no controller; mouse not set up\n");
+    return;
+  }
+
+  // Drain whatever the controller is holding. Bounded, because a controller
+  // that keeps producing bytes is broken and still not a reason to hang.
+  for(int i = 0; i < 1024 && (inb(KBD_S_STAT) & 0x01); i++)
     inb(KBD_S_DATA);
 
   mouse_wait(1);

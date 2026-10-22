@@ -386,9 +386,16 @@ kmain(uint32 fb_addr)
 }
 
 // Other CPUs jump here from entryother.S.
+void lapic_xapic_mode(void);
+void lapic_park(uchar apicid);
+
 void
 mpenter(void)
 {
+  // Before anything reads the APIC -- seginit() and lapicinit() both do. An
+  // AP keeps whatever mode the firmware left its APIC in across INIT, so the
+  // boot processor having switched itself back says nothing about this one.
+  lapic_xapic_mode();
   switchkvm();
   seginit();
   lapicinit();
@@ -500,9 +507,24 @@ startothers(void)
 
     lapicstartap(c->apicid, V2P(code));
 
-    // wait for cpu to finish mpmain()
-    while(c->started == 0)
+    // Wait for it to finish mpmain() -- for a second, not for ever.
+    //
+    // This had no bound, so one processor that did not answer stopped the
+    // machine here for good, after the last line of hardware detection and
+    // before anything else. A processor the firmware listed that is not
+    // there, one that is disabled in setup, or one that simply fails to start
+    // is a machine running on fewer CPUs, not a machine that cannot boot.
+    // ncpu_online below counts only the ones that answered, and procfs
+    // already reports the difference.
+    uint64 deadline = rdtsc() + tsc_hz;
+    while(c->started == 0 && rdtsc() < deadline)
       ;
+    if(c->started == 0){
+      cprintf("smp: cpu with apic id %d did not start; continuing without it\n",
+              c->apicid);
+      lapic_park(c->apicid);
+      continue;
+    }
 
     // Counted here, on the boot processor, after the AP has actually reported
     // in -- not by the AP itself. This is serialised by the loop, so it needs
