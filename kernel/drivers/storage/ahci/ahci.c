@@ -167,9 +167,22 @@ port_stop(volatile uint8 *r)
 static int
 port_link(volatile uint8 *r)
 {
+  // A drive told to spin up a moment ago takes a few milliseconds to be seen
+  // at all; give it twenty before calling the port empty.
   uint32 ssts = rd(r, PX_SSTS);
+  for (int i = 0; i < 20 && (ssts & 0xF) == 0; i++) {
+    microdelay(1000);
+    ssts = rd(r, PX_SSTS);
+  }
   if ((ssts & 0xF) == 3)
     return 1;
+  // DET = 0 is "no device detected": an empty port, not a slow one. This
+  // used to COMRESET every empty port and wait a second for an answer that
+  // could not come -- four seconds of boot on a q35 with one disk, all of it
+  // with interrupts off. Only a device that is detected without a link
+  // (DET = 1) is worth the reset.
+  if ((ssts & 0xF) != 1)
+    return 0;
 
   wr(r, PX_SCTL, (rd(r, PX_SCTL) & ~0xFu) | 1);    // DET = 1: COMRESET
   microdelay(2000);                                  // at least 1 ms

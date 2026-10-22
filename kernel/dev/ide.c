@@ -130,6 +130,18 @@ void
 ideinit(void)
 {
   initlock(&idelock, "ide");
+
+  // No controller at all: the bus floats and the status port reads 0xFF.
+  // That has BSY set, so idewait() below took it for a drive that was still
+  // busy and waited out its full second -- a second of every boot on q35 and
+  // on any PC whose disks are SATA, which is all of them. 0xFF is not a
+  // status any drive reports (BSY and DRDY are never both set), so it can be
+  // answered at once.
+  if(inb(0x1f7) == 0xFF){
+    kinfo("ide: no controller at the legacy ports\n");
+    return;
+  }
+
   // ISA signalling: edge-triggered, active high. Everything at a fixed
   // legacy port is wired this way; PCI devices are not.
   irq_register(IRQ_IDE, ide_irq, 0, "ide", 0);
