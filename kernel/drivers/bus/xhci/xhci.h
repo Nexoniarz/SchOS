@@ -143,6 +143,8 @@ struct trb {
 #define TRB_CONFIG_EP       12
 #define TRB_EVAL_CTX        13
 #define TRB_RESET_EP        14
+#define TRB_STOP_EP         15
+#define TRB_SET_TR_DEQ      16
 #define TRB_NOOP_CMD        23
 // Event TRBs
 #define TRB_XFER_EVENT      32
@@ -151,6 +153,8 @@ struct trb {
 
 #define TRB_CC(status)      (((status) >> 24) & 0xFF)
 #define CC_SUCCESS          1
+#define CC_BABBLE           3
+#define CC_STALL            6
 #define CC_SHORT_PACKET     13
 
 // Setup Stage transfer type, and Data Stage direction.
