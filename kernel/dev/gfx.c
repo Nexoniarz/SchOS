@@ -23,9 +23,8 @@
 #include "vt.h"
 #include "text.h"
 #include "schboot.h"
-#include "schboot.h"
-#include "memlayout.h"
 #include "ttf.h"
+#include "vmap.h"
 
 #define BACKSPACE 0x100
 #define COLOR_BG SCH_BG
@@ -86,6 +85,45 @@ static void   draw_glyph_px(int x, int y, uint32 cp, uint32 fg, uint32 bg);
 static struct fb_info scanout;
 static volatile uchar *fb;
 
+// Where `fb` points once gfx_accelerate() has run: a copy of the screen in
+// RAM, which every drawing routine reads and writes, and which gfx_flush()
+// copies onto the scanout -- `hw` -- a rectangle at a time.
+//
+// The framebuffer itself is device memory, uncached. Drawing into it directly
+// cost nothing in QEMU, where it is RAM, and on a real graphics card it was
+// the slowest thing the kernel did: a scroll reads every byte on the screen
+// back across the bus, one uncached read per byte, and an anti-aliased glyph
+// reads every pixel it blends. A screenful of boot log took long enough that
+// photographs of the monitor caught the scroll half done, and a second CPU
+// waiting for the console lock declared a deadlock. The copy is read instead,
+// and the card is only ever written -- through a write-combining mapping, so
+// a row goes out as bursts rather than one transaction per pixel.
+static volatile uchar *hw;
+static uchar  *shadow;
+static uint64  shadow_bytes;
+static uint64  wc_phys;            // the scanout ioremap_wc() mapped, and where
+static volatile uchar *wc_ptr;
+
+// What gfx_flush() still owes the scanout, in pixels, inclusive. Separate from
+// the row span below: that one is for a second screen and is taken by
+// somebody else.
+static int fl_x0 = -1, fl_y0, fl_x1, fl_y1;
+
+static void
+dirty(int x0, int y0, int x1, int y1)
+{
+  if (fb != (volatile uchar *)shadow)
+    return;
+  if (fl_x0 < 0) {
+    fl_x0 = x0; fl_y0 = y0; fl_x1 = x1; fl_y1 = y1;
+    return;
+  }
+  if (x0 < fl_x0) fl_x0 = x0;
+  if (y0 < fl_y0) fl_y0 = y0;
+  if (x1 > fl_x1) fl_x1 = x1;
+  if (y1 > fl_y1) fl_y1 = y1;
+}
+
 // What has been drawn since anyone last asked.
 //
 // The console framebuffer is one screen on a machine that may have two, and
@@ -133,7 +171,17 @@ void
 gfx_attach_scanout(const struct fb_info *info)
 {
   scanout = *info;
-  fb      = info->ptr;
+  hw      = info->ptr;
+  // The framebuffer gfx_accelerate() mapped write-combined, coming back --
+  // vga_fb_restore() hands over its own uncached pointer to the same frames.
+  if (wc_ptr && info->phys == wc_phys)
+    hw = scanout.ptr = wc_ptr;
+  fb = hw;
+  if (shadow && (uint64)scanout.stride * scanout.height <= shadow_bytes) {
+    fb = (volatile uchar *)shadow;
+    // A new screen has none of what the copy holds.
+    dirty(0, 0, (int)scanout.width - 1, (int)scanout.height - 1);
+  }
 
   // Tell the terminals how big the screen actually is. They were sized before
   // this driver existed -- the PCI bus is walked long after the terminals are
@@ -178,6 +226,7 @@ gfx_draw_pixel(int x, int y, uint32 color)
   uint32 offset = (y * scanout.stride) + (x * (scanout.bpp / 8));
 
   damage(y, y);
+  dirty(x, y, x, y);
 
   if (scanout.bpp == 32) {
     *(volatile uint32*)(fb + offset) = color;
@@ -217,6 +266,25 @@ gfx_puts(int x, int y, char *s, uint32 color)
     gfx_putc((uchar)*s, color);
     s++;
   }
+}
+
+// The screen, `by` bytes towards the top. memmove() goes a byte at a time,
+// which against RAM is merely slow; eight at a time is what a scroll of a
+// screenful wants. Forward is safe because the destination is below the
+// source.
+static void
+move_up(uint64 by, uint64 n)
+{
+  volatile uchar *d = fb;
+  volatile uchar *s = fb + by;
+
+  if (((by | n | (uint64)fb) & 7) == 0) {
+    for (uint64 i = 0; i < n; i += 8)
+      *(volatile uint64 *)(d + i) = *(volatile uint64 *)(s + i);
+    return;
+  }
+  for (uint64 i = 0; i < n; i++)
+    d[i] = s[i];
 }
 
 void
@@ -276,7 +344,7 @@ gfx_putc(int c, uint32 color)
     uint32 total_size = scanout.stride * scanout.height;
     uint32 copy_size = total_size - line_size;
 
-    memmove((void*)fb, (void*)(fb + line_size), copy_size);
+    move_up(line_size, copy_size);
 
     for (int y = scanout.height - CHAR_HEIGHT; y < scanout.height; y++) {
       for (int x = 0; x < scanout.width; x++) {
@@ -352,6 +420,7 @@ draw_glyph_px(int x, int y, uint32 cp, uint32 fg, uint32 bg)
 
   cell = surface_sub(&screen, x, y, cell_w, cell_h);
   text_draw_glyph(&cell, cfont, 0, cfont_baseline, cp, fg);
+  dirty(x, y, x + cell_w - 1, y + cell_h - 1);
 }
 
 void
@@ -481,8 +550,9 @@ gfx_scroll_up(uint32 bg)
   uint32 line_size  = scanout.stride * CHAR_HEIGHT;
   uint32 total_size = scanout.stride * scanout.height;
 
-  memmove((void*)fb, (void*)(fb + line_size), total_size - line_size);
+  move_up(line_size, total_size - line_size);
   damage(0, (int)scanout.height - 1);   // a scroll moves every row
+  dirty(0, 0, (int)scanout.width - 1, (int)scanout.height - 1);
 
   for (int y = (int)scanout.height - CHAR_HEIGHT; y < (int)scanout.height; y++)
     for (int x = 0; x < (int)scanout.width; x++)
@@ -496,6 +566,116 @@ gfx_screen_reset(void)
   gfx_clear(COLOR_BG);
   cursor_x = 0;
   cursor_y = 0;
+  gfx_flush();
+}
+
+// --- the copy in RAM ---------------------------------------------------------
+
+// Copy what has been drawn since the last flush onto the scanout.
+//
+// Called where drawing ends rather than where it happens: after a message, a
+// write(2) to a terminal, a terminal switch, the crash screen. A line of
+// output is then one rectangle however many glyphs it took.
+//
+// Not a lock. Two CPUs flushing at once would only copy the same pixels
+// twice, and a flush that finds another in progress leaves its damage for
+// the next one -- so it can be called from the panic path and from inside an
+// interrupt without either of them waiting on anything.
+static uint64 flushing;
+
+void
+gfx_flush(void)
+{
+  int x0, y0, x1, y1, bpp;
+
+  if (!hw || fb != (volatile uchar *)shadow || fl_x0 < 0)
+    return;
+  if (xchg(&flushing, 1) != 0)
+    return;
+
+  x0 = fl_x0; y0 = fl_y0; x1 = fl_x1; y1 = fl_y1;
+  fl_x0 = -1;
+
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 >= (int)scanout.width)  x1 = (int)scanout.width - 1;
+  if (y1 >= (int)scanout.height) y1 = (int)scanout.height - 1;
+
+  bpp = (int)scanout.bpp / 8;
+  for (int y = y0; y <= y1 && x0 <= x1; y++) {
+    uint64 off = (uint64)y * scanout.stride + (uint64)x0 * bpp;
+    uint64 end = (uint64)y * scanout.stride + (uint64)(x1 + 1) * bpp;
+    // Bytes up to an eight-byte boundary, words, and bytes after. The
+    // source and the destination share an offset, so one alignment serves
+    // both.
+    while (off < end && (off & 7))
+      { hw[off] = shadow[off]; off++; }
+    for (; off + 8 <= end; off += 8)
+      *(volatile uint64 *)(hw + off) = *(uint64 *)(shadow + off);
+    for (; off < end; off++)
+      hw[off] = shadow[off];
+  }
+  // Write-combined stores sit in the CPU's buffers until something drains
+  // them. They would get there; this says when.
+  asm volatile("sfence" ::: "memory");
+  flushing = 0;
+}
+
+// The crash screen, whatever else was happening. The CPU that was flushing
+// may have been stopped halfway through by the panic, holding the flag for
+// ever, and a crash report that never reaches the screen is the one outcome
+// worse than a slow one.
+void
+gfx_flush_all(void)
+{
+  flushing = 0;
+  dirty(0, 0, (int)scanout.width - 1, (int)scanout.height - 1);
+  gfx_flush();
+}
+
+// Move drawing into RAM, and map the scanout write-combined.
+//
+// Once, from kmain, as soon as there is a page allocator. Everything drawn
+// before that went straight to the framebuffer, and is drawn again here from
+// the terminal's grid rather than read back from it -- reading the screen is
+// the slow thing this exists to stop doing.
+void
+gfx_accelerate(void)
+{
+  uint64 bytes;
+  void *wc;
+
+  if (!fb || shadow || scanout.phys == 0 || scanout.bpp < 8)
+    return;
+  bytes = (uint64)scanout.stride * scanout.height;
+
+  if ((wc = ioremap_wc(scanout.phys, bytes)) != 0) {
+    wc_phys = scanout.phys;
+    wc_ptr  = (volatile uchar *)wc;
+    hw = scanout.ptr = wc_ptr;
+    fb = hw;
+  }
+
+  if ((shadow = vmap_alloc(bytes)) == 0) {
+    kinfo("gfx: no memory for a copy of the screen; drawing to it directly\n");
+    return;
+  }
+  shadow_bytes = bytes;
+  fb = (volatile uchar *)shadow;
+
+  gfx_clear(gfx_bg);
+  vt_repaint(vt_current());
+  gfx_flush();
+  kinfo("gfx: %d KB copy of the screen in RAM, %s\n", (int)(bytes / 1024),
+        wc ? "write-combined to the card" : "copied out uncached");
+}
+
+// The scanout itself, for /dev/fb0: a program drawing on the screen draws on
+// the screen, not on the console's copy of it.
+volatile uchar *
+gfx_hw_ptr(void)
+{
+  return hw;
 }
 
 /* ------------------------------------------------------------------ */
@@ -646,6 +826,7 @@ gfx_fill_rect(int x0, int y0, int w, int h, uint32 color)
     return;
 
   damage(y0, y0 + h - 1);
+  dirty(x0, y0, x0 + w - 1, y0 + h - 1);
 
   // Only the 32bpp case gets the fast path; anything else is rare enough that
   // correctness through gfx_draw_pixel is the better trade.

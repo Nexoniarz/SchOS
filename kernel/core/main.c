@@ -12,6 +12,7 @@
 #include "klog.h"
 #include "usb.h"
 #include "acpi.h"
+#include "vmap.h"
 
 static void *klog_base;   // the persistent log, just above the kernel image
 
@@ -137,7 +138,9 @@ kmain(uint32 fb_addr)
       bi.stride = *(uint16*)P2V(SCHBOOT_VBE_STRIDE);
       bi.bpp    = *(uchar *)P2V(SCHBOOT_VBE_BPP);
     }
-    bi.ptr = (volatile uchar *)P2V(fb_phys);
+    bi.ptr  = (volatile uchar *)P2V(fb_phys);
+    bi.phys = fb_phys;
+    bi.size = (uint64)bi.stride * bi.height;
 
     // Only if the loader actually described something, and only if the direct
     // map reaches it. A framebuffer above 4 GB needs ioremap(), and ioremap()
@@ -201,6 +204,7 @@ kmain(uint32 fb_addr)
   dma_init(P2V(lowtop - DMA_ARENA_BYTES), P2V(lowtop));
   if (boot_verbose) cprintf("verbose boot: dma_init done\n");
   kvmalloc();
+  pat_init();
   if (boot_verbose) cprintf("verbose boot: kvmalloc done\n");
 
   // Now that the direct map reaches it, the rest of RAM can be allocated from.
@@ -231,6 +235,10 @@ kmain(uint32 fb_addr)
               (void *)fb_early);
     }
   }
+  // The console has been drawing straight onto the card. From here it draws
+  // into RAM and copies out. See gfx_flush().
+  gfx_accelerate();
+
   // ACPI first, the legacy MP table only if it finds nothing. Modern firmware
   // publishes a complete MADT and an MP table with one processor in it, so
   // asking the older interface first means never seeing more than one CPU.
@@ -409,6 +417,7 @@ mpenter(void)
   // AP keeps whatever mode the firmware left its APIC in across INIT, so the
   // boot processor having switched itself back says nothing about this one.
   lapic_xapic_mode();
+  pat_init();
   switchkvm();
   seginit();
   lapicinit();

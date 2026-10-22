@@ -74,6 +74,13 @@ void gfx_putc(int c, uint32 color);
 void gfx_puts(int x, int y, char *s, uint32 color);
 void gfx_set_bg(uint32 color);
 void gfx_screen_reset(void);
+
+// See kernel/dev/gfx.c: drawing goes to a copy of the screen in RAM once
+// gfx_accelerate() has run, and reaches the display at gfx_flush().
+void gfx_accelerate(void);
+void gfx_flush(void);
+void gfx_flush_all(void);         // the crash screen: unconditionally
+volatile uchar *gfx_hw_ptr(void);
 int  gfx_cols(void);
 int  gfx_rows(void);
 

@@ -842,6 +842,7 @@ vt_switch(int i)
   // needed to be: the outgoing terminal's grid has been current all along,
   // which is the whole reason the grid exists.
   vt_repaint(&vts[i]);
+  gfx_flush();
   return 0;
 }
 

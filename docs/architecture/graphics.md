@@ -41,6 +41,27 @@ is now a second caller of one function rather than an edit to the crash screen.
 left running says so before any bus is enumerated, because the console draws
 long before PCI is walked.
 
+### Drawing in RAM
+
+The console does not draw on the card. Once there is a page allocator,
+`gfx_accelerate()` gives it a copy of the screen in RAM (`vmap_alloc()`, so it
+needs no contiguous memory) and maps the real framebuffer write-combined
+(`ioremap_wc()`, PAT entry 4). Every drawing routine reads and writes the copy;
+`gfx_flush()` copies the rectangle that changed onto the card, and is called
+where drawing ends — after a message, a `write()` to a terminal, an echo, a
+terminal switch, the crash screen — not where it happens.
+
+On QEMU's stdvga the framebuffer is RAM, so none of this was visible. On a real
+graphics card it is device memory behind the PCI hole, uncached: a scroll is a
+`memmove` that reads the whole screen back across the bus a byte at a time,
+and an anti-aliased glyph reads every pixel it blends. Measured on an RTX 3060
+at 800×600, one scroll took long enough to photograph half done, and a second
+CPU waiting to print declared the console lock deadlocked.
+
+`/dev/fb0` still reads and writes the card itself (`gfx_hw_ptr()`), and its
+`mmap` still maps the physical framebuffer, so a program drawing on the screen
+and `vgpud` mirroring it see what is on the screen.
+
 ### `display` — the class
 
 `struct display_ops`, found with `device_find_class(DEVCLASS_DISPLAY)`.

@@ -67,7 +67,7 @@ pixel_format(struct fb_var_screeninfo *v, unsigned int bpp)
 int
 fbread(struct inode *ip, uint64 off, char *dst, int n)
 {
-  volatile uchar *fb = gfx_fb_ptr();
+  volatile uchar *fb = gfx_hw_ptr();
   uint64 size = gfx_fb_size();
 
   if (!fb)
@@ -101,7 +101,7 @@ fb_mapped(void)
 int
 fbwrite(struct inode *ip, uint64 off, char *src, int n)
 {
-  volatile uchar *fb = gfx_fb_ptr();
+  volatile uchar *fb = gfx_hw_ptr();
   uint64 size = gfx_fb_size();
 
   if (!fb)

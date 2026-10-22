@@ -167,6 +167,7 @@ cprintf(char *fmt, ...)
   if (locking)
     acquire(&cons.lock);
   vcprintf(fmt, ap);
+  gfx_flush();
   if (locking)
     release(&cons.lock);
   va_end(ap);
@@ -200,6 +201,7 @@ kinfo(char *fmt, ...)
   vcprintf(fmt, ap);
   if (!boot_verbose)
     cons_logonly--;
+  gfx_flush();
   if (locking)
     release(&cons.lock);
   va_end(ap);
@@ -645,6 +647,7 @@ consoleintr(int (*getc)(void))
     }
   }
   release(&input_lock);
+  gfx_flush();                    // the echo
 }
 
 int
@@ -759,6 +762,7 @@ consolewrite(struct inode *ip, uint64 off, char *buf, int n)
   }
   for(i = 0; i < n; i++)
     vt_out(v, buf[i] & 0xff);
+  gfx_flush();
   release(&cons.lock);
 
   // And onto a second display, if the kernel drives one.
