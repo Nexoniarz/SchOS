@@ -32,11 +32,21 @@
 // Display controllers commonly expose two apertures -- the framebuffer and a
 // much smaller register block -- and which index they land on varies, so the
 // choice is made by size rather than by position.
+//
+// Except that the one the loader's mode actually lives in wins outright. An
+// NVIDIA card's BAR0 is a 16 MB register block, which is big enough to pass
+// for an 800x600 framebuffer and is not one; the screen is in BAR1. Taking
+// the first that fits reported a "disagreement" that was the driver's own.
 static struct pci_bar *
 framebuffer_bar(struct pci_dev *d)
 {
-  uint64 need = vga_fb_size();
+  uint64 need = vga_fb_size(), vbe = vga_fb_phys();
 
+  for (int i = 0; i < 6; i++) {
+    struct pci_bar *b = &d->bar[i];
+    if (b->base && !b->is_io && vbe >= b->base && vbe < b->base + b->size)
+      return b;
+  }
   for (int i = 0; i < 6; i++) {
     struct pci_bar *b = &d->bar[i];
     if (b->base == 0 || b->is_io)
@@ -64,7 +74,7 @@ vga_pci_probe(struct pci_dev *d)
     return 0;                           // still ours; nothing more to do
   }
 
-  if (vbe != 0 && bar->base != vbe) {
+  if (vbe != 0 && (vbe < bar->base || vbe >= bar->base + bar->size)) {
     // Trust VBE: it describes the mode that is actually programmed and being
     // displayed, which is the thing vga.c is writing into. The BAR is the
     // card's whole aperture and the mode may sit at an offset within it. Say

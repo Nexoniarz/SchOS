@@ -284,7 +284,7 @@ void
 acpi_pci_route(void)
 {
   uacpi_pci_routing_table *roottab;
-  int i, routed = 0;
+  int i, routed = 0, beyond = 0;
 
   if (!ready)
     return;
@@ -316,8 +316,11 @@ acpi_pci_route(void)
     if (gsi < 0)
       continue;
     if (gsi >= NIRQ_IOAPIC) {
-      // A second I/O APIC's input. Not reachable here; MSI still is.
+      // A second I/O APIC's input. Not reachable here; MSI still is. AMD
+      // boards wire every PCIe bridge's devices to the GNB's I/O APIC, so
+      // on those this is most of the machine.
       d->irq = 0xFF;
+      beyond++;
       continue;
     }
     if (gsi != d->irq)
@@ -331,4 +334,7 @@ acpi_pci_route(void)
   uacpi_free_pci_routing_table(roottab);
   kinfo("acpi: %d PCI interrupt%s routed through _PRT\n", routed,
         routed == 1 ? "" : "s");
+  if (beyond)
+    kinfo("acpi: %d more on a second I/O APIC, which is not driven; "
+          "those devices need MSI\n", beyond);
 }
