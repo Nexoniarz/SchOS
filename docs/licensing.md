@@ -172,6 +172,13 @@ Ethernet driver and no infrastructure to speak of. Its port layer is a handful
 of files, it has no dependency on the host kernel's allocator or locking, and it
 brings ARP, IPv4, ICMP, UDP, TCP, DHCP and DNS.
 
+### uACPI
+
+The AML interpreter, `ports/uacpi`, compiled into the kernel like lwIP.
+Verified 2026-10-22 from its `LICENSE`: MIT, Daniil Tatianin. Compatible, one
+NOTICE entry. The choice over ACPICA was not about licensing but size: uACPI
+asks a host for far less, and its whole host side is `kernel/acpi/host.c`.
+
 ### Fonts
 
 Chosen 2026-08-09, both licences checked at source rather than assumed:

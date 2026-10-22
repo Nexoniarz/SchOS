@@ -26,6 +26,7 @@
 #include "device.h"
 #include "traps.h"
 #include "irq.h"
+#include "acpi.h"
 #include "memlayout.h"
 #include "proc.h"
 
@@ -275,7 +276,7 @@ pci_irq_attach(struct pci_dev *d, irq_handler_t fn, void *arg,
 
   if(d->irq == 0xFF || d->irq >= NIRQ_IOAPIC)
     return -1;
-  if(irq_register(d->irq, fn, arg, name, 1) < 0)
+  if(irq_register(d->irq, fn, arg, name, d->irq_mode) < 0)
     return -1;
   d->irq_kind = PCI_IRQ_INTX;
   d->irq_line = d->irq;
@@ -394,6 +395,7 @@ add_func(uint8 bus, uint8 slot, uint8 func)
   d->class       = pci_read8(bus, slot, func, PCI_CLASS);
   d->header_type = pci_read8(bus, slot, func, PCI_HEADER_TYPE);
   d->irq         = pci_read8(bus, slot, func, PCI_INTERRUPT_LINE);
+  d->irq_mode    = IRQ_LEVEL_LOW;
 
   // Only header type 0 has six BARs. A bridge (type 1) has two and a very
   // different layout, and reading it as though it had six would hand out
@@ -691,6 +693,11 @@ pci_init(void)
 
   scan_bus(0);
   kinfo("pci: %d device%s\n", ndevs, ndevs == 1 ? "" : "s");
+
+  // Before any driver binds: the line each device's config space names is
+  // the 8259's number, which is not the IOAPIC pin it is wired to. ACPI's
+  // _PRT says which pin it really is; see kernel/acpi/aml.c.
+  acpi_pci_route();
 
   pci_bind_all();
 }

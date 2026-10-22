@@ -11,6 +11,7 @@
 #include "dma.h"
 #include "klog.h"
 #include "usb.h"
+#include "acpi.h"
 
 static void *klog_base;   // the persistent log, just above the kernel image
 
@@ -294,6 +295,9 @@ kmain(uint32 fb_addr)
   // and change nothing.
   platform_register_devices(fb_addr);
   pciuser_init();
+  // The firmware's AML, loaded before the bus is: pci_init() asks it where
+  // each device's interrupt really goes. See kernel/acpi/aml.c.
+  acpi_aml_init();
   pci_init();
   if (boot_verbose) cprintf("verbose boot: pci_init done\n");
 
@@ -369,6 +373,8 @@ kmain(uint32 fb_addr)
   // After the poller, which is what keeps a USB controller whose INTx
   // never arrives working, and after the scheduler, which it sleeps in.
   usb_hotplug_start();
+  // Where AML runs for the SCI: the power button, GPEs, notifications.
+  acpi_thread_start();
   // The debugger's own thread, for the same reason netinit's comes after
   // sinit: kthread_create needs a usable process table. From here on Ctrl-G
   // on the console answers, with no filesystem mounted and nothing in

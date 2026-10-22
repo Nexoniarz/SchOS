@@ -9,6 +9,7 @@
 #include "posix.h"
 #include "uaccess.h"
 #include "errno.h"
+#include "acpi.h"
 
 addr_t sys_fork(void)      { return fork(); }
 addr_t sys_wait(void)      { return wait(); }
@@ -152,6 +153,10 @@ sys_uptime(void)
 addr_t sys_reboot(void)
 {
     cprintf("System is rebooting...\n");
+    // The FADT's reset register first: it is the one the board's designer
+    // wired up. Then the PCI reset port and the keyboard controller, which
+    // are what nearly every PC has had since there were PCs.
+    acpi_reboot();
     outb(0xCF9, 0x06);
     outb(0x64, 0xFE);
     return 0;
@@ -160,6 +165,12 @@ addr_t sys_reboot(void)
 addr_t sys_shutdown(void)
 {
     cprintf("System is shutting down...\n");
+    // S5, through the firmware's own PM1 registers and its _PTS. The port
+    // writes after it are QEMU's, Bochs' and VirtualBox's fixed addresses,
+    // kept for a machine whose AML did not load; a real board answers none
+    // of them.
+    schfs_ksync_all();
+    acpi_poweroff();
     outw(0x604, 0x2000);
     outw(0xB004, 0x2000);
     outw(0x4004, 0x3400);

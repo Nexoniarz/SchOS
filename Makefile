@@ -88,6 +88,18 @@ KERN_NET += $(addprefix $(BUILD)/lwip/core/ipv4/, \
 KERN_NET += $(addprefix $(BUILD)/lwip/netif/, ethernet.o)
 KERN_NET += $(addprefix $(BUILD)/kernel/net/lwip/, sys_arch.o netif_eth.o)
 
+# uACPI: the AML interpreter, MIT, unpacked by ports/uacpi into
+# build/ports/uacpi/src and compiled into the kernel like lwIP. kernel/acpi/
+# is the host side of it -- memory, locks, I/O, the SCI -- and what the kernel
+# uses it for: PCI interrupt routing, the power button and S5.
+UACPIDIR  = $(BUILD)/ports/uacpi/src
+KERN_ACPI = $(addprefix $(BUILD)/uacpi/, \
+              default_handlers.o event.o interpreter.o io.o mutex.o \
+              namespace.o notify.o opcodes.o opregion.o osi.o registers.o \
+              resources.o shareable.o sleep.o stdlib.o tables.o types.o \
+              uacpi.o utilities.o)
+KERN_ACPI += $(addprefix $(BUILD)/kernel/acpi/, host.o aml.o)
+
 KERN_PROC = $(addprefix $(BUILD)/kernel/proc/, \
               proc.o)
 
@@ -99,7 +111,7 @@ KERN_SYS  = $(addprefix $(BUILD)/kernel/sys/, \
 KERN_ARCH += $(BUILD)/kernel/arch/x86_64/vectors.o
 
 KERNOBJS = $(KERN_ARCH) $(KERN_CORE) $(KERN_DEV) $(KERN_DRIVERS) \
-           $(KERN_FS) $(KERN_NET) $(KERN_PROC) $(KERN_SYS)
+           $(KERN_FS) $(KERN_NET) $(KERN_ACPI) $(KERN_PROC) $(KERN_SYS)
 # entry.o must be first in link order; remove it from KERNOBJS for the rule
 KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 
@@ -941,6 +953,33 @@ $(BUILD)/lwip/%.o: $(LWIPDIR)/%.c | $(LWIPDIR)
 # directory's mtime is not a reason to recompile anything.
 $(LWIPDIR):
 	$(MAKE) -C ports lwip
+
+# uACPI's headers for its own files and for kernel/acpi/, and the same
+# configuration for both: a define seen by one side and not the other changes
+# the size of structures they pass between them. Builtin string functions,
+# because the kernel's memcpy and friends are not declared the way <string.h>
+# declares them.
+UACPI_CFLAGS = -I$(UACPIDIR)/include -DUACPI_USE_BUILTIN_STRING
+# Third-party, warned about differently from this tree; silenced for its files
+# only. kernel/acpi/ is ours and is held to the usual warnings.
+UACPI_QUIET  = -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function
+
+$(BUILD)/kernel/acpi/%.o: kernel/acpi/%.c | $(UACPIDIR)
+	@mkdir -p $(BUILD)/kernel/acpi
+	$(CC) $(CFLAGS) $(UACPI_CFLAGS) -c $< -o $@
+
+$(BUILD)/uacpi/%.o: $(UACPIDIR)/source/%.c | $(UACPIDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(UACPI_CFLAGS) $(UACPI_QUIET) -c $< -o $@
+
+$(UACPIDIR):
+	$(MAKE) -C ports uacpi
+
+# The sources exist once the tarball is unpacked. Saying so is what lets the
+# pattern rule above apply on a fresh tree, where make would otherwise look
+# for $(UACPIDIR)/source/foo.c, find nothing, and report no rule for foo.o.
+$(patsubst $(BUILD)/uacpi/%.o,$(UACPIDIR)/source/%.c,$(filter $(BUILD)/uacpi/%,$(KERN_ACPI))): | $(UACPIDIR)
+	@:
 
 $(BUILD)/kernel/proc/%.o: kernel/proc/%.c
 	@mkdir -p $(BUILD)/kernel/proc

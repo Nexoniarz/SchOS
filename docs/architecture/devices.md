@@ -276,16 +276,20 @@ does not choose how. In order of preference:
 2. **MSI-X**, but only if the driver passes `PCI_IRQF_MSIX`. Some parts change
    how they report interrupt causes in that mode; the 82574 needs its IVAR
    programmed, which `e1000` does not do, so it does not ask.
-3. **INTx**, on the line named by the device's `INTERRUPT_LINE` register.
+3. **INTx**, on the pin ACPI's `_PRT` names for it.
 
-MSI comes first because INTx on real hardware is **the wrong pin**.
 `INTERRUPT_LINE` holds the number the firmware gave the 8259. In APIC mode the
-device is wired to an IOAPIC input that only ACPI's `_PRT` describes, and
-reading `_PRT` takes an AML interpreter, which SchOS does not have. Under QEMU
-the two numbers happen to agree, which is why this went unnoticed until the
-drivers were read with a real board in mind.
+device is wired to an IOAPIC input that only `_PRT` describes, and reading
+`_PRT` takes an AML interpreter. That is uACPI (`ports/uacpi`, host side in
+`kernel/acpi/`): `pci_init()` asks it for every device's pin between scanning
+the bus and binding drivers, following link devices' `_CRS` and swizzling
+through PCI-to-PCI bridges that have no `_PRT` of their own. The trigger mode
+comes from there too -- q35's links are level/active-high, which
+`irq_register()` could not express until it took a mode rather than a flag.
 
-INTx is therefore backed by the poller in `kernel/dev/irq.c`:
+MSI still comes first: it needs no routing at all, and a machine whose AML
+does not load still has it. INTx is also backed by the poller in
+`kernel/dev/irq.c`:
 
 - A level-triggered line that has had a handler for two seconds and has never
   fired gets its handlers called every tick, from a kernel thread with
@@ -317,6 +321,17 @@ configurations:
   interrupts at all, the poller carried every transfer, and the root still
   mounted.
 - The old INTx path, unchanged on i440fx.
+
+And since `_PRT`: on q35 with MSI disabled, xHCI routed to GSI 22 level/high
+and taking real interrupts, with nothing polled.
+
+### Power
+
+uACPI also handles the SCI, the power button and S5. The power button syncs
+the filesystems and powers off, from the `acpi` kernel thread rather than the
+interrupt; `shutdown()` and `reboot()` go through the FADT's PM1 and reset
+registers first, and fall back to the emulators' fixed ports only if the AML
+did not load.
 
 ---
 

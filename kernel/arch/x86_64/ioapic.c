@@ -88,8 +88,12 @@ ioapicroute(int irq, int cpunum, int level_low)
 {
   uint lo = T_IRQ0 + irq;
 
-  if(level_low)
-    lo |= INT_LEVEL | INT_ACTIVELOW;
+  // A mode from include/irq.h; 1, the PCI case, is what `level_low` meant
+  // when it was a flag.
+  if(level_low == 1 || level_low == 2)
+    lo |= INT_LEVEL;
+  if(level_low == 1 || level_low == 3)
+    lo |= INT_ACTIVELOW;
 
   // Program the destination before unmasking, so the entry is never briefly
   // live pointing at CPU 0 when it was meant for another.

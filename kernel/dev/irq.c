@@ -300,7 +300,7 @@ irq_info(char *buf, int cap)
     if(line[irq].polled)
       off = emit(buf, cap, off, " [polled]");
     off = emit(buf, cap, off, line[irq].msi ? " msi\n" :
-                              line[irq].level_low ? " level\n" : " edge\n");
+                              IRQ_IS_LEVEL(line[irq].level_low) ? " level\n" : " edge\n");
   }
 
   // How many timer interrupts were lost.
@@ -424,7 +424,7 @@ irq_poll_thread(void)
       if(line[irq].n == 0 || line[irq].msi || reserved(irq))
         continue;
       int poll = line[irq].polled ||
-                 (line[irq].level_low && line[irq].delivered == 0 &&
+                 (IRQ_IS_LEVEL(line[irq].level_low) && line[irq].delivered == 0 &&
                   now - line[irq].since > POLL_AFTER);
       if(!poll)
         continue;

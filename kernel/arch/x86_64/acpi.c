@@ -24,6 +24,8 @@
 #include "mmu.h"
 #include "proc.h"
 #include "x86.h"
+#include "irq.h"
+#include "acpi.h"
 
 extern struct cpu cpus[NCPU];
 extern int ncpu;
@@ -79,6 +81,7 @@ struct acpi_madt {
 // routing overrides that ioapic.c does not consult yet.
 #define MADT_LAPIC          0
 #define MADT_IOAPIC         1
+#define MADT_ISO            2
 #define MADT_LAPIC_OVERRIDE 5
 #define MADT_X2APIC         9
 
@@ -122,6 +125,25 @@ struct madt_lapic_override {
   uint16 reserved;
   uint64 addr;
 } __attribute__((packed));
+
+// Interrupt source override: ISA IRQ `source` is really GSI `gsi`, signalled
+// as `flags` says -- polarity in bits 1:0, trigger in 3:2, each 0 for "as the
+// bus does it", 1 for high/edge and 3 for low/level.
+struct madt_iso {
+  struct madt_entry e;
+  uint8  bus;
+  uint8  source;
+  uint32 gsi;
+  uint16 flags;
+} __attribute__((packed));
+
+static struct {
+  int    set;
+  uint32 gsi;
+  uint16 flags;
+} iso[16];
+
+static uint64 rsdp_phys;
 
 static int
 checksum_ok(const void *p, uint32 len)
@@ -267,6 +289,7 @@ acpi_init(void)
   struct acpi_rsdp *rsdp = find_rsdp();
   if (!rsdp)
     return 0;
+  rsdp_phys = V2P(rsdp);
 
   // The FADT first, for the PM timer: PM_TMR_BLK at offset 76, and bit 8 of
   // the flags at 112 says whether it counts 32 bits or 24. A hardware-reduced
@@ -326,6 +349,15 @@ acpi_init(void)
       }
       break;
     }
+    case MADT_ISO: {
+      struct madt_iso *o = (struct madt_iso *)p;
+      if (o->source < 16) {
+        iso[o->source].set = 1;
+        iso[o->source].gsi = o->gsi;
+        iso[o->source].flags = o->flags;
+      }
+      break;
+    }
     case MADT_LAPIC_OVERRIDE: {
       struct madt_lapic_override *o = (struct madt_lapic_override *)p;
       lapic = (uint *)P2V(o->addr);
@@ -350,4 +382,34 @@ acpi_init(void)
   kinfo("acpi: %d cpu%s, lapic at %p, ioapic id %d\n",
           ncpu, ncpu == 1 ? "" : "s", lapic, ioapicid);
   return 1;
+}
+
+uint64
+acpi_rsdp_phys(void)
+{
+  return rsdp_phys;
+}
+
+int
+acpi_isa_gsi(int isa, int dflt, int *mode)
+{
+  int level, low;
+
+  *mode = dflt;
+  if (isa < 0 || isa >= 16 || !iso[isa].set)
+    return isa;
+
+  level = IRQ_IS_LEVEL(dflt);
+  low = dflt == IRQ_LEVEL_LOW || dflt == IRQ_EDGE_LOW;
+  switch (iso[isa].flags & 3) {
+  case 1: low = 0; break;
+  case 3: low = 1; break;
+  }
+  switch ((iso[isa].flags >> 2) & 3) {
+  case 1: level = 0; break;
+  case 3: level = 1; break;
+  }
+  *mode = level ? (low ? IRQ_LEVEL_LOW : IRQ_LEVEL_HIGH)
+                : (low ? IRQ_EDGE_LOW : IRQ_EDGE_HIGH);
+  return iso[isa].gsi;
 }

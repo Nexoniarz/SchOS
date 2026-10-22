@@ -41,6 +41,16 @@ typedef void (*irq_handler_t)(void *arg);
 // than ISA's (edge-triggered, active high). Getting this wrong does not fail
 // cleanly: an edge-configured level interrupt fires once and then wedges,
 // because the device keeps the line asserted and no further edge ever comes.
+//
+// It is a mode, not a flag. 0 and 1 are the two above, which is all a PCI or
+// ISA device needs; the other two are what ACPI can say about a line -- q35's
+// PCI links and most machines' SCI are level-triggered *active high*, and
+// programming one active low leaves the pin reading as permanently asserted.
+#define IRQ_EDGE_HIGH   0       // ISA
+#define IRQ_LEVEL_LOW   1       // PCI INTx
+#define IRQ_LEVEL_HIGH  2
+#define IRQ_EDGE_LOW    3
+#define IRQ_IS_LEVEL(m) ((m) == IRQ_LEVEL_LOW || (m) == IRQ_LEVEL_HIGH)
 int  irq_register(int irq, irq_handler_t fn, void *arg, const char *name,
                   int level_low);
 void irq_unregister(int irq, irq_handler_t fn, void *arg);

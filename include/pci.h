@@ -68,6 +68,9 @@ struct pci_dev {
     uint16 vendor, device;
     uint8  class, subclass, prog_if, revision;
     uint8  irq;                 // interrupt line, 0xFF when unrouted
+    // How that line is signalled, an IRQ_* mode from irq.h. PCI's level/low
+    // unless ACPI's routing says otherwise -- see kernel/acpi/aml.c.
+    uint8  irq_mode;
     uint8  header_type;
     struct pci_bar bar[6];
     const char *driver;         // name of whatever claimed it, or 0
