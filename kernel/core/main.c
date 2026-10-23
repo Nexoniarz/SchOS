@@ -42,8 +42,13 @@ int boot_debug;
 // Bootstrap processor starts running C code here.
 // Allocate a real stack and switch to it, first
 // doing some setup required for memory allocator to work.
+// fb_addr is RBX from the loader, all sixty-four bits of it. It was declared
+// uint32, which cut an aperture above 4 GB down to whatever its low half
+// happened to be -- a plausible address below the hole, pointing at nothing
+// in particular -- and vga_fb_init() moved the console onto it. On a laptop
+// that is the screen stopping dead at the "vga:" line.
 int
-kmain(uint32 fb_addr)
+kmain(uint64 fb_addr)
 {
   // Carried out of the block below, for the framebuffer that could not be
   // attached there because it needs page tables that do not exist yet.

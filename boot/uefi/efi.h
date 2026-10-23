@@ -218,6 +218,15 @@ typedef struct {
     void     *VendorTable;
 } EFI_CONFIGURATION_TABLE;
 
+// --- device path ----------------------------------------------------------
+//
+// Only ever asked whether a handle *has* one: a protocol installed by a real
+// device's driver sits on a handle with a path to that device, and a virtual
+// one -- the console splitter's GOP -- sits on a handle with none.
+
+#define EFI_DEVICE_PATH_PROTOCOL_GUID \
+    { 0x09576E91, 0x6D3F, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
+
 // --- loaded image ---------------------------------------------------------
 
 #define EFI_LOADED_IMAGE_PROTOCOL_GUID \
