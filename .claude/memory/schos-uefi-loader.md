@@ -25,7 +25,7 @@ hands over long mode already, and dropping back down to climb out again is a
 mode switch whose failure mode is a triple fault with no console. So entry.S
 publishes a 64-bit entry the same way it publishes the multiboot header: magic
 `SCH64BOO`, 8-byte aligned in the first 16 KB, then a 64-bit physical address.
-`include/schboot.h` owns the constants so loader and kernel cannot disagree —
+`include/arch/schboot.h` owns the constants so loader and kernel cannot disagree —
 the first attempt defined them twice and searched for `SCH6` while the
 assembler had written `6HCS`.
 

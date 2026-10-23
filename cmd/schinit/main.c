@@ -28,12 +28,12 @@
 // nothing -- it comes back, reads /proc/schinit, and finds the world exactly
 // as it left it. A supervisor that forked its own jobs could not have that.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "socket.h"
-#include "schinit.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "net/socket.h"
+#include "uapi/schinit.h"
 
 #define SUPERVISOR  "/bin/schinitd"
 

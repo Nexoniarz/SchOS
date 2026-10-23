@@ -27,9 +27,9 @@
 // blocks stops everything, including the transmit path it is probably waiting
 // for.
 
-#include "types.h"
-#include "user.h"
-#include "posix.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/posix.h"
 #include "kpi.h"
 
 #define KPI_NWORK 16

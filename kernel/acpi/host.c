@@ -17,18 +17,18 @@
 // uacpi_kernel_schedule_work(), from interrupt context, where AML must not
 // run. That is the "acpi" kernel thread's whole job.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "x86.h"
-#include "spinlock.h"
-#include "proc.h"
-#include "irq.h"
-#include "dma.h"
-#include "kmem.h"
-#include "acpi.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "arch/x86.h"
+#include "core/spinlock.h"
+#include "core/proc.h"
+#include "core/irq.h"
+#include "core/dma.h"
+#include "core/kmem.h"
+#include "dev/acpi.h"
 
 #include <uacpi/kernel_api.h>
 

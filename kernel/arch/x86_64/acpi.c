@@ -16,17 +16,17 @@
 // Written from the ACPI specification. No table layout here is copied from
 // another kernel; they are all in chapter 5 of the published standard.
 
-#include "types.h"
-#include "hwinfo.h"
-#include "defs.h"
-#include "schboot.h"   // SCHBOOT_RSDP_ADDR: the loader/kernel hand-off
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "proc.h"
-#include "x86.h"
-#include "irq.h"
-#include "acpi.h"
+#include "core/types.h"
+#include "core/hwinfo.h"
+#include "core/defs.h"
+#include "arch/schboot.h"   // SCHBOOT_RSDP_ADDR: the loader/kernel hand-off
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "arch/x86.h"
+#include "core/irq.h"
+#include "dev/acpi.h"
 
 extern struct cpu cpus[NCPU];
 extern int ncpu;

@@ -14,8 +14,8 @@
 // Indexing covers values written *after* the index is declared. There is no
 // reindexing pass, so declare the index first.
 
-#include "types.h"
-#include "user.h"
+#include "core/types.h"
+#include "uapi/user.h"
 
 static void
 puts_(const char *s)

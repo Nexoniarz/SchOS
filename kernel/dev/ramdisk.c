@@ -15,15 +15,15 @@
 // Enabled by building with RAMROOT=1. Without it this file still compiles, the
 // device reports zero size, and the kernel boots from the IDE disk as before.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "buf.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/buf.h"
 
 #ifdef RAMDISK_ROOT
 // Supplied by `ld -r -b binary` over build/fs-ram.img, renamed by objcopy.

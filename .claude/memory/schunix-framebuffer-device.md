@@ -10,10 +10,10 @@ metadata:
 
 **`/dev/fb0` (major 2) is a real framebuffer device** as of 2026-08-04:
 `kernel/dev/fb.c` (read/write by byte offset, plus `fb_ioctl`), declared in
-`include/fb.h`. Before this it was wired to `{ nullread, nullwrite }` — writing
+`include/gfx/fb.h`. Before this it was wired to `{ nullread, nullwrite }` — writing
 pixels to it succeeded and did nothing.
 
-**`include/fb.h` holds Linux's fbdev request numbers and struct layouts**
+**`include/gfx/fb.h` holds Linux's fbdev request numbers and struct layouts**
 (`FBIOGET_VSCREENINFO` 0x4600, `fb_var_screeninfo` 160 bytes,
 `fb_fix_screeninfo` 80 bytes). Same reasoning as
 [[schunix-linux-open-flags]]: a shared number must mean the shared thing, or a

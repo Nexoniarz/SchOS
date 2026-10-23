@@ -12,10 +12,10 @@
 // Prints one line per event: type, code and value, decoded where there is a
 // name for it.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "input.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "dev/input.h"
 
 static void
 puts_(const char *s)

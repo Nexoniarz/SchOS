@@ -24,9 +24,9 @@
 // policy question. A machine with a hand-written one should keep it, which is
 // why -f exists and why it is not the default.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
 
 #define SRC "/proc/resolv.conf"
 #define DST "/etc/resolv.conf"

@@ -26,25 +26,25 @@
 // what tools/bootcheck.ps1 reads, and it is what you get when the crash happens
 // before there is a framebuffer at all.
 
-#include "types.h"
-#include "kbd.h"
-#include "x86.h"
-#include "defs.h"
-#include "gfx.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "x86.h"
-#include "proc.h"
-#include "spinlock.h"
+#include "core/types.h"
+#include "dev/kbd.h"
+#include "arch/x86.h"
+#include "core/defs.h"
+#include "gfx/gfx.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "arch/x86.h"
+#include "core/proc.h"
+#include "core/spinlock.h"
 // Purple, because the name says so, and white on it because nothing else is
 // legible at every brightness a monitor might be set to. The palette lives in
 // theme.h with everything else; this file used to keep its own copy under the
 // same names but with different values, which meant theme.h described a crash
 // screen nobody had ever seen.
-#include "theme.h"
-#include "logo.h"   /* LOGO_H -- the mark's height, for the layout below */
-#include "qr.h"
+#include "gfx/theme.h"
+#include "gfx/logo.h"   /* LOGO_H -- the mark's height, for the layout below */
+#include "gfx/qr.h"
 
 extern uint ticks;
 extern int  panicked;
@@ -431,7 +431,7 @@ paint(char *reason, addr_t *pcs, int npcs)
   if (y + LOGO_H + ch * 2 + body > foot)
     logo = 0;
 
-  // Shift, the system's own mark, from the same include/logo.h the loader
+  // Shift, the system's own mark, from the same include/gfx/logo.h the loader
   // splash and the boot console draw. It replaces Guru, a chamfered face that
   // lived only here and was drawn from primitives a few lines up this file.
   //
@@ -494,7 +494,7 @@ paint(char *reason, addr_t *pcs, int npcs)
   //
   // What replaces it is the thing nobody would guess: **this screen is no
   // longer the only copy.** The log survives into the next boot (see
-  // include/klog.h), so the right instruction on a crash screen is now
+  // include/core/klog.h), so the right instruction on a crash screen is now
   // "restart and read it" rather than "photograph this".
   //
   // Kept under about 45 characters each: the QR card is on the right, and the

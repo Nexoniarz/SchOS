@@ -18,24 +18,24 @@
 // musl passes -- is trivially honoured.
 //
 // The information is not this file's. Interfaces come from the netdev class
-// (include/netdev.h) and addresses from lwIP's netifs, exactly as /proc/netif
+// (include/dev/netdev.h) and addresses from lwIP's netifs, exactly as /proc/netif
 // reads them. Nothing here knows what an e1000 is.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "mmu.h"
-#include "proc.h"
-#include "fs.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "file.h"
-#include "errno.h"
-#include "device.h"
-#include "netdev.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "fs/fs.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/file.h"
+#include "uapi/errno.h"
+#include "dev/device.h"
+#include "dev/netdev.h"
 
 #define _KERNEL_SOCKET_INTERNALS
-#include "socket.h"
+#include "net/socket.h"
 
 #include "lwip/netif.h"
 #include "lwip/ip4_addr.h"

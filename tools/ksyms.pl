@@ -9,7 +9,7 @@
 #
 # Perl and not Python, deliberately: this runs on every kernel link, so it is
 # on the critical path of a clean build, and tools/vectors.pl already makes
-# perl a requirement there. The Makefile comment above include/logo.h says why
+# perl a requirement there. The Makefile comment above include/gfx/logo.h says why
 # that line is worth holding.
 #
 # Two modes:
@@ -109,7 +109,7 @@ print <<"HDR";
 // places after .text and .rodata so that carrying the table cannot move the
 // addresses recorded in it.
 
-#include "types.h"
+#include "core/types.h"
 
 #define KSYM_SECTION __attribute__((section(".ksym"), used))
 

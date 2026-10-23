@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // /dev/netdev -- a network interface whose backend is a process.
-// See include/netuser.h.
+// See include/net/netuser.h.
 //
 // The shape is `/dev/pci`'s, deliberately, and for the same reasons. One
 // device, one owner, claimed and released, and the kernel takes it back when
@@ -13,23 +13,23 @@
 // and the process is the driver, so the queues run the other way and the
 // vtable is ours rather than theirs.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "errno.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "proc.h"
-#include "uaccess.h"
-#include "device.h"
-#include "netdev.h"
-#include "sbuf.h"
-#include "dbg.h"
-#include "netuser.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "uapi/errno.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "core/uaccess.h"
+#include "dev/device.h"
+#include "dev/netdev.h"
+#include "core/sbuf.h"
+#include "core/dbg.h"
+#include "net/netuser.h"
 
 struct frame {
   int   len;

@@ -24,12 +24,12 @@
 // It is recursive by necessity: lwIP brackets small critical sections inside
 // larger ones and expects nesting to be free.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "proc.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "core/proc.h"
 
 #include "lwip/opt.h"
 #include "lwip/sys.h"

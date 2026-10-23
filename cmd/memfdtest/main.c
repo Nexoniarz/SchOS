@@ -17,12 +17,12 @@
 // and the reason it had to wait for SCM_RIGHTS is that the *other* process
 // gets the same object by being handed the descriptor, not by naming it.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "stat.h"
-#include "posix.h"
-#include "socket.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/stat.h"
+#include "uapi/posix.h"
+#include "net/socket.h"
 
 static int failures;
 

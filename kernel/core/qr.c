@@ -1,4 +1,4 @@
-// QR encoder. See include/qr.h for why it exists and why it is this small.
+// QR encoder. See include/gfx/qr.h for why it exists and why it is this small.
 //
 // Freestanding on purpose: no allocation, no floating point, no libc beyond
 // memset/memmove. It has to run in panic context, where the heap may be exactly
@@ -21,11 +21,11 @@
 #ifdef QR_HOST
 #include <string.h>
 #else
-#include "types.h"
-#include "defs.h"
+#include "core/types.h"
+#include "core/defs.h"
 #endif
 
-#include "qr.h"
+#include "gfx/qr.h"
 
 // ---------------------------------------------------------------------------
 // Version table

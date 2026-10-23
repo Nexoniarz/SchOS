@@ -9,17 +9,17 @@
 // grabs the pointer and leaves the keyboard alone, or the other way round, and
 // merging them into a single stream makes that impossible to express.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "mmu.h"
-#include "proc.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "input.h"
-#include "errno.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "dev/input.h"
+#include "uapi/errno.h"
 
 #define NEVENT 256              // per device; ~10 seconds of frantic typing
 

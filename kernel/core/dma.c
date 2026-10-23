@@ -1,14 +1,14 @@
-// Physically contiguous memory for devices. See include/dma.h.
+// Physically contiguous memory for devices. See include/core/dma.h.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "spinlock.h"
-#include "dma.h"
-#include "sbuf.h"
-#include "dbg.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/spinlock.h"
+#include "core/dma.h"
+#include "core/sbuf.h"
+#include "core/dbg.h"
 
 #define DMA_GRAIN  64          // one cache line; also xHCI's ring alignment
 #define NEXTENT    64          // free extents we can track

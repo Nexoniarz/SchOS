@@ -17,7 +17,7 @@
   It is marked twice over: it carries the accent, the same colour as the root at
   the centre, and it reaches outward past the ring while sharing the inner edge
   with every other slot. The colour is the reading on screen; the size is what
-  survives include/logo.h, which is a single coverage channel and keeps no
+  survives include/gfx/logo.h, which is a single coverage channel and keeps no
   colour at all.
 
   Stands alone, with no reference to SchOS, as projects/schfs-linux/README.md

@@ -10,9 +10,9 @@
  */
 
 #include "ui.h"
-#include "../../include/theme.h"
-#include "../../include/font.h"
-#include "../../include/logo.h"
+#include "../../include/gfx/theme.h"
+#include "../../include/gfx/font.h"
+#include "../../include/gfx/logo.h"
 
 /* "Draw the glyph, leave the background alone." Not a colour anyone can mean:
  * the palette is 24-bit, so the high byte is free for a sentinel. */

@@ -9,18 +9,18 @@
 // rescan. A pending unblocked signal or kill interrupts the wait with
 // -EINTR so handlers get a chance to run, matching POSIX.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "proc.h"
-#include "syscall.h"
-#include "posix.h"
-#include "uaccess.h"
-#include "errno.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "core/proc.h"
+#include "core/syscall.h"
+#include "uapi/posix.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
 
 #define POLL_MAX_FDS 64
 

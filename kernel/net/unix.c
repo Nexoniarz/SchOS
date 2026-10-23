@@ -25,22 +25,22 @@
 // socket path failing with ENOENT. Both are worth fixing when the VFS next
 // gets opened up; neither blocks anything.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "mmu.h"
-#include "proc.h"
-#include "fs.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "file.h"
-#include "posix.h"
-#include "errno.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "fs/fs.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/file.h"
+#include "uapi/posix.h"
+#include "uapi/errno.h"
 
 #define _KERNEL_SOCKET_INTERNALS
-#include "socket.h"
-#include "sbuf.h"
-#include "dbg.h"
+#include "net/socket.h"
+#include "core/sbuf.h"
+#include "core/dbg.h"
 
 static struct {
   struct spinlock lock;

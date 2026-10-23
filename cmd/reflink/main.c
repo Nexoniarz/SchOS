@@ -10,9 +10,9 @@
 // Uses FICLONE, which is Linux's ioctl for exactly this, so the same call works
 // against any filesystem that supports cloning.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
 
 #define FICLONE 0x40049409
 

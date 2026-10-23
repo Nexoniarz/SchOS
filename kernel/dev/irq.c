@@ -1,12 +1,12 @@
-// Hardware interrupt registration. See include/irq.h for why this exists.
+// Hardware interrupt registration. See include/core/irq.h for why this exists.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "traps.h"
-#include "spinlock.h"
-#include "irq.h"
-#include "x86.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/traps.h"
+#include "core/spinlock.h"
+#include "core/irq.h"
+#include "arch/x86.h"
 
 struct irq_action {
   irq_handler_t fn;
@@ -53,7 +53,7 @@ irq_init(void)
 // vectors that xv6 numbered as though they were. The error vector used to be
 // 19, which *is* a pin: one of the four an Intel chipset wires its PCI
 // interrupts to, so a device there would have been refused. It is 30 now,
-// above every pin; see include/traps.h.
+// above every pin; see include/arch/traps.h.
 static int
 reserved(int irq)
 {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // SchOS — first-party userland runtime: _start entry and exit.
 
-#include "types.h"
-#include "user.h"
+#include "core/types.h"
+#include "uapi/user.h"
 
 // The raw syscall. It takes the status in %rdi, and both callers below must
 // pass one: this declaration used to be `void _xv6_exit(void)`, so the status

@@ -1,6 +1,6 @@
 ---
 name: schunix-linux-open-flags
-description: "include/fcntl.h must hold Linux's open-flag values — the userland is all Linux-ABI, and a mismatch silently corrupts files"
+description: "include/uapi/fcntl.h must hold Linux's open-flag values — the userland is all Linux-ABI, and a mismatch silently corrupts files"
 metadata: 
   node_type: memory
   type: project
@@ -8,7 +8,7 @@ metadata:
   modified: 2026-08-03T13:59:19.392Z
 ---
 
-**`include/fcntl.h` holds Linux x86-64 open-flag values, and must keep holding
+**`include/uapi/fcntl.h` holds Linux x86-64 open-flag values, and must keep holding
 them.** Every program in the userland is built against a libc that sends Linux
 values; the kernel reads them with these constants. Do not "tidy" them into a
 neat sequence — they are an external interface.

@@ -55,7 +55,7 @@ Eight bytes:
 | `pad` | to eight, so the grid indexes without a multiply |
 
 `ch` was one byte holding a CP437 glyph, not a codepoint: the console mapped
-UTF-8 down to CP437 on the way in, because that is what `include/font.h`
+UTF-8 down to CP437 on the way in, because that is what `include/gfx/font.h`
 contained. Widening it to the codepoint is what made Ą, Ę, Ś, Ω and the rest
 possible, and no font change could have done it alone — a byte cannot *hold*
 U+0104 whatever is drawing it. Mapping on the way in also meant the decision
@@ -249,7 +249,7 @@ terminals behind your back. Right Alt is tracked as its own bit (`RALT`) for
 the same reason; it used to share `ALT`, which is harmless for typing — neither
 is used to look up a character — and wrong for chords.
 
-`include/posix.h`'s `VTC_*` bits mirror `include/kbd.h`'s modifier bits, and a
+`include/uapi/posix.h`'s `VTC_*` bits mirror `include/dev/kbd.h`'s modifier bits, and a
 `_Static_assert` in `kbd.c` holds them together. A mismatch would be silent:
 a chord set from userspace would simply never match, and the only symptom
 would be a key that does nothing.

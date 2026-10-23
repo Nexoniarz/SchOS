@@ -9,7 +9,7 @@ metadata:
 ---
 
 **Never reach a device's registers with `P2V(bar.base)`.** Use
-`ioremap(pa, size)` from `kernel/arch/x86_64/vm.c` (declared in `include/defs.h`).
+`ioremap(pa, size)` from `kernel/arch/x86_64/vm.c` (declared in `include/core/defs.h`).
 
 Every driver used to do the `P2V` thing, which silently assumes the BAR lands
 inside the 0-4 GB that `kvmalloc()` direct-maps with four 1 GB pages. Under

@@ -16,10 +16,10 @@
 // The setting is machine-wide, not per-terminal: there is one keyboard, and
 // switching to tty3 does not move anybody's fingers.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
 
 // No printf, memset or strcpy in lib/; this needs a little of each.
 static void

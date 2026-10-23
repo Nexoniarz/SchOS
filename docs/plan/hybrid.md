@@ -45,7 +45,7 @@ the one that survives contact with a real machine.
 
 ## Built so far
 
-**Mechanisms 2 and 4 exist.** `/dev/pci` (include/pciuser.h, kernel/dev/pciuser.c)
+**Mechanisms 2 and 4 exist.** `/dev/pci` (include/dev/pciuser.h, kernel/dev/pciuser.c)
 enumerates the bus, hands a device to a process exclusively, maps a BAR into it
 and allocates memory a device can be pointed at. `pcitest` proves it end to end:
 
@@ -378,7 +378,7 @@ a panic, so the process holding the device is never going to run again, and the
 kernel let go of the device deliberately.
 
 **So the userspace driver says in advance where it is scanning out**, with
-`PCIIOC_PANICFB` (see `include/pciuser.h`), and the kernel does the rest:
+`PCIIOC_PANICFB` (see `include/dev/pciuser.h`), and the kernel does the rest:
 
 1. paints the report into that memory,
 2. asks the *kernel* driver the device was taken from to put it on screen —

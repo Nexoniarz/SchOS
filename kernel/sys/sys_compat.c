@@ -2,19 +2,19 @@
 // These are stubs or thin wrappers that make musl and ksh happy
 // without implementing full semantics.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "traps.h"
-#include "proc.h"
-#include "x86.h"
-#include "syscall.h"
-#include "posix.h"
-#include "uaccess.h"
-#include "errno.h"
-#include "klog.h"   /* KLOG_BYTES, for syslog(2) action 10 */
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "arch/traps.h"
+#include "core/proc.h"
+#include "arch/x86.h"
+#include "core/syscall.h"
+#include "uapi/posix.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
+#include "core/klog.h"   /* KLOG_BYTES, for syslog(2) action 10 */
 
 extern int linux_syscall_map[];
 extern int linux_syscall_map_size;

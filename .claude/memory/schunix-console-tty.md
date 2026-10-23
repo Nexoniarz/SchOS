@@ -19,7 +19,7 @@ you whether the escape parser works; it holds the raw bytes either way. Use
 `pwsh -File tools/ttyshot.ps1`, which drives colour/cursor/erase/UTF-8 and
 screendumps the result.
 
-**The font is CP437, not Latin-1.** `include/font.h`'s per-glyph comments
+**The font is CP437, not Latin-1.** `include/gfx/font.h`'s per-glyph comments
 label index N with Unicode codepoint N, which is fiction above 127: index 0xE9
 is annotated "e-acute" and draws a capital theta. Trusting it turned "café"
 into "caf" + theta. `console.c` maps Unicode through `latin1_to_cp437[]` plus

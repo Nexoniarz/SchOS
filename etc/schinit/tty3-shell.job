@@ -1,6 +1,6 @@
 # An interactive shell on /dev/tty3.
 #
-# NVT is 6 (include/vt.h) and the kernel creates all six terminals, but only
+# NVT is 6 (include/dev/vt.h) and the kernel creates all six terminals, but only
 # two ever had anything running on them -- so Alt+F3 switched to a terminal
 # that was working perfectly and had nobody to talk to, which looks exactly
 # like a broken one.

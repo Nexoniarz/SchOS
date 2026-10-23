@@ -25,7 +25,7 @@
 // computed before.
 
 #include "efi.h"
-#include "../../include/schboot.h"
+#include "../../include/arch/schboot.h"
 #include "../common/ui.h"
 
 // Where the kernel expects to find things comes from schboot.h, included
@@ -108,7 +108,7 @@ static int VERBOSE_BOOT;
 
 // Remote debugging, off unless somebody picks it out of the boot menu -- and
 // the entry that picks it only exists in a build made with DEBUG=1. See
-// SCHBOOT_DEBUG_FLAG in include/schboot.h for why the consent is asked for at
+// SCHBOOT_DEBUG_FLAG in include/arch/schboot.h for why the consent is asked for at
 // this particular moment.
 static int DEBUG_BOOT;
 
@@ -395,7 +395,7 @@ open_kernel(EFI_HANDLE image)
 // ---------------------------------------------------------------------------
 // The console typeface
 //
-// See SCHBOOT_FONT_ADDR in include/schboot.h for why this is the loader's job
+// See SCHBOOT_FONT_ADDR in include/arch/schboot.h for why this is the loader's job
 // and not the kernel's. Everything here is best-effort: a machine with no
 // console.ttf on its ESP boots with the font in the kernel image, which is
 // the same font, and says nothing about it.

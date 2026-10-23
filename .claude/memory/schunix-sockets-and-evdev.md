@@ -8,8 +8,8 @@ metadata:
   modified: 2026-08-05T07:12:20.950Z
 ---
 
-Unix domain sockets (`kernel/net/unix.c`, `include/socket.h`, `kernel/sys/sys_net.c`)
-and raw input events (`kernel/dev/input.c`, `include/input.h`) are both done and
+Unix domain sockets (`kernel/net/unix.c`, `include/net/socket.h`, `kernel/sys/sys_net.c`)
+and raw input events (`kernel/dev/input.c`, `include/dev/input.h`) are both done and
 verified — `tools\bootcheck.ps1 -Sock` and `-Evdev`.
 
 **One lock for the whole socket table, deliberately.** A pipe gets a lock per

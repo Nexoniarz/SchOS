@@ -27,10 +27,10 @@
 // Whatever the modifiers are, they also bind minus and equals to the previous
 // and next terminal in use -- AltGr+- and AltGr+= by default.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
 
 // No printf in lib/, and this needs one string and two small numbers.
 static void

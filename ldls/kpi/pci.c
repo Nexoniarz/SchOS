@@ -13,11 +13,11 @@
 //
 // This file is that claim being collected.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "pciuser.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "dev/pciuser.h"
 #include "kpi.h"
 
 // The PCI resource flag bits, which are ABI between the kernel and every

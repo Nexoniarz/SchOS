@@ -24,9 +24,9 @@
 // Getting that backwards is a real bug this tree has had, so the masks below
 // are spelled out rather than built by a macro.
 
-#include "types.h"
-#include "user.h"
-#include "posix.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/posix.h"
 
 #define U_SIGCHLD_BIT   (1ULL << (SIGCHLD - 1))
 

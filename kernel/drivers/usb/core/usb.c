@@ -7,15 +7,15 @@
 // part of USB that is the same for every device ever made: read the
 // configuration, choose one, look at the interface, find someone who wants it.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "spinlock.h"
-#include "dma.h"
-#include "usb.h"
-#include "hwinfo.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/spinlock.h"
+#include "core/dma.h"
+#include "dev/usb.h"
+#include "core/hwinfo.h"
 
 // A staging buffer for control transfers.
 //
@@ -130,7 +130,7 @@ parse_config(struct usb_dev *dev, int nth)
 }
 
 // One usb_dev for every interface after the first. See `base` in
-// include/usb.h. A fixed pool, like everything else here. It was sixteen,
+// include/dev/usb.h. A fixed pool, like everything else here. It was sixteen,
 // which a dock -- hub, Ethernet, audio, card reader, each two or three
 // interfaces -- and a couple of receivers already reach. 672 bytes each.
 #define NIFDEV 64

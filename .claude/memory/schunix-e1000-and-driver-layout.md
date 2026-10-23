@@ -23,7 +23,7 @@ One directory per *driver*, not per class (Nexoniarz asked for this
 specifically), so a driver that grows a register header, a second source file or
 a firmware blob has somewhere to put it.
 
-Matches `DEVCLASS_*` in `include/device.h`. Flat was eight files with four
+Matches `DEVCLASS_*` in `include/dev/device.h`. Flat was eight files with four
 called `usb_something`, and each driver added made it worse.
 
 **Makefile note:** the compile rule is now

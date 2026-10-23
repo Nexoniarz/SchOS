@@ -2,7 +2,7 @@
 //
 // /dev/pci -- PCI devices, reachable from userspace.
 //
-// See include/pciuser.h for what this is and why the interface is about PCI
+// See include/dev/pciuser.h for what this is and why the interface is about PCI
 // rather than about drivers. This file is the kernel half: enumeration, the
 // claim, the check that makes mmap safe, and DMA memory a device can be
 // pointed at.
@@ -14,24 +14,24 @@
 // have been told to let go first -- which for now means "do not claim a device
 // the kernel is driving", enforced below rather than assumed.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "proc.h"
-#include "ioperm.h"
-#include "pci.h"
-#include "errno.h"
-#include "uaccess.h"
-#include "irq.h"
-#include "pciuser.h"
-#include "sbuf.h"
-#include "dbg.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "arch/ioperm.h"
+#include "dev/pci.h"
+#include "uapi/errno.h"
+#include "core/uaccess.h"
+#include "core/irq.h"
+#include "dev/pciuser.h"
+#include "core/sbuf.h"
+#include "core/dbg.h"
 int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
 
 // Who holds each device, or 0. Indexed the same way pci_get() is, because the
@@ -50,7 +50,7 @@ static struct proc *owner[NPCI];
 static const struct pci_driver *released_drv[NPCI];
 
 // Where a userspace display driver is scanning out, so panic() can put the
-// report there. See PCIIOC_PANICFB in include/pciuser.h.
+// report there. See PCIIOC_PANICFB in include/dev/pciuser.h.
 struct panicfb {
   uint64 paddr;
   uint32 width, height, stride;
@@ -539,7 +539,7 @@ do_claim(uint64 argp)
   // e1000's reset path issues `out` directly, because on an 82540 that is the
   // only way the chip will acknowledge the write. So a process holding a
   // device gets that device's I/O BARs and nothing else -- see
-  // include/ioperm.h. PCI_CMD_IO goes with them for the same reason memory
+  // include/arch/ioperm.h. PCI_CMD_IO goes with them for the same reason memory
   // space goes with the mapping above.
   {
     int granted = 0;

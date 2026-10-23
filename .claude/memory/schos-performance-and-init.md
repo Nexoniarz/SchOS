@@ -27,7 +27,7 @@ the bug.
 
 Three coupled changes, all required together:
 
-1. `BSIZE` 1024 → 4096 (`include/fs.h`). Keep it equal to `SCHFS_BLKSIZE`.
+1. `BSIZE` 1024 → 4096 (`include/fs/fs.h`). Keep it equal to `SCHFS_BLKSIZE`.
 2. `NBUF` 90 → 256 blocks (1 MB). At 90 KB the cache was **smaller than the
    binary every command execs**, so nothing was ever resident on the next
    command. This is what makes the *second* command fast.

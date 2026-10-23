@@ -12,21 +12,21 @@
 // and it is the one Realtek part QEMU emulates, so unlike the 8169 beside it
 // every line of this has been run.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "x86.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "pci.h"
-#include "device.h"
-#include "netdev.h"
-#include "dma.h"
-#include "irq.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/x86.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "dev/pci.h"
+#include "dev/device.h"
+#include "dev/netdev.h"
+#include "core/dma.h"
+#include "core/irq.h"
 
 // --- registers --------------------------------------------------------------
 

@@ -1,14 +1,14 @@
-#include "types.h"
-#include "defs.h"
-#include "irq.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "proc.h"
-#include "x86.h"
-#include "traps.h"
-#include "spinlock.h"
-#include "posix.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/irq.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "arch/x86.h"
+#include "arch/traps.h"
+#include "core/spinlock.h"
+#include "uapi/posix.h"
 
 uint *idt;
 extern addr_t vectors[];
@@ -139,7 +139,7 @@ trap(struct trapframe *tf)
     // interrupts used to be listed here one case at a time, which cannot work
     // for anything found on the PCI bus: a driver does not know its line
     // until it reads the device's config space at probe time, so there is no
-    // constant to write a case label for. See include/irq.h.
+    // constant to write a case label for. See include/core/irq.h.
     if(tf->trapno >= T_IRQ0 && tf->trapno < T_IRQ0 + NIRQ){
       irq_dispatch(tf->trapno - T_IRQ0);
       lapiceoi();

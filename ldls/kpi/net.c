@@ -13,11 +13,11 @@
 //
 // The size comes from the same BTF the offsets do.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "netuser.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "net/netuser.h"
 #include "kpi.h"
 
 // Filled in by the host from BTF before the driver runs. Zero means the host

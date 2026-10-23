@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// FAT12, FAT16 and FAT32, with VFAT long file names. See include/fat.h.
+// FAT12, FAT16 and FAT32, with VFAT long file names. See include/fs/fat.h.
 //
 // Written from Microsoft's FAT specification (the "FAT32 File System
 // Specification", 1.03) and matching Linux's vfat where the specification
@@ -41,18 +41,18 @@
 // Every operation that changes anything writes its dirty lines back before it
 // returns, so a stick pulled out between two commands holds both of them.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "stat.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "proc.h"
-#include "fs.h"
-#include "file.h"
-#include "errno.h"
-#include "blkdev.h"
-#include "fat.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "uapi/stat.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "core/proc.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "uapi/errno.h"
+#include "fs/blkdev.h"
+#include "fs/fat.h"
 
 #define LINE      4096
 #define NLINE     64             // 256 KB of cache per volume

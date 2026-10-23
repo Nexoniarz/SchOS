@@ -21,16 +21,16 @@
 // own copy. That is inherent to a raw device and not a defect -- but it is why
 // an installer must target a disk it has not mounted.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "buf.h"
-#include "file.h"
-#include "errno.h"
-#include "blkdev.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/buf.h"
+#include "fs/file.h"
+#include "uapi/errno.h"
+#include "fs/blkdev.h"
 
 // The byte offset is 64-bit, all the way from struct file's off through the
 // devsw signature to bread's block number. It used to narrow to a 32-bit uint

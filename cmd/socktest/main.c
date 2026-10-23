@@ -9,11 +9,11 @@
 //
 // Prints one line per check and a final verdict a script can grep for.
 
-#include "types.h"
-#include "user.h"
-#include "socket.h"
-#include "stat.h"
-#include "fcntl.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "net/socket.h"
+#include "uapi/stat.h"
+#include "uapi/fcntl.h"
 
 static int failures;
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// What the kernel uses AML for. See include/acpi.h.
+// What the kernel uses AML for. See include/dev/acpi.h.
 //
 // Interrupt routing is the reason this exists. A PCI device's config space
 // names an interrupt line, but that number is the 8259's: the firmware
@@ -16,15 +16,15 @@
 // power button powers it off cleanly, and power-off and reset go through the
 // firmware's own registers rather than an emulator's magic ports.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "x86.h"
-#include "spinlock.h"
-#include "pci.h"
-#include "irq.h"
-#include "acpi.h"
-#include "fat.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/x86.h"
+#include "core/spinlock.h"
+#include "dev/pci.h"
+#include "core/irq.h"
+#include "dev/acpi.h"
+#include "fs/fat.h"
 
 #include <uacpi/uacpi.h>
 #include <uacpi/utilities.h>

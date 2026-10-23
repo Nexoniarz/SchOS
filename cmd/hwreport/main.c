@@ -22,11 +22,11 @@
 // kernel does not publish them), and the MSDM and SLIC tables, which hold a
 // Windows licence key. A report is meant to be handed to somebody.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "stat.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "uapi/stat.h"
 
 // ---------------------------------------------------------------------------
 // Small things a libc would have

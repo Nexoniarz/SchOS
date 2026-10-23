@@ -35,7 +35,7 @@ Two real bugs found in the Makefile while doing this:
 
 - **`$(BUILD)/kernel/**/*.d` only matched one directory level.** make's wildcard
   has no recursive `**`. `arch/x86_64/` and `fs/schfs/` therefore had **no
-  header dependency tracking at all** — editing `include/schfs.h` left stale
+  header dependency tracking at all** — editing `include/fs/schfs.h` left stale
   objects that linked fine. It uses `$(shell find ...)` now.
 - **`CFLAGS` is recursively expanded and had a `$(shell)` appended**, so the
   stack-protector probe re-ran on every expansion: one extra gcc per object

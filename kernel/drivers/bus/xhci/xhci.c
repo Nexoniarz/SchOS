@@ -19,19 +19,19 @@
 // scheduler, so a driver that waited for an interrupt during probe would wait
 // forever. Interrupts are for later, when a device is delivering data.
 
-#include "types.h"
-#include "defs.h"
-#include "irq.h"
-#include "dma.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "pci.h"
-#include "usb.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/irq.h"
+#include "core/dma.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "dev/pci.h"
+#include "dev/usb.h"
 #include "xhci.h"
 
 #define RING_TRBS   64                  // TRBs per ring, including the link

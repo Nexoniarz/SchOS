@@ -1,13 +1,13 @@
-#include "types.h"
-#include "defs.h"
-#include "gfx.h"
-#include "irq.h"
-#include "x86.h"
-#include "traps.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "gfx/gfx.h"
+#include "core/irq.h"
+#include "arch/x86.h"
+#include "arch/traps.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
 
 #define KBD_S_STAT      0x64
 #define KBD_S_DATA      0x60

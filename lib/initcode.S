@@ -1,5 +1,5 @@
-#include "syscall.h"
-#include "traps.h"
+#include "core/syscall.h"
+#include "arch/traps.h"
 
 .code64
 .section .text

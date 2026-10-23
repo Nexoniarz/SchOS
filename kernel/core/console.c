@@ -1,25 +1,25 @@
 #include <stdarg.h>
-#include "types.h"
-#include "defs.h"
-#include "klog.h"
-#include "dbg.h"
-#include "vt.h"
-#include "kbd.h"   /* KBD_VT_SWITCH -- the terminal-switch chords */
-#include "gfx.h"
-#include "theme.h"
-#include "irq.h"
-#include "param.h"
-#include "traps.h"
-#include "errno.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "proc.h"
-#include "posix.h"
-#include "x86.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/klog.h"
+#include "core/dbg.h"
+#include "dev/vt.h"
+#include "dev/kbd.h"   /* KBD_VT_SWITCH -- the terminal-switch chords */
+#include "gfx/gfx.h"
+#include "gfx/theme.h"
+#include "core/irq.h"
+#include "core/param.h"
+#include "arch/traps.h"
+#include "uapi/errno.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "uapi/posix.h"
+#include "arch/x86.h"
 
 void consputc(int);
 // Set by panic() once the crash screen has been painted: after that, consputc
@@ -268,7 +268,7 @@ consputc(int c)
 
   // Every kernel message passes through here, which is what makes this the
   // one hook the log needs: cprintf, panic's report, a driver's complaint at
-  // three in the morning. See include/klog.h.
+  // three in the morning. See include/core/klog.h.
   klog_putc(c);
 
   // Held back from the screen and the wire, kept in the log. See kinfo().
@@ -584,7 +584,7 @@ consoleintr(int (*getc)(void))
     // three-byte character, so a reader decoding UTF-8 swallowed the next two
     // keys waiting for continuations that never came -- every arrow key
     // corrupted the two keystrokes after it. The keycodes now sit above
-    // U+10FFFF where nothing can collide with them; see include/kbd.h.
+    // U+10FFFF where nothing can collide with them; see include/dev/kbd.h.
     //
     // What a terminal sends is `ESC [ A`, and what makes zsh's line editor
     // work is receiving that. The sequences below are the DEC/xterm ones that

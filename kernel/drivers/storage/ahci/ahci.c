@@ -21,18 +21,18 @@
 // few milliseconds, so the cost is that, spent spinning, and it is yielded
 // once a wait goes long.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "x86.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "proc.h"
-#include "pci.h"
-#include "dma.h"
-#include "blkdev.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/x86.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "core/proc.h"
+#include "dev/pci.h"
+#include "core/dma.h"
+#include "fs/blkdev.h"
 
 // --- HBA registers (section 3.1) ---------------------------------------------
 
@@ -345,7 +345,7 @@ port_init(volatile uint8 *hba, int port, uint32 cap)
     return;
   }
   // Without S64A the HBA cannot see above 4 GB. The DMA arena is below it
-  // (see include/dma.h), so this holds, and says so if that ever changes.
+  // (see include/core/dma.h), so this holds, and says so if that ever changes.
   if (!(cap & CAP_S64A) && dma_phys(p->xfer) + BSIZE > 0xFFFFFFFFULL) {
     cprintf("ahci: DMA memory above 4 GB and the HBA is 32-bit\n");
     return;

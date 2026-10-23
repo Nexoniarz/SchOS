@@ -20,9 +20,9 @@
 // which is the point, and is what you fall back to on a system where this
 // program is one of the things that is broken.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
 
 static void
 puts_(const char *s)

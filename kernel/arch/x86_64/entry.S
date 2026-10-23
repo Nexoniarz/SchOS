@@ -26,8 +26,8 @@
 
 #define mboot_magic 0x1badb002
 #define mboot_flags 0x00010000
-#include "mmu.h"
-#include "schboot.h"
+#include "arch/mmu.h"
+#include "arch/schboot.h"
 
 /* A second entry point, for firmware that has already put us in long mode.
  *

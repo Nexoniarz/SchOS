@@ -22,10 +22,10 @@
 // ARP (RFC 826), IPv4 (RFC 791), ICMP (RFC 792), DHCP (RFC 2131). All
 // published, all specifications, which is docs/licensing.md §5.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "netuser.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "net/netuser.h"
 
 // Us, and the address we hand out. Numbers chosen not to collide with QEMU's
 // 10.0.2.0/24 user network, so both interfaces can be up at once.

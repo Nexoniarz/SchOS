@@ -19,7 +19,7 @@
 #ifndef SCHFS_BTREE_H
 #define SCHFS_BTREE_H
 
-#include "schfs.h"
+#include "fs/schfs.h"
 
 // Block device the tree lives on. The kernel supplies one backed by the buffer
 // cache; the test harness supplies one backed by a plain file or by memory.

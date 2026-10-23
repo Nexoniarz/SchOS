@@ -111,7 +111,7 @@ make schfs-check                       # SchFS B-tree, object and image suites
 ```
 kernel/     arch/ core/ dev/ drivers/ fs/ net/ proc/ sys/
   fs/schfs/     the filesystem -- same source the host tools compile
-include/    kernel and userland headers
+include/    kernel and userland headers, by subsystem (arch/ core/ fs/ dev/ ...)
 boot/       uefi/ (PE loader)  common/ (shared loader UI)
 lib/ cmd/   first-party userland runtime and programs
 ports/      third-party software built from source

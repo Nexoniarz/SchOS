@@ -1,5 +1,5 @@
-#include "types.h"
-#include "x86.h"
+#include "core/types.h"
+#include "arch/x86.h"
 
 void*
 memset(void *dst, int c, uint64 n)

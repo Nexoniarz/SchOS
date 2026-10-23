@@ -44,10 +44,10 @@
 #define stat     xv6_stat
 #define sigset_t xv6_sigset_t
 #define dirent   schfs_dirent
-#include "../include/types.h"
-#include "../include/param.h"
-#include "../include/fs.h"
-#include "../include/stat.h"
+#include "../include/core/types.h"
+#include "../include/core/param.h"
+#include "../include/fs/fs.h"
+#include "../include/uapi/stat.h"
 #undef dirent
 #undef stat
 #include <dirent.h>
@@ -730,7 +730,7 @@ check_disk_space(void)
             freeblock, fssize, nmeta, nlog, ninodeblocks, nbitmap + nibitmap);
         fprintf(stderr,
             "  Which knob depends on the image:\n"
-            "    the main root image  -> FSSIZE in include/param.h\n"
+            "    the main root image  -> FSSIZE in include/core/param.h\n"
             "    the ramdisk root     -> RAMDISK_BLOCKS in the Makefile\n"
             "  Before growing it, check whether the content belongs here at all:\n"
             "  --exclude <path> drops a subtree, and --ninodes shrinks the\n"

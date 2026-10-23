@@ -1,22 +1,22 @@
 // AudioEngine: the audio class, and /dev/dsp above it.
 //
-// See include/audio.h for what this is and what it deliberately is not. In
+// See include/dev/audio.h for what this is and what it deliberately is not. In
 // short: a program opens /dev/dsp, says what its samples are, writes them, and
 // stops. Everything here is either the class vtable's thin wrapper or the part
 // of "play this" that is not specific to a chip.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "device.h"
-#include "audio.h"
-#include "proc.h"
-#include "uaccess.h"
-#include "errno.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "dev/device.h"
+#include "dev/audio.h"
+#include "core/proc.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
 
 static struct spinlock audio_lock;
 static int             audio_lock_init;

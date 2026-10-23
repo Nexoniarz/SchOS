@@ -47,17 +47,17 @@
 // in the ones with nothing to do, and a per-socket channel would have to be
 // torn down carefully in close() against callbacks that can still arrive.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "proc.h"
-#include "fs.h"      /* NDIRECT, which file.h's struct inode needs */
-#include "file.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "core/proc.h"
+#include "fs/fs.h"      /* NDIRECT, which file.h's struct inode needs */
+#include "fs/file.h"
 #define _KERNEL_SOCKET_INTERNALS
-#include "socket.h"
-#include "errno.h"
+#include "net/socket.h"
+#include "uapi/errno.h"
 
 #include "lwip/opt.h"
 #include "lwip/tcp.h"

@@ -48,20 +48,20 @@
 // for a bracket to save. Deferral is what makes batching worth anything, and
 // batching is what makes deferral worth anything. Neither pays alone.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "proc.h"   /* myproc() — transaction brackets are per-process */
-#include "fs.h"
-#include "buf.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "core/proc.h"   /* myproc() — transaction brackets are per-process */
+#include "fs/fs.h"
+#include "fs/buf.h"
 
-#include "file.h"   /* SCHFS_DEV, SCHFS_SNAP_DEV */
-#include "errno.h"  /* mounting reports why it failed, not just that it did */
-#include "x86.h"
-#include "fsstat.h"
-#include "blkdev.h"   /* bgetblk */
+#include "fs/file.h"   /* SCHFS_DEV, SCHFS_SNAP_DEV */
+#include "uapi/errno.h"  /* mounting reports why it failed, not just that it did */
+#include "arch/x86.h"
+#include "fs/fsstat.h"
+#include "fs/blkdev.h"   /* bgetblk */
 #include "schfs_int.h"
 
 // How many buffer-cache blocks one filesystem block spans. BSIZE was 1024 when

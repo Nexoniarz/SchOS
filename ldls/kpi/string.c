@@ -13,7 +13,7 @@
 // counter said packets were arriving and DHCP never completed. A crash would
 // have been easier to find.
 
-#include "types.h"
+#include "core/types.h"
 #include "kpi.h"
 
 void *

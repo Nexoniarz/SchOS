@@ -16,12 +16,12 @@
 // if it is the other way round, the reverse. Having both makes a failure say
 // which half broke.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "fb.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "gfx/fb.h"
 
-#include "posix.h"   /* PROT_*, MAP_* -- one definition, shared */
+#include "uapi/posix.h"   /* PROT_*, MAP_* -- one definition, shared */
 
 static void
 puts(const char *s)

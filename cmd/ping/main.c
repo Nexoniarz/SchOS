@@ -17,9 +17,9 @@
 // the IP header and the caller reads and writes the ICMP message alone. See
 // inet_icmp_recv_cb in kernel/net/inet.c.
 
-#include "types.h"
-#include "user.h"
-#include "socket.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "net/socket.h"
 
 #define ICMP_ECHO        8
 #define ICMP_ECHOREPLY   0

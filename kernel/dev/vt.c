@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Virtual terminals. See include/vt.h for why this exists at all; the short
+// Virtual terminals. See include/dev/vt.h for why this exists at all; the short
 // version is that switching needs a backing store, and the console drew
 // straight into the framebuffer.
 //
@@ -11,15 +11,15 @@
 // spreads "am I on screen" through the escape parser, and then a terminal
 // that was switched away mid-sequence comes back wrong.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "posix.h"
-#include "theme.h"
-#include "gfx.h"
-#include "vt.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "uapi/posix.h"
+#include "gfx/theme.h"
+#include "gfx/gfx.h"
+#include "dev/vt.h"
 
 int vt_active = 0;
 

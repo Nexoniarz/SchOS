@@ -8,7 +8,7 @@ metadata:
   modified: 2026-08-08T18:05:13.551Z
 ---
 
-Built 2026-08-08. `include/device.h` + `kernel/dev/device.c`, readable at
+Built 2026-08-08. `include/dev/device.h` + `kernel/dev/device.c`, readable at
 `/proc/devices`. Written up in `docs/architecture/devices.md`. Supersedes the two separate
 arrays in `kernel/drivers/registry.c` as the answer to "what is attached".
 
@@ -35,7 +35,7 @@ break both assumptions** and needs a spinlock plus a reader lock in procfs.
 
 ## The display class
 
-`include/display.h` + ops in `kernel/dev/vga.c`, published on the device by
+`include/gfx/display.h` + ops in `kernel/dev/vga.c`, published on the device by
 `vga_pci_driver.ops`. `struct pci_driver` gained an `ops` field for this —
 **it has to live on the driver, not be set inside probe()**, because
 `pci_bind()` registers the device *after* probe returns.

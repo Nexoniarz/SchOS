@@ -18,12 +18,12 @@
 // either losing them to reparenting or racing the new copy to adopt them --
 // the split-brain failure docs/architecture/init.md rejects the two-init scheme for.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "socket.h"
-#include "schinit.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "net/socket.h"
+#include "uapi/schinit.h"
 
 #define JOBDIR "/etc/schinit"
 
@@ -103,7 +103,7 @@ out(const char *s)
 static int verbose_boot;
 
 // Whether the boot menu was asked for a network debugger. See
-// SCHBOOT_DEBUG_FLAG in include/schboot.h -- the kernel only publishes it, and
+// SCHBOOT_DEBUG_FLAG in include/arch/schboot.h -- the kernel only publishes it, and
 // this is what acts on it, because what it turns on is a job.
 static int debug_boot;
 

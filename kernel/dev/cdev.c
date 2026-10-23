@@ -1,12 +1,12 @@
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "x86.h"
-#include "errno.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "arch/x86.h"
+#include "uapi/errno.h"
 
 extern int consoleread(struct inode*, uint64, char*, int);
 extern int consolewrite(struct inode*, uint64, char*, int);
@@ -203,14 +203,14 @@ struct devsw devsw[] = {
   [8] = { diskread,  diskwrite  },
   // /dev/pci (major 9) -- PCI devices reachable from userspace, for drivers
   // that do not live in the kernel. Registers arrive through mmap and
-  // everything else through ioctl; see include/pciuser.h.
+  // everything else through ioctl; see include/dev/pciuser.h.
   [9] = { pciuser_read, pciuser_write },
   // /dev/dbg (major 10) -- ask the kernel a question. Write a line, read the
-  // answer; see include/dbg.h and docs/architecture/debugging.md.
+  // answer; see include/core/dbg.h and docs/architecture/debugging.md.
   [10] = { dbg_read, dbg_write },
   // /dev/netdev (major 11) -- a process, being a network interface. The
   // reverse of major 9: that hands a device to a process, this lets a process
-  // be one. See include/netuser.h.
+  // be one. See include/net/netuser.h.
   [11] = { netuser_read, netuser_write, netuser_ready },
   // /dev/dsp (major 12) -- UNIX audio, kernel/dev/audio.c. Write PCM to it.
   // The close hook plays out what is still queued: a program that writes a

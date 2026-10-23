@@ -1,11 +1,11 @@
-// The TSS I/O permission bitmap. See include/ioperm.h for why.
+// The TSS I/O permission bitmap. See include/arch/ioperm.h for why.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "mmu.h"
-#include "proc.h"
-#include "ioperm.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "arch/ioperm.h"
 
 // The 64-bit TSS, written out rather than indexed.
 //

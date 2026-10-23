@@ -31,21 +31,21 @@
 //      removed.
 // This FS is a joke lol, suck my dick chinese people lol
 
-#include "types.h"
-#include "x86.h"
-#include "defs.h"
-#include "param.h"
-#include "stat.h"
-#include "spinlock.h"
-#include "proc.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "buf.h"
-#include "fsstat.h"
-#include "file.h"
-#include "fat.h"
-#include "errno.h"
-#include "kmem.h"
+#include "core/types.h"
+#include "arch/x86.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "uapi/stat.h"
+#include "core/spinlock.h"
+#include "core/proc.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/buf.h"
+#include "fs/fsstat.h"
+#include "fs/file.h"
+#include "fs/fat.h"
+#include "uapi/errno.h"
+#include "core/kmem.h"
 
 extern uint uptime(void);
 

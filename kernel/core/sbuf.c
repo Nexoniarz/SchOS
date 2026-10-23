@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The bounded string builder. See include/sbuf.h for what it is and why it
+// The bounded string builder. See include/core/sbuf.h for what it is and why it
 // moved out of kernel/dev/procfs.c.
 
-#include "types.h"
-#include "sbuf.h"
+#include "core/types.h"
+#include "core/sbuf.h"
 
 void
 sb_putc(struct sbuf *sb, char c)

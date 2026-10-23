@@ -9,7 +9,7 @@ metadata:
 ---
 
 Written 2026-08-08 from the OASIS virtio 1.1 specification (chapters 2, 4.1,
-5.7). `include/virtio.h` + `kernel/drivers/virtio_gpu.c`. Worked on the first
+5.7). `include/dev/virtio.h` + `kernel/drivers/virtio_gpu.c`. Worked on the first
 boot.
 
     virtio-gpu: 1280x800, 4000 KB framebuffer, queue 64

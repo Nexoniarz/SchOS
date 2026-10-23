@@ -39,7 +39,7 @@ a second loader is correct exactly when it satisfies it.
 | Framebuffer | `VBE_INFO_ADDR` | address, pitch, width, height, depth |
 | Verbose flag | `BOOT_VERBOSE_FLAG_ADDR` | set by the F8 menu |
 
-The addresses are defined once, in `include/memlayout.h` and `include/schboot.h`.
+The addresses are defined once, in `include/arch/memlayout.h` and `include/arch/schboot.h`.
 The kernel does not care which firmware produced them.
 
 ## The entry point
@@ -50,7 +50,7 @@ triple fault with no console, so the kernel publishes an entry that takes the
 machine as it already is.
 `kernel/arch/x86_64/entry.S` carries a `sch64_header` — magic `SCH64BOO`,
 8-byte aligned within the first 16 KB, followed by a 64-bit physical address —
-found by scanning. `include/schboot.h` holds the magic so loader and kernel
+found by scanning. `include/arch/schboot.h` holds the magic so loader and kernel
 cannot disagree.
 
 The 32-bit multiboot entry is still in `entry.S` and now has no caller: the

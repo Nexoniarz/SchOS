@@ -10,8 +10,8 @@
 #ifndef LWIP_ARCH_CC_H
 #define LWIP_ARCH_CC_H
 
-#include "types.h"
-#include "defs.h"
+#include "core/types.h"
+#include "core/defs.h"
 
 // There is no libc under the kernel, so every header lwIP would normally reach
 // for has to be switched off and its contents supplied here instead. That is

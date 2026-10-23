@@ -22,9 +22,9 @@
 //   host$  nc -u -l -p 9000
 //   guest# nettest -u 10.0.2.2 9000
 
-#include "types.h"
-#include "user.h"
-#include "socket.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "net/socket.h"
 
 static void
 puts_(const char *s)

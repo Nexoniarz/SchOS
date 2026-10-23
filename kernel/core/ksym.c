@@ -14,8 +14,8 @@
 // checks that rather than trusting it, by listing the text symbols of both
 // passes and refusing to build if they differ.
 
-#include "types.h"
-#include "defs.h"
+#include "core/types.h"
+#include "core/defs.h"
 
 // Weak, and the reason is worth stating: the first link pass has no table --
 // it is the input to the program that writes one. An undefined weak symbol

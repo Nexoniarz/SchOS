@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-Built 2026-08-09. `include/ttf.h` + `kernel/dev/ttf.c`, the second `font_ops`
+Built 2026-08-09. `include/gfx/ttf.h` + `kernel/dev/ttf.c`, the second `font_ops`
 provider behind [[schunix-text-rendering]]. Host harness: `tools/ttftest.c` →
 `build/tools/ttftest font.ttf px "text" out.pgm`.
 

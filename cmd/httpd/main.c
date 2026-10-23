@@ -20,12 +20,12 @@
 // **The path check is the only security-relevant code here**, and it is done
 // by rejecting rather than by normalising. See resolve() below.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "stat.h"
-#include "socket.h"
-#include "posix.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/stat.h"
+#include "net/socket.h"
+#include "uapi/posix.h"
 
 #define DEFAULT_PORT 80
 #define DEFAULT_ROOT "/srv"

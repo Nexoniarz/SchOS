@@ -41,7 +41,7 @@
 
 // --- ELF64, the relocatable subset ------------------------------------------
 //
-// include/elf.h has `elfhdr` and `proghdr`, which are the ET_EXEC half. None of
+// include/core/elf.h has `elfhdr` and `proghdr`, which are the ET_EXEC half. None of
 // what a relocatable object needs is there, so it is here.
 
 struct ko_ehdr {

@@ -2,14 +2,14 @@
 // http://www.intel.com/design/chipsets/datashts/29056601.pdf
 // See also picirq.c.
 
-#include "types.h"
-#include "defs.h"
-#include "traps.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "mp.h"
-#include "param.h"
-#include "proc.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "arch/traps.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "arch/mp.h"
+#include "core/param.h"
+#include "core/proc.h"
 
 
 #define REG_ID     0x00  // Register index: ID
@@ -88,7 +88,7 @@ ioapicroute(int irq, int cpunum, int level_low)
 {
   uint lo = T_IRQ0 + irq;
 
-  // A mode from include/irq.h; 1, the PCI case, is what `level_low` meant
+  // A mode from include/core/irq.h; 1, the PCI case, is what `level_low` meant
   // when it was a flag.
   if(level_low == 1 || level_low == 2)
     lo |= INT_LEVEL;

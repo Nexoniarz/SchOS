@@ -32,7 +32,7 @@ clone has no `/etc/passwd` or `/etc/motd` (still an open gap).
 malloc, no printf, no strlen. Static storage and hand-rolled helpers only.
 
 **`getdents64` was exposed for this.** The kernel has had syscall 96/217 since
-the Linux ABI landed, but nothing declared it in `include/user.h` or
+the Linux ABI landed, but nothing declared it in `include/uapi/user.h` or
 `lib/usys.S`, so first-party programs could not list a directory at all. Step
 records by `d_reclen`, never `sizeof`.
 

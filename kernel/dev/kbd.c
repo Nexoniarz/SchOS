@@ -1,16 +1,16 @@
-#include "types.h"
-#include "x86.h"
-#include "defs.h"
-#include "kbd.h"
-#include "posix.h"
-#include "vt.h"   /* NVT -- how many terminals the chords reach */
-#include "input.h"
-#include "keymap.h"
+#include "core/types.h"
+#include "arch/x86.h"
+#include "core/defs.h"
+#include "dev/kbd.h"
+#include "uapi/posix.h"
+#include "dev/vt.h"   /* NVT -- how many terminals the chords reach */
+#include "dev/input.h"
+#include "dev/keymap.h"
 
 // The chord, settable at run time through VT_SETCHORD.
 //
 // AltGr+F1..F6 by default. Every other candidate is taken by the host, by
-// applications, or by the keyboard layout -- see include/kbd.h -- and AltGr
+// applications, or by the keyboard layout -- see include/dev/kbd.h -- and AltGr
 // with a function key is taken by none of the three: a Polish layout wants
 // AltGr+*letter*, which still reaches the shell untouched, and no window
 // manager binds AltGr with an F-key.
@@ -172,4 +172,4 @@ kbdintr(void)
 // match, and the only symptom would be a key that does nothing.
 _Static_assert(VTC_SHIFT == SHIFT && VTC_CTRL == CTL &&
                VTC_ALT   == ALT   && VTC_RALT == RALT,
-               "include/posix.h VTC_* must mirror include/kbd.h modifiers");
+               "include/uapi/posix.h VTC_* must mirror include/dev/kbd.h modifiers");

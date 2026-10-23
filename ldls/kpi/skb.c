@@ -12,9 +12,9 @@
 // from head**, not pointers. Treating them as pointers produces something that
 // works for small packets on a lucky allocation and then does not.
 
-#include "types.h"
-#include "user.h"
-#include "posix.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/posix.h"
 #include "kpi.h"
 
 // Room in front of the data for headers a stack might push. Linux reserves

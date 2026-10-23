@@ -4,7 +4,7 @@
 Why this exists rather than a PNG decoder in the kernel: the boot logo is one
 fixed image that changes about never, so decoding it at runtime would mean
 carrying an inflate implementation in the kernel forever to answer a question
-that is already known at build time. Precedent is include/font.h, which is the
+that is already known at build time. Precedent is include/gfx/font.h, which is the
 same trade for the same reason.
 
 Output is an 8-bit coverage mask, not colour. The logo is a single-colour
@@ -13,7 +13,7 @@ is ink -- which lets the kernel composite it in whatever the theme's accent
 happens to be, anti-aliased, at one byte per pixel. Storing RGB would be four
 times the size and would hardcode a colour into the kernel image.
 
-    python3 tools/python/mklogo.py docs/branding/shift-mask.png include/logo.h 128
+    python3 tools/python/mklogo.py docs/branding/shift-mask.png include/gfx/logo.h 128
 """
 
 import sys, zlib, struct
@@ -161,7 +161,7 @@ def main():
         f.write('//\n')
         f.write('// An ink-coverage mask, not colour: 0 is background and full scale is\n')
         f.write('// solid logo. Whoever draws it picks the colour, so the palette stays in\n')
-        f.write('// include/theme.h and can change without regenerating anything.\n')
+        f.write('// include/gfx/theme.h and can change without regenerating anything.\n')
         f.write('//\n')
         f.write('// Two pixels per byte, high nibble first. Included by boot/stage2main.c\n')
         f.write('// as well as kernel/dev/vga.c, and stage2 must fit below the 0x10000\n')

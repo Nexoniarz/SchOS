@@ -17,12 +17,12 @@
 // mid-update) so reading it on every gettimeofday would be absurd; and `ticks`
 // is a perfectly good interval clock once it has something to count from.
 
-#include "types.h"
-#include "defs.h"
-#include "x86.h"
-#include "date.h"
-#include "param.h"
-#include "spinlock.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "arch/x86.h"
+#include "core/date.h"
+#include "core/param.h"
+#include "core/spinlock.h"
 
 extern uint ticks;
 

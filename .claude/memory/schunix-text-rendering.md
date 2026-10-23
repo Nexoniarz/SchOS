@@ -8,7 +8,7 @@ metadata:
   modified: 2026-08-08T22:45:34.934Z
 ---
 
-Built 2026-08-09. `include/text.h` + `kernel/dev/text.c`. Nexoniarz: "using ANSI
+Built 2026-08-09. `include/gfx/text.h` + `kernel/dev/text.c`. Nexoniarz: "using ANSI
 fonts in 2026 is a not funny joke."
 
 **The font was never the problem — the grid was.** The console indexes
@@ -44,7 +44,7 @@ a useful side-by-side.
 
 ## Traps hit
 
-- `include/font.h` **defines** `font_data` rather than declaring it, so
+- `include/gfx/font.h` **defines** `font_data` rather than declaring it, so
   including it from a second file duplicates the symbol under `-fno-common`.
   text.c declares `extern unsigned char font_data[256][16];` instead; the header
   is generated data and is better left alone.

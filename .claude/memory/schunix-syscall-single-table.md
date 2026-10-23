@@ -17,7 +17,7 @@ SYSCALL_ALIAS(linux_nr, name)        // extra Linux number -> existing handler
 
 and implemented as `SYSCALL_DEFINE(name) { ... }` in a `kernel/sys/sys_*.c`.
 
-Generated from that one line: the `SYS_*` enum (`include/syscall.h`), the
+Generated from that one line: the `SYS_*` enum (`include/core/syscall.h`), the
 dispatch table (`kernel/sys/syscall.c`), and the Linux ABI translation map
 (`kernel/sys/linux_abi.c`).
 

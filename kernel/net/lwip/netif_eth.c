@@ -7,18 +7,18 @@
 // driver, and this file knows only that a network device can transmit a frame,
 // receive a frame and state its MAC address. It was `netif_e1000.c` and called
 // `e1000_transmit` directly, which meant the second NIC driver would have
-// arrived with a second near-identical copy of this file. See include/netdev.h.
+// arrived with a second near-identical copy of this file. See include/dev/netdev.h.
 //
 // One netif per bound interface, up to NETIF_MAX. Two NICs is an ordinary
 // machine -- a laptop with Ethernet and the virtual one QEMU adds is already
 // two -- and the limit exists only because a fixed array is simpler than
 // allocation for something enumerated once at boot.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "device.h"
-#include "netdev.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "dev/device.h"
+#include "dev/netdev.h"
 
 #include "lwip/opt.h"
 #include "lwip/netif.h"

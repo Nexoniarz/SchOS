@@ -15,7 +15,8 @@ schos/
 ├─ boot/          uefi/ the PE/COFF loader (splash, F8 menu, kernel load),
 │                 common/ the UI it shares. UEFI only -- there is no BIOS path.
 ├─ kernel/        The kernel, by subsystem: arch/ core/ dev/ fs/ proc/ sys/
-├─ include/       Headers shared by kernel, userland, and tools/mkfs
+├─ include/       Headers shared by kernel, userland, and tools/mkfs, by
+│                 subsystem -- see "include/" below
 ├─ lib/           First-party userland runtime: _start glue, syscall stubs,
 │                 the initcode blob embedded in the kernel, user.ld
 ├─ cmd/           First-party programs — one directory per program:
@@ -56,6 +57,32 @@ schos/
 │                 guides/      how to work   history/ why it's like this
 └─ build/         ALL generated output (see below)
 ```
+
+## include/
+
+One folder per subsystem, and every include names it: `#include
+"core/proc.h"`, not `"proc.h"`. The compiler is given `-I./include` and
+nothing deeper, so the folder is the only way to reach a header and the
+include line says where to find it.
+
+| folder  | what is in it |
+|---------|---------------|
+| `arch/` | the x86-64 machine: `mmu.h`, `x86.h`, `traps.h`, `memlayout.h`, `mp.h`, `ioperm.h`, `vmap.h`, `asm.h`, and `schboot.h`, the loader's handoff block |
+| `core/` | the kernel proper: `types.h`, `param.h`, `defs.h`, `proc.h`, the locks, `kmem.h`, `dma.h`, `irq.h`, `klog.h`, `dbg.h`, `sbuf.h`, `syscall.h`, `uaccess.h`, `hwinfo.h`, `elf.h`, `date.h` |
+| `fs/`   | the VFS and what is under it: `fs.h`, `file.h`, `buf.h`, `blkdev.h`, `schfs.h`, `fat.h`, `fsstat.h` |
+| `dev/`  | devices and buses: `device.h`, `pci.h`, `pciuser.h`, `usb.h`, `virtio.h`, `acpi.h`, `input.h`, `kbd.h`, `keymap.h`, `vt.h`, `audio.h`, `netdev.h` |
+| `gfx/`  | pixels: `display.h`, `fb.h`, `gfx.h`, `font.h`, `text.h`, `ttf.h`, `theme.h`, `logo.h` (generated), `qr.h` |
+| `net/`  | `socket.h`, `netuser.h` |
+| `uapi/` | what userland is built against: `user.h`, `posix.h`, `errno.h`, `stat.h`, `fcntl.h`, `schinit.h` |
+| `ldls/` | the Linux driver layer's headers |
+
+A side effect worth having: `errno.h`, `stat.h` and `fcntl.h` are no longer
+at the top of `include/`, so a host tool built with `-I./include` gets the
+system's versions of them rather than ours.
+
+`tools/fix-includes.py` rewrites a bare `#include "proc.h"` to the folder the
+header is in, reading the folders from the tree. Run it with `--modified` on
+code written before the split, or after moving a header.
 
 ## build/
 

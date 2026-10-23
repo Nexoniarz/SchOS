@@ -3,7 +3,7 @@
   <desc>SAME GEOMETRY AS "shift.svg". Only the fills differ, and they are
   greys because they are not colours: tools/python/mklogo.py reads ink as
   (255 - luminance) * alpha, so what is stored is coverage. The kernel then
-  composites that coverage in whatever include/theme.h says the accent is.
+  composites that coverage in whatever include/gfx/theme.h says the accent is.
 
   The greys run DARK AT THE TOP because the relationship inverts: darkest here
   is most ink, which the kernel draws brightest. Copying the violet fills from

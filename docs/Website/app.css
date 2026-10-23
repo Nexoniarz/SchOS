@@ -9,7 +9,7 @@
    answer is to add one rather than to work around it.
 
    The one exception is `--nv-brand`, which is declared in the pages: it is
-   SCH_ACCENT from include/theme.h, and it is an input to the system rather
+   SCH_ACCENT from include/gfx/theme.h, and it is an input to the system rather
    than a restatement of it.
    ========================================================================== */
 

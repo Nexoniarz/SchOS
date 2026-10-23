@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// /dev/dbg -- asking the kernel a question. See include/dbg.h.
+// /dev/dbg -- asking the kernel a question. See include/core/dbg.h.
 //
 // The device is a conversation: write a line, read the answer.
 //
@@ -17,18 +17,18 @@
 // other's. Making it per-open would mean a struct file hook for something that
 // has exactly one user.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "errno.h"
-#include "sbuf.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "dbg.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "uapi/errno.h"
+#include "core/sbuf.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/dbg.h"
 
 #define NVIEW    24
 #define DBGBUF   (16 * 1024)

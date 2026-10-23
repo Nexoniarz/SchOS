@@ -27,16 +27,16 @@
 // has moved. Worst case a watchpoint takes one tick to cover a CPU, and the
 // cost when nothing has changed is one comparison per tick.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "x86.h"
-#include "proc.h"
-#include "traps.h"
-#include "sbuf.h"
-#include "dbg.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "arch/x86.h"
+#include "core/proc.h"
+#include "arch/traps.h"
+#include "core/sbuf.h"
+#include "core/dbg.h"
 
 #define NWATCH 4                 // DR0..DR3, and there are no more
 

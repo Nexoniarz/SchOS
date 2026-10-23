@@ -1,26 +1,26 @@
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "stat.h"
-#include "mmu.h"
-#include "memlayout.h"
-#include "proc.h"
-#include "fs.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "file.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "syscall.h"
-#include "uaccess.h"
-#include "errno.h"
-#include "schfs.h"      /* SCHFS_BLKSIZE, SCHFS_NAME_MAX — statfs reports them */
-#include "gfx.h"        /* gfx_cols/gfx_rows — TIOCGWINSZ reports them */
-#include "vt.h"         /* the terminals the TIOC and VT_ ioctls act on */
-#include "pciuser.h"
-#include "keymap.h"    /* KB_*LAYOUT — the keyboard layout catalogue */
-#include "netuser.h"
-#include "fat.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "uapi/stat.h"
+#include "arch/mmu.h"
+#include "arch/memlayout.h"
+#include "core/proc.h"
+#include "fs/fs.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/file.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "core/syscall.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
+#include "fs/schfs.h"      /* SCHFS_BLKSIZE, SCHFS_NAME_MAX — statfs reports them */
+#include "gfx/gfx.h"        /* gfx_cols/gfx_rows — TIOCGWINSZ reports them */
+#include "dev/vt.h"         /* the terminals the TIOC and VT_ ioctls act on */
+#include "dev/pciuser.h"
+#include "dev/keymap.h"    /* KB_*LAYOUT — the keyboard layout catalogue */
+#include "net/netuser.h"
+#include "fs/fat.h"
 
 // -----------------------------------------------------------------------
 // Linux-ABI-compatible struct stat (x86_64 "struct stat" from
@@ -1548,7 +1548,7 @@ addr_t sys_ioctl(void)
         return 0;
     }
     // Which chord the kernel switches on. SchOS's own ioctl -- see the long
-    // comment in include/kbd.h for why this has to be settable at all.
+    // comment in include/dev/kbd.h for why this has to be settable at all.
     if (request == VT_SETCHORD) {
         struct vt_chord *c = (struct vt_chord*)user_ptr(argp, sizeof(*c));
         if (!c) return -EFAULT;

@@ -40,6 +40,6 @@ driver in brackets (`[-]` when unclaimed). Under QEMU's default i440fx it
 should show six devices; `tools/bootcheck.ps1` asserts on the host bridge and
 the IDE controller by ID, and on `[vga]` having bound.
 
-`inl`/`outl` were added to include/x86.h for this — config space is only
+`inl`/`outl` were added to include/arch/x86.h for this — config space is only
 reachable in dwords, so `pci_read16`/`pci_read8` shift and mask the containing
 dword rather than doing a narrower bus cycle.

@@ -44,16 +44,16 @@
 // register, and arming one is a fine thing for a debugger to do and not a thing
 // for a stranger on a socket to do. The refusal is in the kernel, driven by the
 // view's own registration, so it cannot be got round from here and does not go
-// stale when a new view is added. See include/dbg.h.
+// stale when a new view is added. See include/core/dbg.h.
 //
 // One connection at a time, because /dev/dbg holds one answer at a time: two
 // clients would read each other's. A second caller waits rather than
 // interleaving.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "socket.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "net/socket.h"
 
 #define DEFAULT_PORT 4444
 

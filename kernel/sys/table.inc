@@ -10,7 +10,7 @@
 //   2. Write the body with SYSCALL_DEFINE(<name>) in a kernel/sys/sys_*.c.
 //
 // Everything else is generated from this file: the SYS_* constants
-// (include/syscall.h), the dispatch table (kernel/sys/syscall.c), and the
+// (include/core/syscall.h), the dispatch table (kernel/sys/syscall.c), and the
 // Linux ABI translation map (kernel/sys/linux_abi.c). The Linux number used
 // to live in a second hand-maintained table in linux_abi.c; it does not any
 // more, so a syscall can no longer be half-registered.

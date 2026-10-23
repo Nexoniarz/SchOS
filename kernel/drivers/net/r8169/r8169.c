@@ -20,21 +20,21 @@
 // is Linux's: this is a descriptor-ring driver in the same shape as the e1000
 // beside it, because that is the shape this kernel's netdev class wants.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "x86.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "pci.h"
-#include "device.h"
-#include "netdev.h"
-#include "dma.h"
-#include "irq.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/x86.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "dev/pci.h"
+#include "dev/device.h"
+#include "dev/netdev.h"
+#include "core/dma.h"
+#include "core/irq.h"
 
 // --- registers --------------------------------------------------------------
 

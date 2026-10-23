@@ -18,11 +18,11 @@
 //                      like from the kernel's side, and the case that used to
 //                      leave a level-triggered line asserted with no handler
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "pciuser.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "dev/pciuser.h"
 
 static void
 puts(const char *s)

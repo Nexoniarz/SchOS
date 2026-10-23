@@ -24,10 +24,10 @@ deleting the loader's copy.
 
 **Pipeline:** `tools/mklogo.py` (host Python, has its own PNG inflate +
 un-filter) crops to the mark, box-downscales, normalises to full strength, packs
-to a 4-bit coverage mask, and writes `include/logo.h`. Run `make logo` — it is
-*not* a build dependency, and `include/logo.h` is committed, on the same
-reasoning as `include/font.h`. The mask is coverage, not colour, so the palette
-stays in [[schunix-console-tty]]'s `include/theme.h`; the loader composites it in
+to a 4-bit coverage mask, and writes `include/gfx/logo.h`. Run `make logo` — it is
+*not* a build dependency, and `include/gfx/logo.h` is committed, on the same
+reasoning as `include/gfx/font.h`. The mask is coverage, not colour, so the palette
+stays in [[schunix-console-tty]]'s `include/gfx/theme.h`; the loader composites it in
 `SCH_FG` because the source art is a silver gradient and the accent is reserved
 for the one rule. 4 bits rather than 8 because the header is included by the
 *bootloader*, where size is a boot constraint.

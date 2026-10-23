@@ -108,7 +108,7 @@ one per-CPU block and everything that changes per CPU belongs in it.
 > calls. But `%fs` here is per *CPU*, and a kernel thread changes CPU at every
 > `sched()`. So the assumption is false for exactly the variables that most need
 > to be right, and the failure is a null dereference deep in the scheduler on any
-> machine with more than one core. `include/proc.h` carries the disassembly that
+> machine with more than one core. `include/core/proc.h` carries the disassembly that
 > proves it.
 
 ## Memory
@@ -119,7 +119,7 @@ no buddy system, no zones, no page-frame database.
 
 ### Small objects
 
-`kernel/core/kmem.c`, `include/kmem.h`. A slab is one page from `kalloc()` with
+`kernel/core/kmem.c`, `include/core/kmem.h`. A slab is one page from `kalloc()` with
 a header at the front and objects packed after it; free objects hold the free
 list in their own first eight bytes.
 
@@ -196,7 +196,7 @@ contiguous multi-page allocator, which is a separate thing and is not written.
 
 ## Processes
 
-`struct proc` in [`include/proc.h`](../../include/proc.h). A fixed table of
+`struct proc` in [`include/core/proc.h`](../../include/proc.h). A fixed table of
 `NPROC` entries, allocated by linear scan.
 
 **The field order at the top of the struct is fixed by assembly.** `trapasm.S`

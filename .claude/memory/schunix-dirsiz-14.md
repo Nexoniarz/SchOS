@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-Found 2026-08-09 while staging fonts. `DIRSIZ` in `include/fs.h` is **14**, an
+Found 2026-08-09 while staging fonts. `DIRSIZ` in `include/fs/fs.h` is **14**, an
 xv6 inheritance, and the v1 filesystem truncates to it **silently**.
 
 `JetBrainsMono-Regular.ttf` was stored as `JetBrainsMono-`. Two consequences,
@@ -30,7 +30,7 @@ of every directory.
 
 DIRSIZ 30 makes `struct dirent` exactly **32 bytes**, so a 256-byte bucket holds
 **8** slots instead of 16 and **every byte offset in the layout is unchanged**.
-`DIRENT_BUCKET_BYTES` in `include/fs.h` is now the constant the maths is written
+`DIRENT_BUCKET_BYTES` in `include/fs/fs.h` is now the constant the maths is written
 against; `kernel/fs/fs.c` and `tools/mkfs.c` both use it instead of
 `16 * sizeof(struct dirent)`. Cost: more overflow use in heavily collided
 directories.

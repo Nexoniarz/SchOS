@@ -3,7 +3,7 @@
 // What it provides the rest of the system is a struct netdev_ops and nothing
 // else: a station address, a transmit path and a receive ring. It does not
 // know that lwIP exists, and lwIP does not know that it does -- see
-// include/netdev.h for why that boundary is where it is. Adding a second NIC
+// include/dev/netdev.h for why that boundary is where it is. Adding a second NIC
 // means writing another driver that fills in the same four function pointers,
 // and touching no file outside its own directory.
 //
@@ -13,21 +13,21 @@
 // receiver whose ring base is still zero makes the device DMA into physical
 // address 0, which on this kernel is the boot page table.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "x86.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "mmu.h"
-#include "memlayout.h"
-#include "pci.h"
-#include "device.h"
-#include "netdev.h"
-#include "dma.h"
-#include "irq.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/x86.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "arch/mmu.h"
+#include "arch/memlayout.h"
+#include "dev/pci.h"
+#include "dev/device.h"
+#include "dev/netdev.h"
+#include "core/dma.h"
+#include "core/irq.h"
 #include "e1000.h"
 
 struct e1000 {
@@ -477,7 +477,7 @@ e1000_release(struct pci_dev *d)
 }
 
 // Hang the instance on the device the bus has just published. See the comment
-// on `attached` in include/pci.h for why this cannot happen inside probe().
+// on `attached` in include/dev/pci.h for why this cannot happen inside probe().
 static void
 e1000_attached(struct pci_dev *d, struct device *dev)
 {

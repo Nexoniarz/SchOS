@@ -20,7 +20,7 @@ hand-maintained:
 
 | Generated | Where |
 |---|---|
-| The `SYS_*` constants | `include/syscall.h` |
+| The `SYS_*` constants | `include/core/syscall.h` |
 | The dispatch table | `kernel/sys/syscall.c` |
 | The Linux translation map | `kernel/sys/linux_abi.c` |
 

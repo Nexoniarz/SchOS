@@ -11,8 +11,8 @@
 // The map is now generated from kernel/sys/table.inc, which carries the Linux
 // number alongside the native one. There is nothing to hand-edit here.
 
-#include "types.h"
-#include "syscall.h"
+#include "core/types.h"
+#include "core/syscall.h"
 
 #define LINUX_NSYSCALL NSYSCALLS
 

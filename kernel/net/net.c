@@ -10,7 +10,7 @@
 // register -- and this thread polls.
 //
 // Nothing here names a driver. Interfaces come from the netdev class
-// (include/netdev.h): every bound network device is attached, and a machine
+// (include/dev/netdev.h): every bound network device is attached, and a machine
 // with two NICs gets two interfaces without a line changing in this file.
 //
 // Polling costs a wakeup every few milliseconds when the link is idle. The
@@ -18,14 +18,14 @@
 // later; it is deliberately not the first version, because a receive path that
 // is woken from an interrupt is much harder to debug than one that is asked.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "proc.h"
-#include "device.h"
-#include "netdev.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "core/proc.h"
+#include "dev/device.h"
+#include "dev/netdev.h"
 
 #include "lwip/opt.h"
 #include "lwip/init.h"

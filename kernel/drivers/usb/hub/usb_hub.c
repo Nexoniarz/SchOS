@@ -15,12 +15,12 @@
 // translator rather than against the device. So this driver's real job is
 // less "operate the hub" than "tell the controller what shape the tree is".
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "dma.h"
-#include "usb.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/dma.h"
+#include "dev/usb.h"
 
 #define MAX_PORTS 15            // per hub; more than any real bus hub has
 #define NHUB      8

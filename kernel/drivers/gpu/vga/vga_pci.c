@@ -17,16 +17,16 @@
 // shown up first on hardware where the guess was wrong, and until now there
 // was nothing in the kernel capable of noticing it.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "x86.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "pci.h"
-#include "display.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/x86.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "dev/pci.h"
+#include "gfx/display.h"
 
 // The framebuffer lives in the first memory BAR big enough to hold a screen.
 // Display controllers commonly expose two apertures -- the framebuffer and a

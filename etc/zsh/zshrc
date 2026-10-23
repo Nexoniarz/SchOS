@@ -104,7 +104,7 @@ zstyle ':completion:*:descriptions' format '%F{244}%d%f'
 # ---------------------------------------------------------------------------
 # Prompt
 # ---------------------------------------------------------------------------
-# The accent violet from include/theme.h, which is 99 in the 256-colour cube
+# The accent violet from include/gfx/theme.h, which is 99 in the 256-colour cube
 # and falls back to magenta on the 8-colour console. The last-status marker is
 # the only thing here that ever turns red -- same rule as the rest of the
 # system: normal states are calm, only failure is loud.

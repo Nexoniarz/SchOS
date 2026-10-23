@@ -13,7 +13,7 @@
 // programmer expects and getting it backwards produces something that almost
 // works: Linux's writes take the **value first** and the address second.
 
-#include "types.h"
+#include "core/types.h"
 #include "kpi.h"
 
 // Every access is checked against the mapping `pci_iomap` returned.

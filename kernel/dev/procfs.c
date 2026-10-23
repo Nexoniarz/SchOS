@@ -15,33 +15,33 @@
 // kernel/fs/procfs.c; this file only generates the *content* of the global
 // files. `ps` and `top` work through the former.
 
-#include "types.h"
-#include "defs.h"
-#include "klog.h"
-#include "irq.h"
-#include "x86.h"
-#include "device.h"
-#include "display.h"
-#include "netdev.h"
-#include "param.h"
-#include "memlayout.h"
-#include "hwinfo.h"
-#include "mmu.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "buf.h"
-#include "file.h"
-#include "proc.h"
-#include "uaccess.h"
-#include "errno.h"
-#include "fsstat.h"
-#include "schfs.h"
-#include "sbuf.h"
-#include "kmem.h"
-#include "dbg.h"
-#include "blkdev.h"
-#include "fat.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/klog.h"
+#include "core/irq.h"
+#include "arch/x86.h"
+#include "dev/device.h"
+#include "gfx/display.h"
+#include "dev/netdev.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "core/hwinfo.h"
+#include "arch/mmu.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/buf.h"
+#include "fs/file.h"
+#include "core/proc.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
+#include "fs/fsstat.h"
+#include "fs/schfs.h"
+#include "core/sbuf.h"
+#include "core/kmem.h"
+#include "core/dbg.h"
+#include "fs/blkdev.h"
+#include "fs/fat.h"
 
 // Every generated file is rendered whole into one buffer and then sliced, so
 // this is the largest any of them can be. It was 2048, which a 24-processor
@@ -73,7 +73,7 @@ proc_genbuf_put(void)
 }
 
 // The formatting helpers these files are built out of now live in
-// include/sbuf.h, because the debugger's introspection registry needs exactly
+// include/core/sbuf.h, because the debugger's introspection registry needs exactly
 // the same thing and two copies would have drifted. See docs/architecture/debugging.md.
 
 // --- the files -------------------------------------------------------------

@@ -17,14 +17,14 @@
 // in the descriptor is stepped over. A boot mouse whose descriptor makes no
 // sense is still driven, in boot protocol, as before.
 
-#include "types.h"
-#include "defs.h"
-#include "gfx.h"
-#include "param.h"
-#include "spinlock.h"
-#include "dma.h"
-#include "usb.h"
-#include "input.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "gfx/gfx.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/dma.h"
+#include "dev/usb.h"
+#include "dev/input.h"
 
 #define NHID 8
 

@@ -17,9 +17,9 @@
 //     schmode 1024 768     set it
 //     schmode 1024x768     the same
 
-#include "types.h"
-#include "user.h"
-#include "socket.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "net/socket.h"
 
 #define VGPUD_SOCKET "/run/vgpud"
 

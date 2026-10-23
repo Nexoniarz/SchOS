@@ -12,12 +12,12 @@
 // use -- and leaves the result in low memory. stage2main.c already parses it to
 // print detected RAM on the splash. The kernel simply never read it.
 
-#include "types.h"
-#include "defs.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "dma.h"   // DMA_ARENA_BYTES: the top of PHYSTOP must be able to hold it
-#include "hwinfo.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/dma.h"   // DMA_ARENA_BYTES: the top of PHYSTOP must be able to hold it
+#include "core/hwinfo.h"
 
 // Set before kinit1() and never again. Starts at the old constant so that a
 // crash between entry and e820_init() behaves the way it always did rather
@@ -29,13 +29,13 @@ uint64 phystop = PHYSTOP_FALLBACK;
 // map and all a 32-bit device can reach.
 uint64 lowtop = PHYSTOP_FALLBACK;
 
-#include "schboot.h"   /* the hand-off block */
+#include "arch/schboot.h"   /* the hand-off block */
 
 #define E820_USABLE     1
 #define E820_MAXENTRIES SCHBOOT_E820_MAX
 
 // Every usable region, page aligned inwards and clipped to PHYSTOP_MAX.
-// kinit1() frees these; see include/memlayout.h for why a list and not just a
+// kinit1() frees these; see include/arch/memlayout.h for why a list and not just a
 // top address.
 struct memregion mem_usable[MEMREGION_MAX];
 int nmem_usable;

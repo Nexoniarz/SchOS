@@ -1,4 +1,4 @@
-// Keyboard layouts. See include/keymap.h for the interface and its limits.
+// Keyboard layouts. See include/dev/keymap.h for the interface and its limits.
 //
 // Every table is indexed by set-1 scancode, with the E0-prefixed keys folded
 // into 0x80..0xFF by kbd.c before the lookup -- the same numbering the single
@@ -9,10 +9,10 @@
 // exists: `ą` is U+0105 and does not fit in a byte, and a Polish layout that
 // cannot type `ą` is not one.
 
-#include "types.h"
-#include "defs.h"
-#include "kbd.h"
-#include "keymap.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "dev/kbd.h"
+#include "dev/keymap.h"
 
 // Shared by every layout that does not move the navigation block, which is
 // all of them -- the arrow keys are not a national matter. Merged into each
@@ -101,7 +101,7 @@ static const uint32 pl_shiftaltgr[256] = {
 // keyboard does not have at all -- carries < > |.
 //
 // The acute (0x0D) and circumflex (0x29) keys are dead on a real German
-// layout. Here they type the accent on its own. See include/keymap.h.
+// layout. Here they type the accent on its own. See include/dev/keymap.h.
 
 static const uint32 de_plain[256] = {
   NO,   0x1B, '1',  '2',  '3',  '4',  '5',  '6',  // 0x00

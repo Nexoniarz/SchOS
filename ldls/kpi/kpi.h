@@ -16,7 +16,7 @@
 // Organised under Linux's own header names so it is navigable: a reader who
 // knows where `pci_iomap` lives in Linux knows where it is here.
 
-#include "types.h"
+#include "core/types.h"
 
 // One entry per symbol LDLS can answer. The loader consults this before
 // falling back to a logging stub, so an unimplemented symbol still reports

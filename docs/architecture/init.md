@@ -61,7 +61,7 @@ one's bug.
 
 ### The protocol
 
-`include/schinit.h`. **Every message is exactly one struct**, and PID 1 reads
+`include/uapi/schinit.h`. **Every message is exactly one struct**, and PID 1 reads
 `sizeof(struct)` or nothing: no length prefix to get wrong, no partial-message
 state machine, and no allocation in the process that must not fail. The socket is
 a `socketpair` inherited as fd 3.

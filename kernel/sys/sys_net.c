@@ -11,21 +11,21 @@
 // EAFNOSUPPORT rather than EINVAL, because a program that probes for IPv6 and
 // falls back to IPv4 needs to tell "not here" from "you passed nonsense".
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "mmu.h"
-#include "proc.h"
-#include "fs.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "stat.h"
-#include "file.h"
-#include "posix.h"
-#include "syscall.h"
-#include "uaccess.h"
-#include "errno.h"
-#include "socket.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "fs/fs.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "uapi/stat.h"
+#include "fs/file.h"
+#include "uapi/posix.h"
+#include "core/syscall.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
+#include "net/socket.h"
 
 // Pull the sun_path out of a user `struct sockaddr_un`, NUL-terminated.
 //

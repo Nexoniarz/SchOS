@@ -1,17 +1,17 @@
 // Intel 8250 serial port (UART).
 
-#include "types.h"
-#include "defs.h"
-#include "irq.h"
-#include "param.h"
-#include "traps.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "mmu.h"
-#include "proc.h"
-#include "x86.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/irq.h"
+#include "core/param.h"
+#include "arch/traps.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "arch/x86.h"
 
 #define COM1    0x3f8
 

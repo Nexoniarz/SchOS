@@ -2,14 +2,14 @@
 // Search memory for MP description structures.
 // http://developer.intel.com/design/pentium/datashts/24201606.pdf
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mp.h"
-#include "x86.h"
-#include "mmu.h"
-#include "proc.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mp.h"
+#include "arch/x86.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
 
 struct cpu cpus[NCPU];
 // Processors the firmware says exist.

@@ -5,22 +5,22 @@
 // library, and the text console -- and only the first is a driver. The other
 // two are now kernel/dev/gfx.c and do not name any driver at all, so the crash
 // screen and the console draw on whatever hardware is bound rather than on
-// this one by name. See include/gfx.h.
+// this one by name. See include/gfx/gfx.h.
 //
 // What stays here is everything that knows *where the pixels are*: the mode the
 // loader programmed and handed over in the boot block, the aperture it lives
 // in, and the display class vtable that presents all of it as one of possibly
 // several displays.
 
-#include "types.h"
-#include "x86.h"
-#include "memlayout.h"
-#include "defs.h"
-#include "device.h"
-#include "display.h"
-#include "gfx.h"
-#include "dma.h"
-#include "schboot.h"   /* the hand-off block */
+#include "core/types.h"
+#include "arch/x86.h"
+#include "arch/memlayout.h"
+#include "core/defs.h"
+#include "dev/device.h"
+#include "gfx/display.h"
+#include "gfx/gfx.h"
+#include "core/dma.h"
+#include "arch/schboot.h"   /* the hand-off block */
 
 static volatile uchar *fb;
 // Physical base of the linear framebuffer, as reported by VBE. Everything that
@@ -115,7 +115,7 @@ vga_fb_init(uint64 phys_addr)
 
 // --- display class implementation ------------------------------------------
 //
-// See include/display.h. The VBE framebuffer presenting itself as a generic
+// See include/gfx/display.h. The VBE framebuffer presenting itself as a generic
 // display, so a compositor is written against the class rather than against
 // this file.
 

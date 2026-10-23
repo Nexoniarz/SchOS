@@ -1,4 +1,4 @@
-// Small-object allocation. See include/kmem.h for what this is for.
+// Small-object allocation. See include/core/kmem.h for what this is for.
 //
 // A slab is one page from kalloc(), with a header at the front and objects
 // packed after it. Free objects hold the free list in their own first eight
@@ -35,15 +35,15 @@ static void acquire(struct spinlock *l) { (void)l; }
 static void release(struct spinlock *l) { (void)l; }
 #define PGROUNDDOWN(a) (((uint64)(a)) & ~((uint64)PGSIZE - 1))
 #else
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "mmu.h"
-#include "spinlock.h"
-#include "sbuf.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/mmu.h"
+#include "core/spinlock.h"
+#include "core/sbuf.h"
 #endif
 
-#include "kmem.h"
+#include "core/kmem.h"
 
 // Objects are 16-byte aligned. Eight would be enough for the free list, but
 // sixteen is what the ABI wants for anything that might hold a long double or

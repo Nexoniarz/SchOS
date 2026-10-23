@@ -11,19 +11,19 @@
 // what makes the device inspectable from a shell, which is worth a great deal
 // while there is no GUI yet to inspect it with.
 
-#include "types.h"
-#include "defs.h"
-#include "gfx.h"
-#include "param.h"
-#include "mmu.h"
-#include "proc.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "fb.h"
-#include "uaccess.h"
-#include "errno.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "gfx/gfx.h"
+#include "core/param.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "gfx/fb.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
 
 // Describe one colour channel. A channel that does not exist gets length 0,
 // which is how callers are supposed to detect "no alpha" rather than by

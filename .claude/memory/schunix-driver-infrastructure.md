@@ -11,7 +11,7 @@ metadata:
 **Built 2026-08-04**, before USB, because xHCI, any NIC and virtio-gpu all
 need the same three things and none of them existed.
 
-- **`kernel/dev/irq.c` + `include/irq.h`** — `irq_register(irq, fn, arg,
+- **`kernel/dev/irq.c` + `include/core/irq.h`** — `irq_register(irq, fn, arg,
   name, level_low)`. `trap.c` used to be a switch listing every interrupt by
   name, which cannot work for a PCI device: its line comes out of config
   space at probe time, so there is no constant to write a `case` label for.
@@ -19,7 +19,7 @@ need the same three things and none of them existed.
   handler must recognise that its own device is idle and return.
   Registration publishes an entry then bumps `n` with a barrier, so dispatch
   needs no lock. `/proc/interrupts` (minor 12) shows counts and trigger mode.
-- **`kernel/core/dma.c` + `include/dma.h`** — `dma_alloc(size, align)` /
+- **`kernel/core/dma.c` + `include/core/dma.h`** — `dma_alloc(size, align)` /
   `dma_free(p, size)` (Linux's contract: caller remembers the size). Carved
   off the top of physical memory in `main.c` *before* `kinit1`, because
   kalloc's free list makes no contiguity promise. x86 PCI is cache coherent

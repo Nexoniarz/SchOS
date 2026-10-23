@@ -27,7 +27,7 @@ Linux's drivers are GPL-2.0-only and are not — see
 
 ## What the spec gives you for free
 
-Everything in [`include/usb.h`](../../include/usb.h) comes from USB 2.0
+Everything in [`include/dev/usb.h`](../../include/usb.h) comes from USB 2.0
 chapter 9, which every device implements regardless of speed, class or vendor.
 
 **That is what makes enumeration possible at all:** before you know anything

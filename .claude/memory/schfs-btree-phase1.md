@@ -13,7 +13,7 @@ The filesystem is called **SchFS** — not "SchFS v2". Design: `docs/architectur
 **Phase 1 is done** (2026-08-01): the copy-on-write B-tree exists and passes its
 torture harness.
 
-- `include/schfs.h` — on-disk format: 4096-byte blocks, 24-byte
+- `include/fs/schfs.h` — on-disk format: 4096-byte blocks, 24-byte
   `(objectid, type, offset)` keys, node header with a self-pointer, uberblock ring.
 - `kernel/fs/schfs/btree.{c,h}` — portable C against an abstract
   `struct schfs_bdev`, so the same code runs on a host file and in the kernel.

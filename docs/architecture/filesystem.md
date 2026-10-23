@@ -344,7 +344,7 @@ both need the `..` fixup and the ancestor-loop check that are not written.
 
 A name is at most 255 bytes and a path 4096 including its NUL, Linux's
 `NAME_MAX` and `PATH_MAX` (`VFS_NAME_MAX` and `VFS_PATH_MAX` in
-`include/file.h`). Longer is `ENAMETOOLONG`. A filesystem may hold less: the v1
+`include/fs/file.h`). Longer is `ENAMETOOLONG`. A filesystem may hold less: the v1
 format stores `DIRSIZ` bytes and refuses longer names rather than matching on
 their first 30.
 

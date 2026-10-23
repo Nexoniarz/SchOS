@@ -74,7 +74,7 @@ ls /mnt ; echo hi > /mnt/tmp/w ; cat /mnt/tmp/w ; mkdir /mnt/tmp/d
 ```
 
 The VFS grew a real dispatch layer rather than a set of `if (dev == SCHFS_DEV)`
-checks. `struct fs_ops` (include/file.h) is one table per filesystem, chosen by
+checks. `struct fs_ops` (include/fs/file.h) is one table per filesystem, chosen by
 `iget()` from the device number and hung off the inode; v1's implementations
 keep their bodies and are simply named `v1_*`. Adding a third filesystem is a
 new table and nothing else. `kernel/fs/schfs/vfs.c` is SchFS's, and it is pure
@@ -100,7 +100,7 @@ Three things had to change on the way, none of them SchFS's fault:
 Three long-standing bugs surfaced the moment real commands ran against it, all
 in the shared VFS rather than in SchFS:
 
-- `include/fcntl.h` used xv6's open flags while every program in the userland
+- `include/uapi/fcntl.h` used xv6's open flags while every program in the userland
   sends Linux's. `O_APPEND` (0x400) landed on `O_TRUNC`, so `cmd >> file`
   *truncated* it; `O_TRUNC` (0x200) landed on `O_CREATE`, so `cmd > file` left
   whatever was past the new end in place. Nothing about either pointed at a
@@ -273,7 +273,7 @@ because asking a filesystem a question does not.
 
 Not starting from zero:
 
-- **`struct schfs_extent`** is already defined in `include/fs.h` and unused.
+- **`struct schfs_extent`** is already defined in `include/fs/fs.h` and unused.
   The extent concept is already sketched; v2 gives it refcounts and 64-bit
   fields.
 - **CRC32c checksum fields** already exist in `dinode` and `superblock`, and

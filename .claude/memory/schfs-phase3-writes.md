@@ -17,7 +17,7 @@ mkdir /mnt && mount -t schfs /dev/hdb /mnt
 
 then ordinary `ls`/`cat`/`>`/`>>`/`mkdir`/`cp`/`rm`/`rmdir` all work on it.
 
-**The VFS now has a real dispatch layer**: `struct fs_ops` in `include/file.h`,
+**The VFS now has a real dispatch layer**: `struct fs_ops` in `include/fs/file.h`,
 one table per filesystem, chosen by `iget()` from the device number and hung off
 the inode. v1's implementations kept their bodies and are named `v1_*`; SchFS's
 live in `kernel/fs/schfs/vfs.c`. **Adding a filesystem is a new table, not
@@ -105,7 +105,7 @@ retry.
     if (dev == PROCFS_DEV) return &procfs_ops;
     return &v1_ops;                 // legacy, only because it is the default
 
-`struct fs_ops` (include/file.h:35) is a complete vtable -- iload, istore,
+`struct fs_ops` (include/fs/file.h:35) is a complete vtable -- iload, istore,
 ifree, read, write, truncate, dirops -- and **SchFS implements all of it**. So
 `fs.c` is no longer "the filesystem"; it is the fallback branch. Killing it is
 three edits, not a rewrite:

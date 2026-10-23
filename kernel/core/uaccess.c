@@ -1,4 +1,4 @@
-// User-memory access helpers — see include/uaccess.h for the rules.
+// User-memory access helpers — see include/core/uaccess.h for the rules.
 //
 // Everything here validates against the *current* process's page table
 // (myproc()->pgdir), which is also the live CR3 while a syscall runs, so a
@@ -6,14 +6,14 @@
 // code for the remainder of the syscall (single-threaded processes can't
 // unmap it out from under us mid-call).
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "proc.h"
-#include "errno.h"
-#include "uaccess.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "uapi/errno.h"
+#include "core/uaccess.h"
 
 int
 access_ok(addr_t uaddr, uint64 size)

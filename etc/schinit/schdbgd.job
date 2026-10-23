@@ -11,7 +11,7 @@
 # There is now a third way, and it is the one for a machine that will not boot:
 # pick "Remote debugging" in the F8 menu of a build made with DEBUG=1, and
 # schinitd starts this job despite the line below. That entry does not exist in
-# an ordinary build -- see SCHBOOT_DEBUG_FLAG in include/schboot.h.
+# an ordinary build -- see SCHBOOT_DEBUG_FLAG in include/arch/schboot.h.
 #
 # Off rather than loopback-only-and-on, even though loopback-only is already the
 # default bind, because "a listener nobody asked for" is a different kind of
@@ -20,7 +20,7 @@
 #
 # What it can reach is bounded in the kernel rather than here: schdbgd opens
 # /dev/dbgro, which refuses any view that declared itself as changing state.
-# See include/dbg.h.
+# See include/core/dbg.h.
 
 Label     = os.schos.schdbgd
 Program   = /bin/schdbgd

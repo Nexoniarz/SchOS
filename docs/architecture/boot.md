@@ -44,7 +44,7 @@ because there are none.** Everything the jump needs is computed before.
 ### The hand-off block
 
 One page of low memory at `0x30000`, defined once in
-[`include/schboot.h`](../../include/schboot.h) and included by both the loader
+[`include/arch/schboot.h`](../../include/schboot.h) and included by both the loader
 and `entry.S` so the two cannot disagree.
 
 | Offset | What |
@@ -463,7 +463,7 @@ what makes a loop over candidates legal at all.
 | 6 | IDE 0 | usually the ESP, so usually not SchFS |
 
 The **registered** devices are the ones found at probe time rather than known
-at build time, numbered from 4 (`include/blkdev.h`): a SATA disk behind AHCI
+at build time, numbered from 4 (`include/fs/blkdev.h`): a SATA disk behind AHCI
 (`sata0`), an NVMe namespace (`nvme0n1`), each USB stick (`usb0`..`usb3`, the
 first of them also seen as device 3), and every partition on any of them
 (`sata0p2`, `nvme0n1p2`, `usb0p2`). When a disk registers, its GPT is read, or its MBR

@@ -11,7 +11,7 @@ Moving drivers out of the kernel entirely is [../plan/hybrid.md](../plan/hybrid.
 ## One list of everything attached
 
 There is one list of everything attached, whatever bus found it:
-`include/device.h` and `kernel/dev/device.c`, readable at `/proc/devices`.
+`include/dev/device.h` and `kernel/dev/device.c`, readable at `/proc/devices`.
 
 ```
 name      bus       class     driver    device

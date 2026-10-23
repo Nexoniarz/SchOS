@@ -1,24 +1,24 @@
-#include "types.h"
-#include "defs.h"
-#include "gfx.h"
-#include "param.h"
-#include "stat.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "proc.h"
-#include "fs.h"
-#include "file.h"
-#include "syscall.h"
-#include "errno.h"
-#include "uaccess.h"
-#include "posix.h"
-#include "pciuser.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "gfx/gfx.h"
+#include "core/param.h"
+#include "uapi/stat.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "core/proc.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "core/syscall.h"
+#include "uapi/errno.h"
+#include "core/uaccess.h"
+#include "uapi/posix.h"
+#include "dev/pciuser.h"
 
 extern int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
 
-/* MAP_* and PROT_* now live in include/posix.h, so userspace and the kernel
+/* MAP_* and PROT_* now live in include/uapi/posix.h, so userspace and the kernel
    compare the same numbers. */
 
 // Reject user mapping requests that fall outside user space. Without this,

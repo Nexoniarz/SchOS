@@ -11,11 +11,11 @@
 // Deliberately not a WAV player. A player has to parse a header, and a header
 // is a second thing to get wrong while testing the first.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "audio.h"
-#include "errno.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "dev/audio.h"
+#include "uapi/errno.h"
 
 // A quarter-amplitude sine, from a table rather than a libm that does not
 // exist here. 64 points is audibly a sine and arithmetically exact.

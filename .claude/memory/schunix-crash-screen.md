@@ -60,7 +60,7 @@ framebuffer. See [[schunix-verify-by-driving-shell]].
 ## 2026-09-21: the face is gone, and a bug it exposed
 
 PSOGM draws **Shift**, the system logo, where the Guru face used to be —
-`gfx_draw_logo()` from `include/logo.h`, the same mask the loader splash and
+`gfx_draw_logo()` from `include/gfx/logo.h`, the same mask the loader splash and
 the boot console use, at its native 128 px. `draw_guru()` and its geometry
 constants are deleted; so are `docs/branding/guru.svg` and the mascot brief.
 The *name* "Purple Screen of Guru Meditation" stays — that is the Amiga nod,

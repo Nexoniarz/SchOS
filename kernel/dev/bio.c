@@ -18,19 +18,19 @@
 // * B_DIRTY: the buffer data has been modified
 //     and needs to be written to disk.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "buf.h"
-#include "x86.h"
-#include "fsstat.h"
-#include "blkdev.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/buf.h"
+#include "arch/x86.h"
+#include "fs/fsstat.h"
+#include "fs/blkdev.h"
 
-#include "kmem.h"
-#include "hwinfo.h"
+#include "core/kmem.h"
+#include "core/hwinfo.h"
 
 struct fsstat fsstat;
 
@@ -199,7 +199,7 @@ bdevrw_inner(struct buf *b)
     return;
   }
   // SATA, NVMe and every partition: registered at probe time rather than
-  // known at build time. See include/blkdev.h.
+  // known at build time. See include/fs/blkdev.h.
   if(b->dev >= BLKDEV_FIRST){
     blkdev_rw(b);
     return;

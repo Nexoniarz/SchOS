@@ -1,12 +1,12 @@
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "proc.h"
-#include "x86.h"
-#include "syscall.h"
-#include "uaccess.h"
-#include "errno.h"
-#include "posix.h"   /* SIG_BLOCK, SIG_UNBLOCK, SIG_SETMASK, signal numbers */
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/proc.h"
+#include "arch/x86.h"
+#include "core/syscall.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
+#include "uapi/posix.h"   /* SIG_BLOCK, SIG_UNBLOCK, SIG_SETMASK, signal numbers */
 
 // Linux sigset_t puts signal N at bit N-1; kernel-internal masks
 // (pending_signals / signal_mask / deliver_signals) put signal N at bit N.

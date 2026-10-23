@@ -1,4 +1,4 @@
-// TrueType outlines. See include/ttf.h for scope.
+// TrueType outlines. See include/gfx/ttf.h for scope.
 //
 // Written from Apple's TrueType Reference Manual and the OpenType
 // specification. Nothing here is derived from FreeType or stb_truetype.
@@ -11,13 +11,13 @@ typedef unsigned short uint16;
 typedef unsigned int   uint32;
 typedef signed short   int16;
 #else
-#include "types.h"
-#include "defs.h"
-#include "param.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
 #endif
 
-#include "text.h"
-#include "ttf.h"
+#include "gfx/text.h"
+#include "gfx/ttf.h"
 
 // Every multi-byte field in an sfnt file is big-endian, whatever the machine
 // is. Read them byte by byte rather than casting: the file is not guaranteed

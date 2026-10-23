@@ -8,7 +8,7 @@ metadata:
   modified: 2026-08-08T16:22:01.468Z
 ---
 
-Built 2026-08-08. `kernel/core/qr.c` + `include/qr.h`, the Phase 8 crash channel
+Built 2026-08-08. `kernel/core/qr.c` + `include/gfx/qr.h`, the Phase 8 crash channel
 (see [[schunix-crash-screen]] and `docs/plan/roadmap.md`).
 
 **Wired into the crash screen the same day.** `panic.c` builds a compact payload

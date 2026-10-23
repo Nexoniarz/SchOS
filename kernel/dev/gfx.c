@@ -1,4 +1,4 @@
-// Drawing and the text console, on whatever display is bound. See include/gfx.h
+// Drawing and the text console, on whatever display is bound. See include/gfx/gfx.h
 // for why this is not a driver and does not name one.
 //
 // It was kernel/dev/vga.c, and the name was the problem: panic.c called
@@ -11,20 +11,20 @@
 // out of the boot block here. That is the whole of the inversion: a driver
 // publishes what it owns, and this file draws on it without knowing what it is.
 
-#include "types.h"
-#include "x86.h"
-#include "memlayout.h"
-#include "defs.h"
-#include "theme.h"
-#include "logo.h"
-#include "device.h"
-#include "display.h"
-#include "gfx.h"
-#include "vt.h"
-#include "text.h"
-#include "schboot.h"
-#include "ttf.h"
-#include "vmap.h"
+#include "core/types.h"
+#include "arch/x86.h"
+#include "arch/memlayout.h"
+#include "core/defs.h"
+#include "gfx/theme.h"
+#include "gfx/logo.h"
+#include "dev/device.h"
+#include "gfx/display.h"
+#include "gfx/gfx.h"
+#include "dev/vt.h"
+#include "gfx/text.h"
+#include "arch/schboot.h"
+#include "gfx/ttf.h"
+#include "arch/vmap.h"
 
 #define BACKSPACE 0x100
 #define COLOR_BG SCH_BG

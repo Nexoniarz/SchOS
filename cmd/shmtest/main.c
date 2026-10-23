@@ -11,9 +11,9 @@
 //
 // Prints one line per check, and a final verdict a script can grep for.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
 
 #define PROT_READ  0x1
 #define PROT_WRITE 0x2

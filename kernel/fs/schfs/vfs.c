@@ -27,19 +27,19 @@
 // names left. Two pieces of code counting links independently is precisely how
 // a filesystem loses a file that is still referenced.
 
-#include "types.h"
-#include "x86.h"
-#include "defs.h"
-#include "param.h"
-#include "stat.h"
-#include "spinlock.h"
-#include "proc.h"          /* `proc` — copyin/copyout need the current pgdir */
-#include "sleeplock.h"
-#include "fs.h"
-#include "buf.h"
-#include "file.h"
-#include "errno.h"
-#include "fsstat.h"
+#include "core/types.h"
+#include "arch/x86.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "uapi/stat.h"
+#include "core/spinlock.h"
+#include "core/proc.h"          /* `proc` — copyin/copyout need the current pgdir */
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/buf.h"
+#include "fs/file.h"
+#include "uapi/errno.h"
+#include "fs/fsstat.h"
 
 #include "schfs_int.h"
 

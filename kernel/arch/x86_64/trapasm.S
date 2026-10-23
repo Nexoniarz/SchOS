@@ -9,7 +9,7 @@
 #       on EXIT to user (sysretq or iretq), write proc->fs_base to MSR.
 #
 # proc->fs_base is at byte offset 0x18 (24) inside struct proc.
-# proc pointer is at %gs:24 (PERCPU_PROC in include/proc.h); cpu is at %gs:16.
+# proc pointer is at %gs:24 (PERCPU_PROC in include/core/proc.h); cpu is at %gs:16.
 
 # -----------------------------------------------------------------------
 # Helper macro: write kernel_fs_base to IA32_FS_BASE.
@@ -49,9 +49,9 @@
 # Clobbers %rax, %rcx, %rdx. Caller must save them if needed.
 # -----------------------------------------------------------------------
 .macro WRITE_USER_FS
-    # proc, from the per-CPU block at %gs:24 (PERCPU_PROC in include/proc.h).
+    # proc, from the per-CPU block at %gs:24 (PERCPU_PROC in include/core/proc.h).
     # This used to be %fs:(-8), the __thread slot, which no longer exists --
-    # see the comment in include/proc.h for why those stopped being __thread.
+    # see the comment in include/core/proc.h for why those stopped being __thread.
     movq    %gs:24, %rax         # proc pointer
     movq    0x18(%rax), %rax     # proc->fs_base  (offset 24 = 0x18)
     movq    %rax, %rdx

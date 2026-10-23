@@ -16,17 +16,17 @@
 // pci_driver, declare it here, and add it to the array and to the Makefile's
 // KERN_DRIVERS.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "pci.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "dev/pci.h"
 
-#include "usb.h"
-#include "device.h"
+#include "dev/usb.h"
+#include "dev/device.h"
 
 extern const struct pci_driver vga_pci_driver;
 extern const struct pci_driver xhci_driver;

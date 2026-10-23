@@ -1,19 +1,19 @@
-// Text rendering. See include/text.h for what this replaces and why.
+// Text rendering. See include/gfx/text.h for what this replaces and why.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "text.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "gfx/text.h"
 
 // Included, now that this is the only file that reads it.
 //
 // It used to be `extern unsigned char font_data[256][16];` with a note
-// explaining that include/font.h *defines* the array rather than declaring
+// explaining that include/gfx/font.h *defines* the array rather than declaring
 // it, so a second includer would break the link. The second includer was
 // gfx.c, which walked the bitmap itself when there was no TrueType face --
 // and that was the duplicate glyph path. With it gone, the header can live
 // with its one user.
-#include "font.h"
+#include "gfx/font.h"
 
 // --- UTF-8 -----------------------------------------------------------------
 

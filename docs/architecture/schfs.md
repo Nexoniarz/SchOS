@@ -334,7 +334,7 @@ format bugs are found on the host where a test takes a second instead of a boot.
 ## The source
 
 ```
-include/schfs.h              on-disk format + compile-time layout assertions
+include/fs/schfs.h              on-disk format + compile-time layout assertions
 kernel/fs/schfs/btree.{c,h}  the copy-on-write B-tree and its cursor
 kernel/fs/schfs/schfs_int.h  volume + object layer interface
 kernel/fs/schfs/space.c      allocation bitmap, derived from the tree at mount
@@ -345,7 +345,7 @@ kernel/fs/schfs/kmount.c     kernel: block device, mount slots, transaction brac
 kernel/fs/schfs/vfs.c        the fs_ops table: SchFS behind open/read/write
 tools/mkschfs.c              build an image from a directory tree
 tools/schfs_fsck.c           verify, list, extract
-include/fsstat.h             counters behind /proc/fsstat: where the time goes
+include/fs/fsstat.h             counters behind /proc/fsstat: where the time goes
 tools/schfs_test.c           B-tree torture harness
 tools/schfs_objtest.c        object layer: files, directories, space accounting
 tools/posix/schfs_roundtrip.sh     end-to-end filesystem test

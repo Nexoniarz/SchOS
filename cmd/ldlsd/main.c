@@ -19,16 +19,16 @@
 // is L3c. So the useful output here is the same as `ldls-run`'s: what the
 // driver asks for, in what order, and how far it gets.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "stat.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "uapi/stat.h"
 
 #include "ko.h"
 #include "stub.h"
 #include "btf.h"
-#include "pciuser.h"
+#include "dev/pciuser.h"
 #include "kpi/kpi.h"
 extern void kpi_unregister_netdev(void *dev);
 extern void *kpi_skb_alloc(unsigned int len);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The kernel log that outlives the kernel. See include/klog.h.
+// The kernel log that outlives the kernel. See include/core/klog.h.
 //
 // Two properties are worth reading the code for, because both are easy to
 // write and easy to get subtly wrong:
@@ -20,12 +20,12 @@
 // early output goes into a small static array and is flushed into the ring the
 // moment there is one.
 
-#include "types.h"
-#include "defs.h"
-#include "memlayout.h"
-#include "klog.h"
-#include "sbuf.h"
-#include "dbg.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "arch/memlayout.h"
+#include "core/klog.h"
+#include "core/sbuf.h"
+#include "core/dbg.h"
 
 // consputc()'s cursor-movement escape, from kernel/core/console.c.
 #define BACKSPACE 0x100

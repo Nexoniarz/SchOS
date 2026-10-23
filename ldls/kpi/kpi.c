@@ -9,12 +9,12 @@
 // No comment, macro body or implementation has been carried over from
 // anywhere. docs/architecture/ldls.md §3.
 
-#include "types.h"
-#include "user.h"
-#include "fcntl.h"
-#include "posix.h"
-#include "pciuser.h"
-#include "netuser.h"
+#include "core/types.h"
+#include "uapi/user.h"
+#include "uapi/fcntl.h"
+#include "uapi/posix.h"
+#include "dev/pciuser.h"
+#include "net/netuser.h"
 #include "kpi.h"
 
 struct kpi_ctx    kpi;

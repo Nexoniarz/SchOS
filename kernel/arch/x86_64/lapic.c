@@ -1,15 +1,15 @@
 // The local APIC manages internal (non-I/O) interrupts.
 // See Chapter 8 & Appendix C of Intel processor manual volume 3.
 
-#include "param.h"
-#include "types.h"
-#include "defs.h"
-#include "date.h"
-#include "memlayout.h"
-#include "traps.h"
-#include "mmu.h"
-#include "x86.h"
-#include "proc.h"  // ncpu
+#include "core/param.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/date.h"
+#include "arch/memlayout.h"
+#include "arch/traps.h"
+#include "arch/mmu.h"
+#include "arch/x86.h"
+#include "core/proc.h"  // ncpu
 
 // Local APIC registers, divided by 4 for use as uint[] indices.
 #define ID      (0x0020/4)   // ID

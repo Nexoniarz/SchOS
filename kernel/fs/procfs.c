@@ -19,21 +19,21 @@
 // reads over. That split is deliberate -- the generators are about content and
 // this file is about namespace, and they change for different reasons.
 
-#include "types.h"
-#include "defs.h"
-#include "klog.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "proc.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "kmem.h"
-#include "stat.h"
-#include "uaccess.h"
-#include "errno.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/klog.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "core/kmem.h"
+#include "uapi/stat.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
 
 // ---------------------------------------------------------------------------
 // Inode numbering
@@ -96,7 +96,7 @@ static const struct global_file globals[] = {
   // "quiet" or "verbose" -- how this machine was booted. See cmd/schinitd.
   { "bootmode",    19 },
   { "bootdebug",   30 },
-  // What the slab allocator is holding. See include/kmem.h.
+  // What the slab allocator is holding. See include/core/kmem.h.
   { "slab",        20 },
   // Disks and partitions, in Linux's format. See blkdev_info().
   { "partitions",  21 },

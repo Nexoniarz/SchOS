@@ -13,11 +13,11 @@
 // handed over by the UEFI loader from the configuration table, or found by the
 // BIOS-era scan of 0xF0000-0xFFFFF when it was not.
 
-#include "types.h"
-#include "defs.h"
-#include "memlayout.h"
-#include "schboot.h"
-#include "hwinfo.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "arch/memlayout.h"
+#include "arch/schboot.h"
+#include "core/hwinfo.h"
 
 static int    tried;
 static uint64 ep_pa;  static uint32 ep_len;

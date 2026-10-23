@@ -19,8 +19,8 @@
 #ifdef SCHFS_HOSTED
 #include <string.h>
 #else
-#include "types.h"
-#include "defs.h"
+#include "core/types.h"
+#include "core/defs.h"
 #endif
 
 // Point a cursor at the volume's current tree, keeping the caller's block

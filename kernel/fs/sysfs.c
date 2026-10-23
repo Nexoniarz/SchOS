@@ -24,22 +24,22 @@
 // from the live tables when asked, so a USB stick appears in /sys the moment
 // the hot-plug thread attaches it.
 
-#include "types.h"
-#include "defs.h"
-#include "param.h"
-#include "memlayout.h"
-#include "mmu.h"
-#include "spinlock.h"
-#include "sleeplock.h"
-#include "fs.h"
-#include "file.h"
-#include "kmem.h"
-#include "uaccess.h"
-#include "errno.h"
-#include "stat.h"
-#include "pci.h"
-#include "usb.h"
-#include "hwinfo.h"
+#include "core/types.h"
+#include "core/defs.h"
+#include "core/param.h"
+#include "arch/memlayout.h"
+#include "arch/mmu.h"
+#include "core/spinlock.h"
+#include "core/sleeplock.h"
+#include "fs/fs.h"
+#include "fs/file.h"
+#include "core/kmem.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
+#include "uapi/stat.h"
+#include "dev/pci.h"
+#include "dev/usb.h"
+#include "core/hwinfo.h"
 
 // ---------------------------------------------------------------------------
 // Inode numbers: kind, index, file -- the whole identity, since iget gives
