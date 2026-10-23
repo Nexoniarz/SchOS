@@ -758,7 +758,7 @@ iso:
 
 # One El Torito entry, pointing at a FAT image holding the loader and kernel.
 # sysroot-install because the disc also carries the tree as a real hierarchy.
-schos.iso: $(BUILD)/kernel/kernel $(BUILD)/uefi/BOOTX64.EFI sysroot-install
+schos.iso: $(BUILD)/kernel/kernel $(BUILD)/uefi/BOOTX64.EFI tools/posix/mkiso.sh sysroot-install
 	SYSROOT=$(SYSROOT) sh tools/posix/mkiso.sh $@
 
 # A partitioned disk -- GPT, an ESP and a SchFS partition -- which is what a
