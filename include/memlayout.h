@@ -27,7 +27,7 @@ extern uint64 phystop;
 // PHYSTOP still means what it always did -- the top of what kalloc may hand
 // out, and the bound kfree() rejects pages above -- so every existing call
 // site is unaffected.
-#define MEMREGION_MAX 32
+#define MEMREGION_MAX 64
 
 #ifndef __ASSEMBLER__
 struct memregion {
@@ -57,10 +57,14 @@ extern uint64 lowtop;
 //
 // kvmalloc() now maps as many 1 GB pages as the machine has RAM, so the limit
 // is the page table rather than a constant: the kernel PDPT has 512 entries
-// and ioremap takes what the direct map does not, so 64 GB of RAM still leaves
-// 448 GB of device window. A machine with more than this gets the rest
+// and ioremap takes what the direct map does not, so 256 GB of RAM still
+// leaves 248 GB of device window. A machine with more than this gets the rest
 // ignored, with a line saying so.
-#define PHYSTOP_MAX      (64ULL << 30)
+//
+// It was 64 GB while handing memory to the allocator meant writing every page
+// of it at boot. kalloc.c keeps never-used memory as ranges now, so a bigger
+// machine costs nothing until its memory is used.
+#define PHYSTOP_MAX      (256ULL << 30)
 
 // What the *loader's* page tables cover, and therefore the ceiling on anything
 // that runs before kvmalloc() builds the kernel's own.

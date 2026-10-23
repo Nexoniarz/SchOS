@@ -88,7 +88,11 @@ gen_meminfo(struct sbuf *sb)
   sb_kv(sb, "MemTotal:       ", total, "kB");
   sb_kv(sb, "MemFree:        ", freek, "kB");
   sb_kv(sb, "MemAvailable:   ", freek, "kB");
-  sb_kv(sb, "Buffers:        ", 0, "kB");
+  // The buffer cache, which grows to 1/32 of RAM and keeps it: without this
+  // line that showed up in free(1) as memory "used" by nothing.
+  uint nbuf, maxbuf;
+  bcache_size(&nbuf, &maxbuf);
+  sb_kv(sb, "Buffers:        ", (uint64)nbuf * (BSIZE / 1024), "kB");
   sb_kv(sb, "Cached:         ", 0, "kB");
   sb_kv(sb, "SwapTotal:      ", 0, "kB");
   sb_kv(sb, "SwapFree:       ", 0, "kB");

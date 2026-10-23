@@ -12,6 +12,10 @@
 #include "errno.h"
 #include "acpi.h"
 #include "fat.h"
+#include "spinlock.h"
+#include "sleeplock.h"
+#include "fs.h"
+#include "buf.h"
 
 addr_t sys_fork(void)      { return fork(); }
 addr_t sys_wait(void)      { return wait(); }
@@ -522,6 +526,10 @@ addr_t sys_sysinfo(void)
     // then PHYSTOP, an address, which counted the PCI hole as memory.
     si->totalram  = ram_total_bytes();
     si->freeram   = kalloc_free_bytes();
+    // The buffer cache, so free(1) does not count it as used by nothing.
+    uint nbuf, maxbuf;
+    bcache_size(&nbuf, &maxbuf);
+    si->bufferram = (uint64)nbuf * BSIZE;
     si->mem_unit  = 1;
     si->procs     = (uint16)proc_num();
     return 0;
