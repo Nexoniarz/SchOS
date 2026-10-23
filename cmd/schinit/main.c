@@ -119,10 +119,34 @@ read_bootmode(void)
     if (n > 0) { b[n] = 0; verbose_boot = (b[0] == 'v'); }
 }
 
+// Whole lines, in one write() each: the same buffer as schinitd's, for the
+// same reason -- a line written in pieces is a line another process can land
+// in the middle of. See emit() there.
+static char lbuf[512];
+static int  lbn;
+
+static void
+lflush(void)
+{
+    if (lbn)
+        write(1, lbuf, lbn);
+    lbn = 0;
+}
+
+static void
+emit(const char *s, int n)
+{
+    for (int i = 0; i < n; i++) {
+        lbuf[lbn++] = s[i];
+        if (s[i] == '\n' || lbn == (int)sizeof lbuf)
+            lflush();
+    }
+}
+
 static void
 out(const char *s)
 {
-    write(1, (void *)s, slen(s));
+    emit(s, slen(s));
 }
 
 static void
@@ -410,6 +434,7 @@ spawn(struct schinit_spawn *s)
         out("schinit: cannot exec ");
         out(s->program);
         out("\n");
+        lflush();
         exit();
     }
     return pid;

@@ -13,6 +13,7 @@ struct irq_action {
   void         *arg;
   const char   *name;
   uint64        count;
+  int           quiet;          // registered IRQ_QUIET
 };
 
 static struct {
@@ -22,6 +23,7 @@ static struct {
   int  level_low;
   int  msi;             // an MSI vector, not an IOAPIC pin: nothing to route
   int  polled;          // handlers run from irq_poll_thread as well
+  int  nquiet;          // handlers registered IRQ_QUIET
   uint64 delivered;     // real interrupts, not polls
   uint64 since;         // ticks when the first handler was attached
   uint64 unhandled;
@@ -65,7 +67,9 @@ irq_register(int irq, irq_handler_t fn, void *arg, const char *name,
              int level_low)
 {
   struct irq_action *a;
+  int quiet = (level_low & IRQ_QUIET) != 0;
 
+  level_low &= ~IRQ_QUIET;
   if(irq < 0 || irq >= NIRQ || fn == 0)
     return -1;
   if(reserved(irq)){
@@ -95,8 +99,10 @@ irq_register(int irq, irq_handler_t fn, void *arg, const char *name,
   a->arg   = arg;
   a->name  = name;
   a->count = 0;
+  a->quiet = quiet;
   __sync_synchronize();         // publish the entry before it is reachable
   line[irq].n++;
+  line[irq].nquiet += quiet;
   if(line[irq].n == 1)
     line[irq].since = ticks;
 
@@ -133,6 +139,7 @@ irq_unregister(int irq, irq_handler_t fn, void *arg)
         ioapicmask(irq);
       line[irq].enabled = 0;
 
+      line[irq].nquiet -= line[irq].act[i].quiet;
       for(j = i; j + 1 < line[irq].n; j++)
         line[irq].act[j] = line[irq].act[j+1];
       line[irq].n--;
@@ -422,6 +429,9 @@ irq_poll_thread(void)
 
     for(int irq = 0; irq < NIRQ_IOAPIC; irq++){
       if(line[irq].n == 0 || line[irq].msi || reserved(irq))
+        continue;
+      // Silent by design, and only its own handlers on it.
+      if(line[irq].nquiet == line[irq].n && !line[irq].polled)
         continue;
       int poll = line[irq].polled ||
                  (IRQ_IS_LEVEL(line[irq].level_low) && line[irq].delivered == 0 &&

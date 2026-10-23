@@ -164,7 +164,6 @@ unsigned int    BKDRHash(char * str);
 uint            tree_expand(struct inode *ip, uint off);
 void            tree_search(struct inode* dp, char* name, uint* poff, struct dirent* de,uint add);
 void            build_dir_tree(struct inode* dp,uint64 pinum);
-struct inode*   divesymlink(struct inode *);
 // A socket node for AF_UNIX bind(2), and unlink by path for the failure that
 // follows it. See the notes on each in kernel/sys/sys_fs.c.
 struct inode*   create_sock(char *path);

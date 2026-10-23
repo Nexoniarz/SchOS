@@ -184,15 +184,17 @@ partly true:
 
 | | size | table | |
 |---|---|---|---|
-| `struct proc` | 10656 | `NPROC` 128 | larger than a page |
-| `struct socket` | 4928 | `NSOCK` 32 | larger than a page |
-| `struct buf` | 4272 | `NBUF` 256 | larger than a page |
-| `struct inode` | 280 | `NINODE` 200 | a cache, bounded on purpose |
-| `struct device` | 120 | `NDEVICE` 32 | 3.8 KB, never hit |
-| `struct file` | 48 | `NFILE` 512 | 24 KB, never hit |
+| `struct proc` | 11744 | `NPROC` 128 | larger than a page; 1 KB of it is FPU state |
+| `struct socket` | 4936 | `NSOCK` 128 | larger than a page |
+| `struct device` | 120 | `NDEVICE` 128 | 15 KB, never hit |
+| `struct buf` | 200 | `NBUF` 256 to start | grows from a slab, data from `kalloc`, up to RAM/32 |
+| `struct inode` | 296 | none | grows from a slab; `NINODE` 200 is only how many are made up front |
+| `struct file` | 64 | none | grows from a slab; `NFILE` 512 is only the static pool |
 
-The three largest cannot go in a page-backed slab at all. Freeing them needs a
+The two largest cannot go in a page-backed slab at all. Freeing them needs a
 contiguous multi-page allocator, which is a separate thing and is not written.
+The buffer header shrank to 200 bytes when its 4 KB of data moved out to a page
+of its own, which is what let the cache grow at all.
 
 ## Processes
 

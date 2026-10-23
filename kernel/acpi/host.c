@@ -501,7 +501,7 @@ uacpi_kernel_install_interrupt_handler(uacpi_u32 irq,
   s->fn = fn;
   s->ctx = ctx;
   s->irq = gsi;
-  if (irq_register(gsi, sci_trampoline, s, "acpi", mode) < 0) {
+  if (irq_register(gsi, sci_trampoline, s, "acpi", mode | IRQ_QUIET) < 0) {
     uacpi_kernel_free(s);
     return UACPI_STATUS_INTERNAL_ERROR;
   }

@@ -51,6 +51,13 @@ typedef void (*irq_handler_t)(void *arg);
 #define IRQ_LEVEL_HIGH  2
 #define IRQ_EDGE_LOW    3
 #define IRQ_IS_LEVEL(m) ((m) == IRQ_LEVEL_LOW || (m) == IRQ_LEVEL_HIGH)
+// OR'd into the mode by a handler whose line is *meant* to be silent: the
+// ACPI SCI fires for a power button or a lid, and on a desktop that is never.
+// Without it the poller below took two seconds of silence as a misrouted line
+// and called the handler every tick for the rest of the boot. A line is only
+// exempt while every handler on it says so -- a PCI device sharing the SCI's
+// pin still gets polled.
+#define IRQ_QUIET       0x10
 int  irq_register(int irq, irq_handler_t fn, void *arg, const char *name,
                   int level_low);
 void irq_unregister(int irq, irq_handler_t fn, void *arg);

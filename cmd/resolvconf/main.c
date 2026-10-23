@@ -181,9 +181,15 @@ main(int argc, char *argv[])
 
     // Worth one line under -v, because it is the moment names start working
     // and somebody watching a verbose boot may be waiting to know it.
+    // One write(), prefix and all: two would let another job's line land
+    // between them, which a verbose boot on real hardware showed as
+    // "os.schos.keymapnameserver 192.168.1.1".
     if (verbose_boot) {
-        puts_("resolvconf: ");
-        write(1, buf, n);
+        static char line[sizeof("resolvconf: ") + sizeof(buf)];
+        int k = 0;
+        for (const char *p = "resolvconf: "; *p; p++) line[k++] = *p;
+        for (int j = 0; j < n; j++) line[k++] = buf[j];
+        write(1, line, k);
     }
     return 0;
 }
