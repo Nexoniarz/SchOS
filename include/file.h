@@ -139,7 +139,8 @@ struct inode {
 // /dev/hdb /mnt` ignored its source argument entirely and handed back whichever
 // disk the kernel had found at boot. Slot 0 is that boot volume, which is why
 // SCHFS_DEV alone still means "the root" everywhere that only ever wanted it.
-#define SCHFS_VOL_SLOTS 4
+// Sixteen, which fills 64..79 up to PROCFS_DEV.
+#define SCHFS_VOL_SLOTS 16
 #define SCHFS_DEV       64
 #define SCHFS_IS_VOL_DEV(d) \
     ((d) >= SCHFS_DEV && (d) < SCHFS_DEV + SCHFS_VOL_SLOTS)
@@ -152,10 +153,10 @@ struct inode {
 // a reader whichever was cached first. So a slot is a device: SCHFS_SNAP_DEV
 // through SCHFS_SNAP_DEV + SCHFS_SNAP_SLOTS - 1.
 //
-// Four rather than one because "one at a time" is an odd thing to explain and
-// the cost is two scratch pages per slot, allocated on first use. Four rather
-// than many because each is a device number and they are a fixed, small space.
-#define SCHFS_SNAP_SLOTS 4
+// More than one because "one at a time" is an odd thing to explain and
+// the cost is two scratch pages per slot, allocated on first use. Not many
+// because each is a device number and they are a fixed, small space.
+#define SCHFS_SNAP_SLOTS 8   // 96..103, up to FAT_DEV
 #define SCHFS_SNAP_DEV   96
 #define SCHFS_IS_SNAP_DEV(d) \
     ((d) >= SCHFS_SNAP_DEV && (d) < SCHFS_SNAP_DEV + SCHFS_SNAP_SLOTS)

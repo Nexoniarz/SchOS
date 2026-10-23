@@ -1584,7 +1584,7 @@ skipelem(char *path, char *name, int *toolong)
 // a subtree becomes a place you can walk into and never out of.
 // ===========================================================================
 
-#define NMOUNT 8
+#define NMOUNT 32
 
 static struct {
   struct spinlock lock;

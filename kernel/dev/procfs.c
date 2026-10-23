@@ -245,7 +245,7 @@ gen_mounts(struct sbuf *sb)
 
   // Every mount is in the table, /dev included. A fixed devtmpfs line here
   // listed it twice once init mounted it the ordinary way.
-  for (int i = 0; i < 16; i++) {
+  for (int i = 0; i < 32; i++) {
     if (mount_get(i, path, source, type, &fsdev) != 0)
       continue;
     // "/" is emitted last, below, so skip it if it somehow appears here.

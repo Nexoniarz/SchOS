@@ -15,7 +15,9 @@
 // a Linux driver for SchFS will see when it is handed /dev/sda2.
 
 #define BLKDEV_FIRST   4
-#define NBLKDEV       16        // so device numbers stay below SCHFS_DEV (64)
+// Disks and partitions together. A laptop's NVMe drive alone often carries
+// eight partitions, and a stick or an SD card more, so 16 ran out.
+#define NBLKDEV       32        // device numbers 4..35, below SCHFS_DEV (64)
 
 // The GPT partition type of a SchFS volume, as it is written and printed:
 // 47138FA9-B79C-47A6-9F7D-AC1F7F572D5E. sgdisk and fdisk accept it as is.

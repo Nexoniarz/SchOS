@@ -9,7 +9,7 @@
 
 // Filesystem device numbers for mounted FAT volumes. Like SCHFS_DEV, runtime
 // identities for the inode cache that nothing on disk records.
-#define FAT_VOL_SLOTS 4
+#define FAT_VOL_SLOTS 8    // 104..111
 #define FAT_DEV       104
 #define FAT_IS_DEV(d) ((d) >= FAT_DEV && (d) < FAT_DEV + FAT_VOL_SLOTS)
 
