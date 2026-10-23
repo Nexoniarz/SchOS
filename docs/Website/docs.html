@@ -52,13 +52,23 @@
   </div>
 </nav>
 
+<div class="readbar" aria-hidden="true"><span id="readbar"></span></div>
+
 <!-- Index, document, contents. Three columns that become one on a narrow
      screen, in that order, because that is their order of importance when
      there is only room for the middle one. -->
 <div class="docshell">
   <aside class="docshell__aside" aria-label="Documentation index">
-    <nav class="nv-nav nv-nav--vertical nv-nav--static docnav" id="docnav"
-         style="--nv-selection-name: nv-docs-index"></nav>
+    <details class="nv-disclosure nv-disclosure--plain docindex" id="docindex" open>
+      <summary class="nv-button nv-button--sm nv-disclosure__summary">All documents</summary>
+      <div class="docfind">
+        <label class="nv-visually-hidden" for="docfilter">Filter documents</label>
+        <input class="nv-input nv-input--sm" id="docfilter" type="search"
+               placeholder="Filter documents…" autocomplete="off">
+      </div>
+      <nav class="nv-nav nv-nav--vertical nv-nav--static docnav" id="docnav"
+           style="--nv-selection-name: nv-docs-index"></nav>
+    </details>
   </aside>
 
   <main class="docshell__main">
