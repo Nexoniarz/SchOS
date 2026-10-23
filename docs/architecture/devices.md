@@ -355,6 +355,14 @@ from the cycle counter on each byte so two readers do not continue one
 sequence. What changed is the property that made it dangerous rather than
 merely poor.
 
+**For a long time it could not be read at all**, and neither could `/dev/zero`.
+Both are minors of major 1, and `devsw[1]` is `memread`/`memwrite`, which hand
+the console's minors to the console and the rest to their own functions. But
+`consoleinit()` installed `consoleread` over the whole major, so a read of
+`/dev/zero` waited for a line from the keyboard. `head -c 10 /dev/zero`
+"worked" by taking the next command typed. The console now installs only its
+`open` and `close` hooks.
+
 ## What it does not do
 
 - **It is a flat list, not a device tree.** There is no parent/child nesting,

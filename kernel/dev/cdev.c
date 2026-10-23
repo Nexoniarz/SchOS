@@ -170,6 +170,7 @@ memwrite(struct inode *ip, uint64 off, char *dst, int n)
     case 10: case 11: case 12: case 13: case 14: case 15: case 16:
             return consolewrite(ip, off, dst, n);
     case 7: return fullwrite(ip, off, dst, n);   // /dev/full: always ENOSPC
+    case 3:                                      // /dev/keyboard: discarded
     case 2:
     case 5:
     case 8:

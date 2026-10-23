@@ -820,8 +820,12 @@ consoleinit(void)
   initlock(&cons.lock, "console");
   initlock(&input_lock, "input");
 
-  devsw[CONSOLE].write = consolewrite;
-  devsw[CONSOLE].read  = consoleread;
+  // Not read and write. Major 1 is the whole mem major -- null, zero, full,
+  // random, urandom as well as the console and the ttys -- and devsw[1] is
+  // memread/memwrite, which send the console's minors here and the rest
+  // where they belong. Installing consoleread over it made /dev/zero and
+  // /dev/urandom wait for a line from the keyboard, which is why neither
+  // had ever seemed to work.
   devsw[CONSOLE].open  = consoleopen;
   devsw[CONSOLE].close = consoleclose;
   cons.locking = 1;
