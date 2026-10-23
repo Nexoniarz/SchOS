@@ -29,7 +29,29 @@
 #include "fsstat.h"
 #include "blkdev.h"
 
+#include "kmem.h"
+#include "hwinfo.h"
+
 struct fsstat fsstat;
+
+// The cache starts as NBUF buffers in the kernel image, 1 MB, and grows on
+// demand: a miss with every buffer in use for something makes a new one
+// rather than evicting, until the cache is 1/32 of RAM (at most 256 MB).
+//
+// It was NBUF and nothing else, on every machine. 1 MB is a fine floor for
+// a machine with tens of megabytes and nothing at all for one with sixteen
+// gigabytes, where it was re-reading the same directory blocks off the disk
+// for every command. Growing rather than sizing at boot means a small machine,
+// or a large one doing little, spends nothing it does not use -- and that
+// binit() needs nothing from the page allocator that early.
+//
+// Lookups go through a hash on (dev, blockno). The LRU list was also the
+// lookup structure, a linear walk per bread(), which is fine at 256 and
+// hopeless at 65536.
+#define BUF_MAX_BYTES  (256ULL * 1024 * 1024)
+#define NHASH          8192            // a power of two
+
+static uchar pooldata[NBUF][BSIZE];
 
 struct {
   struct spinlock lock;
@@ -38,26 +60,115 @@ struct {
   // Linked list of all buffers, through prev/next.
   // head.next is most recently used.
   struct buf head;
+
+  struct buf *hash[NHASH];
+  struct buf *all;            // through anext
+  struct kmem_cache *hdrs;
+  uint  n;                    // buffers that exist
+  uint  max;                  // how many there may be; 0 until first needed
 } bcache;
+
+static inline uint
+bhash(uint dev, uint64 blockno)
+{
+  uint64 h = (blockno ^ ((uint64)dev << 40)) * 0x9E3779B97F4A7C15ULL;
+  return (uint)(h >> 51) & (NHASH - 1);
+}
+
+// Both under bcache.lock.
+static void
+hash_del(struct buf *b)
+{
+  struct buf **pp = &bcache.hash[bhash(b->dev, b->blockno)];
+  while (*pp && *pp != b)
+    pp = &(*pp)->hnext;
+  if (*pp)
+    *pp = b->hnext;
+  b->hnext = 0;
+}
+
+static void
+hash_add(struct buf *b)
+{
+  struct buf **pp = &bcache.hash[bhash(b->dev, b->blockno)];
+  b->hnext = *pp;
+  *pp = b;
+}
+
+// Give b a new identity, moving it between chains. Under bcache.lock.
+static void
+rename_buf(struct buf *b, uint dev, uint64 blockno)
+{
+  hash_del(b);
+  b->dev = dev;
+  b->blockno = blockno;
+  hash_add(b);
+}
+
+static void
+link_new(struct buf *b)
+{
+  b->next = bcache.head.next;
+  b->prev = &bcache.head;
+  initsleeplock(&b->lock, "buffer");
+  bcache.head.next->prev = b;
+  bcache.head.next = b;
+  b->anext = bcache.all;
+  bcache.all = b;
+  // An identity no block has, so the first rename has a chain to leave.
+  b->dev = (uint)-1;
+  b->blockno = (uint64)bcache.n;
+  hash_add(b);
+  bcache.n++;
+}
 
 void
 binit(void)
 {
-  struct buf *b;
-
   initlock(&bcache.lock, "bcache");
-//PAGEBREAK!
 
-  // Create linked list of buffers
   bcache.head.prev = &bcache.head;
   bcache.head.next = &bcache.head;
-  for(b = bcache.buf; b < bcache.buf+NBUF; b++){
-    b->next = bcache.head.next;
-    b->prev = &bcache.head;
-    initsleeplock(&b->lock, "buffer");
-    bcache.head.next->prev = b;
-    bcache.head.next = b;
+  for (int i = 0; i < NBUF; i++) {
+    bcache.buf[i].data = pooldata[i];
+    link_new(&bcache.buf[i]);
   }
+}
+
+// One more buffer, or 0 at the cap or when memory is short. Under
+// bcache.lock; the allocators take only their own locks.
+static struct buf *
+grow(void)
+{
+  if (bcache.max == 0) {
+    uint64 want = ram_total_bytes() / 32;
+    if (want > BUF_MAX_BYTES)
+      want = BUF_MAX_BYTES;
+    bcache.max = (uint)(want / BSIZE);
+    if (bcache.max < NBUF)
+      bcache.max = NBUF;
+    bcache.hdrs = kmem_cache_create("buf", sizeof(struct buf));
+  }
+  if (bcache.n >= bcache.max || bcache.hdrs == 0)
+    return 0;
+  struct buf *b = kmem_cache_alloc(bcache.hdrs);
+  if (b == 0)
+    return 0;
+  memset(b, 0, sizeof *b);
+  if ((b->data = (uchar *)kalloc()) == 0) {
+    kmem_cache_free(bcache.hdrs, b);
+    return 0;
+  }
+  link_new(b);
+  return b;
+}
+
+// How many buffers there are, and may be. For /proc/fsstat.
+void
+bcache_size(uint *n, uint *max)
+{
+  *n = bcache.n;
+  *max = bcache.max ? bcache.max : NBUF;
 }
 
 // Route a request to the driver that owns b->dev. Everything above this line
@@ -123,7 +234,7 @@ binval(uint dev)
   struct buf *b;
 
   acquire(&bcache.lock);
-  for(b = bcache.head.next; b != &bcache.head; b = b->next)
+  for(b = bcache.all; b; b = b->anext)
     if(b->dev == dev && b->refcnt == 0)
       b->flags = 0;
   release(&bcache.lock);
@@ -138,7 +249,7 @@ bget(uint dev, uint64 blockno)
   acquire(&bcache.lock);
 
   // Is the block already cached?
-  for(b = bcache.head.next; b != &bcache.head; b = b->next){
+  for(b = bcache.hash[bhash(dev, blockno)]; b; b = b->hnext){
     if(b->dev == dev && b->blockno == blockno){
       if(b->refcnt++ == 0)
         FSSTAT_TAKE(fsstat.buf_pinned, fsstat.buf_pinned_peak);
@@ -148,13 +259,24 @@ bget(uint dev, uint64 blockno)
     }
   }
 
-  // Not cached; recycle some unused buffer and clean buffer
+  // Not cached. A new buffer while the cache may still grow, so nothing
+  // cached is thrown away for it.
+  if((b = grow()) != 0){
+    rename_buf(b, dev, blockno);
+    b->flags = 0;
+    b->refcnt = 1;
+    FSSTAT_TAKE(fsstat.buf_pinned, fsstat.buf_pinned_peak);
+    release(&bcache.lock);
+    acquiresleep(&b->lock);
+    return b;
+  }
+
+  // Otherwise recycle some unused buffer and clean buffer
   // "clean" because B_DIRTY and not locked means log.c
   // hasn't yet committed the changes to the buffer.
   for(b = bcache.head.prev; b != &bcache.head; b = b->prev){
     if(b->refcnt == 0 && (b->flags & B_DIRTY) == 0) {
-      b->dev = dev;
-      b->blockno = blockno;
+      rename_buf(b, dev, blockno);
       b->flags = 0;
       b->refcnt = 1;
       FSSTAT_TAKE(fsstat.buf_pinned, fsstat.buf_pinned_peak);
@@ -199,8 +321,7 @@ bget(uint dev, uint64 blockno)
         releasesleep(&b->lock);
         goto retry;
       }
-      b->dev = dev;
-      b->blockno = blockno;
+      rename_buf(b, dev, blockno);
       b->flags = 0;
       release(&bcache.lock);
       return b;                 // b->lock still held, refcnt 1
@@ -273,14 +394,19 @@ bdirty(struct buf *b)
 // Push every dirty buffer for `dev` out, then make the device itself commit
 // what it has taken. Returns 0, or -1 if the device could not confirm it.
 //
-// Walks the array rather than the MRU list: brelse relinks buffers as it goes,
-// and the array is the one order that cannot change underneath the walk.
+// Walks the list of every buffer rather than the MRU list: brelse relinks
+// buffers as it goes, and creation order is the one order that cannot change
+// underneath the walk. The unlocked look first is only a filter -- the lock is
+// taken before anything is believed -- and it is what keeps a flush cheap when
+// tens of thousands of buffers are clean.
 int
 bflush(uint dev)
 {
   struct buf *b;
 
-  for(b = bcache.buf; b < bcache.buf+NBUF; b++){
+  for(b = bcache.all; b; b = b->anext){
+    if(b->dev != dev || !(b->flags & B_DIRTY))
+      continue;
     acquire(&bcache.lock);
     if(b->dev != dev || !(b->flags & B_DIRTY)){
       release(&bcache.lock);

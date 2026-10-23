@@ -30,6 +30,7 @@
 #include "spinlock.h"
 #include "sleeplock.h"
 #include "fs.h"
+#include "buf.h"
 #include "file.h"
 #include "proc.h"
 #include "uaccess.h"
@@ -299,8 +300,14 @@ gen_fsstat(struct sbuf *sb)
   sb_puts(sb, "\nfile_peak        "); sb_putu(sb, fsstat.file_peak);
   sb_puts(sb, " / "); sb_putu(sb, NFILE);
   sb_puts(sb, "\nbuf_pinned       "); sb_putu(sb, fsstat.buf_pinned);
-  sb_puts(sb, "\nbuf_pinned_peak  "); sb_putu(sb, fsstat.buf_pinned_peak);
-  sb_puts(sb, " / "); sb_putu(sb, NBUF);
+  {
+    uint nb, maxb;
+    bcache_size(&nb, &maxb);
+    sb_puts(sb, "\nbuf_pinned_peak  "); sb_putu(sb, fsstat.buf_pinned_peak);
+    sb_puts(sb, " / "); sb_putu(sb, nb);
+    sb_puts(sb, "\nbuf_cached       "); sb_putu(sb, nb);
+    sb_puts(sb, " / "); sb_putu(sb, maxb);
+  }
 
   // The SchFS bracket. `locked 1` with `owner 0` is the wedge: the volume lock
   // is held by something that is not in a transaction, so nothing will ever

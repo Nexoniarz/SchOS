@@ -102,9 +102,21 @@ every `*at()` call uses them.
 
 ## The buffer cache
 
-`kernel/dev/bio.c`, xv6's design unchanged: a fixed pool of buffers, an LRU
-list, one sleeplock per buffer. `bread()` returns a locked buffer; `bwrite()`
-flushes it; `brelse()` releases.
+`kernel/dev/bio.c`, xv6's interface: `bread()` returns a locked buffer,
+`bwrite()` writes it, `bdirty()` marks it for later, `brelse()` releases. One
+sleeplock per buffer and an LRU list for eviction.
+
+**It grows with the machine.** It starts as the 256 buffers in the kernel
+image (1 MB), and a miss with every buffer busy makes a new one instead of
+evicting, until the cache is 1/32 of RAM, at most 256 MB: 32 MB on 1 GB, 256 MB
+from 8 GB up. It never shrinks, so the fraction is kept small. Lookups go
+through a hash on `(dev, blockno)`, not the LRU walk, so a 64k-buffer cache
+costs no more per `bread()` than a 256-buffer one. `/proc/fsstat` shows
+`buf_cached` as now / most.
+
+On a 2 GB machine under QEMU, reading a 40 MB file back went from 1.83 s to
+0.89 s, and `ls -R /` and the big binaries are each served from the cache on the
+second run instead of from the disk.
 
 **Sleeping is the point.** A buffer lock is held across a disk read, which is
 why every path that touches a filesystem must be able to sleep — and why the
