@@ -80,7 +80,16 @@ extern uint64 lowtop;
 
 // Key addresses for address space layout
 #define KERNBASE 0xFFFF800000000000 // First kernel virtual address
-#define KERNLINK (KERNBASE+EXTMEM)  // Address where kernel is linked
+// Where the kernel is placed in physical memory, and linked above KERNBASE.
+//
+// 16 MB, not the 1 MB xv6 used. The kernel is 34 MB with the RAM disk in it,
+// and from 1 MB that ran across 8 MB, where OVMF keeps ACPI NVS memory --
+// which outlives the firmware, so the kernel was copied over it after
+// ExitBootServices on every boot. Firmware keeps its leftovers low; above
+// 16 MB is where a machine is most reliably empty. kernel/kernel.ld repeats
+// this number and has to agree.
+#define KERNPHYS 0x1000000
+#define KERNLINK (KERNBASE+KERNPHYS) // Address where kernel is linked
 
 #ifndef __ASSEMBLER__
 static inline addr_t v2p(void *a) {

@@ -7,13 +7,13 @@ OUTPUT_FORMAT("elf64-x86-64")
 OUTPUT_ARCH(i386:x86-64)
 ENTRY(_start)
 
-mboot_load_addr = 0x00100000;
+mboot_load_addr = 0x01000000;   /* KERNPHYS in include/arch/memlayout.h */
 
 SECTIONS
 {
   /* Link the kernel at this address: "." means the current address */
   /* Must be equal to KERNLINK */
-  . = 0xFFFF800000100000;
+  . = 0xFFFF800001000000;
 
   PROVIDE(begin = .);
 

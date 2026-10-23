@@ -34,7 +34,7 @@
 //
 // 0x30000 is clear of stage2 (loaded at 0x7E00 and well under 0xA000), the
 // multiboot kernel-search buffer at 0x10000-0x14000, and the kernel's own load
-// address at 0x100000.
+// address at KERNPHYS, 16 MB.
 //
 // Both loaders write it, so a field's meaning must not depend on which one did.
 // Where they genuinely differ -- the BIOS path knows what medium it booted

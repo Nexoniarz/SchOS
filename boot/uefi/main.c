@@ -594,7 +594,7 @@ place_staged(void)
 }
 
 // Load PT_LOAD segments to p_paddr. Physical addresses, not virtual: the
-// kernel is linked at 0xffff800000100000 but must be *placed* at 0x100000, and
+// kernel is linked at 0xffff800001000000 but must be *placed* at 0x1000000, and
 // p_paddr is where the linker script says each segment belongs.
 static UINT64
 load_elf(EFI_FILE_PROTOCOL *file)
