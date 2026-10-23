@@ -2174,6 +2174,10 @@ addr_t sys_mount(void)
         return 0;
     }
 
+    // sysfs: the hardware, as Linux's /sys lays it out. kernel/fs/sysfs.c.
+    if (strncmp(fstype, "sysfs", 6) == 0)
+        return sysfs_mount(target);
+
     // FAT, under the three names Linux knows it by. vfat is what everything
     // means today; msdos is the same driver without long names on Linux, and
     // here simply the same driver.

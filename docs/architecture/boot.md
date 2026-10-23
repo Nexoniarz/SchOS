@@ -52,8 +52,11 @@ and `entry.S` so the two cannot disagree.
 | `+0x000` | VBE-shaped mode info: LFB address, stride, width, height, depth |
 | `+0x100` | Verbose-boot flag |
 | `+0x101` | Boot medium (`1` = CD; `0` = not stated) |
-| `+0x200` | E820 entry count, then up to 40 × 24-byte entries |
+| `+0x200` | E820 entry count |
 | `+0x600` | ACPI RSDP physical address, or 0 |
+| `+0x638` | SMBIOS entry point physical address, or 0 |
+| `+0x640` | `"EFI!"` when the UEFI loader booted the kernel |
+| `+0x1000` | the E820 entries, up to 256 × 24 bytes |
 
 Two of these exist because of specific failures worth knowing about.
 
@@ -65,8 +68,14 @@ interrupt routing — and the machine boots to a prompt on polled serial output
 and then ignores every keystroke, which looks like a broken console rather than
 a missing table.
 
-**The E820 cap is 40 entries, not 32.** Real UEFI firmware produces far more
-descriptors than QEMU's, and the space was already there.
+**The E820 entries have an area of their own**, room for 256. They used to sit
+between the count and the RSDP, which held 40, and a laptop's UEFI map is 60 to
+150 descriptors. The firmware lists RAM above 4 GB last, so that was what fell
+off: a 16 GB machine came up with 2 or 3 GB of it.
+
+**The SMBIOS entry point is passed the same way as the RSDP**, from the
+configuration table, preferring the 64-bit `_SM3_` one. It names the machine in
+the boot log's `DMI:` line and in `/sys/class/dmi/id`.
 
 ### Choosing a display, on a machine that has more than one
 
@@ -174,13 +183,14 @@ schos: memory map larger than the loader's buffer (status 0x8000000000000005)
 QEMU's own map needs 5664 bytes — 118 descriptors — so the real number on
 hardware is larger still, and 256 KB is 5461 descriptors.)
 
-**A second limit is nearby and is only a warning.** `SCHBOOT_E820_MAX` is 40
-entries, fixed by the hand-off block's layout. `build_e820()` merges adjacent
-regions of the same type, so 40 survives a long map — but if it ever truncates,
-what gets dropped is the *high* end (the map arrives sorted, and `phystop` is
-capped below 4 GB regardless). It now says so on screen as well as on the
-serial line, because by that point `print()` goes to a port a laptop does not
-have.
+**A second limit is nearby and is only a warning.** `SCHBOOT_E820_MAX` is 256
+entries. `build_e820()` sorts the descriptors by address first (the
+specification does not promise an ordered map) and then merges neighbours of
+the same type, so a long map fits easily. If one ever truncates, it says so on
+screen as well as on the serial line, because by that point `print()` goes to a
+port a laptop does not have. The kernel keeps at most 32 usable regions; past
+that, the smallest give way to larger ones, so what is lost is crumbs rather
+than whatever was listed last.
 
 ### Two signals for a machine that cannot speak
 

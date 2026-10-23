@@ -2,6 +2,7 @@
 #include "defs.h"
 #include "param.h"
 #include "memlayout.h"
+#include "hwinfo.h"
 #include "mmu.h"
 #include "proc.h"
 #include "x86.h"
@@ -505,10 +506,10 @@ addr_t sys_sysinfo(void)
     uint64 upsec, upusec;
     monotonic(&upsec, &upusec);
     si->uptime    = (long)upsec;
-    // Real values: PHYSTOP is the top of usable physical memory and the page
-    // allocator knows exactly how much of it is still on the free list. These
-    // used to be the constants 256MB/128MB, invented and always wrong.
-    si->totalram  = (uint64)PHYSTOP;
+    // Real values: the RAM the page allocator was given, and how much of it is
+    // still on the free list. These used to be the constants 256MB/128MB, and
+    // then PHYSTOP, an address, which counted the PCI hole as memory.
+    si->totalram  = ram_total_bytes();
     si->freeram   = kalloc_free_bytes();
     si->mem_unit  = 1;
     si->procs     = (uint16)proc_num();

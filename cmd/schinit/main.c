@@ -220,6 +220,10 @@ bootstrap(void)
     // whole SchFS transaction.
     mkdir("/sys");
     mkdir("/run");
+
+    // The hardware, at Linux's paths, which is where lspci, lsusb and
+    // hwreport look for it. See kernel/fs/sysfs.c.
+    mount("sysfs", "/sys", "sysfs", 0, 0);
 }
 
 // ---------------------------------------------------------------------------

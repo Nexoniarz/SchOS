@@ -121,6 +121,9 @@ int rt_sigaction(int, void*, void*, uint64);
 // kernel's internal one. Returns -EINTR always, as sigsuspend must.
 int rt_sigsuspend(const uint64 *mask);
 int mount(const char *src, const char *tgt, const char *fstype, uint64 flags, void *data);
+int umount2(const char *tgt, int flags);
+int sync(void);
+int fsync(int fd);
 
 // Directory reading. The kernel has had getdents64 since the Linux ABI landed,
 // but nothing declared it here, so first-party programs had no way to list a

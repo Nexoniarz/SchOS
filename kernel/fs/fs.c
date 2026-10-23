@@ -283,6 +283,7 @@ extern const struct fs_ops fat_ops;
 // Defined in fs/procfs.c -- the synthetic /proc.
 extern const struct fs_ops procfs_ops;
 extern const struct fs_ops devfs_ops;
+extern const struct fs_ops sysfs_ops;
 
 // Is this filesystem read-only?
 //
@@ -305,6 +306,7 @@ ops_for(uint dev)
   if (SCHFS_IS_ANY_DEV(dev)) return &schfs_ops;
   if (dev == PROCFS_DEV) return &procfs_ops;
   if (dev == DEVFS_DEV)  return &devfs_ops;
+  if (dev == SYSFS_DEV)  return &sysfs_ops;
   if (FAT_IS_DEV(dev))   return &fat_ops;
   return &v1_ops;
 }

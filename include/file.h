@@ -170,6 +170,11 @@ struct inode {
 // The synthetic /dev. See kernel/fs/devfs.c.
 #define DEVFS_DEV  81
 
+// The synthetic /sys. See kernel/fs/sysfs.c.
+#define SYSFS_DEV  82
+// Graft it over `target`; 0 or a negative errno. In sysfs.c.
+int sysfs_mount(const char *target);
+
 // Mounted FAT volumes, FAT_DEV onward. See include/fat.h.
 
 // Linux's limits, for every filesystem behind the VFS. A path component can be

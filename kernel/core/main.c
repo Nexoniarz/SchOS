@@ -13,6 +13,7 @@
 #include "usb.h"
 #include "acpi.h"
 #include "vmap.h"
+#include "hwinfo.h"
 
 static void *klog_base;   // the persistent log, just above the kernel image
 
@@ -306,6 +307,8 @@ kmain(uint32 fb_addr)
   // The firmware's AML, loaded before the bus is: pci_init() asks it where
   // each device's interrupt really goes. See kernel/acpi/aml.c.
   acpi_aml_init();
+  // The machine's name, for the log: Linux's "DMI:" line. See kernel/dev/dmi.c.
+  dmi_init();
   pci_init();
   if (boot_verbose) cprintf("verbose boot: pci_init done\n");
 

@@ -181,9 +181,22 @@ Public License version 2 or later, *or* the 3-clause BSD Licence. SchOS takes
 the BSD option, which was chosen while SchOS was Apache-2.0; either option is
 compatible now, and the BSD one is kept because it asks less of anyone.
 
-Shipped verbatim as /usr/share/usb.ids. Cached in dist/ and refreshed with
-`make usb-ids`, never automatically -- the version and date are in the file's
-own header, so what shipped is always knowable.
+Shipped verbatim as /usr/share/hwdata/usb.ids. Cached in dist/ and refreshed
+with `make usb-ids`, never automatically -- the version and date are in the
+file's own header, so what shipped is always knowable.
+
+--------------------------------------------------------------------------------
+pci.ids -- PCI vendor and device database             BSD 3-Clause (dual-licensed)
+--------------------------------------------------------------------------------
+Maintained by Albert Pool, Martin Mares and the PCI ID Project volunteers
+https://pci-ids.ucw.cz/
+
+Distributed under the terms of *either* the GNU General Public License version
+2 or later, *or* the 3-clause BSD Licence, as its header states. SchOS takes
+the BSD option, as for usb.ids.
+
+Shipped verbatim as /usr/share/hwdata/pci.ids. Cached in dist/ and refreshed
+with `make pci-ids`, never automatically.
 
 --------------------------------------------------------------------------------
 Roboto                                                        Apache-2.0

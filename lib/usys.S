@@ -122,6 +122,9 @@ SYSCALL(getsockopt)
 SYSCALL(sendmsg)
 SYSCALL(recvmsg)
 SYSCALL(mount)
+SYSCALL(umount2)
+SYSCALL(sync)
+SYSCALL(fsync)
 SYSCALL(getdents64)
 
 // Attributes and the index over them (SchFS phase 5). setxattr/getxattr/

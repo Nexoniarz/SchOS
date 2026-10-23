@@ -119,8 +119,8 @@ during path resolution. `/proc` is mounted by init:
 mount("proc", "/proc", "proc", 0, 0);
 ```
 
-The filesystem types are `proc`, `devtmpfs`, `schfs` and `vfat` (also accepted
-as `msdos` and `fat`). Unmounting a FAT volume while anything on it is open, or
+The filesystem types are `proc`, `devtmpfs`, `sysfs`, `schfs` and `vfat` (also
+accepted as `msdos` and `fat`). Unmounting a FAT volume while anything on it is open, or
 is some process's working directory, fails with `EBUSY`.
 
 ## procfs
@@ -221,6 +221,46 @@ they drive the disk through sysrq.
 selftest, `t` text specimen, `n` the netdev ARP selftest.
 
 ---
+
+
+## sysfs
+
+`/sys`, in Linux's layout for the parts that exist here. `kernel/fs/sysfs.c`,
+mounted by init with `mount("sysfs", "/sys", "sysfs", 0, 0)`.
+
+| path | contents |
+|------|----------|
+| `/sys/bus/pci/devices/0000:BB:DD.F/` | `vendor device class revision subsystem_vendor subsystem_device irq resource config uevent` |
+| `/sys/bus/usb/devices/B-P[.P...]/` | `idVendor idProduct bcdDevice busnum devnum speed bDeviceClass bDeviceSubClass bDeviceProtocol bNumConfigurations uevent` |
+| `/sys/firmware/acpi/tables/` | each ACPI table, raw; a repeated signature is numbered from 1 (`SSDT1`, `SSDT2`) |
+| `/sys/firmware/dmi/tables/` | `smbios_entry_point` and `DMI`, raw |
+| `/sys/firmware/memmap/N/` | `start end type`, the firmware's map as the loader handed it over |
+| `/sys/firmware/efi/` | present when UEFI booted the kernel; empty |
+| `/sys/class/dmi/id/` | `sys_vendor product_name product_version board_name bios_version`, and the rest Linux has, except serials and the UUID |
+
+**Linux's layout because everything that reads hardware reads it from there.**
+toybox's `lspci` and `lsusb` walk `/sys/bus/*/devices` and parse each `uevent`
+(`DRIVER=`, `PCI_ID=`, `PRODUCT=`, `BUSNUM=`), so with these files they work
+unmodified, with names from `/usr/share/hwdata/pci.ids` and `usb.ids`. Formats
+follow Linux to the character: `0x8086` in `vendor`, `%04x` in `idVendor`,
+`PCI_CLASS` in upper case.
+
+Like `/proc`, nothing is stored: a listing comes from the live PCI list, the
+USB core's table of attached devices, the ACPI root table and the SMBIOS table
+at the moment it is read, so a stick shows up in `/sys/bus/usb/devices` as soon
+as it is attached. Text files report size 0, as `/proc`'s do; binary ones (the
+tables, `config`) report their real length, since tools copy them by it.
+
+What is missing, compared with Linux: `/sys/devices` and its symlinks (the
+`bus/*/devices` entries are directories rather than links into it),
+`/sys/class` beyond `dmi`, `/sys/block`, and anything writable. PCI `config` is
+256 bytes, because config space is read through port `0xCF8`, which reaches
+no further.
+
+The machine's identity comes from SMBIOS (`kernel/dev/dmi.c`): the UEFI loader
+hands over the entry point from the firmware's configuration table, and the
+kernel falls back to scanning `0xF0000`-`0xFFFFF`. The boot log carries Linux's
+line for it, `DMI: <vendor> <product>/<board>, BIOS <version> <date>`.
 
 ## Errno, and why `return -1` is a bug
 

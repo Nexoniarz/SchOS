@@ -17,6 +17,7 @@
 #include "memlayout.h"
 #include "mmu.h"
 #include "dma.h"   // DMA_ARENA_BYTES: the top of PHYSTOP must be able to hold it
+#include "hwinfo.h"
 
 // Set before kinit1() and never again. Starts at the old constant so that a
 // crash between entry and e820_init() behaves the way it always did rather
@@ -60,11 +61,42 @@ struct e820entry {
   uint32 acpi_ext;
 } __attribute__((packed));
 
+// The map exactly as handed over, for /sys/firmware/memmap. The low page it
+// came in is not the kernel's to keep.
+static struct e820_rec map_copy[E820_MAXENTRIES];
+static int nmap_copy;
+
+int
+e820_nth(int i, struct e820_rec *out)
+{
+  if (i < 0 || i >= nmap_copy)
+    return -1;
+  *out = map_copy[i];
+  return 0;
+}
+
+uint64
+ram_total_bytes(void)
+{
+  uint64 t = 0;
+  for (int i = 0; i < nmem_usable; i++)
+    t += mem_usable[i].end - mem_usable[i].base;
+  return t;
+}
+
 void
 e820_init(void)
 {
   uint32 count = *(uint32 *)P2V(SCHBOOT_E820_COUNT);
   struct e820entry *e = (struct e820entry *)P2V(SCHBOOT_E820_MAP);
+
+  if (count <= E820_MAXENTRIES)
+    for (uint32 i = 0; i < count; i++) {
+      map_copy[i].base = e[i].base;
+      map_copy[i].len  = e[i].length;
+      map_copy[i].type = e[i].type;
+      nmap_copy = (int)i + 1;
+    }
 
   // A count of zero means the firmware declined; anything absurd means we are
   // reading something that is not a memory map. Either way the constant is the
@@ -105,6 +137,20 @@ e820_init(void)
     if (base >= end)
       continue;
 
+    // Full: the smallest region gives way to a larger one. A map that
+    // fragments RAM into more than MEMREGION_MAX pieces loses its crumbs
+    // rather than whatever happens to be listed last, which is the RAM above
+    // 4 GB.
+    if (nmem_usable == MEMREGION_MAX) {
+      int s = 0;
+      for (int k = 1; k < nmem_usable; k++)
+        if (mem_usable[k].end - mem_usable[k].base <
+            mem_usable[s].end - mem_usable[s].base)
+          s = k;
+      if (mem_usable[s].end - mem_usable[s].base >= end - base)
+        continue;
+      mem_usable[s] = mem_usable[--nmem_usable];
+    }
     mem_usable[nmem_usable].base = base;
     mem_usable[nmem_usable].end  = end;
     nmem_usable++;

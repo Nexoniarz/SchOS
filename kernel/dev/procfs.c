@@ -25,6 +25,7 @@
 #include "netdev.h"
 #include "param.h"
 #include "memlayout.h"
+#include "hwinfo.h"
 #include "mmu.h"
 #include "spinlock.h"
 #include "sleeplock.h"
@@ -49,15 +50,12 @@
 
 // --- the files -------------------------------------------------------------
 
-// PHYSTOP is the top of usable physical memory; kalloc hands out everything
-// above the kernel image. Reporting the total honestly and leaving "free" as a
-// share of it is better than the invented constants sysinfo() used to return.
-#define TOTAL_KB   (PHYSTOP / 1024)
-
 static void
 gen_meminfo(struct sbuf *sb)
 {
-  uint64 total = TOTAL_KB;
+  // Usable RAM, not PHYSTOP: that is an address and counts the PCI hole, so a
+  // 6 GB machine reported 8.
+  uint64 total = ram_total_bytes() / 1024;
   uint64 freek = kalloc_free_bytes() / 1024;
   sb_kv(sb, "MemTotal:       ", total, "kB");
   sb_kv(sb, "MemFree:        ", freek, "kB");

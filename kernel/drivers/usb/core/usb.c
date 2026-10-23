@@ -15,6 +15,7 @@
 #include "spinlock.h"
 #include "dma.h"
 #include "usb.h"
+#include "hwinfo.h"
 
 // A staging buffer for control transfers.
 //
@@ -167,6 +168,108 @@ usb_offer(const struct usb_driver *drv, struct usb_dev *dev)
 }
 
 // ---------------------------------------------------------------------------
+// What is plugged in, for /sys/bus/usb/devices.
+//
+// The controller owns each usb_dev; this only remembers which ones are
+// attached, from usb_attach until usb_detach, and copies their identity out
+// under the lock so a reader never follows a pointer the controller may be
+// about to reuse. A bus number is handed to each controller the first time one
+// of its devices appears, in that order, as Linux numbers usb1, usb2.
+
+#define NPRESENT 64
+#define NBUSES   8
+
+static struct spinlock present_lock;
+static int    present_init;
+static struct usb_dev *present[NPRESENT];
+static void  *buses[NBUSES];
+
+static void
+present_add(struct usb_dev *dev)
+{
+  if(!present_init){
+    initlock(&present_lock, "usbpresent");
+    present_init = 1;
+  }
+  acquire(&present_lock);
+  for(int i = 0; i < NPRESENT; i++)
+    if(present[i] == 0){ present[i] = dev; break; }
+  for(int b = 0; b < NBUSES; b++){
+    if(buses[b] == dev->hc) break;
+    if(buses[b] == 0){ buses[b] = dev->hc; break; }
+  }
+  release(&present_lock);
+}
+
+static void
+present_del(struct usb_dev *dev)
+{
+  if(!present_init)
+    return;
+  acquire(&present_lock);
+  for(int i = 0; i < NPRESENT; i++)
+    if(present[i] == dev) present[i] = 0;
+  release(&present_lock);
+}
+
+static void
+put_num(char *out, int *n, int cap, int v)
+{
+  char t[12];
+  int k = 0;
+  do { t[k++] = '0' + v % 10; v /= 10; } while(v);
+  while(k && *n < cap - 1) out[(*n)++] = t[--k];
+  out[*n] = 0;
+}
+
+int
+usb_info_nth(int idx, struct usb_info *o)
+{
+  if(!present_init)
+    return -1;
+  acquire(&present_lock);
+  int seen = 0;
+  for(int i = 0; i < NPRESENT; i++){
+    struct usb_dev *d = present[i];
+    if(d == 0 || seen++ != idx)
+      continue;
+    memset(o, 0, sizeof *o);
+    o->bus = 1;
+    for(int b = 0; b < NBUSES; b++)
+      if(buses[b] == d->hc){ o->bus = b + 1; break; }
+    o->devnum = d->slot;
+    o->speed  = d->speed;
+    o->vid    = d->desc.idVendor;
+    o->pid    = d->desc.idProduct;
+    o->bcd    = d->desc.bcdDevice;
+    o->cls    = d->desc.bDeviceClass;
+    o->subcls = d->desc.bDeviceSubClass;
+    o->proto  = d->desc.bDeviceProtocol;
+    o->nconf  = d->desc.bNumConfigurations;
+
+    // "<bus>-<root port>[.<hub port>...]": the route string holds one
+    // downstream port per tier below the root, a nibble each.
+    int n = 0, cap = (int)sizeof o->path;
+    put_num(o->path, &n, cap, o->bus);
+    o->path[n++] = '-';
+    put_num(o->path, &n, cap, d->port);
+    for(int t = 0; t < d->tier && n < cap - 3; t++){
+      o->path[n++] = '.';
+      put_num(o->path, &n, cap, (int)((d->route >> (4 * t)) & 0xF));
+    }
+
+    const char *drv = d->driver;
+    for(int k = 0; !drv && k < NIFDEV; k++)
+      if(ifdevs[k].in_use && ifdevs[k].base == d)
+        drv = ifdevs[k].driver;
+    if(drv)
+      safestrcpy(o->driver, drv, sizeof o->driver);
+    release(&present_lock);
+    return 0;
+  }
+  release(&present_lock);
+  return -1;
+}
 
 void
 usb_attach(struct usb_dev *dev)
@@ -177,6 +280,7 @@ usb_attach(struct usb_dev *dev)
 
   if(buf == 0)
     return;
+  present_add(dev);
 
   // Nine bytes first, because wTotalLength is in them and there is no other
   // way to know how much to ask for.
@@ -260,6 +364,7 @@ usb_attach(struct usb_dev *dev)
 void
 usb_detach(struct usb_dev *dev)
 {
+  present_del(dev);
   for(int i = 0; i < NIFDEV; i++){
     struct usb_dev *d = &ifdevs[i];
     if(!d->in_use || d->base != dev)

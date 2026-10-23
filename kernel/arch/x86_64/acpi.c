@@ -17,6 +17,7 @@
 // another kernel; they are all in chapter 5 of the published standard.
 
 #include "types.h"
+#include "hwinfo.h"
 #include "defs.h"
 #include "schboot.h"   // SCHBOOT_RSDP_ADDR: the loader/kernel hand-off
 #include "param.h"
@@ -250,6 +251,87 @@ find_table(struct acpi_rsdp *rsdp, const char *sig)
       return t;
   }
   return 0;
+}
+
+// The n-th table, for /sys/firmware/acpi/tables: 0, 1 for a slot with nothing
+// readable in it (go on to n + 1), or -1 past the end. The root's entries in order,
+// then the DSDT and FACS: no root lists those two, only the FADT does, and
+// they are the ones anybody debugging a machine wants first.
+int
+acpi_table_nth(int n, uint64 *pa, uint32 *len, char sig[4])
+{
+  struct acpi_rsdp *rsdp;
+  struct acpi_sdt *root;
+  int wide;
+
+  if (rsdp_phys == 0)
+    return -1;
+  rsdp = (struct acpi_rsdp *)P2V(rsdp_phys);
+  if (rsdp->revision >= 2 && rsdp->xsdt_addr) {
+    root = (struct acpi_sdt *)P2V(rsdp->xsdt_addr);
+    wide = 1;
+  } else {
+    root = (struct acpi_sdt *)P2V((uint64)rsdp->rsdt_addr);
+    wide = 0;
+  }
+  if (!checksum_ok(root, root->length))
+    return -1;
+
+  uint32 cnt = (root->length - sizeof(struct acpi_sdt)) / (wide ? 8 : 4);
+  uint64 fadt = 0;
+  for (uint32 i = 0; i < cnt; i++) {
+    uint64 p;
+    if (wide) {
+      uint8 *b = (uint8 *)(root + 1) + i * 8;
+      p = 0;
+      for (int k = 7; k >= 0; k--)
+        p = (p << 8) | b[k];
+    } else {
+      p = ((uint32 *)(root + 1))[i];
+    }
+    if (p == 0 || p >= 0x100000000ULL) {  /* outside the direct map */
+      if ((int)i == n)
+        return 1;
+      continue;
+    }
+    struct acpi_sdt *t = (struct acpi_sdt *)P2V(p);
+    if (memcmp(t->sig, "FACP", 4) == 0)
+      fadt = p;
+    if ((int)i == n) {
+      *pa = p;
+      *len = t->length;
+      memmove(sig, t->sig, 4);
+      return 0;
+    }
+  }
+  if (fadt == 0)
+    return -1;
+
+  // From the FADT: DSDT at 40 (32-bit) or X_DSDT at 140, FACS at 36 or
+  // X_FIRMWARE_CTRL at 132. The wide ones win when the table is long enough
+  // to have them and they are set.
+  struct acpi_sdt *f = (struct acpi_sdt *)P2V(fadt);
+  uint8 *fb = (uint8 *)f;
+  uint64 dsdt = *(uint32 *)(fb + 40), facs = *(uint32 *)(fb + 36);
+  if (f->length >= 148 && *(uint64 *)(fb + 140))
+    dsdt = *(uint64 *)(fb + 140);
+  if (f->length >= 140 && *(uint64 *)(fb + 132))
+    facs = *(uint64 *)(fb + 132);
+
+  uint64 extra[2] = { dsdt, facs };
+  for (int k = 0; k < 2; k++) {
+    if ((int)cnt + k != n)
+      continue;
+    uint64 p = extra[k];
+    if (p == 0 || p >= 0x100000000ULL)
+      return 1;
+    uint8 *t = (uint8 *)P2V(p);
+    memmove(sig, t, 4);
+    *pa = p;
+    *len = *(uint32 *)(t + 4);         /* both keep the length at 4 */
+    return 0;
+  }
+  return -1;
 }
 
 // Returns 1 if the processors were enumerated, 0 to fall back to mpinit().

@@ -104,6 +104,7 @@ good chance it is in there.
 | [testing.md](guides/testing.md) | The harnesses, and what each one actually proves. |
 | [layout.md](guides/layout.md) | Repository map, and how to add a program or a port. |
 | [adding-a-driver.md](guides/adding-a-driver.md) | Writing one, binding it, publishing its class vtable. |
+| [hardware-report.md](guides/hardware-report.md) | `hwreport`: describing a machine onto a USB stick, for whoever fixes it. |
 
 ## branding/ — the marks
 

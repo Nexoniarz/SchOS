@@ -1674,23 +1674,32 @@ static UINT32
 build_e820(const UINT8 *mapbuf, UINTN mapsize, UINTN descsize,
            struct e820entry *out)
 {
-    UINT32 nent = 0;
+    // Sorted by address first. The specification does not promise an ordered
+    // map, firmware that hands one over unsorted exists, and merging only
+    // finds neighbours that sit next to each other in the list.
+    static struct e820entry raw[1024];
+    UINT32 nraw = 0, nent = 0;
 
-    for (UINTN off = 0; off + descsize <= mapsize && nent < E820_MAXENTRIES;
+    for (UINTN off = 0; off + descsize <= mapsize && nraw < 1024;
          off += descsize) {
         EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)(mapbuf + off);
-        UINT32 type = efi_type_to_e820(d->Type);
+        struct e820entry e = { d->PhysicalStart, d->NumberOfPages * 0x1000,
+                               efi_type_to_e820(d->Type), 1 };
+        UINT32 i = nraw++;
+        while (i > 0 && raw[i - 1].base > e.base) {
+            raw[i] = raw[i - 1];
+            i--;
+        }
+        raw[i] = e;
+    }
 
-        if (nent > 0 && out[nent-1].type == type &&
-            out[nent-1].base + out[nent-1].length == d->PhysicalStart) {
-            out[nent-1].length += d->NumberOfPages * 0x1000;
+    for (UINT32 i = 0; i < nraw && nent < E820_MAXENTRIES; i++) {
+        if (nent > 0 && out[nent-1].type == raw[i].type &&
+            out[nent-1].base + out[nent-1].length == raw[i].base) {
+            out[nent-1].length += raw[i].length;
             continue;
         }
-        out[nent].base     = d->PhysicalStart;
-        out[nent].length   = d->NumberOfPages * 0x1000;
-        out[nent].type     = type;
-        out[nent].acpi_ext = 1;
-        nent++;
+        out[nent++] = raw[i];
     }
     return nent;
 }
@@ -1719,6 +1728,26 @@ find_rsdp(void)
         if (guid_eq(&t[i].VendorGuid, &acpi20))
             return (UINT64)(UINTN)t[i].VendorTable;
         if (guid_eq(&t[i].VendorGuid, &acpi10))
+            fallback = (UINT64)(UINTN)t[i].VendorTable;
+    }
+    return fallback;
+}
+
+// The SMBIOS entry point, the same way: 3.0's 64-bit one first, since a
+// table above 4 GB is out of reach of the 2.x one.
+static UINT64
+find_smbios(void)
+{
+    EFI_GUID sm3 = SMBIOS3_TABLE_GUID;
+    EFI_GUID sm2 = SMBIOS_TABLE_GUID;
+    EFI_CONFIGURATION_TABLE *t =
+        (EFI_CONFIGURATION_TABLE *)ST->ConfigurationTable;
+    UINT64 fallback = 0;
+
+    for (UINTN i = 0; i < ST->NumberOfTableEntries; i++) {
+        if (guid_eq(&t[i].VendorGuid, &sm3))
+            return (UINT64)(UINTN)t[i].VendorTable;
+        if (guid_eq(&t[i].VendorGuid, &sm2))
             fallback = (UINT64)(UINTN)t[i].VendorTable;
     }
     return fallback;
@@ -1769,6 +1798,7 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     // of it, for the same reason the e820 map is.
     UINT64 rsdp = find_rsdp();
     vprint(L"schos: acpi rsdp "); vprint_hex(rsdp); vprint(L"\r\n");
+    UINT64 smbios = find_smbios();
 
     // The memory map, and then out. GetMemoryMap must be the last thing before
     // ExitBootServices: the key it returns is invalidated by any allocation,
@@ -1812,6 +1842,21 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     // has let go -- 0x30000 may well be firmware data until then.
     static struct e820entry e820[E820_MAXENTRIES];
     UINT32 nent = build_e820(mapbuf, mapsize, descsize, e820);
+
+    // The hand-off block is written after ExitBootServices into memory nobody
+    // allocated, which is safe only while the firmware keeps nothing there
+    // that outlives it. Say so if it does, since the alternative is a kernel
+    // that dies in a way nothing points back at.
+    for (UINT32 i = 0; i < nent; i++)
+        if (e820[i].type != E820_USABLE &&
+            e820[i].base < SCHBOOT_E820_MAP + SCHBOOT_E820_MAX * 24 &&
+            e820[i].base + e820[i].length > SCHBOOT_BASE) {
+            print(L"schos: WARNING: firmware memory overlaps the hand-off "
+                  L"block at 0x30000\r\n");
+            ui_progress_label("Firmware memory at 0x30000 -- may not boot");
+            BS->Stall(2000000);
+            break;
+        }
 
     // Truncation is silent data loss: phystop comes from the largest usable
     // region, so dropping the tail of the map can leave the kernel believing a
@@ -1863,6 +1908,8 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     copy((void *)SCHBOOT_E820_MAP, e820, nent * sizeof e820[0]);
     *(UINT32 *)SCHBOOT_E820_COUNT = nent;
     *(UINT64 *)SCHBOOT_RSDP_ADDR = rsdp;
+    *(UINT64 *)SCHBOOT_SMBIOS_ADDR = smbios;
+    *(UINT32 *)SCHBOOT_EFI_FLAG = SCHBOOT_EFI_MAGIC;
     *(UINT8  *)SCHBOOT_VERBOSE_FLAG = (UINT8)VERBOSE_BOOT;
     *(UINT8  *)SCHBOOT_DEBUG_FLAG   = (UINT8)DEBUG_BOOT;
 
