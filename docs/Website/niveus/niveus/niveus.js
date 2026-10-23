@@ -13,7 +13,7 @@
    state (a router, a framework) should call nv.transition() around its own
    update and ignore the rest.
 
-     nv.transition(update, { direction, kind })  run an update continuously
+     nv.transition(update, { direction, kind, scope })  run an update continuously
      nv.setTheme("dark" | "light" | "system")    cross-fade the appearance
      nv.openDialog(dialog, trigger)              open it out of its trigger
      nv.selectTab(tablist, tab)                  move through the same surface
@@ -27,9 +27,16 @@
      [data-nv-close]               button that closes its dialog or popover
      [data-nv-scroller]            frame whose [data-nv-scroll] controls move
                                    its .nv-scroller a page at a time
+     .nv-reveal / .nv-reveal-group content that arrives as it scrolls into
+                                   view, once (see continuity.css)
+     .nv-card--spotlight           card whose light follows the pointer
 
-   Wiring also names every navigation item, which is what lets a travelling
-   selection marker pass *behind* the labels rather than over them.
+   Only what changes is lifted. A transition names the selection marker and
+   the items of the groups it is given as `scope`, and only for as long as it
+   runs; everything else stays in the one page snapshot. Naming every item on
+   the page permanently made every transition — a theme change included —
+   tear the page into dozens of layers, which is both slow and what pulled
+   items out from under frosted chrome.
 
    Reduced motion is honoured by skipping the view transition entirely: the
    update still runs, it simply arrives instead of travelling.
@@ -51,7 +58,10 @@
   /**
    * Run `update` so the user can follow the change.
    * `direction` ("forward" | "backward") tells content which way to travel;
-   * `kind` ("theme") marks a change the whole surface takes part in.
+   * `kind` ("theme") marks a change the whole surface takes part in;
+   * `scope` (an element or a list of them) names the selection groups whose
+   * marker should travel. Without a scope, nothing is lifted and the change
+   * cross-fades in place.
    */
   function transition(update, options) {
     options = options || {};
@@ -63,11 +73,20 @@
     if (options.direction) root.dataset.nvDirection = options.direction;
     if (options.kind) root.dataset.nvTransition = options.kind;
 
+    var groups = [].concat(options.scope || []).filter(Boolean);
+    var lifted = [];
+    groups.forEach(function (group) {
+      group.setAttribute("data-nv-travelling", "");
+      lifted = lifted.concat(liftLabels(group));
+    });
+
     var view = document.startViewTransition(update);
 
     function clear() {
       delete root.dataset.nvDirection;
       delete root.dataset.nvTransition;
+      groups.forEach(function (group) { group.removeAttribute("data-nv-travelling"); });
+      lifted.forEach(function (item) { item.style.viewTransitionName = ""; });
     }
     view.finished.then(clear, clear);
 
@@ -146,16 +165,32 @@
     }
     if (next < 0 || next === current) return Promise.resolve();
 
+    // The outgoing and incoming panels carry one name between them — the old
+    // one in the old state, the new one in the new — so the browser treats
+    // them as one surface whose content changes. Named only for the length of
+    // the change, so any number of tab sets can live on one page.
+    var panelOf = function (candidate) {
+      return candidate ? document.getElementById(candidate.getAttribute("aria-controls")) : null;
+    };
+    var outgoing = panelOf(tabs[current]);
+    var incoming = panelOf(tab);
+    if (outgoing && canTransition()) outgoing.style.viewTransitionName = "nv-panel";
+
     var done = transition(function () {
       tabs.forEach(function (candidate, index) {
         var selected = index === next;
         candidate.setAttribute("aria-selected", String(selected));
         candidate.tabIndex = selected ? 0 : -1;
 
-        var panel = document.getElementById(candidate.getAttribute("aria-controls"));
+        var panel = panelOf(candidate);
         if (panel) panel.hidden = !selected;
       });
-    }, { direction: next > current ? "forward" : "backward" });
+      if (outgoing) outgoing.style.viewTransitionName = "";
+      if (incoming && canTransition()) incoming.style.viewTransitionName = "nv-panel";
+    }, { direction: next > current ? "forward" : "backward", scope: tablist });
+
+    var settle = function () { if (incoming) incoming.style.viewTransitionName = ""; };
+    done.then(settle, settle);
 
     tab.focus();
     return done;
@@ -240,29 +275,84 @@
   }
 
   /**
-   * Give every item in a selection group a view-transition name, so it is
-   * captured as its own layer and rides *above* the travelling marker instead
-   * of being painted over by it.
+   * Give every item in `scope` a view-transition name, so it is captured as
+   * its own layer and rides *above* the travelling marker instead of being
+   * painted over by it. Returns the items it named, so the caller can take
+   * the names back off; transition() does this for its `scope` and clears
+   * them when the change is over.
    *
    * This cannot live in CSS: a view-transition-name must be unique across the
-   * whole document, and a stylesheet cannot count how many navigations a page
-   * happens to contain. Items already carrying a name are left alone, so an
-   * application can assign its own.
+   * whole document, and a stylesheet cannot count items. Items already
+   * carrying a name are left alone, so an application can assign its own.
    */
   var carried = 0;
 
   function liftLabels(scope) {
-    var groups = scope.querySelectorAll(".nv-nav, .nv-nav-tabs, [data-nv-travel]");
+    var items = scope.querySelectorAll(".nv-nav__item");
+    var named = [];
 
-    for (var i = 0; i < groups.length; i++) {
-      var items = groups[i].querySelectorAll(".nv-nav__item");
-
-      for (var j = 0; j < items.length; j++) {
-        if (items[j].style.viewTransitionName) continue;
-        carried += 1;
-        items[j].style.viewTransitionName = "nv-carried-" + carried;
-      }
+    for (var j = 0; j < items.length; j++) {
+      if (items[j].style.viewTransitionName) continue;
+      carried += 1;
+      items[j].style.viewTransitionName = "nv-carried-" + carried;
+      named.push(items[j]);
     }
+    return named;
+  }
+
+  /**
+   * Reveal content as it scrolls into view. Elements are only marked as
+   * waiting here, so a page without this script — or under reduced motion —
+   * never hides anything. Each element arrives once and is then left alone.
+   */
+  var revealer = null;
+
+  function arrive(target) {
+    var items = target.classList.contains("nv-reveal-group") ? target.children : [target];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      item.style.setProperty("--nv-reveal-index", String(i));
+      item.dataset.nvReveal = "shown";
+      item.addEventListener("animationend", function settle(event) {
+        if (event.target !== this || event.animationName !== "nv-arrive") return;
+        this.removeEventListener("animationend", settle);
+        delete this.dataset.nvReveal;
+        this.style.removeProperty("--nv-reveal-index");
+      });
+    }
+  }
+
+  function initReveal(scope) {
+    if (prefersReducedMotion() || typeof global.IntersectionObserver !== "function") return;
+
+    revealer = revealer || new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        revealer.unobserve(entry.target);
+        arrive(entry.target);
+      });
+    }, { rootMargin: "0px 0px -8% 0px" });
+
+    scope.querySelectorAll(".nv-reveal, .nv-reveal-group").forEach(function (target) {
+      if (target.dataset.nvRevealWired) return;
+      target.dataset.nvRevealWired = "";
+      var items = target.classList.contains("nv-reveal-group") ? target.children : [target];
+      for (var i = 0; i < items.length; i++) items[i].dataset.nvReveal = "pending";
+      revealer.observe(target);
+    });
+  }
+
+  /**
+   * The light on a .nv-card--spotlight sits under the pointer. One listener
+   * for the whole document, so cards added later need no wiring.
+   */
+  function trackSpotlight(event) {
+    if (event.pointerType && event.pointerType !== "mouse") return;
+    var surface = event.target.closest && event.target.closest(".nv-card--spotlight");
+    if (!surface) return;
+    var box = surface.getBoundingClientRect();
+    surface.style.setProperty("--nv-pointer-x", event.clientX - box.left + "px");
+    surface.style.setProperty("--nv-pointer-y", event.clientY - box.top + "px");
   }
 
   function wire(scope) {
@@ -282,7 +372,7 @@
 
     scope.querySelectorAll("[data-nv-tabs]").forEach(initTabs);
     scope.querySelectorAll("[data-nv-scroller]").forEach(initScroller);
-    liftLabels(scope);
+    initReveal(scope);
 
     scope.querySelectorAll("[data-nv-close]").forEach(function (control) {
       control.addEventListener("click", function () {
@@ -313,6 +403,8 @@
     wire: wire,
     prefersReducedMotion: prefersReducedMotion,
   };
+
+  document.addEventListener("pointermove", trackSpotlight, { passive: true });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () { wire(); });

@@ -454,7 +454,7 @@
       nv.transition(() => {
         nav.querySelectorAll("[aria-current]").forEach((el) => el.removeAttribute("aria-current"));
         item.setAttribute("aria-current", "page");
-      });
+      }, { scope: nav });
     });
 
     /* The bar earns its shadow only once content has passed under it. */

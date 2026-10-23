@@ -10,9 +10,12 @@
    how much of the brand bleeds into the greys. See tokens/color.css for the
    inputs.
 
-   Light Niveus reads as paper on a cool, slightly recessed canvas: surfaces are
-   near-white, depth comes from soft shadow rather than from contrast, and a
-   crisp top highlight gives raised elements their edge.
+   Light Niveus reads as soft paper and enamel on a warm grey desk: surfaces
+   that hold content stay near-white, so documents never look yellowed; the
+   canvas around them is a few steps warmer and darker, so a window sits *on*
+   something. Raised controls are bevelled — a bright top edge, a soft shade
+   along the bottom, light falling across the face — and shadows are warm,
+   the color of shade on paper rather than of a grey filter.
    ========================================================================== */
 
 :root {
@@ -32,14 +35,14 @@
      Paper stays paper: the two surfaces that hold content are left untinted so
      text keeps its contrast. Everything the surfaces sit *in* picks up a trace
      of the brand, which is what stops an accent from looking stuck on. */
-  --nv-light-background: color-mix(in oklab, #e9ecf3, var(--nv-brand) var(--nv-brand-tint));
-  --nv-light-background-subtle: color-mix(in oklab, #eff1f6, var(--nv-brand) var(--nv-brand-tint));
-  --nv-light-surface: var(--nv-palette-neutral-0);
-  --nv-light-surface-elevated: var(--nv-palette-neutral-0);
-  --nv-light-surface-inset: color-mix(in oklab, #e4e8f0, var(--nv-brand) var(--nv-brand-tint));
-  --nv-light-surface-hover: color-mix(in oklab, #f4f6fa, var(--nv-brand) var(--nv-brand-tint));
-  --nv-light-surface-active: color-mix(in oklab, #e8ebf2, var(--nv-brand) var(--nv-brand-tint));
-  --nv-light-scrim: rgb(16 21 30 / 0.32);
+  --nv-light-background: color-mix(in oklab, #e8e5de, var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-background-subtle: color-mix(in oklab, #eeece6, var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-surface: #fbfbfa;
+  --nv-light-surface-elevated: #f8f8f6;
+  --nv-light-surface-inset: color-mix(in oklab, #eeede8, var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-surface-hover: color-mix(in oklab, #f1f0ec, var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-surface-active: color-mix(in oklab, #e6e5e0, var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-scrim: rgb(28 24 18 / 0.34);
 
   /* --- Text ---------------------------------------------------------------
      Primary text stays neutral — it carries the reading contrast. The quieter
@@ -52,9 +55,9 @@
   --nv-light-text-inverted: var(--nv-palette-neutral-0);
 
   /* --- Borders ------------------------------------------------------------ */
-  --nv-light-border-subtle: rgb(16 21 30 / 0.06);
-  --nv-light-border: rgb(16 21 30 / 0.11);
-  --nv-light-border-strong: rgb(16 21 30 / 0.2);
+  --nv-light-border-subtle: rgb(28 24 18 / 0.07);
+  --nv-light-border: rgb(28 24 18 / 0.13);
+  --nv-light-border-strong: rgb(28 24 18 / 0.22);
 
   /* --- Accent --------------------------------------------------------------
      Every filled color is pushed away from the middle of the lightness range
@@ -132,12 +135,26 @@
   /* --- Depth and material -------------------------------------------------
      Three shadow colors build every elevation level: an ambient contact
      shadow, a soft penumbra, and a deeper umbra for high elevations. */
-  --nv-light-shadow-ambient: rgb(16 21 30 / 0.05);
-  --nv-light-shadow-penumbra: rgb(16 21 30 / 0.08);
-  --nv-light-shadow-umbra: rgb(16 21 30 / 0.06);
-  --nv-light-shadow-inset: rgb(16 21 30 / 0.12);
-  --nv-light-highlight: rgb(255 255 255 / 0.85);
+  --nv-light-shadow-ambient: rgb(40 32 20 / 0.08);
+  --nv-light-shadow-penumbra: rgb(40 32 20 / 0.1);
+  --nv-light-shadow-umbra: rgb(40 32 20 / 0.16);
+  --nv-light-shadow-inset: rgb(40 32 20 / 0.14);
+  --nv-light-highlight: rgb(255 255 255 / 0.9);
   --nv-light-highlight-strong: rgb(255 255 255 / 1);
+
+  /* Paper already has a border doing the contact work, so the outline only
+     softens it; the bottom shade is faint for the same reason. */
+  --nv-light-lowlight: rgb(40 32 20 / 0.09);
+  --nv-light-outline: rgb(40 32 20 / 0.05);
+
+  --nv-light-sheen-top: rgb(255 255 255 / 0.9);
+  --nv-light-sheen-bottom: rgb(40 32 20 / 0.07);
+  --nv-light-sheen-strong-top: rgb(255 255 255 / 0.32);
+  --nv-light-sheen-strong-bottom: rgb(20 16 10 / 0.16);
+  --nv-light-glow: oklch(from var(--nv-light-accent) l c h / 0.3);
+
+  --nv-light-knob: var(--nv-palette-neutral-0);
+  --nv-light-knob-shade: rgb(40 32 20 / 0.13);
 
   /* Light surfaces are already lighter than their canvas; the shadow alone
      carries elevation, so there is nothing to add. */
@@ -147,9 +164,17 @@
   --nv-light-elevation-tint-4: transparent;
   --nv-light-elevation-tint-5: transparent;
 
-  --nv-light-material-frosted: rgb(255 255 255 / 0.72);
-  --nv-light-material-glass: rgb(255 255 255 / 0.5);
-  --nv-light-material-border: rgb(255 255 255 / 0.55);
+  --nv-light-material-frosted: rgb(252 252 250 / 0.56);
+  --nv-light-material-glass: rgb(252 252 250 / 0.4);
+  --nv-light-material-border: rgb(255 255 255 / 0.72);
+
+  /* --- Window controls --------------------------------------------------------- */
+  --nv-light-window-close: var(--nv-palette-window-close);
+  --nv-light-window-minimize: var(--nv-palette-window-minimize);
+  --nv-light-window-zoom: var(--nv-palette-window-zoom);
+  --nv-light-window-inactive: var(--nv-palette-neutral-300);
+  --nv-light-window-control-ring: rgb(0 0 0 / 0.16);
+  --nv-light-window-glyph: rgb(0 0 0 / 0.55);
 
   /* --- Interaction ----------------------------------------------------------- */
   --nv-light-focus-ring: oklch(from var(--nv-light-accent) l c h / 0.4);

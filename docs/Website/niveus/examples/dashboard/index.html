@@ -560,7 +560,7 @@
       nv.transition(() => {
         sidebar.querySelectorAll("[aria-current]").forEach((el) => el.removeAttribute("aria-current"));
         item.setAttribute("aria-current", "page");
-      });
+      }, { scope: sidebar });
     });
 
     document.querySelectorAll("[data-range]").forEach((option) => {

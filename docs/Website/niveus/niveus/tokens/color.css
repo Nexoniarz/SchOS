@@ -53,25 +53,37 @@
 }
 
 :root {
-  /* --- Neutral ---------------------------------------------------------- */
+  /* --- Neutral ----------------------------------------------------------
+     Warm graphite to warm paper. A grey that leans very slightly towards
+     yellow reads as a material (metal, enamel, paper); a grey that leans blue
+     reads as a screen. The lean is small enough that the brand tint still
+     decides the family. */
   --nv-palette-neutral-0: #ffffff;
-  --nv-palette-neutral-25: #fbfcfe;
-  --nv-palette-neutral-50: #f7f8fb;
-  --nv-palette-neutral-100: #f1f3f8;
-  --nv-palette-neutral-150: #e8ebf2;
-  --nv-palette-neutral-200: #dfe3ec;
-  --nv-palette-neutral-300: #ccd2de;
-  --nv-palette-neutral-400: #a7b0c0;
-  --nv-palette-neutral-500: #7c8797;
-  --nv-palette-neutral-600: #5b6574;
-  --nv-palette-neutral-700: #434b59;
-  --nv-palette-neutral-800: #2d3340;
-  --nv-palette-neutral-850: #232936;
-  --nv-palette-neutral-900: #1a1f29;
-  --nv-palette-neutral-925: #151a22;
-  --nv-palette-neutral-950: #10141b;
-  --nv-palette-neutral-975: #0b0e14;
-  --nv-palette-neutral-1000: #06080c;
+  --nv-palette-neutral-25: #fcfcfb;
+  --nv-palette-neutral-50: #f8f8f6;
+  --nv-palette-neutral-100: #f2f1ee;
+  --nv-palette-neutral-150: #eae9e5;
+  --nv-palette-neutral-200: #e1e0db;
+  --nv-palette-neutral-300: #cfcec8;
+  --nv-palette-neutral-400: #aeada7;
+  --nv-palette-neutral-500: #87867f;
+  --nv-palette-neutral-600: #63625d;
+  --nv-palette-neutral-700: #4a4945;
+  --nv-palette-neutral-800: #343337;
+  --nv-palette-neutral-850: #2a2a2d;
+  --nv-palette-neutral-900: #1d1d20;
+  --nv-palette-neutral-925: #18181a;
+  --nv-palette-neutral-950: #131315;
+  --nv-palette-neutral-975: #0e0e10;
+  --nv-palette-neutral-1000: #08080a;
+
+  /* --- Window controls ----------------------------------------------------
+     The three lights at the start of a titlebar. They are the one place the
+     system uses fixed colors instead of the brand: their meaning is learned
+     from position and color together, and re-coloring them would unteach it. */
+  --nv-palette-window-close: #ff5f57;
+  --nv-palette-window-minimize: #febc2e;
+  --nv-palette-window-zoom: #28c840;
 
   /* --- Accent (indigo) --------------------------------------------------- */
   --nv-palette-accent-50: #eef2ff;
@@ -198,6 +210,33 @@
   --nv-color-highlight: light-dark(var(--nv-light-highlight), var(--nv-dark-highlight));
   --nv-color-highlight-strong: light-dark(var(--nv-light-highlight-strong), var(--nv-dark-highlight-strong));
 
+  /* The bevel's other half: the shade along a raised surface's bottom edge,
+     and the contact line around anything that sits on another surface. Light
+     along the top and shade along the bottom is what makes a control read as
+     something pressable instead of a painted rectangle. */
+  --nv-color-lowlight: light-dark(var(--nv-light-lowlight), var(--nv-dark-lowlight));
+  --nv-color-outline: light-dark(var(--nv-light-outline), var(--nv-dark-outline));
+
+  /* Sheen: the light falling across a raised face, top to bottom. The plain
+     pair is for neutral controls and surfaces; the strong pair is for filled
+     color (primary buttons, checked marks), where it has to read through a
+     saturated fill. Both are laid over a surface's own color, never instead
+     of it. */
+  --nv-color-sheen-top: light-dark(var(--nv-light-sheen-top), var(--nv-dark-sheen-top));
+  --nv-color-sheen-bottom: light-dark(var(--nv-light-sheen-bottom), var(--nv-dark-sheen-bottom));
+  --nv-color-sheen-strong-top: light-dark(var(--nv-light-sheen-strong-top), var(--nv-dark-sheen-strong-top));
+  --nv-color-sheen-strong-bottom: light-dark(var(--nv-light-sheen-strong-bottom), var(--nv-dark-sheen-strong-bottom));
+
+  /* Glow: light a surface gives off, as opposed to the shade it casts. It is
+     the accent seen through air — strong enough in dark to read as a lit
+     edge, faint in light, where paper does not emit. */
+  --nv-color-glow: light-dark(var(--nv-light-glow), var(--nv-dark-glow));
+
+  /* A knob: the thumb of a switch or a slider. It stays light in both
+     appearances, the way a physical knob does not change color with the room. */
+  --nv-color-knob: light-dark(var(--nv-light-knob), var(--nv-dark-knob));
+  --nv-color-knob-shade: light-dark(var(--nv-light-knob-shade), var(--nv-dark-knob-shade));
+
   /* Elevation tint: on a dark canvas a shadow has nothing to darken, so a
      raised surface also has to gain light. Transparent in light, where the
      shadow does all the work. */
@@ -210,6 +249,14 @@
   --nv-color-material-frosted: light-dark(var(--nv-light-material-frosted), var(--nv-dark-material-frosted));
   --nv-color-material-glass: light-dark(var(--nv-light-material-glass), var(--nv-dark-material-glass));
   --nv-color-material-border: light-dark(var(--nv-light-material-border), var(--nv-dark-material-border));
+
+  /* --- Window controls ------------------------------------------------------- */
+  --nv-color-window-close: light-dark(var(--nv-light-window-close), var(--nv-dark-window-close));
+  --nv-color-window-minimize: light-dark(var(--nv-light-window-minimize), var(--nv-dark-window-minimize));
+  --nv-color-window-zoom: light-dark(var(--nv-light-window-zoom), var(--nv-dark-window-zoom));
+  --nv-color-window-inactive: light-dark(var(--nv-light-window-inactive), var(--nv-dark-window-inactive));
+  --nv-color-window-control-ring: light-dark(var(--nv-light-window-control-ring), var(--nv-dark-window-control-ring));
+  --nv-color-window-glyph: light-dark(var(--nv-light-window-glyph), var(--nv-dark-window-glyph));
 
   /* --- Interaction --------------------------------------------------------- */
   --nv-color-focus-ring: light-dark(var(--nv-light-focus-ring), var(--nv-dark-focus-ring));

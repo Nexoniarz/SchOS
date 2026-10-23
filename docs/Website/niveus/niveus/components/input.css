@@ -8,9 +8,9 @@
      .nv-checkbox / .nv-radio     custom marks on the native controls
      .nv-switch                   binary control with an inset track
 
-   Inputs are the system's inset material: they read as recessed into the
-   surface that holds them, which is what distinguishes a place to type from a
-   thing to press. On focus the recess stays — only the ring and border change,
+   Inputs are the system's inset material: they read as wells cut into the
+   surface that holds them — shaded inside, lit along the lower lip — which is
+   what distinguishes a place to type from a thing to press. On focus the recess stays — only the ring and border change,
    so the field never appears to jump forward.
    ========================================================================== */
 
@@ -59,12 +59,14 @@
   min-inline-size: 0;
   block-size: var(--_height);
   padding-inline: var(--_padding);
-
-  background-color: var(--nv-color-surface-inset);
+  /* A well in dark, where recess reads as shade; paper in light, where a grey
+     well reads as a field that has been switched off. The inset shadow and
+     ledge carry the recess either way. */
+  background-color: light-dark(var(--nv-color-surface), var(--nv-color-surface-inset));
   color: var(--nv-color-text-primary);
   border: var(--nv-border-width) solid var(--_border);
   border-radius: var(--_radius);
-  box-shadow: var(--nv-elevation-inset-sm);
+  box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
 
   font-family: var(--nv-font-family-sans);
   font-size: var(--_font-size);
@@ -87,7 +89,7 @@
 .nv-input:focus {
   outline: none;
   --_border: var(--nv-color-accent);
-  box-shadow: var(--nv-elevation-inset-sm), var(--nv-focus-ring);
+  box-shadow: var(--nv-elevation-inset-md), var(--nv-focus-ring);
 }
 
 .nv-input[aria-invalid="true"] {
@@ -134,7 +136,13 @@ textarea.nv-input {
   padding: 0;
 }
 
-.nv-input--color::-webkit-color-swatch,
+.nv-input--color::-webkit-color-swatch {
+  border: var(--nv-border-width) solid var(--nv-color-border);
+  border-radius: calc(var(--nv-radius-md) - var(--nv-space-1));
+}
+
+/* Separate rules on purpose: a selector list that names another engine's
+   pseudo-element is invalid as a whole, and each browser would drop both. */
 .nv-input--color::-moz-color-swatch {
   border: var(--nv-border-width) solid var(--nv-color-border);
   border-radius: calc(var(--nv-radius-md) - var(--nv-space-1));
@@ -227,13 +235,16 @@ textarea.nv-input {
 .nv-radio {
   position: relative;
   flex: none;
+  /* The marks are drawn in em; pinning the size keeps them the same whatever
+     the label around them is set in. */
+  font-size: var(--nv-font-size-md);
   inline-size: var(--nv-space-5);
   block-size: var(--nv-space-5);
   margin: 0;
   background-color: var(--nv-color-surface-inset);
   border: var(--nv-border-width) solid var(--nv-color-border-strong);
   border-radius: var(--nv-radius-xs);
-  box-shadow: var(--nv-elevation-inset-sm);
+  box-shadow: var(--nv-elevation-inset-sm), var(--nv-ledge);
   cursor: pointer;
   appearance: none;
   transition: var(--nv-transition-control);
@@ -247,8 +258,9 @@ textarea.nv-input {
 .nv-radio:checked,
 .nv-checkbox:indeterminate {
   background-color: var(--nv-color-accent);
+  background-image: var(--nv-sheen-filled);
   border-color: transparent;
-  box-shadow: var(--nv-highlight-top), var(--nv-elevation-1);
+  box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
 }
 
 /* The marks are always present, at zero size and zero opacity, so checking a
@@ -323,8 +335,10 @@ textarea.nv-input {
 }
 
 /* --- Switch --------------------------------------------------------------------------
-   The track is inset and the thumb is elevated: the physical relationship does
-   the explaining, so the control reads as on or off without a label. */
+   The track is a slot cut into the surface and the thumb is a knob riding in
+   it: the physical relationship does the explaining, so the control reads as
+   on or off without a label. The slot stays recessed when it fills with color
+   — switching on lights the slot, it does not raise it. */
 
 .nv-switch {
   --_track-inline: calc(var(--nv-space-6) * 1.5);
@@ -344,7 +358,7 @@ textarea.nv-input {
   background-color: var(--nv-color-surface-inset);
   border: var(--nv-border-width) solid var(--nv-color-border);
   border-radius: var(--nv-radius-full);
-  box-shadow: var(--nv-elevation-inset-sm);
+  box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
   cursor: pointer;
   appearance: none;
   transition: var(--nv-transition-control);
@@ -358,9 +372,10 @@ textarea.nv-input {
   inline-size: var(--_thumb);
   block-size: var(--_thumb);
   translate: 0 -50%;
-  background-color: var(--nv-color-surface-elevated);
+  background-color: var(--nv-color-knob);
+  background-image: var(--nv-sheen-knob);
   border-radius: var(--nv-radius-full);
-  box-shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+  box-shadow: var(--nv-outline), var(--nv-elevation-2);
   transition:
     translate var(--nv-duration-travel) var(--nv-ease-emphasized),
     background-color var(--nv-duration-fast) var(--nv-ease-standard);
@@ -369,6 +384,7 @@ textarea.nv-input {
 .nv-switch:checked {
   background-color: var(--nv-color-accent);
   border-color: transparent;
+  box-shadow: var(--nv-elevation-inset-md), var(--nv-outline);
 }
 
 .nv-switch:checked::after {
@@ -386,7 +402,10 @@ textarea.nv-input {
   display: flex;
   align-items: center;
   gap: var(--nv-space-2-5);
+  /* Labelled at control size, so a row of switches and checkboxes sits level
+     with the buttons and fields beside it. */
   font: var(--nv-font-body);
+  font-size: var(--nv-font-size-sm);
   cursor: pointer;
 }
 

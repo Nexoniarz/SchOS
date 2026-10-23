@@ -8,29 +8,50 @@
      solid      opaque, stable. The default. Content lives here.
      elevated   solid with depth and a top highlight. Separated from context.
      inset      recessed into its parent. Fields, wells, tracks.
-     frosted    translucent, heavily blurred. Chrome that sits over content:
-                navigation bars, toolbars, sticky headers.
-     glass      more translucent, less blurred. Contextual layers where the
+     frosted    translucent, moderately blurred, bevelled. Chrome that sits
+                over content: bars, docks, launchers, notifications, menus.
+     glass      more translucent, lightly blurred. Contextual layers where the
                 content behind should stay legible: overlays, hover cards.
 
-   Translucency has a cost — it tints whatever is behind it and forces the GPU
-   to composite. Use frosted and glass for layers that move over content, not
-   for content itself.
+   Niveus is a solid system with glass used sparingly. Windows, cards, dialogs
+   and everything that holds content are solid; translucency is reserved for
+   the chrome that floats over them. Translucency has a cost — it tints
+   whatever is behind it and forces the GPU to composite — and used everywhere
+   it stops meaning "this floats".
+
+   Sheen is the light falling across a raised face. It is laid over a
+   surface's own color as background-image, so a surface keeps its role color
+   and gains the gradient; anything that does not draw gradients simply shows
+   the role color.
    ========================================================================== */
 
 :root {
   /* --- Blur ---------------------------------------------------------------- */
-  --nv-blur-sm: 8px;
-  --nv-blur-md: 16px;
-  --nv-blur-lg: 28px;
-  --nv-blur-xl: 44px;
+  --nv-blur-sm: 12px;
+  --nv-blur-md: 24px;
+  --nv-blur-lg: 36px;
+  --nv-blur-xl: 56px;
 
   /* Backdrops lose saturation when blurred; a touch of saturate() puts the
-     color back so frosted surfaces do not read as gray films. */
+     color back so frosted surfaces do not read as gray films. Moderate on
+     purpose: the blur says "this floats", it is not the look itself. */
   --nv-backdrop-saturate: 180%;
-  --nv-backdrop-frosted: blur(var(--nv-blur-lg)) saturate(var(--nv-backdrop-saturate));
-  --nv-backdrop-glass: blur(var(--nv-blur-md)) saturate(var(--nv-backdrop-saturate));
-  --nv-backdrop-scrim: blur(var(--nv-blur-sm)) saturate(120%);
+  --nv-backdrop-frosted: blur(var(--nv-blur-md)) saturate(var(--nv-backdrop-saturate));
+  --nv-backdrop-glass: blur(var(--nv-blur-sm)) saturate(var(--nv-backdrop-saturate));
+
+  /* --- Sheen ------------------------------------------------------------------
+     raised    neutral controls: buttons, the selected tab, a titlebar
+     filled    saturated fills: primary and danger buttons, checked marks
+     surface   large surfaces: windows, dialogs, cards. Brightest along the
+               top edge, easing through the middle and settling into a faint
+               shade at the foot, so a panel reads as a curved, lit body
+               rather than as a flat sheet.
+     knob      a round thumb: lit from above, shaded towards its rim */
+  --nv-sheen-raised: linear-gradient(var(--nv-color-sheen-top), var(--nv-color-sheen-bottom));
+  --nv-sheen-filled: linear-gradient(var(--nv-color-sheen-strong-top), var(--nv-color-sheen-strong-bottom));
+  --nv-sheen-surface: linear-gradient(var(--nv-color-sheen-top), transparent 7rem, transparent 55%, var(--nv-color-sheen-bottom));
+  --nv-sheen-knob: radial-gradient(circle at 50% 22%, var(--nv-color-highlight-strong), transparent 45%), radial-gradient(circle at 50% 30%, transparent 40%, var(--nv-color-knob-shade));
+  --nv-backdrop-scrim: blur(var(--nv-blur-sm)) saturate(140%);
 
   /* --- Material recipes -----------------------------------------------------
      Each recipe is the full set of properties that defines the material.
@@ -41,19 +62,19 @@
 
   --nv-material-elevated-bg: var(--nv-color-surface-elevated);
   --nv-material-elevated-border: var(--nv-color-border-subtle);
-  --nv-material-elevated-shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+  --nv-material-elevated-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
 
   --nv-material-inset-bg: var(--nv-color-surface-inset);
   --nv-material-inset-border: var(--nv-color-border-subtle);
-  --nv-material-inset-shadow: var(--nv-elevation-inset-md);
+  --nv-material-inset-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
 
   --nv-material-frosted-bg: var(--nv-color-material-frosted);
   --nv-material-frosted-border: var(--nv-color-material-border);
-  --nv-material-frosted-shadow: var(--nv-highlight-top), var(--nv-elevation-3);
+  --nv-material-frosted-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
 
   --nv-material-glass-bg: var(--nv-color-material-glass);
   --nv-material-glass-border: var(--nv-color-material-border);
-  --nv-material-glass-shadow: var(--nv-highlight-top-strong), var(--nv-elevation-4);
+  --nv-material-glass-shadow: var(--nv-highlight-top-strong), var(--nv-outline), var(--nv-elevation-4);
 }
 
 /* Where translucency cannot be honoured — reduced transparency, or a browser

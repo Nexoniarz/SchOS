@@ -22,34 +22,35 @@
 
   --nv-elevation-1:
     0 1px 1px var(--nv-color-shadow-ambient),
-    0 1px 3px -1px var(--nv-color-shadow-penumbra);
+    0 2px 4px -1px var(--nv-color-shadow-penumbra),
+    0 6px 14px -8px var(--nv-color-shadow-umbra);
 
   --nv-elevation-2:
     0 1px 1px var(--nv-color-shadow-ambient),
-    0 2px 4px -1px var(--nv-color-shadow-penumbra),
-    0 4px 8px -4px var(--nv-color-shadow-umbra);
+    0 3px 6px -2px var(--nv-color-shadow-penumbra),
+    0 10px 20px -10px var(--nv-color-shadow-umbra);
 
   --nv-elevation-3:
-    0 1px 1px var(--nv-color-shadow-ambient),
-    0 4px 8px -2px var(--nv-color-shadow-penumbra),
-    0 10px 20px -6px var(--nv-color-shadow-umbra);
+    0 1px 2px var(--nv-color-shadow-ambient),
+    0 6px 12px -4px var(--nv-color-shadow-penumbra),
+    0 18px 36px -12px var(--nv-color-shadow-umbra);
 
   --nv-elevation-4:
     0 1px 2px var(--nv-color-shadow-ambient),
-    0 8px 16px -4px var(--nv-color-shadow-penumbra),
-    0 20px 40px -10px var(--nv-color-shadow-umbra);
+    0 10px 20px -6px var(--nv-color-shadow-penumbra),
+    0 30px 60px -16px var(--nv-color-shadow-umbra);
 
   --nv-elevation-5:
-    0 1px 2px var(--nv-color-shadow-ambient),
-    0 14px 28px -6px var(--nv-color-shadow-penumbra),
-    0 32px 64px -14px var(--nv-color-shadow-umbra);
+    0 2px 3px var(--nv-color-shadow-ambient),
+    0 16px 32px -8px var(--nv-color-shadow-penumbra),
+    0 44px 88px -20px var(--nv-color-shadow-umbra);
 
   /* --- Inset ---------------------------------------------------------------
      Recessed surfaces: fields, wells, tracks, pressed controls. */
   --nv-elevation-inset-sm: inset 0 1px 2px var(--nv-color-shadow-inset);
   --nv-elevation-inset-md:
     inset 0 1px 1px var(--nv-color-shadow-inset),
-    inset 0 2px 5px -1px var(--nv-color-shadow-inset);
+    inset 0 3px 6px -2px var(--nv-color-shadow-inset);
   --nv-elevation-inset-lg:
     inset 0 2px 3px var(--nv-color-shadow-inset),
     inset 0 6px 12px -3px var(--nv-color-shadow-inset);
@@ -64,6 +65,29 @@
     inset 0 1px 0 var(--nv-color-highlight),
     inset 0 0 0 1px var(--nv-color-border-subtle);
 
+  /* --- Bevel -----------------------------------------------------------------
+     The highlight's other half. A raised face is lit along its top edge and
+     shaded along its bottom one; together they are the bevel, and the bevel is
+     what makes a Niveus control look like something a finger could press.
+     Raised controls and surfaces take the full bevel; the highlight alone is
+     for things that sit flush. */
+  --nv-lowlight-bottom: inset 0 -1px 0 var(--nv-color-lowlight);
+  --nv-bevel:
+    inset 0 1px 0 var(--nv-color-highlight),
+    inset 0 -1px 0 var(--nv-color-lowlight);
+
+  /* --- Outline ---------------------------------------------------------------
+     The contact line: a hairline just outside a raised surface, where it meets
+     whatever it rests on. In dark it is near-black and does most of the
+     separating; in light it only softens the border beside it. */
+  --nv-outline: 0 0 0 1px var(--nv-color-outline);
+
+  /* --- Ledge -----------------------------------------------------------------
+     A recess catches light on its *lower* lip, the edge facing the viewer.
+     Paired with an inset shadow, it turns a field from a dark rectangle into
+     a well cut into the surface. */
+  --nv-ledge: 0 1px 0 var(--nv-color-highlight);
+
   /* --- Focus ---------------------------------------------------------------
      A contrast ring sits under the accent ring so focus stays visible on both
      light and dark surfaces, and on accent-filled controls. */
@@ -71,4 +95,30 @@
   --nv-focus-ring:
     0 0 0 1px var(--nv-color-focus-ring-contrast),
     0 0 0 calc(1px + var(--nv-focus-ring-width)) var(--nv-color-focus-ring);
+
+  /* --- Glow ------------------------------------------------------------------
+     Light a surface emits rather than the shade it casts. Glow is for things
+     that are *on* — a live status, the selected item in a showcase, a lit key —
+     and it always sits beside an elevation, never instead of one: a glowing
+     surface still rests on something.
+
+     The geometry is a scale like elevation. The color is the component's: a
+     tinted surface glows in its own tint, mixed down to --nv-glow-strength. */
+  --nv-glow-strength: 40%;
+  --nv-glow-blur-sm: 12px;
+  --nv-glow-spread-sm: -2px;
+  --nv-glow-blur-md: 28px;
+  --nv-glow-spread-md: -6px;
+  --nv-glow-blur-lg: 64px;
+  --nv-glow-spread-lg: -12px;
+}
+
+/* The accent glows are declared on every branded subtree as well as the root:
+   a var() inside a custom property resolves where the property is declared, so
+   a root-only declaration would glow in the root brand everywhere. */
+:root,
+[data-nv-brand] {
+  --nv-glow-sm: 0 0 var(--nv-glow-blur-sm) var(--nv-glow-spread-sm) var(--nv-color-glow);
+  --nv-glow-md: 0 0 var(--nv-glow-blur-md) var(--nv-glow-spread-md) var(--nv-color-glow);
+  --nv-glow-lg: 0 0 var(--nv-glow-blur-lg) var(--nv-glow-spread-lg) var(--nv-color-glow);
 }

@@ -10,6 +10,9 @@
      .nv-button--icon             square, for a lone icon (needs a label)
      .nv-button--block            fills its container
 
+   A button is a key: a bevelled face with light falling across it, a contact
+   line where it meets the surface, and a press that sinks it into an inset.
+
    Every variant is defined purely by reassigning the private --_* properties
    below. Interaction — the lift on hover, the sink on press, the focus ring —
    lives once in the base rule, so a new variant can never drift from the way
@@ -23,9 +26,10 @@
   --_bg-active: var(--nv-color-surface-active);
   --_fg: var(--nv-color-text-primary);
   --_border: var(--nv-color-border);
-  --_shadow: var(--nv-highlight-top), var(--nv-elevation-2);
-  --_shadow-hover: var(--nv-highlight-top), var(--nv-elevation-3);
-  --_shadow-active: var(--nv-elevation-inset-sm);
+  --_sheen: var(--nv-sheen-raised);
+  --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
+  --_shadow-hover: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
+  --_shadow-active: var(--nv-elevation-inset-sm), var(--nv-outline);
 
   /* Size, overridden per size modifier. */
   --_height: var(--nv-control-height-md);
@@ -46,6 +50,7 @@
   border-radius: var(--_radius);
 
   background-color: var(--_bg);
+  background-image: var(--_sheen);
   color: var(--_fg);
   box-shadow: var(--_shadow);
 
@@ -83,8 +88,11 @@
   }
 }
 
+/* Pressed, the face is pushed below the light: the sheen goes and the inset
+   takes over. */
 .nv-button:active:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--_bg-active);
+  background-image: none;
   box-shadow: var(--_shadow-active);
   translate: 0 var(--nv-press-depth);
   transition-duration: var(--nv-duration-instant);
@@ -98,6 +106,7 @@
 .nv-button:disabled,
 .nv-button[aria-disabled="true"] {
   background-color: var(--nv-color-surface-inset);
+  background-image: none;
   color: var(--nv-color-text-disabled);
   border-color: var(--nv-color-border-subtle);
   box-shadow: none;
@@ -113,6 +122,13 @@
   --_bg-active: var(--nv-color-accent-active);
   --_fg: var(--nv-color-on-accent);
   --_border: transparent;
+  --_sheen: var(--nv-sheen-filled);
+  /* A filled key gives off a little of its own color: the glow is what makes
+     it read as lit rather than printed. */
+  --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2),
+    0 6px 16px -8px color-mix(in oklab, var(--_bg) 80%, transparent);
+  --_shadow-hover: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3),
+    0 8px 22px -8px color-mix(in oklab, var(--_bg) 85%, transparent);
   font-weight: var(--nv-font-weight-semibold);
 }
 
@@ -122,6 +138,11 @@
   --_bg-active: var(--nv-color-danger-active);
   --_fg: var(--nv-color-on-danger);
   --_border: transparent;
+  --_sheen: var(--nv-sheen-filled);
+  --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2),
+    0 6px 16px -8px color-mix(in oklab, var(--_bg) 80%, transparent);
+  --_shadow-hover: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3),
+    0 8px 22px -8px color-mix(in oklab, var(--_bg) 85%, transparent);
   --nv-color-focus-ring: var(--nv-color-danger-border);
   font-weight: var(--nv-font-weight-semibold);
 }
@@ -132,9 +153,18 @@
   --_bg-active: var(--nv-color-surface-active);
   --_fg: var(--nv-color-text-secondary);
   --_border: transparent;
+  --_sheen: none;
   --_shadow: none;
   --_shadow-hover: none;
   --_shadow-active: var(--nv-elevation-inset-sm);
+}
+
+/* A ghost has no material to lose, so disabling it only dims the label —
+   it does not suddenly grow a well its enabled siblings never had. */
+.nv-button--ghost:disabled,
+.nv-button--ghost[aria-disabled="true"] {
+  background-color: transparent;
+  border-color: transparent;
 }
 
 @media (hover: hover) {
@@ -150,6 +180,7 @@
   --_bg-active: var(--nv-color-accent-subtle-hover);
   --_fg: var(--nv-color-accent-text);
   --_border: var(--nv-color-accent-border);
+  --_sheen: none;
   --_shadow: none;
   --_shadow-hover: var(--nv-elevation-1);
 }
@@ -159,6 +190,7 @@
   --_bg-hover: var(--nv-material-frosted-bg);
   --_bg-active: var(--nv-material-frosted-bg);
   --_border: var(--nv-material-glass-border);
+  --_sheen: none;
   backdrop-filter: var(--nv-backdrop-glass);
   -webkit-backdrop-filter: var(--nv-backdrop-glass);
 }
@@ -205,9 +237,9 @@
    through every state. */
 
 .nv-button--float {
-  --_shadow: var(--nv-highlight-top), var(--nv-elevation-3);
-  --_shadow-hover: var(--nv-highlight-top), var(--nv-elevation-4);
-  --_shadow-active: var(--nv-highlight-top), var(--nv-elevation-2);
+  --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
+  --_shadow-hover: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-4);
+  --_shadow-active: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
 
   translate: var(--nv-button-offset, 0 0);
 }

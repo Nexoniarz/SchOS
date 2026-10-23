@@ -20,9 +20,10 @@
   --_padding: var(--nv-space-4);
 
   background-color: var(--nv-color-surface);
+  background-image: var(--nv-sheen-surface);
   border: var(--nv-border-width) solid var(--nv-color-border-subtle);
   border-radius: var(--nv-radius-lg);
-  box-shadow: var(--nv-highlight-top), var(--nv-elevation-1);
+  box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
   transition: var(--nv-transition-surface);
 }
 

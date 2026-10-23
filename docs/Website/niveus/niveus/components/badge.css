@@ -76,6 +76,8 @@
   --_bg: var(--_solid-bg);
   --_fg: var(--_solid-fg);
   --_border: transparent;
+  background-image: var(--nv-sheen-filled);
+  box-shadow: var(--nv-highlight-top);
 }
 
 .nv-badge--square {

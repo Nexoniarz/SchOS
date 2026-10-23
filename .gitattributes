@@ -16,3 +16,14 @@
 *.tgz     binary
 *.zip     binary
 *.wad     binary
+# Fonts and the rest of what the website ships. `* text` above applies to
+# anything not listed, and a compressed font with a 0x0D 0x0A in it had that
+# pair "fixed" to 0x0A on commit -- a woff2 that no longer decoded.
+*.woff    binary
+*.woff2   binary
+*.otf     binary
+*.ico     binary
+*.gif     binary
+*.webp    binary
+*.pdf     binary
+*.wasm    binary
