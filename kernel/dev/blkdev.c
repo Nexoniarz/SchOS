@@ -372,23 +372,35 @@ putu(char *buf, int cap, int off, uint64 v)
   return off;
 }
 
+// putu(), right-aligned in `w` columns, the way printf("%*llu") would.
+static int
+putw(char *buf, int cap, int off, uint64 v, int w)
+{
+  int n = 1;
+  for (uint64 t = v; t >= 10; t /= 10)
+    n++;
+  for (; w > n; w--)
+    off = put(buf, cap, off, " ");
+  return putu(buf, cap, off, v);
+}
+
+// /proc/partitions, in Linux's format to the column, because that is what
+// reads it: lsblk's fallback, fdisk -l, every installer and rescue script.
+// Sizes are in 1 KB blocks. The major is 8 for all of them, the one devtmpfs
+// gives every disk here, and the minor is the device number, as in /dev.
 int
 blkdev_info(char *buf, int cap)
 {
-  int off = put(buf, cap, 0, "dev  name          MB  type\n");
+  int off = put(buf, cap, 0, "major minor  #blocks  name\n\n");
   for (int s = 0; s < NBLKDEV; s++) {
     struct blkdev *d = &devs[s];
     if (!d->used)
       continue;
-    off = putu(buf, cap, off, BLKDEV_FIRST + s);
-    off = put(buf, cap, off, "    ");
+    off = putw(buf, cap, off, 8, 4);
+    off = putw(buf, cap, off, BLKDEV_FIRST + s, 8);
+    off = putw(buf, cap, off, (d->nsectors * d->secsize) >> 10, 11);
+    off = put(buf, cap, off, " ");
     off = put(buf, cap, off, d->name);
-    for (int pad = 12 - strlen(d->name); pad > 0; pad--)
-      off = put(buf, cap, off, " ");
-    off = putu(buf, cap, off, (d->nsectors * d->secsize) >> 20);
-    off = put(buf, cap, off, d->parent < 0 ? "  disk" :
-                             d->schfs > 0 ? "  schfs" :
-                             d->schfs < 0 ? "  fat" : "  part");
     off = put(buf, cap, off, "\n");
   }
   return off;

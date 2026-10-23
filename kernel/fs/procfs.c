@@ -103,6 +103,8 @@ static const struct global_file globals[] = {
   { "bootdebug",   30 },
   // What the slab allocator is holding. See include/kmem.h.
   { "slab",        20 },
+  // Disks and partitions, in Linux's format. See blkdev_info().
+  { "partitions",  21 },
   { "kmsg",        17 },
 };
 #define NGLOBALS ((int)(sizeof(globals) / sizeof(globals[0])))

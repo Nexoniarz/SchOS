@@ -11,6 +11,10 @@
 #include "errno.h"
 #include "x86.h"
 #include "fsstat.h"
+#include "spinlock.h"
+#include "sleeplock.h"
+#include "fs.h"
+#include "file.h"
 
 // Binaries with entry points at 0x100000+ are musl/Linux-ABI.
 // SchOS-native binaries (init) are linked at 0x4000.
@@ -56,11 +60,12 @@ exec(char *path, char **argv, char **envp)
 
   begin_op();
 
-  if((ip = namei(path)) == 0){
+  int err;
+  if((ip = nameifollow(0, path, &err)) == 0){
     end_op();
     // Must be ENOENT, not a bare -1: execvp() relies on this exact errno to
     // know it should try the next $PATH component rather than give up.
-    return -ENOENT;
+    return -err;
   }
 
   ilock(ip);

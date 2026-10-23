@@ -175,6 +175,9 @@ struct inode {
 int iheld(uint dev, uint64 inum);
 // 1 if any inode on dev but `except` is referenced (0: no exception). In fs.c.
 int ibusy(uint dev, uint64 except);
+// Path lookup that follows a final symlink too; 0 with *err set on failure.
+// `start` 0 means the cwd. In fs.c.
+struct inode *nameifollow(struct inode *start, char *path, int *err);
 
 // table mapping major device number to
 // device functions

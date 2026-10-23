@@ -38,6 +38,8 @@
 #include "sbuf.h"
 #include "kmem.h"
 #include "dbg.h"
+#include "blkdev.h"
+#include "fat.h"
 
 #define PROC_BUFSZ 2048
 
@@ -241,9 +243,9 @@ gen_mounts(struct sbuf *sb)
   char path[MAXPATH], source[MAXPATH], type[16];
   uint fsdev;
 
-  sb_puts(sb, "devtmpfs /dev devtmpfs rw 0 0\n");
-
-  for (int i = 0; i < 8; i++) {
+  // Every mount is in the table, /dev included. A fixed devtmpfs line here
+  // listed it twice once init mounted it the ordinary way.
+  for (int i = 0; i < 16; i++) {
     if (mount_get(i, path, source, type, &fsdev) != 0)
       continue;
     // "/" is emitted last, below, so skip it if it somehow appears here.
@@ -256,7 +258,8 @@ gen_mounts(struct sbuf *sb)
     sb_puts(sb, type[0] ? type : "schfs");
     // A mounted snapshot is genuinely read-only, and saying so is what stops
     // anything trying to write to one and reporting a confusing EROFS later.
-    sb_puts(sb, SCHFS_IS_SNAP_DEV(fsdev) ? " ro 0 0\n" : " rw 0 0\n");
+    int ro = SCHFS_IS_SNAP_DEV(fsdev) || (FAT_IS_DEV(fsdev) && fat_readonly(fsdev));
+    sb_puts(sb, ro ? " ro 0 0\n" : " rw 0 0\n");
   }
 
   // Root must be last: df keeps the last mount point that prefixes the path
@@ -323,6 +326,7 @@ gen_filesystems(struct sbuf *sb)
   sb_puts(sb, "\tschfs\n");
   sb_puts(sb, "nodev\tproc\n");
   sb_puts(sb, "nodev\tdevtmpfs\n");
+  sb_puts(sb, "\tvfat\n");
 }
 
 // --- dispatch --------------------------------------------------------------
@@ -347,6 +351,7 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_BOOTMODE     19
 #define PROC_BOOTDEBUG    30
 #define PROC_SLAB         20
+#define PROC_PARTITIONS   21
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
 //
@@ -401,6 +406,8 @@ proc_gen_global(int id, char *buf, int cap)
     sb_puts(&sb, boot_debug ? "on\n" : "off\n");
     break;
   case PROC_DEVICES:     gen_devices(&sb);     break;
+  // The block layer renders its own table, like PCI and SchFS above.
+  case PROC_PARTITIONS:  sb.len = blkdev_info(buf, PROC_BUFSZ); break;
   default:               return 0;
   }
   return sb.len;
