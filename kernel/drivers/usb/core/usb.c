@@ -130,9 +130,10 @@ parse_config(struct usb_dev *dev, int nth)
 }
 
 // One usb_dev for every interface after the first. See `base` in
-// include/usb.h. A fixed pool, like everything else here: sixteen is more
-// interfaces than a desk of keyboards, mice and receivers adds up to.
-#define NIFDEV 16
+// include/usb.h. A fixed pool, like everything else here. It was sixteen,
+// which a dock -- hub, Ethernet, audio, card reader, each two or three
+// interfaces -- and a couple of receivers already reach. 672 bytes each.
+#define NIFDEV 64
 static struct usb_dev ifdevs[NIFDEV];
 
 // ---------------------------------------------------------------------------

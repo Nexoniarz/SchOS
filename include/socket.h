@@ -260,7 +260,7 @@ struct rtattr {
 
 #ifdef _KERNEL_SOCKET_INTERNALS
 
-#define NSOCK       32          // sockets in the system
+#define NSOCK      128          // sockets in the system, 4.9 KB each
 #define SOCKBUF     4096        // receive buffer per connected socket
 #define NBACKLOG    8
 

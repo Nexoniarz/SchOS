@@ -67,7 +67,7 @@ struct device {
   int in_use;
 };
 
-#define NDEVICE 32
+#define NDEVICE 128
 
 // Register a device. Returns it, or 0 if the table is full. The name is made
 // unique by appending an index, so a caller passes "vga" and gets "vga0".

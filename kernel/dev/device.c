@@ -93,11 +93,13 @@ device_add(const char *base, enum dev_bus bus, enum dev_class class,
     d->name[n] = base[n];
     n++;
   }
-  // Single digit is enough for NDEVICE of 32 per base name, and a two-digit
-  // path that is never taken is a two-digit path that is never tested.
+  // Two digits once there are ten of a kind. This clamped at 9, so the tenth
+  // and every later disk or interface of one kind were all called "...9".
+  if (idx > 99)
+    idx = 99;
   if (idx > 9)
-    idx = 9;
-  d->name[n++] = (char)('0' + idx);
+    d->name[n++] = (char)('0' + idx / 10);
+  d->name[n++] = (char)('0' + idx % 10);
   d->name[n]   = '\0';
 
   return d;

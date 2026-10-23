@@ -67,5 +67,6 @@
 // Network interfaces the stack will attach. Two is already an ordinary machine
 // -- a laptop with Ethernet plus a virtual adapter -- and each one costs a
 // struct netif, so the limit is about keeping a fixed array honest rather than
-// about memory.
-#define NETIF_MAX      4
+// about memory. Eight, since a dock's Ethernet and a phone tethered over USB
+// sit beside the built-in ones.
+#define NETIF_MAX      8

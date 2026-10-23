@@ -53,7 +53,10 @@
 
 #define PCI_ANY 0xFFFF          // wildcard in a match table
 
-#define NPCI 64                 // devices we will remember
+// Devices we will remember. A laptop has 30 to 60 functions, a desktop with
+// a couple of cards and Thunderbolt more than 64, and every one past the limit
+// was ignored -- including whatever disk or NIC came last in bus order.
+#define NPCI 256
 
 struct pci_bar {
     uint64 base;                // already masked; 0 means "no BAR here"
