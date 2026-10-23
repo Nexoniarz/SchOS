@@ -1,6 +1,8 @@
 <div align="center">
 
-<img src="docs/branding/superseded-full-logo.png" alt="SchOS" width="360">
+<img src="docs/branding/wallpapers/graphite.jpg" alt="SchOS — Shift, lit, on graphite" width="720">
+
+# SchOS
 
 **A 64-bit operating system, written from the metal up.**
 
