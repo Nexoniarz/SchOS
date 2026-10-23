@@ -32,7 +32,9 @@ struct schfs_bdev {
     uint64_t (*balloc)(void *ctx);
     // Release a block that the new tree no longer references. Freeing may only
     // take effect at commit, since the old tree must stay readable until then.
-    void     (*bfree)(void *ctx, uint64_t blk);
+    // `gen` is the group that wrote the block, which says whether a snapshot
+    // can still be holding it -- see schfs_space_free.
+    void     (*bfree)(void *ctx, uint64_t blk, uint64_t gen);
     // Optional: allocate n physically contiguous blocks, returning the first,
     // or 0 if that cannot be satisfied. This is what lets a file become one
     // extent rather than one per block, and it has to be a separate entry point

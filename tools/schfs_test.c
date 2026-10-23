@@ -89,8 +89,9 @@ md_alloc(void *ctx)
 }
 
 static void
-md_free(void *ctx, uint64_t b)
+md_free(void *ctx, uint64_t b, uint64_t gen)
 {
+    (void)gen;
     struct memdev *d = ctx;
     if (b > 0 && b < NBLOCKS)
         d->allocated[b] = 0;         // reusable only once committed

@@ -108,7 +108,7 @@ img_write(void *ctx, uint64_t b, const void *buf)
 }
 
 static uint64_t img_alloc(void *ctx) { (void)ctx; return 0; }
-static void     img_nofree(void *ctx, uint64_t b) { (void)ctx; (void)b; }
+static void     img_nofree(void *ctx, uint64_t b, uint64_t g) { (void)ctx; (void)b; (void)g; }
 
 // Pages for the allocation map --check derives. Nothing is written back; this
 // is a check on the map, not a use of it.

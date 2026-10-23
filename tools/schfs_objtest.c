@@ -80,7 +80,7 @@ md_write(void *ctx, uint64_t b, const void *buf)
 
 static uint64_t md_alloc(void *ctx)             { (void)ctx; return schfs_vol_alloc(&VOL); }
 static uint64_t md_run(void *ctx, uint64_t n)   { (void)ctx; return schfs_vol_alloc_run(&VOL, n); }
-static void     md_free(void *ctx, uint64_t b)  { (void)ctx; schfs_vol_free(&VOL, b); }
+static void     md_free(void *ctx, uint64_t b, uint64_t g)  { (void)ctx; schfs_vol_free(&VOL, b, g); }
 static long md_pages_taken, md_pages_given;
 static void    *md_palloc(void)                 { md_pages_taken++; return calloc(1, SCHFS_BLKSIZE); }
 // The matching half. Without it every volume this test opened leaked its whole
@@ -548,6 +548,14 @@ main(void)
                 long w = schfs_file_write(&VOL, f, off, chunk,
                                           sizeof(chunk), DATABLK);
                 if (w == -3) { saw_enospc = 1; break; }
+                // Running out part way is a short write of what fitted, as
+                // write(2) is, and the next one is ENOSPC.
+                if (w >= 0 && w < (long)sizeof(chunk)) {
+                    off += (uint64_t)w;
+                    saw_enospc = schfs_file_write(&VOL, f, off, chunk,
+                                                  sizeof(chunk), DATABLK) == -3;
+                    break;
+                }
                 if (w != (long)sizeof(chunk)) {
                     printf("  FAIL: write returned %ld\n", w);
                     good = 0;
@@ -664,6 +672,40 @@ main(void)
         got = schfs_file_read(&snapvol, &c, ino, 0, buf, sizeof before, DATABLK);
         ok(got == (long)sizeof before && memcmp(buf, before, sizeof before) == 0,
            "a file deleted from the live tree is still in the snapshot");
+
+        // Data written after the snapshot is in no snapshot, so deleting it
+        // gives its blocks back now rather than at the next mount. The old
+        // tree nodes the churn copies are kept -- the snapshot may share them
+        // -- so the check is that the 64 KB of data came back, not that every
+        // block did.
+        {
+            static char fresh[64 * 1024];
+            memset(fresh, 'f', sizeof fresh);
+            uint64_t before_free = VOL.space.free_blocks;
+            uint64_t f = mkfile(VOL.root_objectid, "fresh");
+            schfs_file_write(&VOL, f, 0, fresh, sizeof fresh, DATABLK);
+            if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+            schfs_dir_del(&VOL, VOL.root_objectid, "fresh", 5);
+            schfs_object_free(&VOL, f);
+            if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+            uint64_t lost = before_free > VOL.space.free_blocks
+                          ? before_free - VOL.space.free_blocks : 0;
+            ok(lost < sizeof fresh / SCHFS_BLKSIZE,
+               "data written after a snapshot is freed while the snapshot exists");
+            if (lost >= sizeof fresh / SCHFS_BLKSIZE)
+                printf("        (%llu blocks not given back)\n",
+                       (unsigned long long)lost);
+
+            memset(buf, 0, sizeof buf);
+            snapvol = VOL;
+            snapvol.tree.root     = sn.root;
+            snapvol.tree.root_crc = sn.root_crc;
+            snapvol.tree.root_gen = sn.root_generation;
+            schfs_cursor_init(&c, &snapvol.tree, CURBLK);
+            got = schfs_file_read(&snapvol, &c, ino, 0, buf, sizeof before, DATABLK);
+            ok(got == (long)sizeof before && memcmp(buf, before, sizeof before) == 0,
+               "and the snapshot still reads back after that churn");
+        }
 
         // Drop it again, so what it was holding becomes reclaimable and the
         // volume goes back to exact accounting for the checks that follow.

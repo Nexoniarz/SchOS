@@ -154,9 +154,9 @@ img_alloc_run(void *ctx, uint64_t n)
 }
 
 static void
-img_free(void *ctx, uint64_t b)
+img_free(void *ctx, uint64_t b, uint64_t gen)
 {
-    schfs_vol_free(((struct imgdev *)ctx)->vol, b);
+    schfs_vol_free(((struct imgdev *)ctx)->vol, b, gen);
 }
 
 // Pages for the allocation bitmap. calloc rather than malloc so a bug that

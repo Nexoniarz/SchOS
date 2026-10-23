@@ -240,7 +240,7 @@ cow_block(struct schfs_btree *t, const void *blk, uint64_t old)
     uint64_t nb = t->dev->balloc(t->dev->ctx);
     if (nb == 0)
         return 0;
-    t->dev->bfree(t->dev->ctx, old);
+    t->dev->bfree(t->dev->ctx, old, HDR(blk)->generation);
     return nb;
 }
 
@@ -1015,7 +1015,7 @@ schfs_btree_delete(struct schfs_btree *t, struct schfs_ctx *x,
     int drop = (HDR(x->a)->nritems == 0 && depth > 0);
 
     if (drop) {
-        t->dev->bfree(t->dev->ctx, path[depth].blocknr);
+        t->dev->bfree(t->dev->ctx, path[depth].blocknr, HDR(x->a)->generation);
     } else {
         uint64_t newb = cow_block(t, x->a, path[depth].blocknr);
         if (newb == 0)
@@ -1033,7 +1033,8 @@ schfs_btree_delete(struct schfs_btree *t, struct schfs_ctx *x,
         if (drop) {
             internal_drop(x->a, path[d].index);
             if (HDR(x->a)->nritems == 0 && d > 0) {
-                t->dev->bfree(t->dev->ctx, path[d].blocknr);
+                t->dev->bfree(t->dev->ctx, path[d].blocknr,
+                              HDR(x->a)->generation);
                 continue;            /* keep unlinking upward */
             }
             // A root that lost its last child becomes an empty leaf; leaving it
@@ -1074,7 +1075,7 @@ schfs_btree_delete(struct schfs_btree *t, struct schfs_ctx *x,
         uint64_t old = t->root;
         t->root     = KPTRS(x->a)[0].blocknr;
         t->root_crc = KPTRS(x->a)[0].crc;
-        t->dev->bfree(t->dev->ctx, old);
+        t->dev->bfree(t->dev->ctx, old, HDR(x->a)->generation);
     }
     t->root_gen = HDR(x->a)->generation;
     return 0;

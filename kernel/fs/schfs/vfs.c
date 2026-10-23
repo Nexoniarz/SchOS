@@ -240,6 +240,7 @@ schfs_vfs_write(struct inode *ip, int user_src, uint64 src, uint64 off, uint n)
   schfs_ktx_open(ip->dev);
 
   uint done = 0;
+  int  err = 0;
   while (done < n) {
     uint want = n - done;
     if (want > BOUNCE)
@@ -253,6 +254,8 @@ schfs_vfs_write(struct inode *ip, int user_src, uint64 src, uint64 off, uint n)
     }
 
     long put = schfs_kwrite(ip->dev, ip->inum, off + done, tmp, want);
+    if (put < 0 && done == 0)
+      err = (put == -3) ? -ENOSPC : -EIO;
     if (put <= 0) break;
     done += (uint)put;
     if ((uint)put < want) break;
@@ -264,10 +267,10 @@ schfs_vfs_write(struct inode *ip, int user_src, uint64 src, uint64 off, uint n)
   // A failed commit means nothing durably happened, so report it that way
   // rather than claiming bytes that are not on the disk.
   if (cr != 0)
-    return -1;
+    return -EIO;
   if (off + done > ip->size)
     ip->size = off + done;
-  return (int)done;
+  return done ? (int)done : err;
 }
 
 static void
@@ -353,7 +356,13 @@ schfs_vfs_dirunlink(struct inode *dp, char *name, uint off)
   (void)off;
   unsigned namelen = 0;
   while (name[namelen]) namelen++;
-  return schfs_kunlink(dp->dev, dp->inum, name, namelen) == 0 ? 0 : -1;
+  // The name only, as the note at the top of this file says. This called
+  // schfs_kunlink, the object layer's own unlink, which also freed the object
+  // when its last name went -- so a file removed while still open lost its
+  // data under the process reading it, and freeing a large one ran as one
+  // operation big enough to exhaust a full disk halfway. The VFS drops nlink
+  // and calls ifree on the last iput, which frees it in steps.
+  return schfs_kdirdel(dp->dev, dp->inum, name, namelen) == 0 ? 0 : -1;
 }
 
 static int

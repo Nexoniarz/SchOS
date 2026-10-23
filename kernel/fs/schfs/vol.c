@@ -453,7 +453,7 @@ schfs_vol_alloc_run(struct schfs_vol *v, uint64_t n)
 }
 
 void
-schfs_vol_free(struct schfs_vol *v, uint64_t blk)
+schfs_vol_free(struct schfs_vol *v, uint64_t blk, uint64_t gen)
 {
-    schfs_space_free(&v->space, blk);
+    schfs_space_free(&v->space, blk, gen);
 }
