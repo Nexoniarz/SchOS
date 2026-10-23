@@ -295,10 +295,10 @@ gen_fsstat(struct sbuf *sb)
   // leak, and which line it is on says where to look.
   sb_puts(sb, "\ninode_used       "); sb_putu(sb, fsstat.inode_used);
   sb_puts(sb, "\ninode_peak       "); sb_putu(sb, fsstat.inode_peak);
-  sb_puts(sb, " / "); sb_putu(sb, NINODE);
+  sb_puts(sb, " / "); sb_putu(sb, inode_slots());
   sb_puts(sb, "\nfile_used        "); sb_putu(sb, fsstat.file_used);
   sb_puts(sb, "\nfile_peak        "); sb_putu(sb, fsstat.file_peak);
-  sb_puts(sb, " / "); sb_putu(sb, NFILE);
+  sb_puts(sb, " / "); sb_putu(sb, file_slots());
   sb_puts(sb, "\nbuf_pinned       "); sb_putu(sb, fsstat.buf_pinned);
   {
     uint nb, maxb;

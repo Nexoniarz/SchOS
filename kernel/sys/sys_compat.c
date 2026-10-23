@@ -74,6 +74,20 @@ sys_arch_prctl(void)
     return -EINVAL;
 }
 
+// Limits are reported, not enforced: everything is unlimited except what the
+// kernel actually has a ceiling for. RLIMIT_NOFILE was "unlimited" too, and
+// musl turns that into sysconf(_SC_OPEN_MAX) == -1 -- after which zsh decided
+// it had no descriptors at all, and `exec {fd}<file` failed on the first try.
+#define RLIMIT_NOFILE_ 7
+
+static void
+rlimit_of(int resource, struct rlimit *r)
+{
+    r->rlim_cur = r->rlim_max = (uint64)-1;
+    if (resource == RLIMIT_NOFILE_)
+        r->rlim_cur = r->rlim_max = NOFILE;
+}
+
 addr_t
 sys_getrlimit(void)
 {
@@ -82,19 +96,18 @@ sys_getrlimit(void)
     argint(0, &resource);
     if (argptr(1, (char**)&rlp, sizeof(*rlp)) < 0)
         return -1;
-    rlp->rlim_cur = (uint64)-1;
-    rlp->rlim_max = (uint64)-1;
+    rlimit_of(resource, rlp);
     return 0;
 }
 
 addr_t
 sys_prlimit(void)
 {
+    int resource;
     struct rlimit *oldrlp;
-    if (argptr(3, (char**)&oldrlp, sizeof(*oldrlp)) == 0 && oldrlp) {
-        oldrlp->rlim_cur = (uint64)-1;
-        oldrlp->rlim_max = (uint64)-1;
-    }
+    argint(1, &resource);
+    if (argptr(3, (char**)&oldrlp, sizeof(*oldrlp)) == 0 && oldrlp)
+        rlimit_of(resource, oldrlp);
     return 0;
 }
 

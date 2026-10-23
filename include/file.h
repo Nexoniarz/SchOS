@@ -21,6 +21,7 @@ struct file {
   // invite somebody to keep one.
   int memfd_seg;
   uint64 off;
+  struct file *fnext;   // file.c's free list, while ref is 0
 };
 
 // ---------------------------------------------------------------------------
@@ -105,6 +106,8 @@ struct inode {
   struct sleeplock lock;
   int valid;
   const struct fs_ops *ops;   // chosen by iget from dev; never null once held
+  struct inode *hnext;        // fs.c: hash chain while held, free list after
+  struct inode *anext;        // fs.c: every inode there is, never reordered
 
   short type;
   short major;
@@ -191,6 +194,10 @@ int sysfs_mount(const char *target);
 int iheld(uint dev, uint64 inum);
 // 1 if any inode on dev but `except` is referenced (0: no exception). In fs.c.
 int ibusy(uint dev, uint64 except);
+// How many in-memory inodes exist; the table grows past NINODE. In fs.c.
+uint inode_slots(void);
+// How many open file descriptions exist; the table grows past NFILE. file.c.
+uint file_slots(void);
 // Path lookup that follows a final symlink too; 0 with *err set on failure.
 // `start` 0 means the cwd. In fs.c.
 struct inode *nameifollow(struct inode *start, char *path, int *err);

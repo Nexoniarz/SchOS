@@ -16,7 +16,7 @@
 #include "errno.h"
 #include "schfs.h"      /* SCHFS_BLKSIZE, SCHFS_NAME_MAX — statfs reports them */
 #include "gfx.h"        /* gfx_cols/gfx_rows — TIOCGWINSZ reports them */
-#include "vt.h"         /* the terminals TIOC*/VT_* act on */
+#include "vt.h"         /* the terminals the TIOC and VT_ ioctls act on */
 #include "pciuser.h"
 #include "keymap.h"    /* KB_*LAYOUT — the keyboard layout catalogue */
 #include "netuser.h"
