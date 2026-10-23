@@ -82,6 +82,14 @@ struct fs_ops {
   // handed, so chopping a 1 MB write into 6 KB pieces bought 170 commits and
   // the flushes that go with them for nothing.
   uint max_write;
+
+  // Object types this filesystem has no way to store, as a mask of 1 << T_*.
+  // Creating one fails with EPERM, which is what Linux answers for mknod or a
+  // symlink on vfat. 0 for "anything".
+  uint refuse_types;
+  // One name per file: link() fails with EPERM. Rename still works -- it is
+  // a second name for as long as it takes to remove the first.
+  int  no_hardlinks;
 };
 
 // In-memory inode.
@@ -160,6 +168,13 @@ struct inode {
 
 // The synthetic /dev. See kernel/fs/devfs.c.
 #define DEVFS_DEV  81
+
+// Mounted FAT volumes, FAT_DEV onward. See include/fat.h.
+
+// 1 if some inode on dev with this number is referenced. In fs.c.
+int iheld(uint dev, uint64 inum);
+// 1 if any inode on dev but `except` is referenced (0: no exception). In fs.c.
+int ibusy(uint dev, uint64 except);
 
 // table mapping major device number to
 // device functions

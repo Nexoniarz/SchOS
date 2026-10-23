@@ -10,6 +10,7 @@
 #include "uaccess.h"
 #include "errno.h"
 #include "acpi.h"
+#include "fat.h"
 
 addr_t sys_fork(void)      { return fork(); }
 addr_t sys_wait(void)      { return wait(); }
@@ -153,6 +154,9 @@ sys_uptime(void)
 addr_t sys_reboot(void)
 {
     cprintf("System is rebooting...\n");
+    // A stick left mounted should come back readable, and marked clean.
+    schfs_ksync_all();
+    fat_ksync_all(1);
     // The FADT's reset register first: it is the one the board's designer
     // wired up. Then the PCI reset port and the keyboard controller, which
     // are what nearly every PC has had since there were PCs.
@@ -170,6 +174,7 @@ addr_t sys_shutdown(void)
     // kept for a machine whose AML did not load; a real board answers none
     // of them.
     schfs_ksync_all();
+    fat_ksync_all(1);
     acpi_poweroff();
     outw(0x604, 0x2000);
     outw(0xB004, 0x2000);

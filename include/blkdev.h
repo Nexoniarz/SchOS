@@ -51,6 +51,23 @@ int  blkdev_flush(uint dev);
 // disk they are on. Returns the device number of the i'th, or -1 past the end.
 int         blkdev_nth(int i);
 const char *blkdev_name(uint dev);
-int         blkdev_is_schfs(uint dev);   // a partition typed SCHFS_GPT_TYPE
+// 1 for a partition typed SCHFS_GPT_TYPE, 0 for anything that might be SchFS,
+// and -1 for one whose type says it cannot be -- an EFI system partition, an
+// MBR FAT type. The root probe takes 1 and then 0, so -1 is never tried: a
+// FAT partition is mounted as FAT (kernel/fs/fat), not offered as a root.
+int         blkdev_is_schfs(uint dev);
 
 int  blkdev_info(char *buf, int cap);    // /proc/partitions
+
+// Sectors straight to and from a filesystem's own buffer, for one that does
+// not go through the buffer cache. kernel/fs/fat is: FAT addresses 512-byte
+// sectors, a partition need not be a whole number of 4 KB blocks, and a
+// cache block hanging over the end of one is a write into the next.
+//
+// `lba` counts the device's own sectors from the start of the partition, and
+// the transfer is at most BSIZE bytes. Returns 0, or -1 for a transfer out of
+// range or one the device refused -- it does not panic, because a USB stick
+// can leave in the middle of one.
+int  blkdev_xfer(uint dev, uint64 lba, uint32 count, void *buf, int write);
+// Size in sectors and sector size; 0 if there is no such device.
+uint64 blkdev_sectors(uint dev, uint32 *secsize);

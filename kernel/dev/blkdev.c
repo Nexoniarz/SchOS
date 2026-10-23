@@ -21,7 +21,7 @@ struct blkdev {
   uint64 nsectors;
   uint32 secsize;
   int    parent;          // the disk's slot for a partition, -1 for a disk
-  int    schfs;           // GPT says this is a SchFS volume
+  int    schfs;           // 1: typed SchFS; -1: typed FAT; 0: anything else
 };
 
 static struct blkdev devs[NBLKDEV];
@@ -134,8 +134,8 @@ readsec(struct blkdev *d, uint64 lba, uchar *buf)
 // it says. Only the primary copy is read -- a disk whose primary is damaged
 // gets reported as having no partitions rather than half of some.
 //
-// The EFI system partition is skipped. It is FAT, nothing here can mount it,
-// and registering it would only give the root probe one more thing to try.
+// The EFI system partition is registered like any other, as FAT: the root
+// probe passes over it (see blkdev_is_schfs), and kernel/fs/fat mounts it.
 static int
 scan_gpt(int disk, uchar *sec)
 {
@@ -159,19 +159,19 @@ scan_gpt(int disk, uchar *sec)
     if (i % per == 0 && readsec(d, elba + i / per, sec) < 0)
       break;
     uchar *e = sec + (i % per) * esize;
-    if (guid_zero(e) || guid_is(e, ESP_TYPE))
+    if (guid_zero(e))
       continue;
     uint64 first = le64(e + 32), last = le64(e + 40);
     if (first == 0 || last < first || last >= d->nsectors)
       continue;
     char name[16];
     partname(name, d->name, i + 1);
-    int schfs = guid_is(e, SCHFS_GPT_TYPE);
+    int schfs = guid_is(e, SCHFS_GPT_TYPE) ? 1 : guid_is(e, ESP_TYPE) ? -1 : 0;
     if (add(name, d->ops, d->priv, first, last - first + 1, d->secsize,
             disk, schfs) >= 0) {
       kinfo("blkdev: %s: %d MB%s\n", name,
             (int)(((last - first + 1) * d->secsize) >> 20),
-            schfs ? ", SchFS" : "");
+            schfs > 0 ? ", SchFS" : schfs < 0 ? ", EFI system" : "");
       found++;
     }
   }
@@ -180,6 +180,22 @@ scan_gpt(int disk, uchar *sec)
 
 // The PC partition table, for disks that have one instead. Primary entries
 // only; a protective entry (0xEE) means the disk is GPT and was read above.
+//
+// A FAT volume with no partition table -- a "superfloppy", which is how a
+// good many USB sticks leave the factory -- also ends in 55 AA, and its boot
+// code would read as four nonsense entries. Linux tells them apart by the
+// status byte, which in a real entry is 0x00 or 0x80 and in boot code is
+// whatever the code happens to be.
+static int
+fat_type(uint32 type)
+{
+  switch (type) {
+  case 0x01: case 0x04: case 0x06: case 0x0B: case 0x0C: case 0x0E: case 0xEF:
+    return 1;
+  }
+  return 0;
+}
+
 static void
 scan_mbr(int disk, uchar *sec)
 {
@@ -190,14 +206,15 @@ scan_mbr(int disk, uchar *sec)
   for (int i = 0; i < 4; i++) {
     uchar *e = sec + 446 + i * 16;
     uint32 type = e[4], first = le32(e + 8), n = le32(e + 12);
-    // Empty, protective, extended (which would need its own chain read), and
-    // FAT/ESP types: none of them can be SchFS.
-    if (type == 0 || type == 0xEE || type == 0x05 || type == 0x0F ||
-        type == 0xEF || n == 0 || first + (uint64)n > d->nsectors)
+    // Empty, protective, and extended (which would need its own chain read).
+    if ((e[0] != 0x00 && e[0] != 0x80) ||
+        type == 0 || type == 0xEE || type == 0x05 || type == 0x0F ||
+        n == 0 || first + (uint64)n > d->nsectors)
       continue;
     char name[16];
     partname(name, d->name, i + 1);
-    if (add(name, d->ops, d->priv, first, n, d->secsize, disk, 0) >= 0)
+    if (add(name, d->ops, d->priv, first, n, d->secsize, disk,
+            fat_type(type) ? -1 : 0) >= 0)
       kinfo("blkdev: %s: %d MB, MBR type %x\n", name,
             (int)(((uint64)n * d->secsize) >> 20), type);
   }
@@ -281,6 +298,28 @@ blkdev_rw(struct buf *b)
 }
 
 int
+blkdev_xfer(uint dev, uint64 lba, uint32 count, void *buf, int write)
+{
+  struct blkdev *d = lookup(dev);
+
+  if (!d || count == 0 || (uint64)count * d->secsize > BSIZE ||
+      lba + count > d->nsectors || lba + count < lba)
+    return -1;
+  return d->ops->rw(d->priv, d->start + lba, count, buf, write) < 0 ? -1 : 0;
+}
+
+uint64
+blkdev_sectors(uint dev, uint32 *secsize)
+{
+  struct blkdev *d = lookup(dev);
+  if (!d)
+    return 0;
+  if (secsize)
+    *secsize = d->secsize;
+  return d->nsectors;
+}
+
+int
 blkdev_flush(uint dev)
 {
   struct blkdev *d = lookup(dev);
@@ -348,7 +387,8 @@ blkdev_info(char *buf, int cap)
       off = put(buf, cap, off, " ");
     off = putu(buf, cap, off, (d->nsectors * d->secsize) >> 20);
     off = put(buf, cap, off, d->parent < 0 ? "  disk" :
-                             d->schfs ? "  schfs" : "  part");
+                             d->schfs > 0 ? "  schfs" :
+                             d->schfs < 0 ? "  fat" : "  part");
     off = put(buf, cap, off, "\n");
   }
   return off;

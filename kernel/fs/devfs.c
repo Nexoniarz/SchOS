@@ -37,12 +37,18 @@
 #include "fs.h"
 #include "file.h"
 #include "errno.h"
+#include "blkdev.h"
 
 // Inode numbering. Two directories and a flat table of nodes, so the number is
 // either a directory id or an index into devnodes[] offset past them.
 #define DEVFS_ROOT     1ULL
 #define DEVFS_INPUT    2ULL          /* the /dev/input directory */
 #define DEVFS_FILE0    16ULL         /* devnodes[0] is inode 16 */
+// Disks and partitions the block layer found: /dev/sata0, /dev/sata0p1,
+// /dev/usb0p1, named as it named them. Major 8 like hda, minor the block
+// device number, and inode DEVFS_BLK0 plus that number. Not in devnodes[],
+// because they come and go: a stick plugged in appears, pulled out vanishes.
+#define DEVFS_BLK0     4096ULL
 
 // Which directory a node lives in. Only two exist and a third would want a real
 // tree rather than a flag, which is the point at which this file should grow
@@ -140,6 +146,12 @@ devfs_iload(struct inode *ip)
     ip->nlink = 1;
     ip->major = devnodes[i].major;
     ip->minor = devnodes[i].minor;
+  } else if (ip->inum >= DEVFS_BLK0 &&
+             blkdev_present((uint)(ip->inum - DEVFS_BLK0))) {
+    ip->type  = T_DEV;
+    ip->nlink = 1;
+    ip->major = 8;
+    ip->minor = (short)(ip->inum - DEVFS_BLK0);
   } else {
     ip->type  = 0;                   /* no such node */
     ip->nlink = 0;
@@ -184,6 +196,11 @@ devfs_dirlookup(struct inode *dp, char *name, uint *poff)
   for (int i = 0; i < NDEVNODES; i++)
     if (devnodes[i].dir == want && streq(name, devnodes[i].name))
       return iget(DEVFS_DEV, DEVFS_FILE0 + (uint64)i);
+
+  if (want == D_ROOT)
+    for (int k = 0, b; (b = blkdev_nth(k)) >= 0; k++)
+      if (streq(name, blkdev_name((uint)b)))
+        return iget(DEVFS_DEV, DEVFS_BLK0 + (uint64)b);
 
   return 0;
 }
@@ -269,6 +286,16 @@ devfs_getdents(struct inode *dp, char *out, int cap, uint64 *poff)
     n++;
     base++;
   }
+
+  if (want == D_ROOT)
+    for (int k = 0, b; (b = blkdev_nth(k)) >= 0; k++) {
+      if (n > base) { base++; continue; }
+      if (emit(out, cap, &used, DEVFS_BLK0 + (uint64)b, 6 /* DT_BLK */,
+               blkdev_name((uint)b)) < 0)
+        goto out;
+      n++;
+      base++;
+    }
 
 out:
   *poff = n;

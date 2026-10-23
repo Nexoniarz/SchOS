@@ -276,11 +276,16 @@ filewrite(struct file *f, char *addr, int n)
 
       if(r < 0)
         break;
-      if(r != n1)
-        panic("short filewrite");
       i += r;
+      // Short means full. v1 and SchFS never wrote short, which is why this
+      // was a panic; FAT does, when the volume or its root directory fills.
+      // write(2) reports what went in, and the next call gets the error.
+      if(r != n1)
+        break;
     }
-    return i == n ? n : -1;
+    if(i > 0)
+      return i;
+    return r < 0 ? r : -1;
   }
   panic("filewrite");
 }

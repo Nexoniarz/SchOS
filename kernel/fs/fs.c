@@ -43,6 +43,7 @@
 #include "buf.h"
 #include "fsstat.h"
 #include "file.h"
+#include "fat.h"
 
 extern uint uptime(void);
 
@@ -277,6 +278,7 @@ static const struct fs_ops v1_ops = {
 
 // Defined in fs/schfs/vfs.c, which is only linked when SchFS is built in.
 extern const struct fs_ops schfs_ops;
+extern const struct fs_ops fat_ops;
 // Defined in fs/procfs.c -- the synthetic /proc.
 extern const struct fs_ops procfs_ops;
 extern const struct fs_ops devfs_ops;
@@ -290,7 +292,7 @@ extern const struct fs_ops devfs_ops;
 int
 fs_readonly(uint dev)
 {
-  return SCHFS_IS_SNAP_DEV(dev);
+  return SCHFS_IS_SNAP_DEV(dev) || (FAT_IS_DEV(dev) && fat_readonly(dev));
 }
 
 static const struct fs_ops *
@@ -302,6 +304,7 @@ ops_for(uint dev)
   if (SCHFS_IS_ANY_DEV(dev)) return &schfs_ops;
   if (dev == PROCFS_DEV) return &procfs_ops;
   if (dev == DEVFS_DEV)  return &devfs_ops;
+  if (FAT_IS_DEV(dev))   return &fat_ops;
   return &v1_ops;
 }
 
@@ -466,6 +469,38 @@ iget(uint dev, uint64 inum)
   ip->ops   = ops_for(dev);
   release(&itable.lock);
   return ip;
+}
+
+// Is (dev, inum) in the inode cache with a reference? For a filesystem that
+// keeps its own table of inode numbers and wants to know which it can drop.
+int
+iheld(uint dev, uint64 inum)
+{
+  int held = 0;
+  acquire(&itable.lock);
+  for (struct inode *ip = &itable.inode[0]; ip < &itable.inode[NINODE]; ip++)
+    if (ip->ref > 0 && ip->dev == dev && ip->inum == inum) {
+      held = 1;
+      break;
+    }
+  release(&itable.lock);
+  return held;
+}
+
+// Is anything on dev held, other than `except` (a mounted root, which the
+// mount itself holds)? For umount.
+int
+ibusy(uint dev, uint64 except)
+{
+  int busy = 0;
+  acquire(&itable.lock);
+  for (struct inode *ip = &itable.inode[0]; ip < &itable.inode[NINODE]; ip++)
+    if (ip->ref > 0 && ip->dev == dev && ip->inum != except) {
+      busy = 1;
+      break;
+    }
+  release(&itable.lock);
+  return busy;
 }
 
 struct inode *

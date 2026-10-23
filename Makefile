@@ -63,6 +63,9 @@ KERN_FS   = $(addprefix $(BUILD)/kernel/fs/, \
 KERN_FS  += $(addprefix $(BUILD)/kernel/fs/schfs/, \
               btree.o space.o vol.o obj.o objw.o attr.o kmount.o vfs.o)
 
+# FAT12/16/32 with long names, for the disks every other system can read.
+KERN_FS  += $(BUILD)/kernel/fs/fat/fat.o
+
 # Sockets. Unix domain only for now; an IP stack becomes more files here
 # rather than a reshaping of what is already written.
 KERN_NET  = $(addprefix $(BUILD)/kernel/net/, \
@@ -926,7 +929,7 @@ $(BUILD)/kernel/drivers/%.o: kernel/drivers/%.c
 	$(CC) $(CFLAGS) -I$(dir $<) -c $< -o $@
 
 $(BUILD)/kernel/fs/%.o: kernel/fs/%.c
-	@mkdir -p $(BUILD)/kernel/fs
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/kernel/fs/schfs/%.o: kernel/fs/schfs/%.c

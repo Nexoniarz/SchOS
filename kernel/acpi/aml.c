@@ -24,6 +24,7 @@
 #include "pci.h"
 #include "irq.h"
 #include "acpi.h"
+#include "fat.h"
 
 #include <uacpi/uacpi.h>
 #include <uacpi/utilities.h>
@@ -87,6 +88,7 @@ power_off_work(uacpi_handle ctx)
   (void)ctx;
   cprintf("acpi: power button pressed; syncing and powering off\n");
   schfs_ksync_all();
+  fat_ksync_all(1);
   acpi_poweroff();
   cprintf("acpi: power-off failed; it is safe to switch off now\n");
 }
