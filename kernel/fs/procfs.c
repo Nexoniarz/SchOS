@@ -53,12 +53,6 @@
 // readable in a debugger, which matters more than density here.
 // ---------------------------------------------------------------------------
 
-// Size of the scratch buffer every generator renders into. Must stay equal to
-// PROC_BUFSZ in kernel/dev/procfs.c: the SchFS and PCI generators there write
-// up to PROC_BUFSZ regardless of the cap they are handed, so a smaller value
-// here would be a buffer overrun rather than a truncation.
-#define PROCFS_GENBUF   2048
-
 #define PROCFS_ROOT     1ULL
 #define PROCFS_GLOBAL   0x10000ULL
 
@@ -378,15 +372,14 @@ procfs_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
     return r;
   }
 
-  // kmalloc, not kalloc: this buffer is PROCFS_GENBUF and kalloc's unit is a
-  // whole 4 KB page. The comment above about a page not being wasteful was
-  // written when a page was the only thing there was to ask for.
-  if ((buf = kmalloc(PROCFS_GENBUF)) == 0)
-    return -ENOMEM;
-
-  len = gen_file(ip->inum, buf, PROCFS_GENBUF);
+  // The shared buffer in kernel/dev/procfs.c, 64 KB, held until the copy out
+  // is done. It was 2 KB from kmalloc, which cut /proc/cpuinfo off at the
+  // eighteenth processor.
+  int cap;
+  buf = proc_genbuf_get(&cap);
+  len = gen_file(ip->inum, buf, cap);
   if (off >= (uint64)len) {
-    kmfree(buf);
+    proc_genbuf_put();
     return 0;
   }
   if (off + n > (uint64)len)
@@ -400,7 +393,7 @@ procfs_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
     memmove((char *)dst, buf + off, n);
   }
 
-  kmfree(buf);
+  proc_genbuf_put();
   return r;
 }
 

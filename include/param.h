@@ -25,7 +25,7 @@
 #define NPROC        128  // maximum number of processes
 #define KSTACKSIZE  8192  // per-process kernel stack; see kstacks[] in proc.c
 #define KSTACK_CANARY 0xDEADC0DEDEADC0DEULL  // sentinel at kstack[0], see kstack_check_canary()
-#define NCPU          16  // maximum number of CPUs
+#define NCPU          64  // maximum number of CPUs
 #define NOFILE       128  // open files per process
 #define NFILE        512  // open files per system
 #define NINODE       200  // maximum number of active i-nodes

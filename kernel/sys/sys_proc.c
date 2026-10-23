@@ -360,16 +360,27 @@ addr_t sys_setgroups(void) { return 0; }
 
 addr_t sys_sched_yield(void) { return 0; }
 
+// Every processor that started, since nothing here pins a process anywhere.
+//
+// This wrote "CPU 0" and returned 0 -- and the return value is the number of
+// bytes of mask the kernel wrote, which musl uses to clear the rest. Zero
+// meant all of it, so the mask came back empty and nproc, make -j and every
+// thread pool sized from sysconf(_SC_NPROCESSORS_ONLN) saw one processor.
 addr_t sys_sched_getaffinity(void)
 {
     int pid, cpusetsize;
     addr_t maskp;
+    uchar m[(NCPU + 63) / 64 * 8];
     argint(0, &pid); argint(1, &cpusetsize); argaddr(2, &maskp);
-    if (maskp && cpusetsize > 0) {
-        char *m = (char*)user_ptr(maskp, (uint64)cpusetsize);
-        if (m) { memset(m, 0, cpusetsize); m[0] = 1; } // CPU 0 only
-    }
-    return 0;
+    if (cpusetsize < (int)sizeof m || (cpusetsize & 7))
+        return -EINVAL;
+    memset(m, 0, sizeof m);
+    for (int i = 0; i < ncpu && i < NCPU; i++)
+        if (cpus[i].started)
+            m[i / 8] |= 1 << (i % 8);
+    if (copy_to_user(maskp, m, sizeof m) < 0)
+        return -EFAULT;
+    return sizeof m;
 }
 addr_t sys_sched_setaffinity(void) { return 0; }
 

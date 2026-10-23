@@ -178,6 +178,11 @@ struct inode {
 // Graft it over `target`; 0 or a negative errno. In sysfs.c.
 int sysfs_mount(const char *target);
 
+// The buffer /proc renders a file into, and how big it is; one at a time, so
+// every get is followed by a put. In kernel/dev/procfs.c.
+char *proc_genbuf_get(int *cap);
+void  proc_genbuf_put(void);
+
 // Mounted FAT volumes, FAT_DEV onward. See include/fat.h.
 
 // Linux's limits, for every filesystem behind the VFS. A path component can be
