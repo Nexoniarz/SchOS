@@ -224,6 +224,20 @@ bread(uint dev, uint64 blockno)
   return b;
 }
 
+// A locked buf for a block the caller is about to overwrite whole, without
+// reading what is there first: Linux's getblk(). The caller must fill every
+// byte and then bdirty() it.
+//
+// A copy-on-write filesystem writes almost nothing but blocks it has just
+// allocated, and reading each one off the disk only to replace it was every
+// fourth disk operation of a SchFS write.
+struct buf*
+bgetblk(uint dev, uint64 blockno)
+{
+  fsstat.bread_calls++;
+  return bget(dev, blockno);
+}
+
 // Write b's contents to disk.  Must be locked.
 void
 bwrite(struct buf *b)

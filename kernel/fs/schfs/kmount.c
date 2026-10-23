@@ -51,6 +51,7 @@
 #include "errno.h"  /* mounting reports why it failed, not just that it did */
 #include "x86.h"
 #include "fsstat.h"
+#include "blkdev.h"   /* bgetblk */
 #include "schfs_int.h"
 
 // How many buffer-cache blocks one filesystem block spans. BSIZE was 1024 when
@@ -392,9 +393,9 @@ kd_write(void *ctx, uint64_t blk, const void *in)
   // modifying a block the committed tree can reach, so logging every write
   // would double the I/O to re-solve a problem the format has already solved.
   //
-  // bread before the overwrite because the cache has no "give me this block
-  // without reading it" entry point. It costs a read the first time a block is
-  // touched and nothing afterwards.
+  // bgetblk, not bread: the block is overwritten whole, so what the disk held
+  // there does not matter. Reading it first cost a disk read for every block
+  // a write allocated, which is most of them.
   //
   // bdirty, not bwrite. The B-tree seals and writes a node on every record it
   // inserts, so a leaf that is collecting one file's checksums was written to
@@ -403,7 +404,7 @@ kd_write(void *ctx, uint64_t blk, const void *in)
   // into the last one, and costs nothing in safety because kd_flush below
   // gives the format the one ordering guarantee it actually asks for.
   for (int i = 0; i < SCHFS_BPB; i++) {
-    struct buf *b = bread(d->dev, (uint)(blk * SCHFS_BPB + i));
+    struct buf *b = bgetblk(d->dev, (uint)(blk * SCHFS_BPB + i));
     memmove(b->data, (const char *)in + i * BSIZE, BSIZE);
     bdirty(b);
     brelse(b);

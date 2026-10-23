@@ -42,6 +42,7 @@ int  blkdev_register(const char *name, const struct blkdev_ops *ops,
 // blocks. A filesystem still mounted from it fails on its next access.
 void blkdev_unregister(int dev);
 void binval(uint dev);                   // kernel/dev/bio.c
+struct buf *bgetblk(uint dev, uint64 blockno);   // bread() without the read
 
 int  blkdev_present(uint dev);
 void blkdev_rw(struct buf *b);
