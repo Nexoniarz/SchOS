@@ -57,6 +57,12 @@ the kernel's name (**SchIFT**) as a shape.
 - **With or without a wordmark.** Set "SchOS" beside it in **Roboto Bold**,
   which is already in the tree (`ports/Roboto`), Apache-2.0, and already
   in `NOTICE`.
+- **Rendered as an object, drawn as a shape.** The colour `shift.svg` is lit
+  the way Niveus lights a key -- one light from the upper left, a gloss across
+  each top face, a specular line on the edges that face it, and a soft shadow
+  from each slab onto the next. None of that is in the silhouette:
+  `shift-mask.svg` is the same geometry with no shading, and it is still what
+  `include/gfx/logo.h` is built from, so the kernel's mark is unchanged.
 - Non-human and non-animal, permanently. If a character is ever drawn it gets
   its own mark; a logo that starts growing a face has taken that job.
 

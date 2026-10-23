@@ -199,45 +199,57 @@
 
   <!-- Numbered because this is a sequence: each step only makes sense after
        the one above it has happened. -->
-  <ol class="timeline">
-    <li class="timeline__step">
-      <span class="nv-overline timeline__when">Step one</span>
-      <h3 class="nv-title">The loader</h3>
-      <p class="nv-body nv-text-secondary">
+  <ol class="nv-steps nv-steps--vertical origin">
+    <li class="nv-steps__item">
+      <span class="nv-steps__marker">1</span>
+      <div class="nv-steps__body">
+      <span class="nv-overline nv-text-tertiary">Step one</span>
+        <h3 class="nv-steps__title">The loader</h3>
+        <p class="nv-steps__text">
         A splash, and <b>F8</b> for boot options — including the resolution the
         whole machine will come up in. It is a PE/COFF loader built with clang
         and lld-link; there is no BIOS path, so the firmware has to be in UEFI
         mode.
-      </p>
+        </p>
+      </div>
     </li>
-    <li class="timeline__step">
-      <span class="nv-overline timeline__when">Step two</span>
-      <h3 class="nv-title">The kernel log</h3>
-      <p class="nv-body nv-text-secondary">
+    <li class="nv-steps__item">
+      <span class="nv-steps__marker">2</span>
+      <div class="nv-steps__body">
+      <span class="nv-overline nv-text-tertiary">Step two</span>
+        <h3 class="nv-steps__title">The kernel log</h3>
+        <p class="nv-steps__text">
         On screen, from the first line that can draw. Cores, the PCI bus, the
         network card, the filesystem. If it stops, it stops somewhere you can
         read.
-      </p>
+        </p>
+      </div>
     </li>
-    <li class="timeline__step">
-      <span class="nv-overline timeline__when">Step three</span>
-      <h3 class="nv-title">A shell</h3>
-      <p class="nv-body nv-text-secondary">
+    <li class="nv-steps__item">
+      <span class="nv-steps__marker">3</span>
+      <div class="nv-steps__body">
+      <span class="nv-overline nv-text-tertiary">Step three</span>
+        <h3 class="nv-steps__title">A shell</h3>
+        <p class="nv-steps__text">
         <code class="nv-code">schinit</code> starts one on the console and a
         second on <code class="nv-code">tty2</code>.
         <code class="nv-code">mksh</code> is <code class="nv-code">/bin/sh</code>,
         with <code class="nv-code">zsh</code> beside it and the real toybox
         userland behind both.
-      </p>
+        </p>
+      </div>
     </li>
-    <li class="timeline__step">
-      <span class="nv-overline timeline__when">Step four</span>
-      <h3 class="nv-title">Six terminals</h3>
-      <p class="nv-body nv-text-secondary">
+    <li class="nv-steps__item">
+      <span class="nv-steps__marker">4</span>
+      <div class="nv-steps__body">
+      <span class="nv-overline nv-text-tertiary">Step four</span>
+        <h3 class="nv-steps__title">Six terminals</h3>
+        <p class="nv-steps__text">
         <code class="nv-code">AltGr+F1</code>…<code class="nv-code">F6</code>
         switches between them — the one chord a Linux host does not take for
         itself — or <code class="nv-code">chvt N</code> from a shell.
-      </p>
+        </p>
+      </div>
     </li>
   </ol>
 
