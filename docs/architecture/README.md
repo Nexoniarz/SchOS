@@ -85,6 +85,7 @@ Read in this order if you are new:
 | [boot.md](boot.md) | Firmware to the first userspace process. The shortest path through the whole system. |
 | [kernel.md](kernel.md) | Memory, processes, scheduling, traps, signals, SMP. |
 | [syscalls.md](syscalls.md) | The one table everything is generated from, and how a musl binary runs unmodified. |
+| [scheduler.md](scheduler.md) | Fair share by virtual runtime, slices, and `nice`. |
 | [filesystem.md](filesystem.md) | The VFS, the buffer cache, mounts, procfs. |
 | [schfs.md](schfs.md) | The copy-on-write root filesystem. |
 | [fat.md](fat.md) | FAT12/16/32 with long names: USB sticks, SD cards, the ESP. |

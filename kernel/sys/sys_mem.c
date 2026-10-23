@@ -842,6 +842,38 @@ addr_t sys_mremap(void) { return -ENOMEM; }
 // Resource limits: always report unlimited.
 addr_t sys_setrlimit(void) { return 0; }
 
-// Process priority: always report 0.
-addr_t sys_getpriority(void) { return 0; }
-addr_t sys_setpriority(void) { return 0; }
+// Process priority. These returned a flat 0 for as long as the scheduler had
+// no notion of priority to report; it has one now (kernel/proc/proc.c), and a
+// stub that says "everything is nice 0" is a lie the moment `renice` works.
+//
+// PRIO_PROCESS is 0, and `who` of 0 means the caller -- both from POSIX.
+#define PRIO_PROCESS 0
+
+addr_t
+sys_getpriority(void)
+{
+  int which, who, nice = 0, r;
+
+  argint(0, &which); argint(1, &who);
+  if (which != PRIO_PROCESS)
+    return -EINVAL;
+  if ((r = proc_getnice(who, &nice)) < 0)
+    return r;
+
+  // getpriority(2) returns the nice value *offset by 20*, because -1 is a
+  // legal nice level and also how a syscall says "error". libc subtracts the
+  // 20 back off. Returning the raw nice value here makes `renice -n -1` look
+  // like a failure to every caller that checks.
+  return (addr_t)(20 - nice);
+}
+
+addr_t
+sys_setpriority(void)
+{
+  int which, who, nice;
+
+  argint(0, &which); argint(1, &who); argint(2, &nice);
+  if (which != PRIO_PROCESS)
+    return -EINVAL;
+  return (addr_t)proc_setnice(who, nice);
+}

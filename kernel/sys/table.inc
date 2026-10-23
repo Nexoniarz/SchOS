@@ -251,8 +251,8 @@ SYSCALL(142,        151, mlockall)
 SYSCALL(143,        152, munlockall)
 SYSCALL(144,        221, fadvise64)
 SYSCALL(145,        160, setrlimit)
-SYSCALL(146,   NO_LINUX, getpriority)
-SYSCALL(147,   NO_LINUX, setpriority)
+SYSCALL(146,        140, getpriority)
+SYSCALL(147,        141, setpriority)
 
 // --- at-syscalls ---
 SYSCALL(158,        258, mkdirat)

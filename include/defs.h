@@ -545,6 +545,11 @@ int             wait(void);
 int             waitpid(int, int*, int, uint64*, uint64*);
 void            wakeup(void*);
 void            yield(void);
+int             sched_slice_expired(void);
+void            sched_init_proc(struct proc*, int);
+void            sched_set_nice(struct proc*, int);
+int             proc_setnice(int, int);
+int             proc_getnice(int, int*);
 void            sinit(void);
 void            kstack_check_canary(const char *where);
 

@@ -226,7 +226,15 @@ trap(struct trapframe *tf)
   if(myproc() && myproc()->killed && (tf->cs&3) == DPL_USER)
     exit(W_EXITCODE(0, myproc()->killsig ? myproc()->killsig : SIGKILL));
 
-  if(myproc() && myproc()->state == RUNNING && tf->trapno == T_IRQ0+IRQ_TIMER)
+  // The timer tick is when preemption is *considered*, not when it happens.
+  //
+  // This used to yield unconditionally, so a process alone on a CPU paid a
+  // full context switch -- switchuvm, a %cr3 reload, a flushed TLB -- a
+  // hundred times a second only to be handed straight back to itself.
+  // sched_slice_expired() asks whether it has actually had its share; see the
+  // scheduler in kernel/proc/proc.c.
+  if(myproc() && myproc()->state == RUNNING && tf->trapno == T_IRQ0+IRQ_TIMER
+     && sched_slice_expired())
     yield();
 
   if(myproc() && myproc()->killed && (tf->cs&3) == DPL_USER)

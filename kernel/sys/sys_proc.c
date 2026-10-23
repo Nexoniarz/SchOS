@@ -362,7 +362,11 @@ addr_t sys_setgroups(void) { return 0; }
 
 // --- Process/scheduling extensions ---
 
-addr_t sys_sched_yield(void) { return 0; }
+// A real yield. It returned 0 without giving anything up, which cost nothing
+// while every timer tick was a yield anyway; with the fair scheduler a tick
+// only preempts once the slice is spent, so a spin-and-yield loop (musl's
+// locks, a polling driver in userland) would hold the CPU for all of it.
+addr_t sys_sched_yield(void) { yield(); return 0; }
 
 // Every processor that started, since nothing here pins a process anywhere.
 //

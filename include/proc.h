@@ -169,6 +169,9 @@ struct procinfo {
   int    ctty;              // controlling terminal, 1-based; 0 = none
   uint64 utime, stime;      // CPU time in ticks, this process
   uint64 cutime, cstime;    // and its reaped children
+  int    nice;              // scheduling priority, -20..19
+  uint64 vruntime;          // weighted CPU nanoseconds, for `top` and debugging
+  uint64 nvcsw, nivcsw;     // voluntary / involuntary context switches
   char   name[16];
   char   exe[64];           // full path, for /proc/<pid>/exe
 };
@@ -292,8 +295,22 @@ struct proc {
   // are tracked honestly so getuid()/setuid() stop lying to userland.
   uint uid, euid, suid;
   uint gid, egid, sgid;
+
+  // --- Fair-share scheduling --------------------------------------------
+  // The whole of the scheduler's per-process state. What each field means,
+  // and why the scheduler is shaped this way, is in kernel/proc/proc.c above
+  // scheduler(); this is deliberately only the declaration.
+  int    nice;              // -20..19, UNIX convention: lower means more CPU
+  uint32 weight;            // nice_weight[nice + 20], cached
+  uint64 vruntime;          // weighted CPU time consumed, in nanoseconds
+  uint64 ran_at;            // TSC when this process last entered RUNNING
+  uint64 slice_ns;          // how long the current slice is allowed to be
+  uint64 slice_used;        // how much of it has been spent, in nanoseconds
+  uint64 nivcsw, nvcsw;     // preempted / voluntary context switches
+
 };
 #define FD_CLOEXEC 1
+
 
 // wait(2) status encoding, as understood by musl's WIFEXITED/WEXITSTATUS/
 // WIFSIGNALED/WTERMSIG macros:

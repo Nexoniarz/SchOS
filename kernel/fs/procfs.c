@@ -62,6 +62,7 @@
 #define PF_CMDLINE  3
 #define PF_STATM    4
 #define PF_EXE      5
+#define PF_SCHEDSTAT 6
 #define PF_MAX      6
 
 #define INO_PID(ino)    ((int)((ino) >> 8))
@@ -112,6 +113,14 @@ static const struct global_file pidfiles[] = {
   { "cmdline", PF_CMDLINE },
   { "statm",   PF_STATM   },
   { "exe",     PF_EXE     },
+  // Three numbers about how the scheduler has treated this process, in the
+  // order Linux writes them: weighted CPU nanoseconds consumed, then -- where
+  // Linux reports run-queue wait -- this kernel's nice level, then the number
+  // of slices it has been given. The middle field differs on purpose and is
+  // documented in docs/architecture/scheduler.md; nothing here reads it, and
+  // inventing a wait time that is not measured would be worse than saying
+  // something true in its place.
+  { "schedstat", PF_SCHEDSTAT },
 };
 #define NPIDFILES ((int)(sizeof(pidfiles) / sizeof(pidfiles[0])))
 
@@ -219,6 +228,16 @@ gen_pid_status(struct sb *s, const struct procinfo *pi)
   sbputc(s, '\t');        sbputi(s, pi->uid);
   sbputs(s, "\nVmSize:\t"); sbputi(s, (int64)(pi->sz / 1024));
   sbputs(s, " kB\nThreads:\t1\n");
+
+  // Where Linux keeps them, under the names Linux uses. The two are worth
+  // telling apart: a process with a high voluntary count is waiting on
+  // something, and one with a high involuntary count is being preempted --
+  // which is the difference between "this is slow" and "this is competing".
+  sbputs(s, "voluntary_ctxt_switches:\t");
+  sbputi(s, (int64)pi->nvcsw);
+  sbputs(s, "\nnonvoluntary_ctxt_switches:\t");
+  sbputi(s, (int64)pi->nivcsw);
+  sbputc(s, '\n');
 }
 
 static void
@@ -258,6 +277,12 @@ gen_file(uint64 ino, char *buf, int cap)
   case PF_CMDLINE: gen_pid_cmdline(&s, &pi); break;
   case PF_STATM:   gen_pid_statm(&s, &pi);   break;
   case PF_EXE:     sbputs(&s, pi.exe[0] ? pi.exe : pi.name); break;
+  case PF_SCHEDSTAT:
+    sbputi(&s, (int64)pi.vruntime);   sbputc(&s, ' ');
+    sbputi(&s, (int64)pi.nice);       sbputc(&s, ' ');
+    sbputi(&s, (int64)(pi.nvcsw + pi.nivcsw));
+    sbputc(&s, '\n');
+    break;
   default: return 0;
   }
   return s.n;

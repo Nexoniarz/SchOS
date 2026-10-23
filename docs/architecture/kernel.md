@@ -344,5 +344,7 @@ allocation over 8 MB mapped straight into a neighbouring live mapping.
   reported up as `-ENOMEM` and that is the whole policy.
 - **Nested signal delivery is not supported.** `in_signal` guards against
   re-entering a handler while one is running.
-- **Scheduling is round-robin with no priorities**, no fairness accounting, and
-  no CPU affinity despite `sched_setaffinity` existing.
+- **Scheduling is fair-share on one global run queue.** Priorities and
+  fairness accounting exist now ([scheduler.md](scheduler.md)); per-CPU run
+  queues, work stealing and CPU affinity do not, despite `sched_setaffinity`
+  existing.
