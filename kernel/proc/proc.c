@@ -319,6 +319,7 @@ found:
   // fork() then copies the parent's vruntime over this, which is what stops a
   // process from getting a fresh share of the CPU simply by forking.
   sched_init_proc(p, 0);
+  memmove(p->fpu, fpu_default, sizeof(p->fpu));
 
   p->signal_mask = 0;
   p->in_signal = 0;
@@ -433,6 +434,10 @@ fork(void)
 
   if((np = allocproc()) == 0)
     return -1;
+
+  // The parent's registers are live in the CPU -- the kernel never touches
+  // them -- so the child's copy is taken straight from there.
+  fxsave(np->fpu);
 
   if((np->pgdir = copyuvm(myproc()->pgdir, myproc()->sz)) == 0){
     np->kstack = 0;   // the slot keeps its stack; see kstacks[]
@@ -815,6 +820,29 @@ proc_wedge(const char *name)
   return found;
 }
 
+// --- The FPU ------------------------------------------------------------
+//
+// Every process has its own x87 and SSE registers, and they were never saved.
+// musl's memcpy, the compiler's struct copies and anything doing arithmetic on
+// doubles keep live values in %xmm across a context switch, so two processes
+// sharing a CPU wrote over each other's: two shells counting in a loop on one
+// processor took a NULL+8 fault within seconds, at a different rip each time.
+// It had always been there, and every crash with no cause anyone could find
+// was a candidate.
+//
+// The kernel is built with -mgeneral-regs-only, so it never touches these
+// registers itself and they stay the user's from trap entry to return. That
+// makes saving them a switch-time job and nothing more: sched() saves the
+// process leaving the CPU, scheduler() restores the one arriving. No lazy
+// switching (CR0.TS and a #NM handler), which would save the copy for a
+// process that never uses SSE -- there is no such process; musl's string
+// functions use it.
+__attribute__((aligned(16)))
+const uint8 fpu_default[512] = {
+  [0]  = 0x7F, [1]  = 0x03,             // FCW 0x037F
+  [24] = 0x80, [25] = 0x1F,             // MXCSR 0x1F80
+};
+
 // --- The scheduler ------------------------------------------------------
 //
 // It was round-robin: walk ptable from end to end, run everything RUNNABLE in
@@ -1179,6 +1207,7 @@ scheduler(void)
 
     proc_set(p);
     switchuvm(p);
+    fxrstor(p->fpu);
     p->state = RUNNING;
     swtch(&mycpu()->scheduler, p->context);
     switchkvm();
@@ -1211,6 +1240,7 @@ sched(void)
   // way out means the vruntime the scheduler then compares is already
   // up to date rather than a tick stale.
   sched_charge(myproc());
+  fxsave(myproc()->fpu);
 
   swtch(&myproc()->context, mycpu()->scheduler);
   mycpu()->intena = intena;

@@ -2,6 +2,7 @@
 #include "defs.h"
 #include "param.h"
 #include "proc.h"
+#include "x86.h"
 #include "syscall.h"
 #include "uaccess.h"
 #include "errno.h"
@@ -131,6 +132,7 @@ sys_rt_sigreturn(void)
 {
     addr_t saved_rax = myproc()->saved_sigtf.rax;
     *myproc()->tf = myproc()->saved_sigtf;
+    fxrstor(myproc()->sigfpu);      // what the interrupted code had
     myproc()->in_signal = 0;
     // If this handler interrupted a sigsuspend(), put its pre-suspend
     // signal mask back now that the handler has finished.
@@ -226,6 +228,9 @@ deliver_signals(struct trapframe *tf)
 
         myproc()->pending_signals &= ~(1ULL << sig);
         myproc()->saved_sigtf = *tf;
+        // The handler is free to use %xmm; the code it interrupted had values
+        // there. Put back by rt_sigreturn.
+        fxsave(myproc()->sigfpu);
         myproc()->in_signal = 1;
 
         tf->rsp = sp;

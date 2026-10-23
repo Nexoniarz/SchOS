@@ -25,6 +25,19 @@ rdtsc(void)
   return ((uint64)hi << 32) | lo;
 }
 
+// The x87/MMX/SSE register file, to and from a 512-byte, 16-byte-aligned area.
+static inline void
+fxsave(void *area)
+{
+  asm volatile("fxsave64 (%0)" : : "r"(area) : "memory");
+}
+
+static inline void
+fxrstor(const void *area)
+{
+  asm volatile("fxrstor64 (%0)" : : "r"(area) : "memory");
+}
+
 static inline void
 insl(int port, void *addr, int cnt)
 {

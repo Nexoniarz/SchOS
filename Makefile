@@ -425,6 +425,14 @@ CFLAGS  = -fno-pic -static -fno-builtin -fno-strict-aliasing -Wall -MD -MP -ggdb
 CFLAGS += -ffreestanding -fno-common -nostdlib -I./include $(XFLAGS) $(OPT)
 CFLAGS += $(NO_SSP) $(CFLAGS_EXTRA)
 
+# The kernel keeps its hands off the FPU and SSE registers: they belong to
+# whichever process is running, and are saved only when it is switched out
+# (see "The FPU" in kernel/proc/proc.c). Without this GCC vectorises struct
+# copies and memset into %xmm, and an interrupt then scribbles over the
+# registers of the program it interrupted. Kernel objects only -- cmd/ is
+# built with these CFLAGS too and is welcome to use SSE.
+$(BUILD)/kernel/%.o $(BUILD)/lwip/%.o $(BUILD)/uacpi/%.o: CFLAGS += -mgeneral-regs-only
+
 # lwIP's own headers, plus ours (cc.h and lwipopts.h live in kernel/net/lwip).
 # Only the network files are compiled with these: putting them in the global
 # CFLAGS would let any kernel file include lwIP by accident, and the stack is

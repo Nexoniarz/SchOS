@@ -308,9 +308,18 @@ struct proc {
   uint64 slice_used;        // how much of it has been spent, in nanoseconds
   uint64 nivcsw, nvcsw;     // preempted / voluntary context switches
 
+  // The process's x87/SSE registers while it is off the CPU, as fxsave
+  // writes them; and a copy taken when a signal handler starts, put back by
+  // rt_sigreturn. See "The FPU" above scheduler() in kernel/proc/proc.c.
+  uint8  fpu[512]    __attribute__((aligned(16)));
+  uint8  sigfpu[512] __attribute__((aligned(16)));
 };
 #define FD_CLOEXEC 1
 
+// What a process's FPU starts as: x87 control word 0x37F, every exception
+// masked, MXCSR 0x1F80 -- the state FNINIT and a reset leave, and what the
+// System V ABI promises a new program. In proc.c.
+extern const uint8 fpu_default[512];
 
 // wait(2) status encoding, as understood by musl's WIFEXITED/WEXITSTATUS/
 // WIFSIGNALED/WTERMSIG macros:

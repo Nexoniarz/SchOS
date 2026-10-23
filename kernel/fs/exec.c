@@ -389,6 +389,10 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
   console_takeover();
 
   switchuvm(myproc());
+  // A new program starts with the FPU as the ABI promises it, not with the
+  // old one's registers.
+  memmove(myproc()->fpu, fpu_default, sizeof(myproc()->fpu));
+  fxrstor(myproc()->fpu);
   freevm(oldpgdir);
   kfree((char*)scratch);
   kfree(bounce);
