@@ -171,6 +171,16 @@ struct inode {
 
 // Mounted FAT volumes, FAT_DEV onward. See include/fat.h.
 
+// Linux's limits, for every filesystem behind the VFS. A path component can be
+// NAME_MAX bytes and a whole path PATH_MAX including its NUL. Each filesystem
+// may refuse less: SchFS and FAT take 255, the v1 format DIRSIZ.
+//
+// The VFS used to copy every component into a DIRSIZ buffer and every path
+// into a MAXPATH one, which cut names at 29 bytes and paths at 127 without a
+// word -- so a longer name opened whichever file shared its first 29 bytes.
+#define VFS_NAME_MAX 255
+#define VFS_PATH_MAX 4096           // one page: namex_from() kalloc()s it
+
 // 1 if some inode on dev with this number is referenced. In fs.c.
 int iheld(uint dev, uint64 inum);
 // 1 if any inode on dev but `except` is referenced (0: no exception). In fs.c.

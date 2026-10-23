@@ -667,7 +667,7 @@ static int
 vfs_name(const char *name, uint16 *out)
 {
   int n = 0;
-  while (n < DIRSIZ && name[n])
+  while (n < VFS_NAME_MAX && name[n])
     n++;
   int len = utf8_to_16(name, n, out);
   if (len < 0)

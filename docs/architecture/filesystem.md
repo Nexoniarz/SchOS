@@ -288,6 +288,20 @@ held alive by an `nlink` bump.
 Renaming a *directory* is still refused with `EISDIR`, and so is replacing one:
 both need the `..` fixup and the ancestor-loop check that are not written.
 
+## Names and paths
+
+A name is at most 255 bytes and a path 4096 including its NUL, Linux's
+`NAME_MAX` and `PATH_MAX` (`VFS_NAME_MAX` and `VFS_PATH_MAX` in
+`include/file.h`). Longer is `ENAMETOOLONG`. A filesystem may hold less: the v1
+format stores `DIRSIZ` bytes and refuses longer names rather than matching on
+their first 30.
+
+Both limits used to be the copy buffers: every component went through a
+`DIRSIZ` array and every path through a `MAXPATH` one, so a name was cut at 29
+bytes and a path at 127, silently. Two files sharing their first 29 bytes were
+one file. The path buffers are a page each now, from `kalloc()`, since two of
+them would be most of a kernel stack.
+
 ## Symlinks
 
 Followed the way Linux follows them, in `namex_from()`. A link in the middle of

@@ -1345,6 +1345,10 @@ v1_dirlookup(struct inode *dp, char *name, uint *poff)
     return 0;
   }
 
+  // The format stores DIRSIZ bytes of a name. A longer one cannot be here,
+  // and comparing only its first DIRSIZ would find a different file.
+  if (strlen(name) > DIRSIZ)
+    return 0;
   tree_search(dp, name, poff, &de, 0);
   if (de.inum)
     return iget(dp->dev, de.inum);
@@ -1358,6 +1362,8 @@ v1_dirlink(struct inode *dp, char *name, uint64 inum)
   struct dirent de;
   struct inode *ip;
 
+  if (strlen(name) > DIRSIZ)
+    return -1;                  // see v1_dirlookup
   if ((ip = dirlookup(dp, name, 0)) != 0) {
     iput(ip);
     return -1; // already exists
@@ -1537,8 +1543,11 @@ build_dir_tree(struct inode *dp, uint64 pinum)
 // Path lookup
 // ===========================================================================
 
+// Copy the next component of `path` into `name` (VFS_NAME_MAX + 1 bytes) and
+// return what follows it, or 0 at the end. A component longer than
+// VFS_NAME_MAX sets *toolong and ends the walk.
 static char *
-skipelem(char *path, char *name)
+skipelem(char *path, char *name, int *toolong)
 {
   char *s;
   int  len;
@@ -1551,12 +1560,12 @@ skipelem(char *path, char *name)
   while (*path != '/' && *path != 0)
     path++;
   len = path - s;
-  if (len >= DIRSIZ)
-    memmove(name, s, DIRSIZ);
-  else {
-    memmove(name, s, len);
-    name[len] = 0;
+  if (len > VFS_NAME_MAX) {
+    *toolong = 1;
+    return 0;
   }
+  memmove(name, s, len);
+  name[len] = 0;
   while (*path == '/')
     path++;
   return path;
@@ -1764,14 +1773,27 @@ namex_from(struct inode *start, char *path, int nameiparent, char *name,
            int follow, int *err)
 {
   struct inode *ip, *next;
-  int links = 0;
+  int links = 0, toolong = 0;
 
-  // A private copy, because following a link rewrites what is left of it.
-  char safe[MAXPATH];
-  safestrcpy(safe, path, MAXPATH);
-  char *spath = safe;
   if (err)
     *err = ENOENT;
+  if (strnlen(path, VFS_PATH_MAX) >= VFS_PATH_MAX) {
+    if (err)
+      *err = ENAMETOOLONG;
+    return 0;
+  }
+
+  // A private copy, because following a link rewrites what is left of it.
+  // A page each rather than on the stack: PATH_MAX twice over is the whole of
+  // a kernel stack's slack, and a page is exactly PATH_MAX.
+  char *safe = kalloc(), *tgt = 0;
+  if (!safe) {
+    if (err)
+      *err = ENOMEM;
+    return 0;
+  }
+  safestrcpy(safe, path, VFS_PATH_MAX);
+  char *spath = safe;
 
   // Root is a SchFS object, not a v1 inode. ops_for(SCHFS_DEV) then routes
   // every operation on it through schfs_ops, which is the whole point: the v1
@@ -1780,7 +1802,7 @@ namex_from(struct inode *start, char *path, int nameiparent, char *name,
   // The root itself can be a mount point, and a relative walk can start on one.
   ip = mount_cross(ip);
 
-  while ((spath = skipelem(spath, name)) != 0) {
+  while ((spath = skipelem(spath, name, &toolong)) != 0) {
     // ".." out of a mounted filesystem's root leaves it. The filesystem down
     // there does not know it is mounted anywhere and would answer with its own
     // root, which turns the mount into a subtree you can enter and never
@@ -1800,15 +1822,15 @@ namex_from(struct inode *start, char *path, int nameiparent, char *name,
       iunlockput(ip);
       if (err)
         *err = ENOTDIR;
-      return 0;
+      goto fail;
     }
     if (nameiparent && *spath == '\0') {
       iunlock(ip);
-      return ip;
+      goto out;
     }
     if ((next = dirlookup(ip, name, 0)) == 0) {
       iunlockput(ip);
-      return 0;
+      goto fail;
     }
     iunlock(ip);
     next = mount_cross(next);
@@ -1823,16 +1845,22 @@ namex_from(struct inode *start, char *path, int nameiparent, char *name,
 
     // A link: put its target in front of what is left of the path and carry
     // on from the directory it was found in, or from root.
-    char tgt[MAXPATH];
-    int  len = (++links > MAXSYMLINKS) ? -1
-             : readi(next, 0, (uint64)tgt, 0, MAXPATH - 1);
+    if (!tgt && !(tgt = kalloc())) {
+      iunlockput(next);
+      iput(ip);
+      if (err)
+        *err = ENOMEM;
+      goto fail;
+    }
+    int len = (++links > MAXSYMLINKS) ? -1
+            : readi(next, 0, (uint64)tgt, 0, VFS_PATH_MAX - 1);
     iunlockput(next);
     int rest = strlen(spath);
-    if (len <= 0 || len + 1 + rest >= MAXPATH) {
+    if (len <= 0 || len + 1 + rest >= VFS_PATH_MAX) {
       iput(ip);
       if (err)
         *err = len < 0 ? ELOOP : len == 0 ? ENOENT : ENAMETOOLONG;
-      return 0;
+      goto fail;
     }
     tgt[len] = '\0';
     if (rest) {
@@ -1847,11 +1875,26 @@ namex_from(struct inode *start, char *path, int nameiparent, char *name,
     }
   }
 
+  if (toolong) {
+    iput(ip);
+    if (err)
+      *err = ENAMETOOLONG;
+    goto fail;
+  }
   if (nameiparent) {
     iput(ip);
-    return 0;
+    goto fail;
   }
+out:
+  kfree(safe);
+  if (tgt)
+    kfree(tgt);
   return ip;
+fail:
+  kfree(safe);
+  if (tgt)
+    kfree(tgt);
+  return 0;
 }
 
 static struct inode *
@@ -1863,7 +1906,7 @@ namex(char *path, int nameiparent, char *name)
 struct inode *
 namei(char *path)
 {
-  char name[DIRSIZ];
+  char name[VFS_NAME_MAX + 1];
   return namex(path, 0, name);
 }
 
@@ -1878,7 +1921,7 @@ nameiparent(char *path, char *name)
 struct inode *
 nameifrom(struct inode *start, char *path)
 {
-  char name[DIRSIZ];
+  char name[VFS_NAME_MAX + 1];
   return namex_from(start, path, 0, name, 0, 0);
 }
 
@@ -1894,7 +1937,7 @@ nameiparentfrom(struct inode *start, char *path, char *name)
 struct inode *
 nameifollow(struct inode *start, char *path, int *err)
 {
-  char name[DIRSIZ];
+  char name[VFS_NAME_MAX + 1];
   return namex_from(start ? start : myproc()->cwd, path, 0, name, 1, err);
 }
 

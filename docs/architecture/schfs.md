@@ -176,7 +176,9 @@ mount. It is set where it is because the page-pointer vector lives inside
 
 These are VFS and driver limits rather than SchFS ones:
 
-- `MAXPATH` caps a path at **128 bytes**.
+- A path is at most **4096 bytes** and a name **255**, Linux's `PATH_MAX` and
+  `NAME_MAX` (`VFS_PATH_MAX`, `VFS_NAME_MAX`). Longer is `ENAMETOOLONG`. Both
+  used to be cut short without a word, at 128 and 29.
 - `NMOUNT` allows **8** mounts.
 - The IDE driver handles the primary channel only: **2** ATA devices.
 - The IDE driver uses LBA48 past 128 GiB, so the disk is not the limit there.

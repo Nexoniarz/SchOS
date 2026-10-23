@@ -92,9 +92,6 @@ directory ends at the first entry whose first byte is zero.
 
 ## What it does not do
 
-- **Names longer than 29 bytes.** FAT allows 255 UTF-16 units, but the VFS's
-  `DIRSIZ` caps a path component, so a longer name is cut short on the way in.
-  Lifting that is a VFS change.
 - **Permissions and owners.** Every file shows as `0755 root:root`, like Linux
   vfat with its defaults. The read-only attribute is kept but not enforced.
 - **exFAT.** Large SD cards (SDXC, over 32 GB) ship with it. It is a different
