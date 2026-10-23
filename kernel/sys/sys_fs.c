@@ -987,34 +987,20 @@ addr_t sys_unlink(void)
 
 addr_t sys_exec(void)
 {
-    char *path, *argv[MAXARG], *envp[MAXENV];
-    addr_t uargv, uenvp, uarg;
+    char *path;
+    addr_t uargv, uenvp;
     if (argstr(0, &path) < 0 || argaddr(1, &uargv) < 0) return -EFAULT;
-    memset(argv, 0, sizeof(argv));
-    for (int i = 0; ; i++) {
-        if (i >= NELEM(argv)) return -E2BIG;
-        if (fetchaddr(uargv + sizeof(addr_t) * i, &uarg) < 0) return -EFAULT;
-        if (!uarg) { argv[i] = 0; break; }
-        if (fetchstr(uarg, &argv[i]) < 0) return -EFAULT;
-    }
 
-    // The third argument. This is Linux's execve(2), so musl has been passing
-    // an environment here all along -- it was simply never read, and every
-    // program on the system started with an empty one.
+    // The arrays are read where they are, by exec_user(), rather than copied
+    // into fixed arrays here: there used to be room for 32 arguments and 64
+    // variables, and `rm *` in a directory of 40 files failed with E2BIG.
     //
-    // A null envp is legal and means exactly that. It is also what the
-    // first-party exec() wrapper passes, so old callers keep their old
-    // behaviour without knowing about this.
-    memset(envp, 0, sizeof(envp));
-    if (argaddr(2, &uenvp) == 0 && uenvp) {
-        for (int i = 0; ; i++) {
-            if (i >= NELEM(envp)) return -E2BIG;
-            if (fetchaddr(uenvp + sizeof(addr_t) * i, &uarg) < 0) return -EFAULT;
-            if (!uarg) { envp[i] = 0; break; }
-            if (fetchstr(uarg, &envp[i]) < 0) return -EFAULT;
-        }
-    }
-    return exec(path, argv, envp);
+    // envp is Linux's third argument, which musl had been passing all along
+    // while nothing read it. A null envp is legal and means "none"; it is also
+    // what the first-party exec() wrapper passes.
+    if (argaddr(2, &uenvp) < 0)
+        uenvp = 0;
+    return exec_user(path, uargv, uenvp);
 }
 
 // ftruncate/truncate both grow and shrink. Growing used to be quietly dropped

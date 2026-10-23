@@ -42,8 +42,11 @@
 #else
 #define ROOTDEV        1  // device number of file system root disk
 #endif
-#define MAXARG        32  // max exec arguments
-#define MAXENV        64  // max environment variables passed through exec
+// exec's limits, Linux's: ARG_MAX bytes of argument and environment strings
+// and their pointers together, and no one string over ARG_STRLEN_MAX (Linux's
+// MAX_ARG_STRLEN). There is no limit on the count beyond that.
+#define ARG_MAX        (2 * 1024 * 1024)
+#define ARG_STRLEN_MAX (128 * 1024)
 #define MAXPATH       128 // max path 
 #define MAXOPBLOCKS   30  // max # of blocks any FS op writes
 #define LOGSIZE      (MAXOPBLOCKS*3)  // max data blocks in on-disk log

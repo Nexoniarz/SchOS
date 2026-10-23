@@ -194,6 +194,9 @@ int ibusy(uint dev, uint64 except);
 // Path lookup that follows a final symlink too; 0 with *err set on failure.
 // `start` 0 means the cwd. In fs.c.
 struct inode *nameifollow(struct inode *start, char *path, int *err);
+// execve(2) with the argv and envp arrays still in the caller's memory. In
+// exec.c; exec() is the same for arrays the kernel holds.
+int exec_user(char *path, addr_t uargv, addr_t uenvp);
 
 // table mapping major device number to
 // device functions

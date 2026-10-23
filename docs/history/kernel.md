@@ -1079,6 +1079,23 @@ memory. Three translations from the truth.
 
 `NVMA` is 256 and the failure returns `-ENOMEM`.
 
+256 ran out too, later, and silently: `x=($(<file))` over 30000 words exited
+zsh with status 1 and no message. zsh takes one 16 KB mapping per heap block,
+so 256 slots was 4 MB of heap. Neighbouring anonymous mappings are merged into
+one record now, as Linux merges them. Addresses come from a bump allocator, so
+a new mapping nearly always starts where the last one ended. `munmap` trims or
+splits the record. The slots now bound how many *separate* regions a process
+holds, not how many `mmap` calls it has made, and 100000 words split fine.
+
+### exec took 32 arguments
+
+`MAXARG` was 32 and `MAXENV` 64, in fixed arrays, so `rm *.o` in any build
+directory failed with `E2BIG`. exec now reads the caller's arrays where they
+are, through the uaccess helpers and a bounce page, so a second thread
+rewriting them cannot slip a kernel address in after a check. It sizes the new
+stack to fit them. The limits are Linux's: 2 MB of strings and pointers
+(`ARG_MAX`), and 128 KB per string.
+
 ### And underneath all of it: a small write costs 58 ms
 
 With everything above fixed, `compinit` still appeared to hang. It was not

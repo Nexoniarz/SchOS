@@ -39,7 +39,7 @@ int copy_to_user(addr_t uaddr, const void *src, uint64 n);
 #define put_user(x, uaddr)  copy_to_user((addr_t)(uaddr), &(x), sizeof(x))
 
 // Longest string fetchstr()/strlen_user() will scan before giving up.
-#define USER_STR_MAX 32768
+#define USER_STR_MAX (128 * 1024)   // = ARG_STRLEN_MAX: an argument is one
 
 // Length of the NUL-terminated string at uaddr (excluding the NUL),
 // validating every page it spans. -EFAULT if it runs off mapped memory
