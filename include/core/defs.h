@@ -530,6 +530,7 @@ int             proc_pgid(int pid);
 int             proc_setpgid(int pid, int pgid);
 int             proc_setsid(void);
 int             sigsend(int pid, int sig);
+int             sig_default_kills(int sig);
 int             proc_exists(int);
 int             proc_num(void);
 struct procinfo;

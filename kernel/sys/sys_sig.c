@@ -191,8 +191,17 @@ deliver_signals(struct trapframe *tf)
         // applied by sigsend(); all that is left here is to stop it being
         // pending, which the old `continue` never did, so an ignored signal
         // was re-examined on the way out of every syscall forever after.
+        //
+        // Except for a signal that was blocked when it arrived: sigsend()
+        // left it pending without acting, and now that it is deliverable its
+        // default action happens here.
         if (myproc()->sig_handler[sig] <= 1) {
             myproc()->pending_signals &= ~(1ULL << sig);
+            if (myproc()->sig_handler[sig] == 0 && sig_default_kills(sig)) {
+                myproc()->killed = 1;
+                if (myproc()->killsig == 0)
+                    myproc()->killsig = sig;
+            }
             continue;
         }
 
