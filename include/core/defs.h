@@ -492,6 +492,10 @@ int             sockbind(struct socket*, const char *path, uint dev, uint64 ino)
 int             socklisten(struct socket*, int backlog);
 struct socket*  sockaccept(struct socket*);
 int             sockconnect(struct socket*, uint dev, uint64 ino);
+int             sockbind_abstract(struct socket*, uint64 key);
+int             sockname_unix(struct socket*, int peer, char *path);
+int             sockname_inet(struct socket*, int peer, uint *addr, ushort *port);
+#define SOCK_ABSTRACT_DEV 0xFFFFFFFFu   // no filesystem has it; see unix.c
 int             sockreadable(struct socket*);
 int             sock_hup(struct socket*);
 int             sock_shutdown(struct socket*, int how);
@@ -523,6 +527,7 @@ void*           inet_accept(void *h);
 int             inet_connect(void *h, uint addr, ushort port);
 int             inet_read(void *h, char *buf, int n);
 int             inet_write(void *h, char *buf, int n);
+int             inet_name(void *h, int peer, uint *addr, ushort *port);
 int             inet_recvfrom(void *h, char *buf, int n,
                               uint *addr, ushort *port);
 int             inet_sendto(void *h, char *buf, int n,
@@ -544,6 +549,9 @@ int             proc_pgid(int pid);
 int             proc_setpgid(int pid, int pgid);
 int             proc_setsid(void);
 int             sigsend(int pid, int sig);
+void            alarm_arm(struct proc *p, uint after, uint every);
+uint            alarm_left(struct proc *p);
+void            alarm_thread_start(void);
 int             sig_default_kills(int sig);
 int             proc_exists(int);
 int             proc_num(void);

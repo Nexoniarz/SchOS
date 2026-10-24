@@ -231,7 +231,11 @@ struct proc {
 
   uint64 signal_mask;
   uint64 pending_signals;
-  int alarm_ticks;
+  // ITIMER_REAL, which alarm() is the whole-second form of: SIGALRM is due at
+  // tick alarm_at (0 = not armed) and then every alarm_every ticks after.
+  // alarmd, in kernel/proc/proc.c, is what posts it.
+  uint alarm_at;
+  uint alarm_every;
   char ofile_flags[NOFILE];
 
   // Real signal delivery (added for SIGCHLD — see kernel/sys/syscall.c's
