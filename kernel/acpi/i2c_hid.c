@@ -50,6 +50,7 @@
 #include <uacpi/utilities.h>
 #include <uacpi/namespace.h>
 #include <uacpi/resources.h>
+#include "gmmos/gmmos.h"
 
 // Each step said before it is taken, in a verbose boot: a machine that stops
 // here stops with the step it was on as the last line on the screen.
@@ -651,6 +652,30 @@ i2c_hid_main(void *arg)
           break;
     }
   }
+}
+
+// For GMMOS. Read without a lock: `ndev` only ever grows, and only before the
+// polling loop starts, so a panic sees a list that was finished or not begun.
+int
+i2c_hid_keyboards(struct gmmos_i2c_kbd *out, int max)
+{
+  int i, n = 0;
+
+  for(i = 0; i < ndev && n < max; i++){
+    struct i2chid *d = &devs[i];
+    if(!hid_is_keyboard(d->hid))
+      continue;
+    out[n].regs = d->c->regs;
+    out[n].txdepth = d->c->txdepth;
+    out[n].rxdepth = d->c->rxdepth;
+    out[n].addr = d->addr;
+    out[n].maxin = d->maxin;
+    out[n].pin = d->pin;
+    out[n].active_low = d->active_low;
+    out[n].hid = d->hid;
+    n++;
+  }
+  return n;
 }
 
 static void

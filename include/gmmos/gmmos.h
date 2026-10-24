@@ -31,6 +31,33 @@ struct gmmos_kbd {
 };
 
 extern const struct gmmos_kbd gmmos_ps2;
+extern const struct gmmos_kbd gmmos_i2c;
+
+// A USB or I2C keyboard report in the boot layout -- modifiers, a reserved
+// byte, six usages -- turned into keys. A report is a state, not an event, so
+// a key is a usage that was not in the previous one. kernel/gmmos/hidkeys.c.
+struct gmmos_hidkeys {
+  uchar prev[8];
+  int   q[16];
+  int   qh, qt;
+};
+void gmmos_hid_report(struct gmmos_hidkeys *k, const uchar *boot);
+int  gmmos_hid_next(struct gmmos_hidkeys *k);
+
+// I2C keyboards, as kernel/acpi/i2c_hid.c found them at boot. GMMOS cannot run
+// ACPI to find them again, so the live driver hands over what it learnt: the
+// DesignWare controller, the device's address, its input report size, the
+// interrupt pin when there is one, and the parsed report descriptor.
+struct gmmos_i2c_kbd {
+  volatile uint32 *regs;
+  int    txdepth, rxdepth;
+  int    addr;
+  uint32 maxin;
+  volatile uint32 *pin;         // AMD GPIO pin register, or 0: poll blindly
+  int    active_low;
+  void  *hid;
+};
+int i2c_hid_keyboards(struct gmmos_i2c_kbd *out, int max);
 
 // From kernel/core/panic.c: draw the report again, and where its closing
 // lines are, which GMMOS writes its status and its keys into.

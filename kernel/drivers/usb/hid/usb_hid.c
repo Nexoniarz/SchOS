@@ -525,19 +525,19 @@ bits(const uchar *p, int len, int bit, int size)
 // A report-protocol keyboard report, rewritten as a boot one: modifiers, a
 // reserved byte, six usages. Six is a limit only of the rewrite; the seventh
 // key held at once is dropped, which is what a boot keyboard does too.
-static void
-report_keyboard(struct hid *h, const uchar *rep, int len)
+// Nothing else happens here, which is what lets GMMOS call it after a panic.
+static int
+to_boot(struct hid *h, const uchar *rep, int len, uchar *boot)
 {
-  uchar boot[8];
   int i, n = 0;
 
   if(h->kbd_id){
     if(len < 1 || rep[0] != h->kbd_id)
-      return;
+      return 0;
     rep++;
     len--;
   }
-  memset(boot, 0, sizeof(boot));
+  memset(boot, 0, 8);
   for(i = 0; i < 8; i++)
     if(h->mod_bit[i] >= 0 && bits(rep, len, h->mod_bit[i], 1))
       boot[0] |= 1 << i;
@@ -555,7 +555,36 @@ report_keyboard(struct hid *h, const uchar *rep, int len)
     if(n < 6)
       boot[2 + n++] = u;
   }
-  keyboard_report(h, boot, sizeof(boot));
+  return 1;
+}
+
+static void
+report_keyboard(struct hid *h, const uchar *rep, int len)
+{
+  uchar boot[8];
+
+  if(to_boot(h, rep, len, boot))
+    keyboard_report(h, boot, sizeof(boot));
+}
+
+int
+hid_is_keyboard(void *hv)
+{
+  struct hid *h = hv;
+  return h && (h->rkbd || h->proto == USB_HID_PROTO_KEYBOARD);
+}
+
+int
+hid_boot_report(void *hv, const uchar *rep, int len, uchar *boot)
+{
+  struct hid *h = hv;
+
+  if(h->rkbd)
+    return to_boot(h, rep, len, boot);
+  if(h->proto != USB_HID_PROTO_KEYBOARD || len < 8)
+    return 0;
+  memmove(boot, rep, 8);
+  return 1;
 }
 
 static int
