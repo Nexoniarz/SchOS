@@ -192,6 +192,12 @@ struct e1000_rx_desc {
 
 // Ring sizes. The manual requires the descriptor ring length to be a multiple
 // of 128 bytes, i.e. a multiple of 8 descriptors.
-#define E1000_NTX      16
-#define E1000_NRX      16
+//
+// The receive ring has to hold a whole TCP window arriving at once, and more:
+// a sender that has the window open sends it back to back, and every frame
+// past the ring's end is dropped and waits for a retransmission. Sixteen was
+// fine for a window of eight segments; with thirty-two it held downloads to a
+// megabit a second. 256 buffers is half a megabyte of the 64 MB DMA arena.
+#define E1000_NTX      64
+#define E1000_NRX      256
 #define E1000_BUFSZ    2048
