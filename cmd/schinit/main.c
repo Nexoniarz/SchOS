@@ -623,7 +623,11 @@ main(int argc, char *argv[])
             ioctl(0, TIOCSCTTY, 0);
             char *sh[] = { (char *)"-zsh", 0 };
             execve((char *)"/bin/zsh", sh, 0);
+            // mksh first: on an apk-managed root /bin/sh is busybox, which
+            // needs musl's dynamic linker, and the recovery shell should need
+            // nothing. On the ramdisk root mksh is /bin/sh and this misses.
             char *fb[] = { (char *)"sh", 0 };
+            execve((char *)"/bin/mksh", fb, 0);
             execve((char *)"/bin/sh", fb, 0);
             exit();
         }
@@ -643,6 +647,7 @@ main(int argc, char *argv[])
         if (fork() == 0) {
             setsid();
             char *argv[] = { (char *)"sh", 0 };
+            execve((char *)"/bin/mksh", argv, 0);
             execve((char *)"/bin/sh", argv, 0);
             exit();
         }

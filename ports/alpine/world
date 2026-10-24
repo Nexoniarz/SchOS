@@ -1,0 +1,18 @@
+# Alpine packages built into the apk-managed root, one per line.
+#
+# Edit this, then run `make alpine-lock` to resolve it, with every dependency,
+# into world.lock -- exact versions and checksums. A normal build installs
+# exactly what world.lock says from dist/alpine/, downloading only files it
+# does not have yet, and never asks Alpine what is newer. That happens only
+# when you run `make alpine-lock` again.
+#
+# Anything else is one `apk add` away on the running system; this list is
+# what a fresh image starts with.
+
+# The login shell. Replaces SchOS's own zsh port.
+zsh
+# Terminal descriptions for zsh, htop, and everything else that draws.
+ncurses-terminfo-base
+# The PCI and USB ID databases: lspci, fastfetch and Xorg read them.
+hwdata-pci
+hwdata-usb
