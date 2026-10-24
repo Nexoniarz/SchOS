@@ -48,6 +48,8 @@ void tvinit(void)
   for (n = 0; n < 256; n++)
     mkgate(idt, n, vectors[n], 0);
   mkgate(idt, T_SYSCALL, vectors[T_SYSCALL], 3);
+  // NMI on its own stack, IST slot 1; see nmistack in ioperm.c.
+  idt[T_NMI * 4 + 1] |= 1;
 }
 
 uint
@@ -81,6 +83,17 @@ trapsig(uint64 trapno)
 void
 trap(struct trapframe *tf)
 {
+  // Another processor has panicked and wants this one stopped: a processor
+  // left running carries on with a kernel that is already dead, and on a
+  // laptop that showed as the report flashing up and being drawn over, and
+  // as fans that stayed loud until somebody held the power button. First, and
+  // before the canary check, because this stack may be what is broken.
+  if(tf->trapno == T_NMI && panic_stop)
+    for(;;){
+      cli();
+      hlt();
+    }
+
   kstack_check_canary("trap entry");
   switch(tf->trapno){
   case T_IRQ0 + IRQ_TIMER:

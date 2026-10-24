@@ -559,6 +559,9 @@ report_serial(char *reason, addr_t *pcs, int npcs)
 
 static void panic_blink(void) __attribute__((noreturn));
 
+volatile int panic_stop;
+static volatile int panic_owner = -1;
+
 __attribute__((noreturn))
 void
 panic(char *s)
@@ -566,6 +569,21 @@ panic(char *s)
   addr_t pcs[10];
 
   cli();
+
+  // One processor reports; any other that panics meanwhile -- the same broken
+  // state tends to reach several at once -- stops where it is. The owner may
+  // panic again while drawing, and that nested report is let through.
+  int me = cpunum();
+  int owner = __sync_val_compare_and_swap(&panic_owner, -1, me);
+  if (owner != -1 && owner != me)
+    for (;;) {
+      cli();
+      hlt();
+    }
+  // And the rest are stopped outright, see trap().
+  panic_stop = 1;
+  lapic_nmi_others();
+
   // Stop every other path from writing to the console. consputc checks this
   // and spins, which is what keeps another CPU from painting over the report
   // while it is being drawn.

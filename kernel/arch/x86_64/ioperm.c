@@ -56,6 +56,14 @@ struct tssblk {
 
 static struct tssblk tssblk[NCPU];
 
+// The stack an NMI arrives on: IST slot 1, one per CPU. Without it an NMI runs
+// on whatever stack was live, and for a few instructions at the top of
+// syscall_entry that is the user's -- at ring 0, so the CPU would push the
+// trap frame there, and a fault on that push is a double fault on the same
+// stack. Panic stops the other processors with an NMI; it must not be the
+// thing that resets the machine instead of the report.
+static uint8 nmistack[NCPU][4096] __attribute__((aligned(16)));
+
 // What each CPU currently has open. Kept per CPU rather than read back from the
 // process, because switching *away* has to close what was opened and the
 // process that opened it may be part-way through exit() by then.
@@ -89,6 +97,7 @@ ioperm_tss(int cpu, uint64 *limit)
   memset(b->map, 0xFF, sizeof(b->map));
   b->tail = 0xFF;
   b->ts.iomb = (uint16)__builtin_offsetof(struct tssblk, map);
+  b->ts.ist[0] = (uint64)(nmistack[cpu] + sizeof(nmistack[cpu]));
   installed[cpu].n = 0;
 
   // The limit is the offset of the last valid byte, and it has to include the

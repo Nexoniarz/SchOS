@@ -402,6 +402,21 @@ cpunum(void)
   panic("unknown apicid\n");
 }
 
+// An NMI to every processor but this one: how a panic stops the others. An
+// NMI is delivered with interrupts off too, so it reaches a processor spinning
+// on a lock with cli as surely as one running a program; trap() halts any that
+// takes one while panic_stop is set. Bounded, because the caller is dying.
+void
+lapic_nmi_others(void)
+{
+  if (!lapic)
+    return;
+  lapicw(ICRHI, 0);
+  lapicw(ICRLO, 0x000C0000 | 0x00000400 | ASSERT);   // all but self, NMI
+  for (int i = 0; i < 100000 && (lapic[ICRLO] & DELIVS); i++)
+    microdelay(1);
+}
+
 // Acknowledge interrupt.
 void
 lapiceoi(void)
