@@ -134,6 +134,12 @@ struct vt {
   // VT_AUTO or VT_PROCESS. In VT_PROCESS a program has claimed switching and
   // the kernel stops acting on the chord -- see vt_kernel_switches().
   int mode;
+  int owner;                        // pid that set VT_PROCESS
+  int relsig, acqsig;               // what to send it; see vt_switch()
+  int leaving_to;                   // a switch waiting on VT_RELDISP, or -1
+
+  int kdmode;                       // KD_TEXT, or KD_GRAPHICS: not drawn
+  int kbmode;                       // K_UNICODE..., or K_OFF: no keys
 };
 
 // The active terminal, and the one the framebuffer is showing.
@@ -160,5 +166,9 @@ void vt_repaint(struct vt *v);            // grid -> framebuffer, if active
 uint32 vt_rgb(uint8 idx);                 // palette index -> RGB
 int    vt_index(struct vt *v);            // 0-based number of a terminal
 int    vt_kernel_switches(void);          // 0 if a program owns switching
+int    vt_reldisp(struct vt *v, int arg);  // VT_RELDISP
+void   vt_set_process(struct vt *v, int mode, int relsig, int acqsig);
+void   vt_set_kdmode(struct vt *v, int mode);
+int    vt_takes_keys(struct vt *v);       // 0 in K_OFF or a raw mode
 
 #endif // VT_H

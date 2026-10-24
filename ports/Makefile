@@ -8,6 +8,7 @@
 #   ports/kilo/    the text editor — installed as sysroot/bin/{kilo,edit}
 #   ports/ncurses/ terminfo + screen library — link-time only, ships nothing
 #   ports/zsh/     the Z shell — installed as sysroot/bin/zsh, beside /bin/sh
+#   ports/linux-headers/  <linux/*.h> for the ioctls -- link-time only, ships nothing
 #
 # A port directory holds only a Makefile and optional patches/. Everything
 # generated lives in build/ports/<name>/ — see mk/port.mk for the contract.
@@ -33,6 +34,7 @@ kilo:      musl
 fastfetch: musl
 ncurses:   musl
 zsh:       musl ncurses
+linux-headers: musl
 
 $(PORTS):
 	$(MAKE) -C $@

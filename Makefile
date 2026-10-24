@@ -128,7 +128,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest xready
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -1057,6 +1057,21 @@ DYNLD    = -Wl,-dynamic-linker,/lib/ld-musl-x86_64.so.1 -Wl,-rpath,/lib
 
 $(MUSLPREFIX)/lib/libc.so:
 	$(MAKE) -C ports musl CC=gcc
+
+# <linux/*.h>, for programs that spell ioctls the way Linux does. See
+# ports/linux-headers/Makefile.
+LINUXHDR = $(MUSLPREFIX)/include/linux/input.h
+$(LINUXHDR): $(MUSLPREFIX)/lib/libc.so
+	$(MAKE) -C ports linux-headers
+
+# xready: the kernel calls Xorg makes before drawing, checked. Musl and
+# dynamic, like evtest.
+$(BUILD)/cmd/xready: cmd/xready/main.c $(MUSLPREFIX)/lib/libc.so $(LINUXHDR)
+	@mkdir -p $(BUILD)/cmd
+	$(DYNCC) -fno-pic -c $< -o $(BUILD)/cmd/xready.o
+	$(DYNCC) -no-pie -nostdlib $(DYNLD) -o $@ \
+	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $(BUILD)/cmd/xready.o \
+	    -L$(MUSLPREFIX)/lib -lc $(PORTEND)
 
 $(BUILD)/cmd/libdynhello.so: cmd/dynhello/lib.c $(MUSLPREFIX)/lib/libc.so
 	@mkdir -p $(BUILD)/cmd

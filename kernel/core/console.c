@@ -489,6 +489,8 @@ consoleintr(int (*getc)(void))
     // Input goes to whichever terminal is on screen. That is what makes a
     // terminal a terminal: the keyboard follows the eyes.
     struct vt *v = vt_current();
+    if (!vt_takes_keys(v))
+      continue;                 // K_OFF: its owner reads /dev/input
 
     // Input mapping, before anything looks at the character. ISTRIP is about
     // seven-bit lines and applies to characters only -- masking a keycode

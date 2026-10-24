@@ -1544,7 +1544,8 @@ addr_t sys_ioctl(void)
         struct vt_mode *m = (struct vt_mode*)user_ptr(argp, sizeof(*m));
         if (!m) return -EFAULT;
         if (m->mode != VT_AUTO && m->mode != VT_PROCESS) return -EINVAL;
-        vt_for_minor(f->ip->minor)->mode = m->mode;
+        vt_set_process(vt_for_minor(f->ip->minor), m->mode, m->relsig,
+                       m->acqsig);
         return 0;
     }
     // Which chord the kernel switches on. SchOS's own ioctl -- see the long
@@ -1601,9 +1602,59 @@ addr_t sys_ioctl(void)
         struct vt_mode *m = (struct vt_mode*)user_ptr(argp, sizeof(*m));
         if (!m) return -EFAULT;
         memset(m, 0, sizeof(*m));
-        m->mode = (char)vt_for_minor(f->ip->minor)->mode;
+        struct vt *v = vt_for_minor(f->ip->minor);
+        m->mode = (char)v->mode;
+        m->relsig = (short)v->relsig;
+        m->acqsig = (short)v->acqsig;
         return 0;
     }
+
+    // The display server's half of a switch; see vt_switch(). By value.
+    if (request == VT_RELDISP)
+        return vt_reldisp(vt_for_minor(f->ip->minor), (int)argp);
+
+    // Terminals are a fixed set here and are never freed.
+    if (request == VT_DISALLOCATE)
+        return 0;
+
+    if (request == KDSETMODE) {
+        if (argp != KD_TEXT && argp != KD_GRAPHICS) return -EINVAL;
+        vt_set_kdmode(vt_for_minor(f->ip->minor), (int)argp);
+        return 0;
+    }
+    if (request == KDGETMODE) {
+        int *out = (int*)user_ptr(argp, sizeof(int));
+        if (!out) return -EFAULT;
+        *out = vt_for_minor(f->ip->minor)->kdmode;
+        return 0;
+    }
+    if (request == KDSKBMODE) {
+        if (argp > K_OFF) return -EINVAL;
+        vt_for_minor(f->ip->minor)->kbmode = (int)argp;
+        return 0;
+    }
+    if (request == KDGKBMODE) {
+        int *out = (int*)user_ptr(argp, sizeof(int));
+        if (!out) return -EFAULT;
+        *out = vt_for_minor(f->ip->minor)->kbmode;
+        return 0;
+    }
+    if (request == KDGKBTYPE) {
+        char *out = (char*)user_ptr(argp, 1);
+        if (!out) return -EFAULT;
+        *out = KB_101;
+        return 0;
+    }
+    // LEDs and the bell: nothing to light and no speaker on this path.
+    if (request == KDGETLED || request == KDGKBLED) {
+        char *out = (char*)user_ptr(argp, 1);
+        if (!out) return -EFAULT;
+        *out = 0;
+        return 0;
+    }
+    if (request == KDSETLED || request == KDSKBLED ||
+        request == KIOCSOUND || request == KDMKTONE)
+        return 0;
 
     return 0;
 }

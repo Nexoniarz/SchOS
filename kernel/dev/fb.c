@@ -189,14 +189,47 @@ fb_ioctl(int request, addr_t arg)
     return 0;
   }
 
-  // The mode came from the bootloader's VBE call and we have no way to
-  // change it. Saying so is more useful than accepting the request and
-  // leaving the caller to discover, by drawing, that nothing happened.
-  case FBIOPUT_VSCREENINFO:
-    return -EINVAL;
+  // The mode came from the loader and there is no way to change it. A
+  // request for a *different* one is refused, which is more useful than
+  // accepting it and leaving the caller to discover by drawing that nothing
+  // happened. A request for the mode already set succeeds and is answered
+  // with it, as on Linux: Xorg's fbdev driver sets the mode it was just told
+  // about, every time it starts, and gives up if that fails.
+  case FBIOPUT_VSCREENINFO: {
+    struct fb_var_screeninfo *v =
+        (struct fb_var_screeninfo *)user_ptr(arg, sizeof(*v));
+    if (!v)
+      return -EFAULT;
+    if (v->xres != (unsigned int)w || v->yres != (unsigned int)h ||
+        (v->bits_per_pixel && v->bits_per_pixel != (unsigned int)gfx_fb_bpp()) ||
+        (v->xres_virtual && v->xres_virtual != (unsigned int)w) ||
+        (v->yres_virtual && v->yres_virtual != (unsigned int)h))
+      return -EINVAL;
+    unsigned int act = v->activate;
+    memset(v, 0, sizeof(*v));
+    v->xres = v->xres_virtual = (unsigned int)w;
+    v->yres = v->yres_virtual = (unsigned int)h;
+    v->bits_per_pixel = gfx_fb_bpp();
+    v->activate = act;
+    pixel_format(v, v->bits_per_pixel);
+    return 0;
+  }
 
+  // One screen-sized buffer, so the only pan there is is to the origin.
+  case FBIOPAN_DISPLAY: {
+    struct fb_var_screeninfo *v =
+        (struct fb_var_screeninfo *)user_ptr(arg, sizeof(*v));
+    if (!v)
+      return -EFAULT;
+    return (v->xoffset || v->yoffset) ? -EINVAL : 0;
+  }
+
+  // Blanking is a screen saver's request, and saying no makes Xorg log a
+  // warning every time one starts. There is no power control behind the
+  // framebuffer, so unblanking is all that can honestly succeed -- and
+  // blanking does too, as Linux's own drivers without the hook do.
   case FBIOBLANK:
-    return -EINVAL;
+    return 0;
   }
 
   return -ENOTTY;

@@ -35,6 +35,9 @@ struct input_event {
 #define EV_REL          0x02
 #define EV_ABS          0x03
 #define EV_MSC          0x04
+#define EV_LED          0x11
+#define EV_REP          0x14
+#define EV_MAX          0x1f
 
 #define SYN_REPORT      0
 
@@ -48,6 +51,8 @@ struct input_event {
 #define REL_X           0x00
 #define REL_Y           0x01
 #define REL_WHEEL       0x08
+#define REL_MAX         0x0f
+#define ABS_MAX         0x3f
 
 // Buttons live in the EV_KEY code space alongside keys, which is why the
 // keyboard's codes stop well below 0x100.
@@ -82,7 +87,7 @@ struct input_event {
 #define KEY_LEFTMETA    125
 #define KEY_RIGHTMETA   126
 
-#define KEY_MAX         255
+#define KEY_MAX         0x2ff           // Linux's; the bitmaps are this wide
 
 // EVIOCGRAB -- take/release exclusive access to a device.
 //
@@ -91,6 +96,59 @@ struct input_event {
 // inventing a set just for this would be a bigger change than the feature.
 // A non-zero argument grabs, zero releases; the argument is passed by value.
 #define EVIOCGRAB       0x40044590
+#define EVIOCREVOKE     0x40044591
+
+// The queries a program makes before it reads anything: what the device is
+// called, what it can report, what state it is in now. Xorg's evdev driver
+// and libinput both decide what a device *is* -- keyboard, mouse, tablet --
+// from the capability bitmaps alone, and treat a device that answers ENOTTY
+// as no device at all.
+//
+// Linux's _IOC encoding: direction in bits 31:30 (2 read, 1 write), the size
+// of the argument in 29:16, the type ('E') in 15:8, the number in 7:0. The
+// variable-length ones carry the caller's buffer size in the size field, so
+// they are matched with it masked out.
+#define EVIOC_DIR(r)    (((uint)(r) >> 30) & 3)
+#define EVIOC_SIZE(r)   (((uint)(r) >> 16) & 0x3fff)
+#define EVIOC_TYPE(r)   (((uint)(r) >> 8) & 0xff)
+#define EVIOC_NR(r)     ((uint)(r) & 0xff)
+
+#define EVIOCGVERSION   0x80044501
+#define EVIOCGID        0x80084502
+#define EVIOCGREP       0x80084503
+#define EVIOCSREP       0x40084503
+#define EVIOCSCLOCKID   0x400445a0
+// By number, with the length taken from the request:
+#define EVIOCNR_GNAME   0x06
+#define EVIOCNR_GPHYS   0x07
+#define EVIOCNR_GUNIQ   0x08
+#define EVIOCNR_GPROP   0x09
+#define EVIOCNR_GKEY    0x18
+#define EVIOCNR_GLED    0x19
+#define EVIOCNR_GSND    0x1a
+#define EVIOCNR_GSW     0x1b
+#define EVIOCNR_GBIT    0x20            // + event type, 0x20..0x3f
+#define EVIOCNR_GABS    0x40            // + axis, 0x40..0x7f
+#define EVIOCNR_SABS    0xc0            // + axis
+
+struct input_id {
+  uint16 bustype;
+  uint16 vendor;
+  uint16 product;
+  uint16 version;
+};
+
+struct input_absinfo {
+  int32 value;
+  int32 minimum;
+  int32 maximum;
+  int32 fuzz;
+  int32 flat;
+  int32 resolution;
+};
+
+#define BUS_I8042       0x11
+#define INPUT_PROP_POINTER 0x00
 
 // Which device an event came from. Both are minor numbers under the input
 // major, and both are the index into the driver's array.

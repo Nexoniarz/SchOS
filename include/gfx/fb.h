@@ -20,6 +20,7 @@
 #define FBIOPUT_VSCREENINFO 0x4601
 #define FBIOGET_FSCREENINFO 0x4602
 #define FBIOBLANK           0x4611
+#define FBIOPAN_DISPLAY     0x4606
 
 // fb_fix_screeninfo.type
 #define FB_TYPE_PACKED_PIXELS 0
