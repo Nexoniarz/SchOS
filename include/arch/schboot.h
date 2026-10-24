@@ -78,6 +78,13 @@
 // Zero on every ordinary boot, including every boot of a build made without
 // DEBUG=1 -- where the menu entry does not exist and nothing can set it.
 #define SCHBOOT_DEBUG_FLAG    (SCHBOOT_BASE + 0x102)
+
+// Drivers switched off at the boot menu, one bit each. For bisecting a machine
+// that hangs during boot without a rebuild: the newest driver that touches
+// hardware nobody tested it on is the first suspect, and turning it off from
+// the menu answers the question on the machine itself.
+#define SCHBOOT_OFF_FLAGS     (SCHBOOT_BASE + 0x103)
+#define SCHBOOT_OFF_I2C_HID   0x01      // kernel/acpi/i2c_hid.c: touchpads
 #define SCHBOOT_MEDIA_CD      1
 
 // Real-mode spelling of the same byte, for cdboot.S which has no 32-bit
