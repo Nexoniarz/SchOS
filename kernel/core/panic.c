@@ -326,7 +326,7 @@ text_at(int x, int y, const char *s, uint32 color)
 static int
 draw_qr_panel(int sw, int sh, int ch, char *reason, addr_t *pcs, int npcs)
 {
-  char payload[QR_MAX_BYTES];
+  char payload[QR_CARD_BYTES];
   int n = build_qr_payload(payload, sizeof(payload), reason, pcs, npcs);
 
   if (n <= 0 || qr_encode(&panic_qr, (unsigned char *)payload, n) != 0)
