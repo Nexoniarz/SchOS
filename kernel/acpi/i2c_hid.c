@@ -421,7 +421,7 @@ controller(const char *path, uint32 speed)
   if(dw_init(c, node, speed) < 0)
     return 0;
   nctl++;
-  cprintf("i2c: %s at 0x%p, %s mode, FIFOs %d/%d\n", path, c->phys,
+  kinfo("i2c: %s at 0x%p, %s mode, FIFOs %d/%d\n", path, c->phys,
           c->fast ? "fast" : "standard", c->txdepth, c->rxdepth);
   return c;
 }
@@ -541,12 +541,12 @@ probe(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
 
   STEP("i2c-hid: %s: reading its resources\n", d->name);
   if(resources(node, &f) < 0 || !f.i2c){
-    cprintf("i2c-hid: %s has no I2C connection\n", d->name);
+    kinfo("i2c-hid: %s has no I2C connection\n", d->name);
     return UACPI_ITERATION_DECISION_CONTINUE;
   }
   STEP("i2c-hid: %s: _DSM\n", d->name);
   if(hid_desc_register(node, &descreg) < 0){
-    cprintf("i2c-hid: %s: _DSM gave no descriptor register\n", d->name);
+    kinfo("i2c-hid: %s: _DSM gave no descriptor register\n", d->name);
     return UACPI_ITERATION_DECISION_CONTINUE;
   }
   STEP("i2c-hid: %s: controller %s, address 0x%x\n", d->name, f.bus, f.addr);
@@ -601,10 +601,10 @@ probe(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
   d->hid = hid_attach(rdesc, rlen, what);
   kfree((char *)rdesc);
   if(d->hid == 0){
-    cprintf("i2c-hid: %s is neither a keyboard nor a pointer\n", d->name);
+    kinfo("i2c-hid: %s is neither a keyboard nor a pointer\n", d->name);
     return UACPI_ITERATION_DECISION_CONTINUE;
   }
-  cprintf("i2c-hid: %s: %x:%x at 0x%x, %s\n", d->name,
+  kinfo("i2c-hid: %s: %x:%x at 0x%x, %s\n", d->name,
           desc[20] | desc[21] << 8, desc[22] | desc[23] << 8, d->addr,
           d->pin ? "interrupt pin watched" : "polled");
   ndev++;

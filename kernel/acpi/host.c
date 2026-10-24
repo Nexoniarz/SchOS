@@ -121,7 +121,7 @@ uacpi_kernel_log(uacpi_log_level level, const uacpi_char *msg)
   switch (level) {
   case UACPI_LOG_ERROR:
   case UACPI_LOG_WARN:
-    cprintf("acpi: %s", msg);
+    kinfo("acpi: %s", msg);
     break;
   case UACPI_LOG_INFO:
     kinfo("acpi: %s", msg);

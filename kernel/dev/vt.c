@@ -240,6 +240,21 @@ vt_repaint(struct vt *v)
 {
   if (!is_active(v))
     return;
+
+  // The margins first: the screen is rarely a whole number of cells, and the
+  // strip right of the last column and below the last row belongs to nobody.
+  // Coming back from X, that strip still held the bottom of the desktop.
+  int cw, ch;
+  gfx_cell_size(&cw, &ch);
+  if (cw > 0 && ch > 0) {
+    int w = (int)gfx_width(), h = (int)gfx_height();
+    uint32 bg = vt_rgb(v->bg);
+    if (w > v->cols * cw)
+      gfx_fill_rect(v->cols * cw, 0, w - v->cols * cw, h, bg);
+    if (h > v->rows * ch)
+      gfx_fill_rect(0, v->rows * ch, w, h - v->rows * ch, bg);
+  }
+
   for (int r = 0; r < v->rows; r++)
     for (int c = 0; c < v->cols; c++) {
       struct vtcell *k = cell_at(v, c, r);

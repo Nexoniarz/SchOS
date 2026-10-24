@@ -341,7 +341,7 @@ usb_attach(struct usb_dev *dev)
       break;
     }
 
-    cprintf("usb:   interface %d: class %d.%d protocol %d, %d endpoint%s%s%s%s\n",
+    kinfo("usb:   interface %d: class %d.%d protocol %d, %d endpoint%s%s%s%s\n",
             d->iface.bInterfaceNumber,
             d->iface.bInterfaceClass, d->iface.bInterfaceSubClass,
             d->iface.bInterfaceProtocol, d->iface.bNumEndpoints,
@@ -353,7 +353,7 @@ usb_attach(struct usb_dev *dev)
     usb_bind_all(d);
 
     if(d->driver == 0){
-      cprintf("usb:   no driver for this interface\n");
+      kinfo("usb:   no driver for this interface\n");
       if(n > 0)
         d->in_use = 0;            // nothing will ever use it; give it back
     }

@@ -732,7 +732,7 @@ hid_attach(const uchar *desc, int n, const char *what)
   h->proto = !h->x.ok ? USB_HID_PROTO_KEYBOARD :
              h->x.rel ? USB_HID_PROTO_MOUSE : USB_HID_PROTO_TABLET;
   h->in_use = 1;
-  cprintf("%s: %s%s\n", what,
+  kinfo("%s: %s%s\n", what,
           h->proto == USB_HID_PROTO_KEYBOARD ? "keyboard" :
           h->proto == USB_HID_PROTO_MOUSE ? "pointer" : "absolute pointer",
           h->rkbd && h->x.ok ? " and keyboard" : "");
@@ -853,7 +853,7 @@ hid_probe(struct usb_dev *dev)
   } else {
     // A consumer-control interface (volume keys), a game pad, a UPS: HID,
     // and not something this driver has a use for.
-    cprintf("usb-hid: interface %d is neither a keyboard nor a pointer\n",
+    kinfo("usb-hid: interface %d is neither a keyboard nor a pointer\n",
             dev->iface.bInterfaceNumber);
     return -1;
   }
@@ -878,7 +878,7 @@ hid_probe(struct usb_dev *dev)
     return -1;
   }
 
-  cprintf("usb-hid: %s%s on slot %d, endpoint 0x%x every %d ms\n",
+  kinfo("usb-hid: %s%s on slot %d, endpoint 0x%x every %d ms\n",
           h->proto == USB_HID_PROTO_KEYBOARD ? "keyboard" :
           h->proto == USB_HID_PROTO_MOUSE ? "mouse" : "absolute pointer",
           h->proto == USB_HID_PROTO_KEYBOARD ?
@@ -906,7 +906,7 @@ hid_disconnect(struct usb_dev *dev)
     krep.c = 0;
     release(&kqlock);
   }
-  cprintf("usb-hid: %s on slot %d unplugged\n",
+  kinfo("usb-hid: %s on slot %d unplugged\n",
           h->proto == USB_HID_PROTO_KEYBOARD ? "keyboard" : "pointer",
           dev->slot);
   h->in_use = 0;

@@ -110,7 +110,7 @@ ramdiskinit(void)
     rd_scff = h;
     rd_blocks = (uint)(h->image_bytes / BSIZE);
     rd_first = 0;
-    cprintf("ramdisk: SCFF, %u MB in %u MB, %u chunks of %u KB\n",
+    kinfo("ramdisk: SCFF, %u MB in %u MB, %u chunks of %u KB\n",
             (uint)(h->image_bytes >> 20), (uint)(rd_size >> 20),
             h->nchunks, h->chunk_bytes >> 10);
   }
@@ -124,7 +124,7 @@ ramdiskinit(void)
     panic("ramdiskinit: embedded image smaller than a superblock");
 
   if(!rd_scff)
-    cprintf("ramdisk: %u blocks (%u KB) at %p\n",
+    kinfo("ramdisk: %u blocks (%u KB) at %p\n",
             rd_blocks, (uint)(rd_size / 1024), rd_base);
 #else
   rd_base   = 0;
@@ -155,7 +155,7 @@ ramdisk_blocks(void)
     if (extra > room)
       extra = room;
     rd_total = rd_blocks + extra;
-    cprintf("ramdisk: %u MB image, %u MB of memory to grow into\n",
+    kinfo("ramdisk: %u MB image, %u MB of memory to grow into\n",
             (uint)(rd_size >> 20), (uint)(extra * BSIZE >> 20));
   }
   release(&rd_lock);

@@ -272,7 +272,7 @@ prt_lookup(uacpi_pci_routing_table *t, int slot, int pin, int *mode)
     if (f.gsi <= 0) {
       uacpi_object_name nm = uacpi_namespace_node_name(e->source);
       char name[5] = { nm.text[0], nm.text[1], nm.text[2], nm.text[3], 0 };
-      cprintf("acpi: link %s for slot %d is disabled\n", name, slot);
+      kinfo("acpi: link %s for slot %d is disabled\n", name, slot);
       return -1;
     }
     *mode = f.mode;

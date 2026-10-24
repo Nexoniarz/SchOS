@@ -79,7 +79,7 @@ vga_pci_probe(struct pci_dev *d)
     // displayed, which is the thing vga.c is writing into. The BAR is the
     // card's whole aperture and the mode may sit at an offset within it. Say
     // so rather than silently preferring one.
-    cprintf("vga: framebuffer disagreement -- VBE says %x, BAR says %x\n",
+    kinfo("vga: framebuffer disagreement -- VBE says %x, BAR says %x\n",
             (uint32)vbe, (uint32)bar->base);
   }
 

@@ -349,12 +349,12 @@ usb_storage_dump(void)
     return;
   }
 
-  cprintf("usb-storage: %d sectors of %d bytes\n", u->nsectors,
+  kinfo("usb-storage: %d sectors of %d bytes\n", u->nsectors,
           u->sector_size);
 
   b = bread(USBDISK_DEV, 1);
   sb = (struct superblock*)b->data;
-  cprintf("usb-storage: block 1 magic %x size %d nblocks %d ninodes %d\n",
+  kinfo("usb-storage: block 1 magic %x size %d nblocks %d ninodes %d\n",
           sb->magic, sb->size, sb->nblocks, sb->ninodes);
   brelse(b);
 }
@@ -480,7 +480,7 @@ storage_probe(struct usb_dev *dev)
   }
 
   u->present = 1;
-  cprintf("usb-storage: %s: %s %s, %d sectors (%d MB)\n", u->name,
+  kinfo("usb-storage: %s: %s %s, %d sectors (%d MB)\n", u->name,
           vendor, product, u->nsectors,
           (int)((uint64)u->nsectors * SECTOR_SIZE / (1024 * 1024)));
   u->blkdev = blkdev_register(u->name, &ums_blk_ops, u, u->nsectors,
@@ -517,7 +517,7 @@ storage_disconnect(struct usb_dev *dev)
   u->gone = 1;
   releasesleep(&u->lock);
 
-  cprintf("usb-storage: %s unplugged\n", u->name);
+  kinfo("usb-storage: %s unplugged\n", u->name);
   if(u->blkdev >= 0)
     blkdev_unregister(u->blkdev);
   // USBDISK_DEV may have been this stick; nothing it cached is true now.

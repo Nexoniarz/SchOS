@@ -194,7 +194,7 @@ hub_probe(struct usb_dev *dev)
   }
   mtt = (hd->wHubCharacteristics & HUB_CHAR_TT_MASK) != 0;
 
-  cprintf("usb-hub: %d ports on slot %d\n", nports, dev->slot);
+  kinfo("usb-hub: %d ports on slot %d\n", nports, dev->slot);
 
   // Tell the controller *before* powering anything on. Addressing a device
   // behind a slot the controller does not know is a hub fails, and it fails
@@ -291,7 +291,7 @@ usb_hub_poll(void)
       h->dev->ops->detach(h->dev, port);
       if(st & PORTSTAT_CONNECTION){
         microdelay(100000);             // debounce, as on a root port
-        cprintf("usb-hub: slot %d port %d: plugged in\n", h->dev->slot, port);
+        kinfo("usb-hub: slot %d port %d: plugged in\n", h->dev->slot, port);
         hub_port(h->dev, port, h->scratch);
       }
       // The hub may have been unplugged by what was just done; stop if so.

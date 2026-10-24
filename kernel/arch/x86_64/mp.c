@@ -111,7 +111,7 @@ mpinit(void)
   struct mpioapic *ioapic;
 
   if((conf = mpconfig(&mp)) == 0) {
-    cprintf("No other CPUs found.\n");
+    kinfo("No other CPUs found.\n");
     return;
   }
   lapic = (uint*)P2V(conf->lapicaddr_p);
@@ -157,7 +157,7 @@ mpinit(void)
   // See docs/architecture/boot.md -- this is half of the SMP bug, and the
   // reason the other half (AP startup triple-faulting) cannot be reproduced
   // under QEMU until the MADT is parsed.
-  cprintf("Seems we are SMP, ncpu = %d\n",ncpu);
+  kinfo("Seems we are SMP, ncpu = %d\n",ncpu);
   if(mp->imcrp){
     // Bochs doesn't support IMCR, so this doesn't run on Bochs.
     // But it would on real hardware.

@@ -273,7 +273,7 @@ dmi_init(void)
 
   find();
   if (tab == 0) {
-    cprintf("DMI: not present or invalid.\n");
+    kinfo("DMI: not present or invalid.\n");
     return;
   }
   if (dmi_field(DMI_SYS_VENDOR, v, sizeof v) < 0)       v[0] = 0;
@@ -281,5 +281,5 @@ dmi_init(void)
   if (dmi_field(DMI_BOARD_NAME, b, sizeof b) < 0)       b[0] = 0;
   if (dmi_field(DMI_BIOS_VERSION, bv, sizeof bv) < 0)   bv[0] = 0;
   if (dmi_field(DMI_BIOS_DATE, bd, sizeof bd) < 0)      bd[0] = 0;
-  cprintf("DMI: %s %s/%s, BIOS %s %s\n", v, p, b, bv, bd);
+  kinfo("DMI: %s %s/%s, BIOS %s %s\n", v, p, b, bv, bd);
 }

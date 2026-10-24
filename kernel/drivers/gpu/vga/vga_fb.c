@@ -187,7 +187,7 @@ vga_disp_acquire(struct device *d, uint32 *stride_out)
     return 0;
   }
   memset(back, 0, back_bytes);
-  cprintf("display: %d KB back buffer, double buffered\n",
+  kinfo("display: %d KB back buffer, double buffered\n",
           (int)(back_bytes / 1024));
   return back;
 }
