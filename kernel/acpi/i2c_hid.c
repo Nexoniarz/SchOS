@@ -612,11 +612,24 @@ probe(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
   return UACPI_ITERATION_DECISION_CONTINUE;
 }
 
-static void
-i2c_hid_thread(void)
+// **The thread runs on a stack of its own, 64 KB.** A kernel thread's stack
+// is 8 KB, and this one runs the firmware's AML -- _DSM, _PS0, _CRS, and
+// whatever those call -- through uACPI's interpreter, built at -O0. On the
+// ASUS TUF A15 that ran off the end: kernel stacks are one array, so it ran
+// into the next thread's, and the machine died a moment later in whatever
+// that thread was doing, with a crash report about the wrong code.
+// call_on_stack() is SCFF's (kernel/scff/scff.c). Sleeping here is fine:
+// the context is saved on this stack, and only this thread ever uses it.
+static unsigned char i2c_stack[64 * 1024] __attribute__((aligned(16)));
+long call_on_stack(long (*fn)(void *), void *arg, void *top);
+
+static long
+i2c_hid_main(void *arg)
 {
   static const char *const ids[] = { "PNP0C50", "ACPI0C50", 0 };
   int i, n;
+
+  (void)arg;
 
   STEP("i2c-hid: looking for touchpads\n");
   uacpi_find_devices_at(uacpi_namespace_root(), ids, probe, 0);
@@ -640,6 +653,12 @@ i2c_hid_thread(void)
           break;
     }
   }
+}
+
+static void
+i2c_hid_thread(void)
+{
+  call_on_stack(i2c_hid_main, 0, i2c_stack + sizeof(i2c_stack));
 }
 
 void
