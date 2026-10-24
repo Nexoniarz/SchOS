@@ -104,6 +104,13 @@ struct schfs_vol {
 
     uint64_t total_blocks;
     uint64_t free_blocks;
+    // Set by the opener before schfs_vol_open: the device's size, when the
+    // volume should grow to fill it. Nothing on disk records which blocks are
+    // free -- open rebuilds that from the tree -- so growing is only a larger
+    // total before the map is built, and the next commit writes it down. The
+    // live root uses it to fill a ramdisk sized from memory at boot. 0, and
+    // anything not larger than the volume, leaves it alone.
+    uint64_t grow_to;
     uint64_t next_objectid;
     uint64_t root_objectid;
     uint64_t generation;        // last *committed* transaction group

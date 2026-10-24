@@ -368,6 +368,7 @@ void            input_mouse(int dx, int dy, int buttons);
 void            ramdiskinit(void);
 void            ramdiskrw(struct buf*);
 int             ramdisk_present(void);
+uint64          ramdisk_blocks(void);
 
 // usb_storage.c
 void            usb_storage_rw(struct buf*);

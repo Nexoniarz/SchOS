@@ -641,6 +641,9 @@ kmount_slot(int slot, uint bdev)
   // Opening with a page allocator also builds the allocation bitmap, by walking
   // the tree — the only mount-time cost SchFS has, and what buys it a mount
   // that cannot disagree with the filesystem it just adopted.
+  // The live root fills its ramdisk, however much memory that turned out to
+  // be. See kernel/dev/ramdisk.c.
+  m->vol.grow_to = (bdev == RAMDISK_DEV) ? ramdisk_blocks() : 0;
   int r = schfs_vol_open(&m->vol, &bd, &cx, kd_palloc, kd_pfree);
   if (r == -1)
     return -EINVAL;              /* not a SchFS volume at all */

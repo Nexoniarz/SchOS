@@ -39,7 +39,7 @@ only what is its own (see `tools/posix/mkaroot.sh`):
 ## Building
 
     make qemu           boots build/schfs.img, the root as a 1 GB SchFS disk
-    make iso            the same root as the live system's 96 MB ramdisk
+    make iso            the same root as the live system's ramdisk
     make alpine-lock    re-resolve world against Alpine (needs the network)
 
 It is the only root. sysroot/ is what schos-base is packaged from.
@@ -68,8 +68,10 @@ All of it found by running apk:
 
 ## Next
 
-- The live ISO runs the apk root from RAM: `apk add` works, into 59 MB, and
-  is gone at reboot. Keeping packages needs an installer that writes the root
+- The live ISO runs the apk root from RAM. The image in the kernel is only
+  what the root holds; at boot the volume grows into half of the free memory
+  (4 GB of root on an 8 GB machine), backed by pages as they are written.
+  Xorg installs into it in about a minute. All of it is gone at reboot. Keeping packages needs an installer that writes the root
   to a SATA or NVMe disk, and a kernel that finds its root there by the
   SchFS GPT type rather than as IDE disk 1.
 - Xorg from apk (`xorg-server xf86-video-fbdev xf86-input-evdev`) instead of

@@ -215,6 +215,8 @@ schfs_vol_open(struct schfs_vol *v, struct schfs_bdev *dev,
         }
 
         vol_from_uber(v, u, best_slot);
+        if (v->grow_to > v->total_blocks)
+            v->total_blocks = v->grow_to;
         v->readonly = 1;            // until an allocation map exists, below
 
         if (v->dev.bread(v->dev.ctx, v->tree.root, x->a) != 0)
