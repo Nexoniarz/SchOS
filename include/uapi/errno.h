@@ -37,6 +37,7 @@
 #define EPIPE       32   // Broken pipe
 #define ERANGE      34   // Math result not representable
 #define ENAMETOOLONG 36  // File name too long
+#define ENOLCK      37   // No record locks available
 #define ENOSYS      38   // Function not implemented
 #define ENOTEMPTY   39   // Directory not empty
 #define ELOOP       40   // Too many symbolic links encountered

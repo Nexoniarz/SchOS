@@ -39,5 +39,12 @@
 #define F_GETFL          3
 #define F_SETFL          4
 #define F_DUPFD_CLOEXEC  1030  // Linux value
+// Record locks; see kernel/fs/lock.c.
+#define F_GETLK          5
+#define F_SETLK          6
+#define F_SETLKW         7
+#define F_OFD_GETLK      36
+#define F_OFD_SETLK      37
+#define F_OFD_SETLKW     38
 
 #define FD_CLOEXEC 1

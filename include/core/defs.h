@@ -110,6 +110,12 @@ struct file*    filealloc(void);
 int             fdalloc(struct file*);
 
 // sys_event.c: eventfd, timerfd, signalfd and epoll, as files
+// kernel/fs/lock.c
+int             lock_flock(struct file *f, int op);
+int             lock_fcntl(struct file *f, int cmd, addr_t arg);
+void            lock_close_fd(struct file *f);
+void            lock_close_file(struct file *f);
+void            lock_exit(int pid);
 struct evobj;
 void            ev_close(struct evobj *);
 int             ev_poll(struct file *, int events);

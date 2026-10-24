@@ -96,6 +96,9 @@ fileclose(struct file *f)
     release(&ftable.lock);
     return;
   }
+  // Its flock() and OFD locks go with it, before the slot can be handed to
+  // someone else: they are keyed by this address.
+  lock_close_file(f);
   ff = *f;
   f->ref = 0;
   f->type = FD_NONE;

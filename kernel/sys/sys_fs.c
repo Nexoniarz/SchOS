@@ -332,8 +332,18 @@ addr_t sys_close(void)
     if (argfd(0, &fd, &f) < 0) return -EBADF;
     myproc()->ofile[fd] = 0;
     myproc()->ofile_flags[fd] = 0;
+    lock_close_fd(f);
     fileclose(f);
     return 0;
+}
+
+addr_t sys_flock(void)
+{
+    struct file *f;
+    int op;
+    if (argfd(0, 0, &f) < 0) return -EBADF;
+    if (argint(1, &op) < 0) return -EINVAL;
+    return lock_flock(f, op);
 }
 
 addr_t
@@ -374,6 +384,13 @@ sys_fcntl(void)
     case F_SETFL:
         f->nonblock = (arg & O_NONBLOCK) != 0;
         return 0;
+    case F_GETLK: case F_SETLK: case F_SETLKW:
+    case F_OFD_GETLK: case F_OFD_SETLK: case F_OFD_SETLKW: {
+        // A pointer, which argint() above would have cut to 32 bits.
+        uint64 a;
+        if (argaddr(2, &a) < 0) return -EFAULT;
+        return lock_fcntl(f, cmd, (addr_t)a);
+    }
     }
     return -EINVAL;
 }

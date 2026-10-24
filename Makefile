@@ -55,7 +55,7 @@ KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/storage/usb_storage.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/hub/usb_hub.o
 
 KERN_FS   = $(addprefix $(BUILD)/kernel/fs/, \
-              exec.o file.o fs.o log.o pipe.o procfs.o devfs.o sysfs.o)
+              exec.o file.o fs.o log.o pipe.o procfs.o devfs.o sysfs.o lock.o)
 
 # SchFS. Every one of these is the very same source the host tools compile, so
 # the kernel and mkschfs cannot disagree about the on-disk format: there is one
@@ -128,7 +128,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest xready
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest xready locktest
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -1071,6 +1071,13 @@ $(BUILD)/cmd/xready: cmd/xready/main.c $(MUSLPREFIX)/lib/libc.so $(LINUXHDR)
 	$(DYNCC) -fno-pic -c $< -o $(BUILD)/cmd/xready.o
 	$(DYNCC) -no-pie -nostdlib $(DYNLD) -o $@ \
 	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $(BUILD)/cmd/xready.o \
+	    -L$(MUSLPREFIX)/lib -lc $(PORTEND)
+
+$(BUILD)/cmd/locktest: cmd/locktest/main.c $(MUSLPREFIX)/lib/libc.so
+	@mkdir -p $(BUILD)/cmd
+	$(DYNCC) -fno-pic -c $< -o $(BUILD)/cmd/locktest.o
+	$(DYNCC) -no-pie -nostdlib $(DYNLD) -o $@ \
+	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $(BUILD)/cmd/locktest.o \
 	    -L$(MUSLPREFIX)/lib -lc $(PORTEND)
 
 $(BUILD)/cmd/libdynhello.so: cmd/dynhello/lib.c $(MUSLPREFIX)/lib/libc.so

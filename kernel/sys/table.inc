@@ -295,6 +295,7 @@ SYSCALL(202,        213, epoll_create)
 SYSCALL(203,        281, epoll_pwait)
 SYSCALL(204,        282, signalfd)
 SYSCALL(205,        284, eventfd)
+SYSCALL(206,         73, flock)
 
 // --- mounts ---
 SYSCALL(185,        165, mount)

@@ -38,6 +38,18 @@ pkgs.mkShell {
     xorriso             # make iso
     mtools              # ESP staging
     curl gnutar         # fetching ports
+    xz                  # ...some of which are .tar.xz
+
+    # The X ports (docs/plan/xorg.md): half of them configure with autotools
+    # and half with meson, and all of them ask pkg-config for each other.
+    # libxcb generates its protocol code with python; libX11 and xkbcomp need
+    # m4 and bison at build time.
+    pkg-config
+    meson
+    ninja
+    gnum4
+    bison
+    flex
   ];
 
   shellHook = ''

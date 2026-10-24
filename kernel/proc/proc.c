@@ -657,6 +657,9 @@ exit(int status)
     }
   }
 
+  // Record locks belong to the process, not to any one descriptor.
+  lock_exit(myproc()->pid);
+
   begin_op();
   iput(myproc()->cwd);
   end_op();
