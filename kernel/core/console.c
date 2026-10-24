@@ -807,6 +807,16 @@ consoleclose(struct inode *ip)
 
 // The keyboard handler lives in kbd.c, but the console is what owns the
 // keyboard as an input source, so this is where the line gets claimed.
+// A keyboard byte in the controller, which IRQ 1 should have announced. 0xFF
+// is no controller at all: every status bit set, the auxiliary one included,
+// so it does not count.
+static int
+kbd_waiting(void)
+{
+  uchar st = inb(KBSTATP);
+  return st != 0xFF && (st & 0x21) == 0x01;
+}
+
 static void
 kbd_irq(void *arg)
 {
@@ -831,4 +841,5 @@ consoleinit(void)
   cons.locking = 1;
 
   irq_register(IRQ_KBD, kbd_irq, 0, "ps2-kbd", 0);
+  irq_watch(IRQ_KBD, kbd_waiting);
 }

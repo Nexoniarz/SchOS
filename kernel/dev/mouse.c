@@ -48,6 +48,15 @@ mouse_read(void)
   return inb(KBD_S_DATA);
 }
 
+// A byte from the auxiliary port, which IRQ 12 should have announced; see
+// kbd_waiting() in console.c.
+static int
+mouse_waiting(void)
+{
+  uchar st = inb(KBD_S_STAT);
+  return st != 0xFF && (st & 0x21) == 0x21;
+}
+
 static void
 mouse_irq(void *arg)
 {
@@ -262,4 +271,5 @@ mouseinit(void)
   mouse_read();
 
   irq_register(IRQ_MOUSE, mouse_irq, 0, "ps2-mouse", 0);
+  irq_watch(IRQ_MOUSE, mouse_waiting);
 }

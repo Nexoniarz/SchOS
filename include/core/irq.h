@@ -61,6 +61,12 @@ typedef void (*irq_handler_t)(void *arg);
 int  irq_register(int irq, irq_handler_t fn, void *arg, const char *name,
                   int level_low);
 void irq_unregister(int irq, irq_handler_t fn, void *arg);
+
+// For a device that can say it has something waiting: `waiting` reads its
+// status and returns nonzero when an interrupt should have come. A line whose
+// device keeps saying so while nothing arrives has its polarity turned over,
+// and is polled if that does not help either. See irq_poll_thread().
+void irq_watch(int irq, int (*waiting)(void));
 int  irq_handler_count(int irq);
 
 // Called from trap() with the IOAPIC pin number, not the vector.
