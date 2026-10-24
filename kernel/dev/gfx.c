@@ -473,10 +473,16 @@ gfx_font_init(void)
     }
   }
 
-  // 16 pixels per em. The bitmap it replaces is 16 tall, so the terminal keeps
-  // the number of rows it had and nothing that assumed a screenful has to
-  // change.
-  if (ttf_open(&consttf, data, len, 16) != 0) {
+  // The size follows the screen: about 45 rows whatever the resolution, and
+  // never under 16 pixels per em, the bitmap's height. A fixed 16 was right
+  // on 1024x768 and unreadable on a 1440p monitor -- and asking for a smaller
+  // mode to get bigger text is no answer, because firmware on real machines
+  // often "sets" a smaller mode by leaving the panel at its native size and
+  // misreporting the row length, which is the sheared, repeated screen.
+  int em = scanout.height / 45;
+  if (em < 16) em = 16;
+  if (em > 40) em = 40;
+  if (ttf_open(&consttf, data, len, em) != 0) {
     // A bad file on the ESP must not cost the console its font. Nothing has
     // been changed yet at this point, so the built-in one is still there to
     // fall back to -- and it is worth saying, because a font that silently
@@ -487,7 +493,7 @@ gfx_font_init(void)
           "using the built-in one\n");
     data = _binary_consfont_start;
     len  = (uint32)(_binary_consfont_end - _binary_consfont_start);
-    if (ttf_open(&consttf, data, len, 16) != 0)
+    if (ttf_open(&consttf, data, len, em) != 0)
       return;
   }
 

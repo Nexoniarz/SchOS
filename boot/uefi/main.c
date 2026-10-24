@@ -1069,6 +1069,41 @@ res_read_number(const char *prompt)
  * cannot prove a mode is right, but they can prove one is wrong, and a wrong
  * one is refused here, in the menu, where there is still a screen to say so on.
  */
+/* "Keep this resolution?", drawn in the new mode, and Enter within ten
+ * seconds to keep it -- the question every desktop asks after a mode change,
+ * for the same reason. The numbers the firmware reports for a mode are no
+ * proof the screen shows it: AMD's GOP on a Ryzen APU and on the ASUS TUF
+ * "sets" the smaller modes without leaving the panel's native timing, and
+ * reports a row length that is the mode's rather than the panel's. Every
+ * check above passes and the picture comes out as three or four squashed
+ * copies side by side. Nobody can read the question on a screen like that,
+ * so nobody presses Enter, and the old mode comes back on its own. */
+static int
+mode_confirmed(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
+{
+    struct ui_fb uifb;
+    EFI_INPUT_KEY key;
+    const char *msg[2] = { "Keep this resolution?",
+                           "If you can read this, press Enter" };
+
+    uifb.base   = (ui_u8 *)(UINTN)gop->Mode->FrameBufferBase;
+    uifb.width  = gop->Mode->Info->HorizontalResolution;
+    uifb.height = gop->Mode->Info->VerticalResolution;
+    uifb.stride = gop->Mode->Info->PixelsPerScanLine * 4;
+    ui_init(&uifb);
+    ui_menu("Resolution", msg, 2, 0, "going back in 10 seconds");
+
+    if (ST->ConIn)
+        while (!EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &key)))
+            ;                   /* the key that chose the mode is not an answer */
+    for (UINTN waited = 0; waited < 10000; waited += 10) {
+        if (ST->ConIn && !EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, &key)))
+            return key.UnicodeChar == L'\r' || key.UnicodeChar == L'\n';
+        BS->Stall(10000);
+    }
+    return 0;
+}
+
 static int
 mode_set_checked(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, UINT32 mode)
 {
@@ -1087,10 +1122,11 @@ mode_set_checked(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, UINT32 mode)
         got->VerticalResolution == want->VerticalResolution &&
         got->PixelsPerScanLine >= got->HorizontalResolution &&
         gop->Mode->FrameBufferBase &&
-        gop->Mode->FrameBufferSize >= need)
+        gop->Mode->FrameBufferSize >= need &&
+        mode_confirmed(gop))
         return 1;
 
-    describe_gop(gop, L"schos: mode does not add up, going back:");
+    describe_gop(gop, L"schos: mode not kept, going back:");
     gop->SetMode(gop, was);
     return 0;
 }
@@ -1101,7 +1137,7 @@ res_refused(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
 {
     struct ui_fb uifb;
     EFI_INPUT_KEY key;
-    const char *msg[1] = { "The display refused that size -- keeping this one" };
+    const char *msg[1] = { "Not kept -- back to the size before" };
 
     uifb.base   = (ui_u8 *)(UINTN)gop->Mode->FrameBufferBase;
     uifb.width  = gop->Mode->Info->HorizontalResolution;
