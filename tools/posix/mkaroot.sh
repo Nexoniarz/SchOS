@@ -109,6 +109,13 @@ cat > "$P/root/.xserverrc" <<'XEOF'
 exec /usr/bin/X -nolisten tcp -dumbSched "$@"
 XEOF
 
+# What startx runs inside it: Window Maker, which world installs. Without this
+# xinit falls back to twm and an xterm, neither of which is in the image.
+cat > "$P/root/.xinitrc" <<'XEOF'
+#!/bin/sh
+exec wmaker
+XEOF
+
 # Mount points and runtime directories are alpine-baselayout's; an empty
 # directory here only duplicates it.
 for d in dev proc sys run tmp srv; do

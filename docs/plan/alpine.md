@@ -74,6 +74,7 @@ All of it found by running apk:
   Xorg installs into it in about a minute. All of it is gone at reboot. Keeping packages needs an installer that writes the root
   to a SATA or NVMe disk, and a kernel that finds its root there by the
   SchFS GPT type rather than as IDE disk 1.
-- Xorg from apk (`xorg-server xf86-video-fbdev xf86-input-evdev`) instead of
-  the hand port in [xorg.md](xorg.md). The packages install; running them is
-  the next test.
+- Xorg and Window Maker are in `world`, so the image starts with them:
+  `startx` runs `wmaker` from `/root/.xinitrc`. Mesa brings LLVM with it,
+  about 200 MB of the 358 MB root; the root ships compressed
+  ([SCFF](../architecture/scff.md)), so that costs about 60 MB of ISO.
