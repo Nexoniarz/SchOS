@@ -82,11 +82,11 @@ Roughly 190 native numbers covering:
 | Identity | the full real/effective/saved set for both uid and gid, groups, umask |
 | Memory | mmap, munmap, mprotect, brk/sbrk, madvise, System V shared memory |
 | Filesystem | the ordinary set, the whole `*at()` family, statfs, xattr, mount/umount2 |
-| I/O | read/write, readv/writev, pread/pwrite, sendfile, poll/select/ppoll/pselect6, epoll, ioctl, fcntl |
+| I/O | read/write, readv/writev, pread/pwrite, sendfile, poll/select/ppoll/pselect6, epoll (create, create1, ctl, wait, pwait), ioctl, fcntl |
 | Sockets | socket, bind, listen, accept, connect, sendto, recvfrom, socketpair, setsockopt, getsockopt |
 | Signals | rt_sigaction, rt_sigreturn, rt_sigsuspend, rt_sigpending, rt_sigtimedwait, sigaltstack |
 | Time | gettimeofday, clock_gettime, clock_getres, nanosleep, clock_nanosleep, alarm, timers |
-| Notification | eventfd2, timerfd_create/settime/gettime, signalfd4 |
+| Notification | eventfd, eventfd2, timerfd_create/settime/gettime, signalfd, signalfd4 -- see `kernel/sys/sys_event.c` |
 
 ### Argument fetching
 

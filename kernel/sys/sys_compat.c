@@ -226,14 +226,4 @@ addr_t sys_getrandom(void)
 
 // pselect6 / ppoll live in sys_poll.c alongside select/poll.
 
-// epoll: not implemented.
-addr_t sys_epoll_create1(void) { return -ENOSYS; }
-addr_t sys_epoll_ctl(void)     { return -ENOSYS; }
-addr_t sys_epoll_wait(void)    { return -ENOSYS; }
-
-// signalfd / eventfd / timerfd: not implemented.
-addr_t sys_signalfd4(void)      { return -ENOSYS; }
-addr_t sys_eventfd2(void)       { return -ENOSYS; }
-addr_t sys_timerfd_create(void) { return -ENOSYS; }
-addr_t sys_timerfd_settime(void){ return -ENOSYS; }
-addr_t sys_timerfd_gettime(void){ return -ENOSYS; }
+// epoll, eventfd, timerfd and signalfd live in sys_event.c.

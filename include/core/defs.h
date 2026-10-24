@@ -108,6 +108,13 @@ int             exec(char*, char**, char**);
 // file.c
 struct file*    filealloc(void);
 int             fdalloc(struct file*);
+
+// sys_event.c: eventfd, timerfd, signalfd and epoll, as files
+struct evobj;
+void            ev_close(struct evobj *);
+int             ev_poll(struct file *, int events);
+int             ev_read(struct file *, char *addr, int n);
+int             ev_write(struct file *, char *addr, int n);
 void            fileclose(struct file*);
 struct file*    filedup(struct file*);
 void            fileinit(void);

@@ -108,7 +108,7 @@ KERN_PROC = $(addprefix $(BUILD)/kernel/proc/, \
 
 KERN_SYS  = $(addprefix $(BUILD)/kernel/sys/, \
               syscall.o sys_proc.o sys_fs.o sys_mem.o sys_net.o \
-              sys_time.o sys_sig.o sys_compat.o sys_poll.o linux_abi.o)
+              sys_time.o sys_sig.o sys_compat.o sys_poll.o sys_event.o linux_abi.o)
 
 # vectors.o lives alongside trapasm in the arch dir
 KERN_ARCH += $(BUILD)/kernel/arch/x86_64/vectors.o
@@ -128,7 +128,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -1069,6 +1069,16 @@ $(BUILD)/cmd/dynhello: cmd/dynhello/main.c $(BUILD)/cmd/libdynhello.so
 	$(DYNCC) -no-pie -nostdlib $(DYNLD) -o $@ \
 	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $(BUILD)/cmd/dynhello.o \
 	    -L$(BUILD)/cmd -ldynhello -L$(MUSLPREFIX)/lib -lc $(PORTEND)
+
+# evtest: eventfd, timerfd, signalfd and epoll through musl's wrappers. A
+# musl program for the same reason as dynhello, and dynamic because it may as
+# well be.
+$(BUILD)/cmd/evtest: cmd/evtest/main.c $(MUSLPREFIX)/lib/libc.so
+	@mkdir -p $(BUILD)/cmd
+	$(DYNCC) -fno-pic -c $< -o $(BUILD)/cmd/evtest.o
+	$(DYNCC) -no-pie -nostdlib $(DYNLD) -o $@ \
+	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $(BUILD)/cmd/evtest.o \
+	    -L$(MUSLPREFIX)/lib -lc $(PORTEND)
 
 $(SYSROOT)/lib/libdynhello.so: $(BUILD)/cmd/libdynhello.so
 	@mkdir -p $(SYSROOT)/lib

@@ -3,7 +3,10 @@ struct file {
   // returns. It is a descriptor with no name and no inode behind it, which is
   // the entire reason memfd exists -- two processes share memory by passing
   // the descriptor, not by agreeing on a path or a System V key.
-  enum { FD_NONE, FD_PIPE, FD_INODE, FD_SOCKET, FD_MEMFD } type;
+  //
+  // FD_EVENT: an eventfd, timerfd, signalfd or epoll set -- see
+  // kernel/sys/sys_event.c, which is the only file that looks inside `ev`.
+  enum { FD_NONE, FD_PIPE, FD_INODE, FD_SOCKET, FD_MEMFD, FD_EVENT } type;
   int ref; // reference count
   char readable;
   char writable;
@@ -20,6 +23,7 @@ struct file {
   // the reference counting lives and handing out pointers into it would
   // invite somebody to keep one.
   int memfd_seg;
+  struct evobj *ev;
   uint64 off;
   struct file *fnext;   // file.c's free list, while ref is 0
 };

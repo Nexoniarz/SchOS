@@ -3,9 +3,10 @@
 Schcom survives and changes its wire format. SchWM and SchDE are deleted. What
 follows is why that is not a retreat, and what it costs.
 
-Blocked on [foundations.md](foundations.md), items 1–4. **Item 1 is built** —
-descriptor passing, without which no Wayland client can hand over a buffer. Item
-2, a shareable memory object, is the next thing it stops at.
+Blocked on [foundations.md](foundations.md). Everything there is built except
+item 4, `setsockopt` that does not lie: descriptor passing, shareable memory,
+sockets in the filesystem, dynamic linking, and the epoll/eventfd/timerfd/
+signalfd set libwayland's event loop is made of.
 
 ---
 
@@ -106,9 +107,10 @@ through `display_ops`, which already exists.
 ### Software rendering first, and probably for a long time
 
 `pixman` for composition, `wl_shm` for buffers. Mesa means EGL means `dlopen`
-means a dynamic loader, and that is a large kernel project that does not have to
-be on this path. Static binaries are enough to reach a working desktop; keep it
-that way until something concrete demands otherwise.
+means a dynamic loader -- which now exists (see [foundations.md](foundations.md)
+item 5), so it is no longer what stands in the way of Mesa; a GPU driver is.
+Static binaries are still enough to reach a working desktop, and the desktop's
+own programs can stay static until something concrete demands otherwise.
 
 ### One sharp edge
 
@@ -160,8 +162,8 @@ something proves nothing.
 
 ## What it will still not do
 
-- **No hardware acceleration.** Software rendering only, until dynamic linking
-  and Mesa, neither of which is on this plan.
+- **No hardware acceleration.** Software rendering only, until Mesa, which is
+  not on this plan. Dynamic linking, which it also needs, is in.
 - **No XWayland**, so no X11 clients, ever, unless someone ports it.
 - **No mode setting.** Resolution stays whatever the loader asked for — see
   [hybrid.md](hybrid.md), where the GPU driver's eviction is also where a modeset

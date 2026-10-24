@@ -280,14 +280,21 @@ SYSCALL(175,        270, pselect6)
 SYSCALL(176,        271, ppoll)
 
 // --- epoll / eventfd / signalfd / timerfd ---
+// signalfd4 and eventfd2 are 289 and 290. 282 and 284 are the originals,
+// which have no flags argument -- they were once aliased to the new ones,
+// which then read their flags from whatever the caller left in a register.
 SYSCALL(177,        291, epoll_create1)
 SYSCALL(178,        233, epoll_ctl)
 SYSCALL(179,        232, epoll_wait)
-SYSCALL(180,        282, signalfd4)
-SYSCALL(181,        284, eventfd2)
+SYSCALL(180,        289, signalfd4)
+SYSCALL(181,        290, eventfd2)
 SYSCALL(182,        283, timerfd_create)
 SYSCALL(183,        286, timerfd_settime)
 SYSCALL(184,        287, timerfd_gettime)
+SYSCALL(202,        213, epoll_create)
+SYSCALL(203,        281, epoll_pwait)
+SYSCALL(204,        282, signalfd)
+SYSCALL(205,        284, eventfd)
 
 // --- mounts ---
 SYSCALL(185,        165, mount)
@@ -297,8 +304,5 @@ SYSCALL(186,        166, umount2)
 // --- additional Linux numbers routed to an existing handler ---
 SYSCALL_ALIAS(  58, fork)
 SYSCALL_ALIAS( 280, utimensat)
-SYSCALL_ALIAS( 281, epoll_wait)
-SYSCALL_ALIAS( 289, signalfd4)
-SYSCALL_ALIAS( 290, eventfd2)
 SYSCALL_ALIAS( 295, readv)
 SYSCALL_ALIAS( 296, writev)
