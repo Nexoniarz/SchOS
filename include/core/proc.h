@@ -313,6 +313,10 @@ struct proc {
   // rt_sigreturn. See "The FPU" above scheduler() in kernel/proc/proc.c.
   uint8  fpu[512]    __attribute__((aligned(16)));
   uint8  sigfpu[512] __attribute__((aligned(16)));
+
+  // chroot(2): where an absolute path starts, and where ".." stops. 0 is the
+  // system's root. Inherited across fork, held as a reference like cwd.
+  struct inode *root;
 };
 #define FD_CLOEXEC 1
 

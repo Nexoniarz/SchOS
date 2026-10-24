@@ -615,16 +615,16 @@ const struct fs_ops procfs_ops = {
 // so they are unreachable and harmless. Removing them from init is a separate,
 // later cleanup -- doing both at once would make a boot failure ambiguous
 // between "the mount is wrong" and "the nodes are missing".
-void
-procfs_mount(void)
+int
+procfs_mount(const char *target)
 {
-  struct inode *dp = namei("/proc");
+  struct inode *dp = namei((char *)target);
+  int r;
 
-  if (dp == 0) {
-    cprintf("procfs: /proc does not exist; not mounted\n");
-    return;
-  }
-  if (mount_add(dp->dev, dp->inum, PROCFS_DEV, PROCFS_ROOT, "/proc", "proc", "proc") < 0)
-    cprintf("procfs: /proc already has something mounted on it\n");
+  if (dp == 0)
+    return -ENOENT;
+  r = mount_add(dp->dev, dp->inum, PROCFS_DEV, PROCFS_ROOT, (char *)target,
+                "proc", "proc");
   iput(dp);
+  return r < 0 ? -EBUSY : 0;
 }

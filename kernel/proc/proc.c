@@ -503,6 +503,7 @@ fork(void)
   np->gid  = myproc()->gid;  np->egid = myproc()->egid;  np->sgid = myproc()->sgid;
 
   np->cwd = idup(myproc()->cwd);
+  np->root = myproc()->root ? idup(myproc()->root) : 0;
   memmove(np->cwd_path, myproc()->cwd_path, sizeof(myproc()->cwd_path));
   np->fs_base = myproc()->fs_base;
 
@@ -662,8 +663,11 @@ exit(int status)
 
   begin_op();
   iput(myproc()->cwd);
+  if (myproc()->root)
+    iput(myproc()->root);
   end_op();
   myproc()->cwd = 0;
+  myproc()->root = 0;
 
   acquire(&ptable.lock);
 

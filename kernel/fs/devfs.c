@@ -318,18 +318,19 @@ const struct fs_ops devfs_ops = {
   .getdents  = devfs_getdents,
 };
 
-// Graft it over /dev. Called by init, which has made the directory.
-void
-devfs_mount(void)
+// Graft it over `target` -- /dev from init, and again wherever a chroot
+// wants one. It was always /dev whatever was asked for, so a second mount
+// failed as "already mounted" and a chroot had no devices.
+int
+devfs_mount(const char *target)
 {
-  struct inode *dp = namei("/dev");
+  struct inode *dp = namei((char *)target);
+  int r;
 
-  if (dp == 0) {
-    cprintf("devfs: /dev does not exist; not mounted\n");
-    return;
-  }
-  if (mount_add(dp->dev, dp->inum, DEVFS_DEV, DEVFS_ROOT, "/dev", "dev",
-                "devtmpfs") < 0)
-    cprintf("devfs: /dev already has something mounted on it\n");
+  if (dp == 0)
+    return -ENOENT;
+  r = mount_add(dp->dev, dp->inum, DEVFS_DEV, DEVFS_ROOT, (char *)target, "dev",
+                "devtmpfs");
   iput(dp);
+  return r < 0 ? -EBUSY : 0;
 }
