@@ -32,6 +32,7 @@ struct gmmos_kbd {
 
 extern const struct gmmos_kbd gmmos_ps2;
 extern const struct gmmos_kbd gmmos_i2c;
+extern const struct gmmos_kbd gmmos_xhci;
 
 // A USB or I2C keyboard report in the boot layout -- modifiers, a reserved
 // byte, six usages -- turned into keys. A report is a state, not an event, so
@@ -58,6 +59,10 @@ struct gmmos_i2c_kbd {
   void  *hid;
 };
 int i2c_hid_keyboards(struct gmmos_i2c_kbd *out, int max);
+
+// The xHCI controllers kernel/drivers/bus/xhci/xhci.c brought up: their
+// registers, mapped. The micro driver resets each and enumerates again.
+int xhci_gmmos_controllers(volatile uchar **caps, int max);
 
 // From kernel/core/panic.c: draw the report again, and where its closing
 // lines are, which GMMOS writes its status and its keys into.

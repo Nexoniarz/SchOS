@@ -116,7 +116,7 @@ KERN_ZSTD = $(addprefix $(BUILD)/zstd/, \
 KERN_ZSTD += $(BUILD)/kernel/scff/scff.o
 
 # GMMOS, what runs after a panic, and its micro drivers. See include/gmmos/gmmos.h.
-KERN_GMMOS = $(addprefix $(BUILD)/kernel/gmmos/, gmmos.o hidkeys.o ps2.o i2c.o)
+KERN_GMMOS = $(addprefix $(BUILD)/kernel/gmmos/, gmmos.o hidkeys.o ps2.o i2c.o xhci.o)
 
 KERN_PROC = $(addprefix $(BUILD)/kernel/proc/, \
               proc.o)

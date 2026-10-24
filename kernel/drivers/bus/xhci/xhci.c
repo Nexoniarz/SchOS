@@ -1703,6 +1703,20 @@ xhci_probe(struct pci_dev *d)
   return 0;
 }
 
+// For GMMOS, after a panic: each controller's registers, as mapped here. Its
+// micro driver resets the controller and starts again, so this is all it
+// takes -- a BAR above 4 GB has no address of its own without ioremap(),
+// which is not a thing to call on a dead kernel.
+int
+xhci_gmmos_controllers(volatile uchar **caps, int max)
+{
+  int i;
+
+  for(i = 0; i < nxhci && i < max; i++)
+    caps[i] = xhcis[i].cap;
+  return i;
+}
+
 // ---------------------------------------------------------------------------
 // Hot-plug
 // ---------------------------------------------------------------------------

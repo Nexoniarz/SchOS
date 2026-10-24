@@ -49,7 +49,9 @@ static int     npcs;
 static int sw, sh, cw, ch;
 // Every micro driver, in the order they are tried. All that answer are
 // polled: a laptop has its own keyboard and maybe a USB one on the side.
-static const struct gmmos_kbd *const drivers[] = { &gmmos_ps2, &gmmos_i2c };
+static const struct gmmos_kbd *const drivers[] = {
+  &gmmos_ps2, &gmmos_i2c, &gmmos_xhci,
+};
 static const struct gmmos_kbd *kbds[NELEM(drivers)];
 static int nkbd;
 
