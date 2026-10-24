@@ -115,6 +115,9 @@ KERN_ZSTD = $(addprefix $(BUILD)/zstd/, \
               decompress/zstd_decompress_block.o)
 KERN_ZSTD += $(BUILD)/kernel/scff/scff.o
 
+# GMMOS, what runs after a panic, and its micro drivers. See include/gmmos/gmmos.h.
+KERN_GMMOS = $(addprefix $(BUILD)/kernel/gmmos/, gmmos.o ps2.o)
+
 KERN_PROC = $(addprefix $(BUILD)/kernel/proc/, \
               proc.o)
 
@@ -126,7 +129,8 @@ KERN_SYS  = $(addprefix $(BUILD)/kernel/sys/, \
 KERN_ARCH += $(BUILD)/kernel/arch/x86_64/vectors.o
 
 KERNOBJS = $(KERN_ARCH) $(KERN_CORE) $(KERN_DEV) $(KERN_DRIVERS) \
-           $(KERN_FS) $(KERN_NET) $(KERN_ACPI) $(KERN_ZSTD) $(KERN_PROC) $(KERN_SYS)
+           $(KERN_FS) $(KERN_NET) $(KERN_ACPI) $(KERN_ZSTD) $(KERN_GMMOS) \
+           $(KERN_PROC) $(KERN_SYS)
 # entry.o must be first in link order; remove it from KERNOBJS for the rule
 KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 
@@ -961,6 +965,10 @@ $(BUILD)/kernel/core/%.o: kernel/core/%.c
 
 $(BUILD)/kernel/dev/%.o: kernel/dev/%.c
 	@mkdir -p $(BUILD)/kernel/dev
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/kernel/gmmos/%.o: kernel/gmmos/%.c
+	@mkdir -p $(BUILD)/kernel/gmmos
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # `$(dir $@)` rather than a fixed path: drivers are grouped into one directory

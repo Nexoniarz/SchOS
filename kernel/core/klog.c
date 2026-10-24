@@ -267,6 +267,17 @@ klog_len(void)
 }
 
 uint64 klog_prev_bytes(void) { return prev_bytes; }
+
+// How much of what the ring holds this boot wrote: the tail of it, since the
+// ring is read oldest first. GMMOS shows this boot's log, not the last one's.
+uint64
+klog_boot_bytes(void)
+{
+  if (!klog)
+    return 0;
+  uint64 n = klog->head - klog->mark;
+  return n < klog_len() ? n : klog_len();
+}
 int    klog_recovered(void)  { return recovered; }
 
 // Read at a byte offset into the log, where 0 is the oldest byte still held.

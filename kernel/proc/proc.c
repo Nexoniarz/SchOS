@@ -1857,6 +1857,31 @@ procdump(void)
 
 // Fill `out` with the `idx`-th live process (0-based, in table order).
 // Returns 0 on success, -1 when idx is past the end.
+// proc_snapshot without the lock, and only the fields a crash screen lists.
+// For GMMOS: the lock may be held by a processor the panic stopped, and a torn
+// read of one line is a far smaller loss than a crash screen that hangs.
+int
+proc_peek(int idx, struct procinfo *out)
+{
+  struct proc *p;
+  int n = 0;
+
+  for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    if (p->state == UNUSED)
+      continue;
+    if (n++ != idx)
+      continue;
+    out->pid   = p->pid;
+    out->ppid  = p->parent ? p->parent->pid : 0;
+    out->state = p->state;
+    out->sz    = p->sz;
+    out->killed = p->killed;
+    safestrcpy(out->name, p->name, sizeof(out->name));
+    return 0;
+  }
+  return -1;
+}
+
 int
 proc_snapshot(int idx, struct procinfo *out)
 {

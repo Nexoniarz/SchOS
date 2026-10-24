@@ -41,4 +41,5 @@ void   klog_putc(int c);
 int    klog_read(uint64 off, char *dst, int n);
 uint64 klog_len(void);
 uint64 klog_prev_bytes(void);
+uint64 klog_boot_bytes(void);
 int    klog_recovered(void);
