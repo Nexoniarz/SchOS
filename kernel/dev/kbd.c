@@ -152,6 +152,16 @@ kbdgetc(void)
     if (data == SCAN_EQUALS) return KBD_VT_NEXT;
   }
 
+  // And Linux's own: Alt+F1..F6 and Ctrl+Alt+F1..F6, whatever the chord is set
+  // to. These are what anyone who has used Linux presses, on a real machine,
+  // and nothing reached them: SchOS answered only AltGr+F-keys, which no one
+  // thinks to try. Under X the terminal is in VT_PROCESS, console_vt_hotkey()
+  // lets the keys through, and X switches with them itself -- as on Linux.
+  if (data >= SCAN_F1 && data < SCAN_F1 + NVT &&
+      ((shift & (CTL | SHIFT | ALT | RALT)) == ALT ||
+       (shift & (CTL | SHIFT | ALT | RALT)) == (CTL | ALT)))
+    return KBD_VT_SWITCH + (data - SCAN_F1);
+
   cp = keymap_lookup(data, shift);
   if (cp == 0)
     return 0;

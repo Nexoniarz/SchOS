@@ -442,7 +442,8 @@ erase_one(struct vt *v)
 // Keyboard input
 // ---------------------------------------------------------------------------
 
-// Ctrl+Alt+Shift+F1..F6 switch terminals. kbd.c reports them as
+// Alt+F1..F6, Ctrl+Alt+F1..F6 and the settable chord (AltGr+F1..F6 by
+// default) switch terminals. kbd.c reports them as
 // KBD_VT_SWITCH+n so that the
 // decision of what a chord *means* is made here, where the terminals are,
 // rather than in a driver that should not know they exist.

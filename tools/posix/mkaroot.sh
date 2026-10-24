@@ -106,7 +106,10 @@ rm -f "$P/etc/profile"
 mkdir -p "$P/root"
 cat > "$P/root/.xserverrc" <<'XEOF'
 #!/bin/sh
-exec /usr/bin/X -nolisten tcp -dumbSched "$@"
+# The VT X runs on is the one startx was started from. startx works that out
+# only when `uname -s` says Linux, and SchOS's says SchIFT.
+vt=$(tty | sed -n 's|^/dev/tty\([0-9][0-9]*\)$|vt\1|p')
+exec /usr/bin/X -nolisten tcp -dumbSched $vt "$@"
 XEOF
 
 # What startx runs inside it: Window Maker, which world installs. Without this
@@ -114,6 +117,55 @@ XEOF
 cat > "$P/root/.xinitrc" <<'XEOF'
 #!/bin/sh
 exec wmaker
+XEOF
+
+# X's input devices, named rather than found. Alpine's Xorg asks udev for
+# them, SchOS has no udev, and X came up with no keyboard and no mouse: the
+# pointer did not move, Ctrl+Alt+F-keys did nothing and nothing could end the
+# session. SchOS has exactly two input nodes whatever the machine -- every
+# keyboard on event0, every mouse on event1 (kernel/dev/input.c) -- so a
+# fixed list is the whole answer. The file is SchOS's, in xorg.conf.d, which
+# no Alpine package writes into.
+mkdir -p "$P/etc/X11/xorg.conf.d"
+cat > "$P/etc/X11/xorg.conf.d/10-schos.conf" <<'XEOF'
+# SchOS has no udev, so X is told its input devices instead of finding them.
+# event0 is every keyboard and event1 every mouse (kernel/dev/input.c).
+Section "ServerFlags"
+    Option "AutoAddDevices" "false"
+    # Ctrl+Alt+Backspace ends X.
+    Option "DontZap" "false"
+EndSection
+
+Section "InputDevice"
+    Identifier "keyboard"
+    Driver "evdev"
+    Option "Device" "/dev/input/event0"
+    Option "XkbRules" "evdev"
+    Option "XkbOptions" "terminate:ctrl_alt_bksp"
+EndSection
+
+Section "InputDevice"
+    Identifier "mouse"
+    Driver "evdev"
+    Option "Device" "/dev/input/event1"
+EndSection
+
+Section "Device"
+    Identifier "fb"
+    Driver "fbdev"
+EndSection
+
+Section "Screen"
+    Identifier "screen"
+    Device "fb"
+EndSection
+
+Section "ServerLayout"
+    Identifier "schos"
+    Screen "screen"
+    InputDevice "keyboard" "CoreKeyboard"
+    InputDevice "mouse" "CorePointer"
+EndSection
 XEOF
 
 # Mount points and runtime directories are alpine-baselayout's; an empty
