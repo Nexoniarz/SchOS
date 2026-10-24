@@ -83,6 +83,11 @@ static const struct devnode devnodes[] = {
      was one terminal. Minor 10 resolves through proc->ctty; see
      vt_for_minor() in kernel/core/console.c. */
   { "tty",     1, 10, D_ROOT },
+  /* The terminal on screen, as on Linux. Xorg opens it to find a free VT and
+     switch to it, and without one ran on no VT at all: the console went on
+     drawing into the framebuffer over the X screen. Any minor that is not a
+     numbered terminal or the controlling one resolves to vt_current(). */
+  { "tty0",    1, 0,  D_ROOT },
   { "tty1",    1, 11, D_ROOT },
   { "tty2",    1, 12, D_ROOT },
   { "tty3",    1, 13, D_ROOT },

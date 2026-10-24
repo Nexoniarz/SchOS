@@ -22,6 +22,12 @@ setopt EXTENDED_GLOB
 setopt INTERACTIVE_COMMENTS    # a # in an interactive line is a comment
 setopt NO_BEEP                 # SchOS has no audio, but it would also scroll
 unsetopt FLOW_CONTROL          # ^S/^Q are worth more as keys than as flow control
+# No PROMPT_SP. It marks output that did not end in a newline by printing a
+# `#` and then padding to $COLUMNS, trusting the terminal to wrap so the next
+# CR can erase it. The console is mirrored to the serial port, and a host
+# terminal narrower than the SchOS screen wraps the padding early: every
+# prompt came with a `#` line above it.
+unsetopt PROMPT_SP
 
 # ---------------------------------------------------------------------------
 # Keys

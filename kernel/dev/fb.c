@@ -230,6 +230,13 @@ fb_ioctl(int request, addr_t arg)
   // blanking does too, as Linux's own drivers without the hook do.
   case FBIOBLANK:
     return 0;
+
+  // A palette, on a framebuffer that is always true-colour. Linux's drivers
+  // keep the values for the console's sixteen colours and succeed; refusing
+  // made Xorg's fbdev driver log an error for every entry it loads, 256 of
+  // them at each start.
+  case FBIOPUTCMAP:
+    return 0;
   }
 
   return -ENOTTY;

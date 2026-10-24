@@ -97,6 +97,18 @@ mkdir -p "$P/etc/profile.d"
 grep -v '^export \(PATH\|HOME\|TERM\)=' "$P/etc/profile" > "$P/etc/profile.d/schos.sh"
 rm -f "$P/etc/profile"
 
+# How startx starts the X server for root: Alpine's xserverrc, plus
+# -dumbSched. Xorg reads input on a thread of its own, SchOS has no threads
+# yet, and the server crashed on its way out the first time a client
+# disconnected, in pthread_join on a thread that was never made. -dumbSched is
+# Xorg's own switch for input on the main loop. The file is root's own rather
+# than /etc/X11/xinit/xserverrc, which belongs to the xinit package.
+mkdir -p "$P/root"
+cat > "$P/root/.xserverrc" <<'XEOF'
+#!/bin/sh
+exec /usr/bin/X -nolisten tcp -dumbSched "$@"
+XEOF
+
 # Mount points and runtime directories are alpine-baselayout's; an empty
 # directory here only duplicates it.
 for d in dev proc sys run tmp srv; do
@@ -110,6 +122,9 @@ sed -i 's|^\(root:[^:]*:0:0:[^:]*:[^:]*:\)/bin/sh$|\1/bin/zsh|' /etc/passwd
 for s in /bin/zsh /bin/mksh; do
     grep -qx "$s" /etc/shells 2>/dev/null || echo "$s" >> /etc/shells
 done
+# The machine's own name, which Alpine's hosts leaves out. Without it xauth
+# cannot resolve "schos:0", and startx says "bad display name" four times.
+grep -qw schos /etc/hosts || printf '127.0.1.1\tschos\n' >> /etc/hosts
 exit 0
 EOF
 cp "$PKG/post-install" "$PKG/post-upgrade"
@@ -157,7 +172,8 @@ ROOT_PI=$ROOT sh -c '
     sed -i "s|^\(root:[^:]*:0:0:[^:]*:[^:]*:\)/bin/sh$|\1/bin/zsh|" "$ROOT_PI/etc/passwd"
     for s in /bin/zsh /bin/mksh; do
         grep -qx "$s" "$ROOT_PI/etc/shells" 2>/dev/null || echo "$s" >> "$ROOT_PI/etc/shells"
-    done'
+    done
+    grep -qw schos "$ROOT_PI/etc/hosts" || printf "127.0.1.1\tschos\n" >> "$ROOT_PI/etc/hosts"'
 
 # The repository goes in too, so the installed system can reinstall and
 # upgrade schos-base, and Alpine's are listed for everything else.

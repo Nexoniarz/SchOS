@@ -495,8 +495,11 @@ try {
             Start-Sleep -Milliseconds 150
             $t = Read-Log
             if ($null -eq $t -or $t.Length -le $Since) { continue }
-            # A prompt at the very end, with nothing typed after it.
-            if ($t.Substring($Since) -match '(?s)#[ ]?$') { return $true }
+            # A prompt at the very end, with nothing typed after it: mksh's `#`,
+            # or zsh's `»`, which root's shell has been since the root became
+            # Alpine's. zsh follows it with erase-to-end-of-line and turns
+            # bracketed paste on, so both escapes may trail the prompt.
+            if ($t.Substring($Since) -match '(?s)(#|\u00bb)(\e\[[0-9;]*m)*[ ]?(\e\[K)?(\e\[\?2004h)?$') { return $true }
         }
         return $false
     }
@@ -629,6 +632,12 @@ if ($null -eq $text) { $text = '' }
 Write-Host "==> serial transcript ($($text.Length) bytes) -> $log" -ForegroundColor Cyan
 Write-Host $text
 
+# Matched without terminal escapes. busybox's ls, which is the Alpine root's,
+# colours what it lists -- `copy.txt` arrives as ESC[1;32mcopy.txt -- and zsh
+# wraps every prompt in them, so a pattern anchored at a line start found
+# nothing in output that was perfectly right. Shown raw above, matched clean.
+$text = $text -replace '\e\[[0-9;?]*[A-Za-z]', '' -replace '\e[()][0-9A-Za-z]', '' -replace '[\x0e\x0f]', ''
+
 $script:fail = $false
 function Expect($pattern, $what) {
     if ($script:text -match $pattern) {
@@ -697,7 +706,10 @@ Expect 'schfs: mounted'       'the kernel mounted SchFS as the root filesystem'
 Expect 'init: ready'          'init came up on a SchFS root'
 Expect 'label:\s*schos'     '/proc/schfs reports the volume label'
 Expect 'root_objectid:\s*16'  '/proc/schfs reports the root object id'
-Expect 'dir\s+bin'            'the root directory really contains bin/'
+# /proc/schfs lists the first 16 entries, in the tree's order, and on the
+# Alpine root bin/ is the seventeenth: any of the top-level directories proves
+# the same thing.
+Expect '(?m)^\s*dir\s+(bin|etc|usr)\s' 'the root directory really contains bin/, etc/ or usr/'
 # / is the mounted volume, so mounting that same device again must be
 # refused. Without this a kernel that had quietly fallen back to some other
 # root would still pass everything else here.
