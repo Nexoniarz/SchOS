@@ -101,7 +101,7 @@ KERN_ACPI = $(addprefix $(BUILD)/uacpi/, \
               namespace.o notify.o opcodes.o opregion.o osi.o registers.o \
               resources.o shareable.o sleep.o stdlib.o tables.o types.o \
               uacpi.o utilities.o)
-KERN_ACPI += $(addprefix $(BUILD)/kernel/acpi/, host.o aml.o)
+KERN_ACPI += $(addprefix $(BUILD)/kernel/acpi/, host.o aml.o i2c_hid.o)
 
 # zstd's decoder, for SCFF -- the compressed live root (include/fs/scff.h).
 # Unpacked by ports/zstd into build/ports/zstd/src and compiled into the kernel

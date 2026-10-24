@@ -12,6 +12,7 @@
 #include "core/klog.h"
 #include "dev/usb.h"
 #include "dev/acpi.h"
+#include "dev/hid.h"
 #include "arch/vmap.h"
 #include "core/hwinfo.h"
 
@@ -391,6 +392,9 @@ kmain(uint64 fb_addr)
   usb_hotplug_start();
   // Where AML runs for the SCI: the power button, GPEs, notifications.
   acpi_thread_start();
+  // Laptop touchpads, on the chipset's I2C bus; found through ACPI, so after
+  // the namespace is loaded, and polled from a thread of their own.
+  i2c_hid_start();
   // The debugger's own thread, for the same reason netinit's comes after
   // sinit: kthread_create needs a usable process table. From here on Ctrl-G
   // on the console answers, with no filesystem mounted and nothing in
