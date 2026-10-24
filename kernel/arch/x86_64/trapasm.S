@@ -1,3 +1,4 @@
+#include "core/param.h"   /* KSTACKSIZE */
 # trapasm.S — kernel/user entry/exit with FS_BASE swapping for TLS
 #
 # The kernel uses __thread struct cpu *cpu and __thread struct proc *proc,
@@ -209,7 +210,13 @@ syscall_entry:
     movq    %rax, %fs:(8)          # save rax in per-CPU scratch slot
     movq    %gs:24, %rax           # proc pointer (PERCPU_PROC)
     movq    0x10(%rax), %rax       # proc->kstack (offset 16)
-    addq    $(4096-16), %rax       # point to tf->rsp slot
+    # The top of the whole stack, where allocproc() put the trapframe and
+    # where a trap from user mode lands (TSS rsp0). This was $(4096-16) from
+    # when the stack was one page, and stayed that when it became two: every
+    # syscall ran in the bottom 4 KB with the top 4 KB unused, and a deep
+    # enough read -- startx exec'ing through a SCFF chunk unpack -- ran
+    # through the canary at kstack[0].
+    addq    $(KSTACKSIZE-16), %rax # point to tf->rsp slot
     movq    %rsp, (%rax)           # save user rsp
     movq    %rax, %rsp             # switch to kernel stack
     movq    %fs:(8), %rax          # restore rax

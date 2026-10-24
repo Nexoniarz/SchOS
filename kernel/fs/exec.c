@@ -619,11 +619,11 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   myproc()->tf->rcx = entry;
   myproc()->tf->rsp = sp;
 
-  // syscall_entry saves user RSP at kstack+PGSIZE-16 (not in the trapframe).
+  // syscall_entry saves user RSP at kstack+KSTACKSIZE-16 (not in the trapframe).
   // sysretq reads RSP from that slot, so update it to the new stack pointer.
   // Without this, sysretq returns with the old parent's RSP, causing lksh to
   // start with an invalid/wrong stack pointer.
-  *(uint64*)((char*)myproc()->kstack + PGSIZE - 16) = sp;
+  *(uint64*)((char*)myproc()->kstack + KSTACKSIZE - 16) = sp;
 
   // Userspace is running now, so the splash has done its job and the display
   // becomes a terminal. Only the first exec does anything; every later one
