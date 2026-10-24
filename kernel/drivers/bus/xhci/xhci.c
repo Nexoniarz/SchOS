@@ -1059,10 +1059,9 @@ attach_device(struct xhci *x, const struct usb_dev *proto, int parent,
     goto fail;
   }
 
-  // cprintf understands %d %u %l %x %p %b %s and nothing else -- no field
-  // widths. "%04x" is not a directive to it: it prints '%' and '0' literally,
-  // consumes no argument, and every argument after it lands in the wrong
-  // place. That is what turned this line into rubbish, not the enumeration.
+  // cprintf does not pad: "%04x" prints like "%x". It used to be worse -- an
+  // unknown directive consumed no argument and every one after it landed in
+  // the wrong place, which is what once turned this line into rubbish.
   cprintf("usb: port %d%s slot %d %x:%x %s, %s speed, %d configuration%s\n",
           proto->port, proto->route ? " (via hub)" : "", slot,
           desc->idVendor, desc->idProduct,

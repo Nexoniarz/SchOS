@@ -43,8 +43,6 @@
 #include "core/param.h"
 #include "core/spinlock.h"
 #include "arch/mmu.h"
-#include "arch/memlayout.h"
-#include "arch/schboot.h"
 #include "dev/hid.h"
 #include "dev/acpi.h"
 
@@ -177,10 +175,10 @@ dw_init(struct dwi2c *c, uacpi_namespace_node *node, uint32 speed)
   c->regs = ioremap(c->phys, 0x1000);
   if(c->regs == 0)
     return -1;
-  STEP("i2c: controller registers at 0x%lx\n", c->phys);
+  STEP("i2c: controller registers at 0x%p\n", c->phys);
   type = rd(c, IC_COMP_TYPE);
   if(type != DW_COMP_TYPE){
-    cprintf("i2c: controller at 0x%lx is not DesignWare (0x%x)\n",
+    cprintf("i2c: controller at 0x%p is not DesignWare (0x%x)\n",
             c->phys, type);
     return -1;
   }
@@ -422,7 +420,7 @@ controller(const char *path, uint32 speed)
   if(dw_init(c, node, speed) < 0)
     return 0;
   nctl++;
-  cprintf("i2c: %s at 0x%lx, %s mode, FIFOs %d/%d\n", path, c->phys,
+  cprintf("i2c: %s at 0x%p, %s mode, FIFOs %d/%d\n", path, c->phys,
           c->fast ? "fast" : "standard", c->txdepth, c->rxdepth);
   return c;
 }
@@ -605,7 +603,7 @@ probe(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
     cprintf("i2c-hid: %s is neither a keyboard nor a pointer\n", d->name);
     return UACPI_ITERATION_DECISION_CONTINUE;
   }
-  cprintf("i2c-hid: %s: %04x:%04x at 0x%x, %s\n", d->name,
+  cprintf("i2c-hid: %s: %x:%x at 0x%x, %s\n", d->name,
           desc[20] | desc[21] << 8, desc[22] | desc[23] << 8, d->addr,
           d->pin ? "interrupt pin watched" : "polled");
   ndev++;
@@ -666,10 +664,6 @@ i2c_hid_start(void)
 {
   if(acpi_rsdp_phys() == 0)
     return;
-  if(*(volatile uchar *)P2V(SCHBOOT_OFF_FLAGS) & SCHBOOT_OFF_I2C_HID){
-    cprintf("i2c-hid: off, as chosen at the boot menu\n");
-    return;
-  }
   if(kthread_create(i2c_hid_thread, "i2chid") < 0)
     cprintf("i2c-hid: no thread; touchpads will not work\n");
 }
