@@ -1907,6 +1907,50 @@ proc_snapshot_pid(int pid, struct procinfo *out)
   return -1;
 }
 
+// /proc/<pid>/fd: which descriptors are open, and what one points at. The
+// ptable lock keeps the process from being reaped -- exit() closes its files
+// first -- and file_describe() holds the file steady itself.
+int
+proc_fd_mask(int pid, uint64 mask[2])
+{
+  struct proc *p;
+  int r = -1;
+
+  mask[0] = mask[1] = 0;
+  acquire(&ptable.lock);
+  for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    if (p->state == UNUSED || p->pid != pid)
+      continue;
+    for (int fd = 0; fd < NOFILE && fd < 128; fd++)
+      if (p->ofile[fd])
+        mask[fd / 64] |= 1ULL << (fd % 64);
+    r = 0;
+    break;
+  }
+  release(&ptable.lock);
+  return r;
+}
+
+int
+proc_fd_link(int pid, int fd, char *buf, int cap)
+{
+  struct proc *p;
+  int r = -1;
+
+  if (fd < 0 || fd >= NOFILE)
+    return -1;
+  acquire(&ptable.lock);
+  for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    if (p->state == UNUSED || p->pid != pid)
+      continue;
+    if (p->ofile[fd])
+      r = file_describe(p->ofile[fd], buf, cap);
+    break;
+  }
+  release(&ptable.lock);
+  return r;
+}
+
 int proc_num(void)
 {
     struct proc *p;

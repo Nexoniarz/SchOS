@@ -25,6 +25,11 @@ struct file {
   int memfd_seg;
   struct evobj *ev;
   uint64 off;
+  // What /proc/<pid>/fd shows. `ino` names the open thing (one per socket,
+  // one per pipe); `path` is the absolute path an inode was opened by, as
+  // written -- symlinks along it are not resolved. kmalloc'd, or 0.
+  uint64 ino;
+  char *path;
   struct file *fnext;   // file.c's free list, while ref is 0
 };
 

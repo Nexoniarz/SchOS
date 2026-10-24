@@ -534,6 +534,11 @@ int             inet_sendto(void *h, char *buf, int n,
                             uint addr, ushort port);
 int             inet_readable(void *h);
 int             inet_hup(void *h);
+int             inet_shutdown(void *h, int how);
+int             file_describe(struct file *f, char *buf, int cap);
+int             proc_fd_mask(int pid, uint64 mask[2]);
+int             proc_fd_link(int pid, int fd, char *buf, int cap);
+const char     *ev_kind_name(struct evobj *o);
 void            inet_close(void *h);
 
 // proc.c
@@ -552,6 +557,8 @@ int             sigsend(int pid, int sig);
 void            alarm_arm(struct proc *p, uint after, uint every);
 uint            alarm_left(struct proc *p);
 void            alarm_thread_start(void);
+void            poll_kick(void);
+int             poll_wait_tick(void);
 int             sig_default_kills(int sig);
 int             proc_exists(int);
 int             proc_num(void);

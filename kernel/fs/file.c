@@ -24,6 +24,7 @@ struct {
   struct file *free;
   struct kmem_cache *more;
   uint n;
+  uint64 serial;        // the last ino handed out
 } ftable;
 
 void
@@ -63,6 +64,8 @@ filealloc(void)
     ftable.n++;
   }
   f->ref = 1;
+  f->ino = ++ftable.serial;
+  f->path = 0;
   FSSTAT_TAKE(fsstat.file_used, fsstat.file_peak);   // 0 -> 1
   // Cleared here rather than left to the caller: every creator sets
   // readable/writable/off, but only open() sets nonblock, so a struct file
@@ -101,11 +104,15 @@ fileclose(struct file *f)
   lock_close_file(f);
   ff = *f;
   f->ref = 0;
+  f->path = 0;
   f->type = FD_NONE;
   f->fnext = ftable.free;
   ftable.free = f;
   FSSTAT_DROP(fsstat.file_used);                          // 1 -> 0
   release(&ftable.lock);
+
+  if(ff.path)
+    kmfree(ff.path);
 
   if(ff.type == FD_MEMFD)
     shm_detach(ff.memfd_seg);           // the last mapper frees the pages
@@ -127,6 +134,42 @@ fileclose(struct file *f)
     iput(ff.ip);
     end_op();
   }
+}
+
+// What /proc/<pid>/fd/N points at, in Linux's spelling: the path, or
+// "socket:[ino]", "pipe:[ino]", "anon_inode:[eventpoll]". Returns the length.
+// ftable.lock is what keeps `path` alive: fileclose() takes it from the file
+// under the lock and frees it after.
+int
+file_describe(struct file *f, char *buf, int cap)
+{
+  const char *pre = 0, *s = 0;
+  int n = 0;
+
+  acquire(&ftable.lock);
+  if(f->ref > 0){
+    switch(f->type){
+    case FD_INODE:  s = f->path; if(!s) pre = "inode:["; break;
+    case FD_SOCKET: pre = "socket:["; break;
+    case FD_PIPE:   pre = "pipe:["; break;
+    case FD_MEMFD:  s = "/memfd: (deleted)"; break;
+    case FD_EVENT:  s = ev_kind_name(f->ev); break;
+    default:        break;
+    }
+  }
+  if(pre){
+    char num[24];
+    int k = 0;
+    uint64 v = f->type == FD_INODE && f->ip ? f->ip->inum : f->ino;
+    do { num[k++] = '0' + v % 10; v /= 10; } while(v);
+    while(*pre && n < cap) buf[n++] = *pre++;
+    while(k && n < cap) buf[n++] = num[--k];
+    if(n < cap) buf[n++] = ']';
+  } else if(s){
+    while(*s && n < cap) buf[n++] = *s++;
+  }
+  release(&ftable.lock);
+  return n;
 }
 
 int

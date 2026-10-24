@@ -330,6 +330,9 @@ struct socket {
   // bidirectional connection.
   struct socket *peer;
   int   peer_closed;
+  // shutdown(SHUT_WR): this end has said all it will. The peer reads EOF but
+  // can still answer, which is what a request/response helper depends on.
+  int   wr_shut;
 
   char  data[SOCKBUF];
   uint  nread, nwrite;

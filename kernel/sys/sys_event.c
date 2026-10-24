@@ -113,19 +113,13 @@ clock_ns(int clock)
   return sec * 1000000000ULL + usec * 1000ULL;
 }
 
-// One tick, or until a signal or kill makes waiting pointless.
+// One tick, a poll_kick, or a signal or kill that makes waiting pointless:
+// poll's wait, so data arriving wakes an epoll_wait as it wakes a poll.
+// Returns 1 for a tick, 0 for a kick, -EINTR.
 static int
 ev_block(void)
 {
-  struct proc *p = myproc();
-  if (p->killed || (p->pending_signals & ~p->signal_mask))
-    return -EINTR;
-  acquire(&tickslock);
-  uint t0 = ticks;
-  while (ticks == t0 && !p->killed && !(p->pending_signals & ~p->signal_mask))
-    sleep(&ticks, &tickslock);
-  release(&tickslock);
-  return 0;
+  return poll_wait_tick();
 }
 
 static int
@@ -176,6 +170,19 @@ ev_arg(int n, int kind, struct file **pf)
   if (pf)
     *pf = f;
   return f->ev;
+}
+
+// The name Linux gives each kind in /proc/<pid>/fd.
+const char *
+ev_kind_name(struct evobj *o)
+{
+  switch (o ? o->kind : 0) {
+  case EV_EVENTFD:  return "anon_inode:[eventfd]";
+  case EV_TIMERFD:  return "anon_inode:[timerfd]";
+  case EV_SIGNALFD: return "anon_inode:[signalfd]";
+  case EV_EPOLL:    return "anon_inode:[eventpoll]";
+  }
+  return "anon_inode:[event]";
 }
 
 // Called by fileclose() for the last reference.
@@ -714,11 +721,12 @@ epoll_wait_common(int timeout_ms)
     got = ep_ready(o, buf, max);
     if (got > 0 || ticks_left == 0)
       break;
-    if (ev_block() < 0) {
+    int w = ev_block();
+    if (w < 0) {
       got = -EINTR;
       break;
     }
-    if (ticks_left > 0)
+    if (w > 0 && ticks_left > 0)
       ticks_left--;
   }
   if (got > 0 && copy_to_user(uevents, buf, got * sizeof(*buf)) < 0)

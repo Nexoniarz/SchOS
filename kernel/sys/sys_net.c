@@ -656,9 +656,8 @@ sock_name(int peer)
 SYSCALL_DEFINE(getsockname) { return sock_name(0); }
 SYSCALL_DEFINE(getpeername) { return sock_name(1); }
 
-// shutdown(2). Half-close is not modelled -- there is one buffer per
-// direction and no per-direction flag -- so SHUT_WR and SHUT_RDWR both mean
-// "the peer sees end-of-file", which is the behaviour programs depend on.
+// shutdown(2). SHUT_WR is a half-close: the peer reads EOF and can still
+// write back (see sock_shutdown).
 SYSCALL_DEFINE(sockshutdown)
 {
     struct socket *s;

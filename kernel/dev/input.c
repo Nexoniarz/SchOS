@@ -156,6 +156,7 @@ input_sync(int dev)
     return;
   input_report(dev, EV_SYN, SYN_REPORT, 0);
   wakeup(&idev[dev]);
+  poll_kick();      // Xorg polls its devices; a mouse moves at the next tick otherwise
 }
 
 int

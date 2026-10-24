@@ -574,11 +574,15 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   // first delivered signal jump to a stale address in the new image.
   // mmap_next likewise belongs to the old address space; left alone it
   // could hand out mmap ranges overlapping the new image's layout.
+  // Ignored signals stay ignored, and the mask is inherited (execve(2)):
+  // neither points into the old image. `nohup` and every program that ignores
+  // SIGPIPE before running a helper depend on it.
   memset(myproc()->vma, 0, sizeof(myproc()->vma));
-  memset(myproc()->sig_handler, 0, sizeof(myproc()->sig_handler));
+  for (int i = 0; i < 32; i++)
+    if (myproc()->sig_handler[i] != 1)
+      myproc()->sig_handler[i] = 0;
   memset(myproc()->sig_restorer, 0, sizeof(myproc()->sig_restorer));
   myproc()->fs_base          = 0;
-  myproc()->signal_mask      = 0;
   myproc()->pending_signals  = 0;
   myproc()->in_signal        = 0;
   myproc()->sigsusp_active   = 0;

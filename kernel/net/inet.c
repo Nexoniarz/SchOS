@@ -115,6 +115,7 @@ struct inet_sock {
   int    connected;
   int    conn_failed;
   int    peer_closed;        // FIN seen, or the connection died
+  int    wr_shut;            // shutdown(SHUT_WR): our FIN is sent
   int    listening;
 
   // Connections lwIP has completed but nobody has accept()ed yet.
@@ -194,6 +195,7 @@ net_wake(void)
   netwait_seq++;
   release(&netwait_lock);
   wakeup(&netwait_seq);
+  poll_kick();                 // and poll/select/epoll waiters, not at the tick
 }
 
 /* ------------------------------------------------------------------ */
@@ -958,7 +960,7 @@ inet_sendto(void *h, char *buf, int n, uint addr, ushort port)
     uint seen;
 
     lwip_sys_lock();
-    if (is->peer_closed || is->tpcb == 0) {
+    if (is->peer_closed || is->wr_shut || is->tpcb == 0) {
       lwip_sys_unlock();
       // Same contract as a pipe with no reader, which is what the AF_UNIX side
       // does: the signal first, then the error.
@@ -1003,6 +1005,32 @@ int
 inet_write(void *h, char *buf, int n)
 {
   return inet_sendto(h, buf, n, 0, 0);
+}
+
+// shutdown(2) on a TCP socket. SHUT_WR sends our FIN and the peer can keep
+// sending; SHUT_RD is local, reads see EOF. The pcb is never freed here --
+// tcp_shutdown(pcb, 1, 1) would free it -- so close() still owns it.
+int
+inet_shutdown(void *h, int how)
+{
+  struct inet_sock *is = h;
+
+  if (is->type != SOCK_STREAM)
+    return 0;
+  lwip_sys_lock();
+  if (is->tpcb == 0 || is->listening || !is->connected) {
+    lwip_sys_unlock();
+    return -ENOTCONN;
+  }
+  if ((how == SHUT_WR || how == SHUT_RDWR) && !is->wr_shut) {
+    is->wr_shut = 1;
+    tcp_shutdown(is->tpcb, 0, 1);
+  }
+  if (how == SHUT_RD || how == SHUT_RDWR)
+    is->peer_closed = 1;
+  lwip_sys_unlock();
+  net_wake();
+  return 0;
 }
 
 int
