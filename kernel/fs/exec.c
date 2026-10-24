@@ -142,6 +142,99 @@ arg_copy(struct argsrc *s, uint64 count, pml4e_t *pgdir, addr_t *at,
 
 static int do_exec(char *path, struct argsrc *av, struct argsrc *ev);
 
+// --- Dynamic linking ---------------------------------------------------------
+//
+// A dynamically linked program names an interpreter in PT_INTERP -- on musl,
+// /lib/ld-musl-x86_64.so.1, which is libc.so under another name -- and the
+// kernel's whole part in dynamic linking is to load that as well and start it
+// instead of the program. The interpreter finds the program through the
+// auxiliary vector (AT_PHDR, AT_ENTRY), maps libc and anything else it needs
+// with mmap(), relocates, and jumps to AT_ENTRY itself.
+//
+// Position-independent images -- the interpreter always, a PIE program
+// sometimes -- are ET_DYN, linked at zero and placed at a base of the
+// kernel's choosing. A PIE program goes where a fixed one would; the
+// interpreter goes at the start of the mmap area, and mmap carries on above
+// it, so the two never meet.
+#define ET_DYN       3
+#define PT_INTERP    3
+#define PT_PHDR      6
+#define PIE_BASE     0x400000UL      // where lld puts a fixed executable
+#define INTERP_BASE  0x40000000UL    // the bottom of sys_mmap's bump area
+
+// Map and read one image's PT_LOAD segments at `base`. Returns 0 and the end
+// of the highest segment, and where the program headers are once loaded (0 if
+// no segment carries them), or -1.
+//
+// Segments are mapped from where the previous one's last page ended: two
+// segments may share a page, and asking allocuvm() for it twice would map it
+// twice.
+static int
+load_image(pml4e_t *pgdir, struct inode *ip, struct elfhdr *elf, uint64 base,
+           uint64 *hi, uint64 *phdr_va)
+{
+  struct proghdr ph;
+  uint64 mapped = 0;
+
+  *hi = 0;
+  *phdr_va = 0;
+  for (int i = 0, off = elf->phoff; i < elf->phnum; i++, off += elf->phentsize) {
+    if (readi(ip, 0, (uint64)&ph, off, sizeof(ph)) != sizeof(ph))
+      return -1;
+    if (ph.type == PT_PHDR)
+      *phdr_va = base + ph.vaddr;
+    if (ph.type != ELF_PROG_LOAD)
+      continue;
+    if (ph.memsz < ph.filesz || ph.vaddr + ph.memsz < ph.vaddr)
+      return -1;
+
+    uint64 start = (base + ph.vaddr) & ~0xFFFULL;
+    uint64 end = base + ph.vaddr + ph.memsz;
+    if (start < mapped)
+      start = mapped;
+    if (start < end && allocuvm(pgdir, start, end) == 0)
+      return -1;
+    if (PGROUNDUP(end) > mapped)
+      mapped = PGROUNDUP(end);
+
+    if (loaduvm(pgdir, (char*)(base + ph.vaddr), ip, ph.off, ph.filesz) < 0)
+      return -1;
+
+    // The headers are in the file at phoff; whichever segment covers that
+    // offset is where they are in memory. PT_PHDR says so directly when the
+    // linker wrote one, and this covers the images that do not.
+    if (!*phdr_va && ph.off <= elf->phoff && elf->phoff < ph.off + ph.filesz)
+      *phdr_va = base + ph.vaddr + (elf->phoff - ph.off);
+
+    if (end > *hi)
+      *hi = end;
+  }
+  return 0;
+}
+
+// The interpreter path from PT_INTERP, or "" if there is none. -1 on a
+// malformed one.
+static int
+find_interp(struct inode *ip, struct elfhdr *elf, char *buf, int cap)
+{
+  struct proghdr ph;
+
+  buf[0] = 0;
+  for (int i = 0, off = elf->phoff; i < elf->phnum; i++, off += elf->phentsize) {
+    if (readi(ip, 0, (uint64)&ph, off, sizeof(ph)) != sizeof(ph))
+      return -1;
+    if (ph.type != PT_INTERP)
+      continue;
+    if (ph.filesz < 2 || ph.filesz > (uint64)cap)
+      return -1;
+    if (readi(ip, 0, (uint64)buf, ph.off, ph.filesz) != (int)ph.filesz)
+      return -1;
+    buf[ph.filesz - 1] = 0;
+    return 0;
+  }
+  return 0;
+}
+
 // envp may be null, which means "no environment" -- the same thing this
 // function used to do unconditionally.
 int
@@ -165,11 +258,9 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
   uint64 _t0 = rdtsc();
   fsstat.exec_calls++;
   char *s, *last;
-  int i, off;
   uint64 sz, sp;
   struct elfhdr elf;
   struct inode *ip;
-  struct proghdr ph;
   pml4e_t *pgdir, *oldpgdir;
 
   // The arguments are measured before anything is loaded, so that too many
@@ -197,8 +288,11 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
   }
   uint64 max_sz = 0;
   uint64 rand_va = 0;
+  uint64 base = 0, phdr_va = 0, interp_end = 0, interp_entry = 0;
+  char interp[128];
 
   begin_op();
+  int in_op = 1;          // the error path closes the transaction only once
 
   int err;
   if((ip = nameifollow(0, path, &err)) == 0){
@@ -220,34 +314,37 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
   if((pgdir = setupkvm()) == 0)
     goto bad;
 
-  for(i=0, off=elf.phoff; i<elf.phnum; i++, off+=elf.phentsize){
-    if(readi(ip, 0, (uint64)&ph, off, sizeof(ph)) != sizeof(ph))
-      goto bad;
-    if(ph.type != ELF_PROG_LOAD)
-      continue;
-    if(ph.memsz < ph.filesz)
-      goto bad;
-    if(ph.vaddr + ph.memsz < ph.vaddr)
-      goto bad;
-
-    uint64 start = ph.vaddr & ~0xFFF;
-    uint64 end = ph.vaddr + ph.memsz;
-    if(allocuvm(pgdir, start, end) == 0)
-      goto bad;
-
-    if(loaduvm(pgdir, (char*)ph.vaddr, ip, ph.off, ph.filesz) < 0)
-      goto bad;
-
-    if(end > max_sz)
-      max_sz = end;
-  }
+  base = elf.type == ET_DYN ? PIE_BASE : 0;
+  if (find_interp(ip, &elf, interp, sizeof(interp)) < 0)
+    goto bad;
+  if (load_image(pgdir, ip, &elf, base, &max_sz, &phdr_va) < 0)
+    goto bad;
   iunlockput(ip);
-  end_op();
   ip = 0;
+
+  // The interpreter, at the bottom of the mmap area. It must itself be
+  // position independent and must not ask for an interpreter of its own.
+  if (interp[0]) {
+    struct elfhdr ielf;
+    uint64 ihdr;
+    if ((ip = nameifollow(0, interp, &err)) == 0)
+      goto bad;
+    ilock(ip);
+    if (readi(ip, 0, (uint64)&ielf, 0, sizeof(ielf)) != sizeof(ielf) ||
+        ielf.magic != ELF_MAGIC || ielf.type != ET_DYN)
+      goto bad;
+    if (load_image(pgdir, ip, &ielf, INTERP_BASE, &interp_end, &ihdr) < 0)
+      goto bad;
+    interp_entry = INTERP_BASE + ielf.entry;
+    iunlockput(ip);
+    ip = 0;
+  }
+  end_op();
+  in_op = 0;
 
   // The stack: 63 pages plus a guard, as always, and on top of that room for
   // the arguments, the pointer table and AT_RANDOM.
-  uint64 nslots = 1 + argc + 1 + envc + 1 + 20;
+  uint64 nslots = 1 + argc + 1 + envc + 1 + 32;
   uint64 argpages = (strbytes + nslots * 8 + 64 + PGSIZE - 1) / PGSIZE;
   uint64 stackpages = 64 + argpages;
   sz = PGROUNDUP(max_sz);
@@ -299,6 +396,18 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
     for (int k = 0; k < (int)NELEM(fixed); k++)
       if (tbl_put(&t, fixed[k]) < 0)
         goto bad;
+    // Where the program is, for the dynamic linker -- and for a static musl
+    // program too, which finds its TLS template through AT_PHDR.
+    uint64 where[] = {
+      3, phdr_va,                   // AT_PHDR
+      4, sizeof(struct proghdr),    // AT_PHENT
+      5, elf.phnum,                 // AT_PHNUM
+      7, interp[0] ? INTERP_BASE : 0, // AT_BASE: the interpreter's load address
+      9, base + elf.entry,          // AT_ENTRY: the program's, not the interpreter's
+    };
+    for (int k = 0; k < (int)NELEM(where); k++)
+      if (tbl_put(&t, where[k]) < 0)
+        goto bad;
     if (tbl_put(&t, 25) < 0 || tbl_put(&t, rand_va) < 0 ||   // AT_RANDOM
         tbl_put(&t, 0) < 0 || tbl_put(&t, 0) < 0 ||          // AT_NULL
         tbl_flush(&t) < 0)
@@ -321,7 +430,7 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
 
   // Auto-select syscall ABI: musl binaries have entry >= 0x100000;
   // SchOS-native binaries (init) are linked at 0x4000.
-  if (elf.entry >= LINUX_ABI_ENTRY_THRESHOLD) {
+  if (base + elf.entry >= LINUX_ABI_ENTRY_THRESHOLD) {
     myproc()->syscall_map = linux_syscall_map;
     myproc()->map_size    = linux_syscall_map_size;
   } else {
@@ -358,6 +467,17 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
   myproc()->sigsusp_active   = 0;
   myproc()->mmap_next        = 0;
 
+  // The interpreter is ordinary memory to everything after this: fork copies
+  // it, exit frees it. mmap carries on above it.
+  if (interp[0]) {
+    myproc()->vma[0].addr    = INTERP_BASE;
+    myproc()->vma[0].length  = PGROUNDUP(interp_end);
+    myproc()->vma[0].used    = 1;
+    myproc()->vma[0].no_free = 0;
+    myproc()->vma[0].shmid   = -1;
+    myproc()->mmap_next      = INTERP_BASE + PGROUNDUP(interp_end);
+  }
+
   myproc()->tf->rax = 0;
   myproc()->tf->rbx = 0;
   myproc()->tf->rdx = 0;
@@ -373,8 +493,9 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
 
   myproc()->tf->rdi = argc;
   myproc()->tf->rsi = sp + 8;
-  myproc()->tf->rip = elf.entry;
-  myproc()->tf->rcx = elf.entry;
+  uint64 entry = interp[0] ? interp_entry : base + elf.entry;
+  myproc()->tf->rip = entry;
+  myproc()->tf->rcx = entry;
   myproc()->tf->rsp = sp;
 
   // syscall_entry saves user RSP at kstack+PGSIZE-16 (not in the trapframe).
@@ -404,9 +525,9 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
   kfree(bounce);
   if(pgdir)
     freevm(pgdir);
-  if(ip){
+  if(ip)
     iunlockput(ip);
+  if(in_op)
     end_op();
-  }
   return -1;
 }

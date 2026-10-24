@@ -31,11 +31,22 @@ $(SRCDIR)/.patched: patches/0001-schos-tls.patch | $(SRCDIR)
 	cd $(SRCDIR) && patch -p1 < $(CURDIR)/patches/0001-schos-tls.patch
 	touch $@
 
-$(BUILDDIR)/config.mak: $(SRCDIR)/.patched
+# Shared as well as static: libc.so is also the dynamic linker, and it is
+# what a dynamically linked program names as its interpreter. Every port
+# still links -static on purpose; this only makes the other kind possible.
+#
+# --syslibdir into the prefix, not the default /lib: `make install` puts a
+# symlink to the loader there, and the default is the *host's* /lib. The copy
+# the OS ships is placed by the sysroot rule below.
+#
+# Reconfigured when this file changes, so a tree configured before shared
+# libraries were turned on does not quietly stay static-only.
+$(BUILDDIR)/config.mak: $(SRCDIR)/.patched Makefile
+	rm -rf $(BUILDDIR)
 	mkdir -p $(BUILDDIR)
 	cd $(BUILDDIR) && $(SRCDIR)/configure \
 		--prefix=$(PREFIX) \
-		--disable-shared \
+		--syslibdir=$(PREFIX)/lib \
 		CC=$(CC) \
 		CFLAGS="-D__SCHOS__ -fno-stack-protector"
 
@@ -45,7 +56,14 @@ $(BUILDDIR)/lib/libc.a: $(BUILDDIR)/config.mak
 $(PREFIX)/lib/libc.a: $(BUILDDIR)/lib/libc.a
 	$(MAKE) -C $(BUILDDIR) install
 
-install: $(PREFIX)/lib/libc.a
+# The dynamic linker, under the name every dynamically linked x86_64 musl
+# program asks for. A copy rather than the prefix's symlink: that one points
+# at a path on the build host.
+$(SYSROOT)/lib/ld-musl-x86_64.so.1: $(PREFIX)/lib/libc.a
+	mkdir -p $(SYSROOT)/lib
+	cp $(PREFIX)/lib/libc.so $@
+
+install: $(PREFIX)/lib/libc.a $(SYSROOT)/lib/ld-musl-x86_64.so.1
 
 clean:
 	rm -rf $(PORTDIR)
