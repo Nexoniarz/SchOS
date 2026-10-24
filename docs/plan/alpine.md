@@ -38,9 +38,11 @@ only what is its own (see `tools/posix/mkaroot.sh`):
 
 ## Building
 
-    make aroot          build/aroot.img: the root, as a SchFS volume
-    make qemu-aroot     boot it
+    make qemu           boots build/schfs.img, the root as a 1 GB SchFS disk
+    make iso            the same root as the live system's 96 MB ramdisk
     make alpine-lock    re-resolve world against Alpine (needs the network)
+
+It is the only root. sysroot/ is what schos-base is packaged from.
 
 Only `alpine-lock` asks Alpine what is current. A normal build installs
 exactly what `world.lock` names: files in `dist/alpine/`, fetched once and
@@ -66,8 +68,10 @@ All of it found by running apk:
 
 ## Next
 
-- The live ISO and USB stick are still the ramdisk root. They need the apk
-  root on the stick itself, or an installer that writes it to a disk.
+- The live ISO runs the apk root from RAM: `apk add` works, into 59 MB, and
+  is gone at reboot. Keeping packages needs an installer that writes the root
+  to a SATA or NVMe disk, and a kernel that finds its root there by the
+  SchFS GPT type rather than as IDE disk 1.
 - Xorg from apk (`xorg-server xf86-video-fbdev xf86-input-evdev`) instead of
   the hand port in [xorg.md](xorg.md). The packages install; running them is
   the next test.
