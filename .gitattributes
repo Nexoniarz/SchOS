@@ -27,3 +27,11 @@
 *.webp    binary
 *.pdf     binary
 *.wasm    binary
+
+# The language bar on the repository page (Forgejo, GitHub) counts what
+# linguist counts. Data tables are generated, not written, and Niveus is
+# another project's design system carried for the website; neither is SchOS
+# code. tools/python/stats.py leaves out the same files.
+include/gfx/font.h          linguist-generated
+include/gfx/logo.h          linguist-generated
+docs/Website/niveus/**      linguist-vendored

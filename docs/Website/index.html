@@ -301,8 +301,8 @@
       </div>
       <div class="nv-card__body nv-text-secondary">
         Four-level paging, multiple cores, preemptive scheduling, a calibrated
-        LAPIC timer, real signal delivery and job control. 207 syscalls on
-        Linux numbering.
+        LAPIC timer, real signal delivery and job control. Close to two
+        hundred syscalls on Linux numbering.
       </div>
     </article>
 
@@ -545,20 +545,46 @@
     <h2 class="nv-heading">Measured, not marketed</h2>
   </div>
 
+  <!-- stats:begin -->
   <dl class="nv-stat-group">
     <div class="nv-stat">
-      <dt class="nv-stat__label">lines in <code class="nv-code">kernel/</code> and <code class="nv-code">include/</code></dt>
-      <dd class="nv-stat__value">46,961</dd>
+      <dt class="nv-stat__label">lines of code in <code class="nv-code">kernel/</code> and <code class="nv-code">include/</code></dt>
+      <dd class="nv-stat__value">45,207</dd>
+    </div>
+    <div class="nv-stat">
+      <dt class="nv-stat__label">lines of comments alongside them</dt>
+      <dd class="nv-stat__value">16,111</dd>
+    </div>
+    <div class="nv-stat">
+      <dt class="nv-stat__label">first-party lines in all</dt>
+      <dd class="nv-stat__value">61,367</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">syscalls, Linux numbering</dt>
-      <dd class="nv-stat__value">207</dd>
+      <dd class="nv-stat__value">184</dd>
+    </div>
+    <div class="nv-stat">
+      <dt class="nv-stat__label">drivers in the kernel</dt>
+      <dd class="nv-stat__value">15</dd>
+    </div>
+    <div class="nv-stat">
+      <dt class="nv-stat__label">Alpine packages in the live root</dt>
+      <dd class="nv-stat__value">88</dd>
+    </div>
+    <div class="nv-stat">
+      <dt class="nv-stat__label">commits</dt>
+      <dd class="nv-stat__value">253</dd>
+    </div>
+    <div class="nv-stat">
+      <dt class="nv-stat__label">days since the first one</dt>
+      <dd class="nv-stat__value">76</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">patches carried against fastfetch</dt>
       <dd class="nv-stat__value">0</dd>
     </div>
   </dl>
+  <!-- stats:end -->
 </section>
 
 <!-- ======================================================================
