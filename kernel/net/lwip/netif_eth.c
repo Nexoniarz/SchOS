@@ -110,6 +110,11 @@ net_eth_attach(struct device *dev)
 
     if (nifs >= NETIF_MAX || dev == 0)
         return -1;
+    // Once only: a device that appears while netd is starting can be offered
+    // both by netd's boot-time walk and by net_attach_late.
+    for (int i = 0; i < nifs; i++)
+        if (ifs[i].used && ifs[i].dev == dev)
+            return -1;
 
     struct eth_if *e = &ifs[nifs];
     e->dev  = dev;

@@ -194,8 +194,16 @@ net_attach_late(struct device *d)
 {
     int idx;
 
-    if (!net_ready)
-        return -1;              // netinit() has not run; it will pick this up
+    // No stack yet. Either netinit() is still to run, or it ran on a machine
+    // with no network device and left the stack off -- which is every boot
+    // now that the laptop's RTL8168 is driven by a process (LDLS) that only
+    // appears later. Start it: net_thread's first act is to attach every
+    // network device there is, and that now includes this one.
+    if (!net_ready) {
+        if (!net_started)
+            netinit();
+        return net_started ? 0 : -1;
+    }
 
     lwip_sys_lock();
     idx = net_eth_attach(d);

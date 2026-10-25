@@ -220,8 +220,12 @@ kpi_register_netdev(void *dev)
   c.pad[0] = c.pad[1] = 0;
   c.name[0] = 'l'; c.name[1] = 'd'; c.name[2] = 'l'; c.name[3] = 's';
 
-  if (ioctl(kpi.netfd, NETUSERIOC_CREATE, &c) < 0) {
-    kpi_log("kpi: /dev/netdev is already somebody else's\n");
+  int r = ioctl(kpi.netfd, NETUSERIOC_CREATE, &c);
+  if (r < 0) {
+    // -16 EBUSY is another process; anything else is the kernel refusing.
+    kpi_log(r == -16 ? "kpi: /dev/netdev is already somebody else's\n"
+                     : "kpi: the kernel would not take the interface, error ");
+    if (r != -16) { kpi_lognum(r); kpi_log("\n"); }
     close(kpi.netfd);
     kpi.netfd = -1;
     return -1;
