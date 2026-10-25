@@ -112,6 +112,16 @@ struct vt {
   int  esc_parm[VT_MAXPARM];
   int  esc_nparm;
   int  esc_private;
+  int  esc_qmark;                   // the marker was '?': a DEC private mode
+
+  // The text cursor, a steady block. Drawn by painting its cell inverted over
+  // the grid, so the grid never holds it: curs_drawn says whether the screen
+  // currently does, and where, because erasing it means repainting that cell
+  // from the grid -- after the byte that moves the cursor has been consumed.
+  // DECTCEM (ESC [ ? 25 l) hides it; curses programs do before drawing.
+  int  curs_hidden;
+  int  curs_drawn;
+  int  curs_x, curs_y;
 
   // UTF-8 decoder.
   uint32 u8_cp;

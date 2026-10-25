@@ -136,10 +136,19 @@ kpi_memcpy_toio(void *dst, const void *s, unsigned long n)
 // they detect an overflow. Reaching it means the driver found a bug in itself,
 // and the honest thing is to say so rather than return.
 void
-kpi_fortify_panic(void)
+kpi_fortify_panic(unsigned int reason, unsigned long avail, unsigned long size)
 {
   kpi_log("kpi: the driver called __fortify_panic -- it detected an "
           "overflow in itself\n");
+  // Which check, how much it thought it had, how much it wanted, and where
+  // from -- the address is in the driver's own text, so subtract the load
+  // address logged for it and look the offset up with nm. This took a
+  // hardware round trip to find the last time it said nothing.
+  kpi_log("  reason "); kpi_lognum(reason);
+  kpi_log(", available "); kpi_lognum((long long)avail);
+  kpi_log(", wanted "); kpi_lognum((long long)size);
+  kpi_log(", from 0x"); kpi_loghex((unsigned long)__builtin_return_address(0), 16);
+  kpi_log("\n");
   for (;;)
     ;
 }

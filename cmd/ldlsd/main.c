@@ -472,6 +472,9 @@ kpi_layout_from_btf(struct btf *b)
     GET(nd,  "dev_addr",       kpi_l.nd_dev_addr);
     GET(nd,  "perm_addr",      kpi_l.nd_perm_addr);
     GET(nd,  "addr_len",       kpi_l.nd_addr_len);
+    // Optional: older kernels do not have it, and 0 is how that is said.
+    if (btf_member_off(b, nd, "priv_len", &off, &size) == 0)
+        kpi_l.nd_priv_len = off;
     GET(nd,  "mc",             kpi_l.nd_mc);
     GET(nd,  "uc",             kpi_l.nd_uc);
     GET(nd,  "_tx",            kpi_l.nd_tx);

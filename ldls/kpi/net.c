@@ -79,6 +79,15 @@ kpi_alloc_etherdev_mqs(int priv, unsigned int txqs, unsigned int rxqs)
     kpi_log("kpi: no net_device.dev_addr offset -- the driver will fault\n");
   }
 
+  // How big the private area is, which a driver's own bounds checks read:
+  // netdev_priv() is `dev->priv`, a flexible array counted by `priv_len`, so
+  // fortify sees the area as exactly that long. Zero, as left by mmap, made
+  // r8169's memset of its descriptor-ring bookkeeping -- tp->tx_skb, 4K at
+  // offset 0xa48 -- look like writing past the end of nothing, and it called
+  // __fortify_panic in rtl_open.
+  if (kpi_l.nd_priv_len)
+    *(unsigned int *)((unsigned char *)p + kpi_l.nd_priv_len) = (unsigned int)priv;
+
   // The address lists have to be *empty*, not zeroed.
   //
   // A Linux list_head is empty when it points at itself; zeroed means a null

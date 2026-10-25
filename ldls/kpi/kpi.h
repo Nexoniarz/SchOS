@@ -83,6 +83,7 @@ extern struct kpi_ctx kpi;
 struct kpi_layout {
   unsigned int nd_netdev_ops;
   unsigned int nd_dev_addr, nd_perm_addr, nd_addr_len;
+  unsigned int nd_priv_len;       // 0 when this kernel has none (before 6.17)
   unsigned int nd_mc, nd_uc;
   unsigned int nd_tx, nd_num_tx, nd_real_num_tx;
   unsigned int nq_size, nq_dev;

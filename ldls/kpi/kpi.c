@@ -591,7 +591,7 @@ extern unsigned long kpi_strnlen(const char *s, unsigned long max);
 extern long  kpi_sized_strscpy(char *d, const char *s, unsigned long n);
 extern void  kpi_memcpy_fromio(void *d, const void *s, unsigned long n);
 extern void  kpi_memcpy_toio(void *d, const void *s, unsigned long n);
-extern void  kpi_fortify_panic(void);
+extern void  kpi_fortify_panic(unsigned int, unsigned long, unsigned long);
 
 const struct kpi_sym kpi_table[] = {
   // PCI
