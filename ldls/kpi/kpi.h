@@ -152,6 +152,9 @@ unsigned long kpi_jiffies_now(void);
 // Output. The KPI is inside a process with no libc, and every implementation
 // wants to be able to say what it did.
 void kpi_log(const char *s);
+// Says "module+0xoffset" for an address in a loaded module; set by the host.
+extern void (*kpi_where)(unsigned long addr);
+
 void kpi_lognum(long long v);
 void kpi_loghex(unsigned long long v, int digits);
 

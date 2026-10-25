@@ -326,6 +326,33 @@ find_symbol(struct ko *k, const char *want)
     return 0;
 }
 
+// "r8169: rtl_open.cold+0x4f" for an address in a loaded module, so that a
+// photograph of the screen is enough to find the line. Modules are named by
+// the file they were loaded from, with the directory and ".ko" dropped.
+static const char *g_modname[MAXMOD];
+
+static void
+where(unsigned long addr)
+{
+    for (int m = 0; m < g_nmods; m++) {
+        struct ko *k = g_mods[m];
+        for (int i = 0; i < k->nsym; i++) {
+            const struct ko_sym *s = &k->sym[i];
+            if (s->st_shndx == KO_SHN_UNDEF || s->st_shndx >= (unsigned short)k->nsh ||
+                !k->sec[s->st_shndx].alloc || s->st_size == 0 || (s->st_info & 0xf) != 2)
+                continue;
+            unsigned long long a = k->sec[s->st_shndx].addr + s->st_value;
+            if (addr >= a && addr < a + s->st_size) {
+                puts_(g_modname[m]); puts_(": ");
+                puts_(k->str + s->st_name); puts_("+");
+                puthex(addr - a);
+                return;
+            }
+        }
+    }
+    puthex(addr);
+}
+
 // --- reading and writing a struct at an offset BTF gave us --------------------
 
 static unsigned int
@@ -1009,8 +1036,14 @@ load_module(const char *path)
     puts_("\n");
 
     entry = find_symbol(k, "init_module");
-    if (g_nmods < MAXMOD)
+    if (g_nmods < MAXMOD) {
+        const char *b = path, *q;
+        for (q = path; *q; q++)
+            if (*q == '/') b = q + 1;
+        g_modname[g_nmods] = b;
         g_mods[g_nmods++] = k;
+        kpi_where = where;
+    }
     if (!entry) { puts_("  no init_module -- nothing to call\n"); return; }
 
     puts_("\n  calling init_module\n\n");
