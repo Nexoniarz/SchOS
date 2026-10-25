@@ -47,6 +47,14 @@ poll_kick(void)
     wakeup(&ticks);
 }
 
+// How many kicks there have been. epoll's edge-triggered mode compares it:
+// see ep_ready().
+uint
+poll_generation(void)
+{
+    return __atomic_load_n(&poll_seq, __ATOMIC_ACQUIRE);
+}
+
 // Sleep one timer tick, or until a poll_kick, or until killed/signaled.
 // Returns 1 if a tick went by, 0 if it was a kick -- which must not count
 // against a timeout, or a timed poll on a busy network would end early --

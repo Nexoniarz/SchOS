@@ -735,6 +735,7 @@ int             net_detach(struct device *);
 int             net_attach_late(struct device *);
 int             net_eth_poll(void);
 void            net_eth_link_check(void);
+uint            poll_generation(void);
 int             net_eth_count(void);
 void            net_eth_counts(int i, uint64 *rx, uint64 *tx);
 struct netif   *net_eth_netif(int i);

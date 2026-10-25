@@ -82,6 +82,7 @@ struct epitem {
   struct file *f;      // checked against the table, never dereferenced alone
   uint32       events;
   uint64       data;
+  uint         seq;         // EPOLLET: poll_generation() when last reported
   int          was_ready;   // for EPOLLET: report on becoming ready, not on being
   int          disabled;    // EPOLLONESHOT fired, until EPOLL_CTL_MOD
 };
@@ -649,7 +650,8 @@ sys_epoll_ctl(void)
   case EPOLL_CTL_ADD:
     if (i >= 0)                { r = -EEXIST; break; }
     if (o->ep.n == EP_MAX)     { r = -ENOSPC; break; }
-    o->ep.items[o->ep.n++] = (struct epitem){ fd, tf, ev.events, ev.data, 0, 0 };
+    o->ep.items[o->ep.n++] = (struct epitem){ .fd = fd, .f = tf, .events = ev.events,
+                                             .data = ev.data };
     break;
   case EPOLL_CTL_MOD:
     if (i < 0)                 { r = -ENOENT; break; }
@@ -676,6 +678,9 @@ static int
 ep_ready(struct evobj *o, struct epoll_event *out, int max)
 {
   int got = 0;
+  // Taken before any descriptor is looked at, so a kick that lands during the
+  // scan is newer than what is recorded and is reported next time.
+  uint gen = poll_generation();
 
   acquiresleep(&o->lock);
   for (int i = 0; i < o->ep.n && got < max; ) {
@@ -699,12 +704,21 @@ ep_ready(struct evobj *o, struct epoll_event *out, int max)
       it->was_ready = 0;
       continue;
     }
-    if ((it->events & EPOLLET) && it->was_ready)
+    // Edge-triggered: an edge is new data, not only a not-ready-to-ready
+    // change. A descriptor still ready since it was last reported is
+    // reported again if anything has signalled since -- possibly spuriously,
+    // which EPOLLET allows; never missed, which it does not. Xorg watches its
+    // clients this way. Waiting for a not-ready scan in between lost the
+    // edge whenever X read part of a client's requests and more arrived
+    // before it looked again: on one CPU that almost never happened, on
+    // several it hung the desktop -- X waiting on the client, the client on X.
+    if ((it->events & EPOLLET) && it->was_ready && it->seq == gen)
       continue;
     if (out) {
       out[got].events = (uint32)rev;
       out[got].data   = it->data;
       it->was_ready = 1;
+      it->seq = gen;
       if (it->events & EPOLLONESHOT)
         it->disabled = 1;
     }
