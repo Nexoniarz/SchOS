@@ -10,6 +10,7 @@
 #include "uapi/posix.h"
 #include "uapi/errno.h"
 #include "core/kmem.h"
+#include "dev/pty.h"
 
 extern struct devsw devsw[];
 
@@ -421,6 +422,10 @@ file_poll(struct file *f, int events)
         rev |= POLLOUT;
       return rev;
     }
+
+    if(f->ip && f->ip->type == T_DEV &&
+       (f->ip->major == PTM_MAJOR || f->ip->major == PTS_MAJOR))
+      return pty_poll(f->ip, events, f->readable, f->writable);
 
     if(f->ip && f->ip->type == T_DEV && f->ip->major == CONSOLE){
       int rev = 0;

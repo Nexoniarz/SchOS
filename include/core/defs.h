@@ -61,6 +61,10 @@ int             pciuser_mmio_ok(uint64 phys, uint64 len);
 void            pciuser_release_all(struct proc*);
 int             pciuser_owner_pid(int idx);
 int             proc_reincarnate(int status);
+void            proc_cputime(uint64 *user, uint64 *sys);
+// kernel/dev/procfs.c: /proc/strace
+int             strace_wanted(const char *name);
+int             proc_write_strace(int user_src, uint64 src, uint n);
 void            proc_kill_init(void);
 extern uint     init_generation;
 void            cprintf(char*, ...);
@@ -512,6 +516,7 @@ int             socksendto(struct socket*, char *buf, int n,
 int             sockbind_in(struct socket*, uint addr, ushort port);
 int             sockconnect_in(struct socket*, uint addr, ushort port);
 int             sock_domain(struct socket*);
+int             sock_peercred(struct socket*, int*, uint*, uint*);
 // Socket options. The syscall layer does the user-memory marshalling and these
 // do the work, because struct socket's fields live in kernel/net/unix.c and the
 // syscall layer deliberately cannot see them.

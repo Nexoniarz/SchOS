@@ -130,6 +130,10 @@ struct inode {
   uint64 size;
 
   uint rwmode;
+  // POSIX permission bits from a filesystem that keeps them, or 0 for one
+  // that does not, in which case stat makes some up from the type. Bit 18 set
+  // alone means a mode of 0000, which chmod can ask for.
+  uint mode;
   uint supermode;
   uint showmode;
   uint atime;

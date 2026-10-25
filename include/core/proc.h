@@ -174,6 +174,7 @@ struct procinfo {
   uint64 nvcsw, nivcsw;     // voluntary / involuntary context switches
   char   name[16];
   char   exe[64];           // full path, for /proc/<pid>/exe
+  int    kthread;           // a kernel thread, not a program
 };
 
 struct proc {
@@ -321,6 +322,14 @@ struct proc {
   // chroot(2): where an absolute path starts, and where ".." stops. 0 is the
   // system's root. Inherited across fork, held as a reference like cwd.
   struct inode *root;
+
+  // Syscall tracing: every call and its result go to the log. Set by exec
+  // when the program's name is the one written to /proc/strace, and kept
+  // across fork so that what a traced program starts is traced too.
+  int strace;
+
+  // umask(2). Inherited across fork; 022 for the first process.
+  uint umask;
 };
 #define FD_CLOEXEC 1
 

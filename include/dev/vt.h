@@ -82,7 +82,7 @@ struct vtcell {
 // Escape parser states. E_OSC and E_OSC_ESC exist for hyperlinks: a terminal
 // that does not follow OSC 8 must still consume it, or the URL is printed as
 // text. See the comment in kernel/core/console.c that this came from.
-enum { VE_NORMAL, VE_ESC, VE_CSI, VE_OSC, VE_OSC_ESC };
+enum { VE_NORMAL, VE_ESC, VE_CSI, VE_OSC, VE_OSC_ESC, VE_CHARSET };
 
 struct vt {
   int  index;                       // 0-based; /dev/tty<index+1>
@@ -98,6 +98,10 @@ struct vt {
   // CR, LF, backspace, an escape sequence -- clears it.
   int  wrap_pending;
   int  saved_cx, saved_cy;          // DECSC/DECRC
+  // The scrolling region, DECSTBM: rows scroll_top..scroll_bot inclusive.
+  // scroll_bot 0 means unset, the whole screen -- which keeps a grid resized
+  // underneath it from holding a stale bottom.
+  int  scroll_top, scroll_bot;
 
   uint8 fg, bg;                     // current SGR colours
   int   bold;

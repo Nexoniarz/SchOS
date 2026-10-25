@@ -535,6 +535,8 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
     if(*s == '/')
       last = s+1;
   safestrcpy(myproc()->name, last, sizeof(myproc()->name));
+  if (strace_wanted(myproc()->name))
+    myproc()->strace = 1;
   safestrcpy(myproc()->exe, path, sizeof(myproc()->exe));
 
   for(int i = 0; i < NOFILE; i++){

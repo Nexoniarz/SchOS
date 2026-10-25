@@ -624,8 +624,10 @@ ilock(struct inode *ip)
 
   acquiresleep(&ip->lock);
 
-  if (ip->valid == 0)
+  if (ip->valid == 0) {
+    ip->mode = 0;
     ip->ops->iload(ip);
+  }
 }
 
 void

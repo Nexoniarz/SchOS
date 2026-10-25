@@ -100,6 +100,7 @@ schfs_vfs_iload(struct inode *ip)
   ip->nlink     = in.nlink > 0x7fffffffu ? 0x7fffffff : (int)in.nlink;
   ip->size      = in.size;
   ip->rwmode    = RW;
+  ip->mode      = in.mode & 07777;   // 0 on disk: never recorded
   ip->supermode = 0;
   ip->showmode  = 1;
   ip->atime     = (uint)in.atime;
@@ -134,6 +135,8 @@ schfs_vfs_istore(struct inode *ip)
     in.mode = ip->type == T_DIR ? 0755 : 0644;
   }
 
+  if (ip->mode)
+    in.mode = ip->mode & 07777;
   in.type       = type_from_vfs(ip->type);
   in.rdev_major = (uint16_t)ip->major;
   in.rdev_minor = (uint16_t)ip->minor;

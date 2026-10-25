@@ -26,3 +26,24 @@ xinit
 windowmaker
 xterm
 font-dejavu
+# Stress: terminal programs that draw, multiplex and poll. htop and btop read
+# /proc hard; tmux wants ptys, sockets and signals; mc does everything at once.
+htop
+btop
+tmux
+mc
+ncdu
+fastfetch
+# Games. In the terminal: nethack, the BSD set, and two toys. On X: lbreakout2
+# (SDL 1.2) and the classic X clients.
+nethack
+bsd-games
+cmatrix
+sl
+lbreakout2
+xeyes
+xclock
+xcalc
+# A browser: NetSurf, on GTK 3 -- glib's threads, cairo, pango, TLS. The step
+# before WebKit (epiphany), which is `apk add` away.
+netsurf

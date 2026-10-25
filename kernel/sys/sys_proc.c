@@ -272,7 +272,14 @@ sys_setgid(void)
     return 0;
 }
 
-addr_t sys_umask(void)   { return 022; }
+addr_t sys_umask(void)
+{
+    int mask;
+    argint(0, &mask);
+    uint old = myproc()->umask;
+    myproc()->umask = (uint)mask & 0777;
+    return old;
+}
 
 addr_t
 sys_setreuid(void)

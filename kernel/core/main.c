@@ -39,6 +39,7 @@ int boot_debug;
 // the VBE info block, not 0x7000 (startothers() below uses that address for
 // the AP boot trampoline).
 #include "arch/schboot.h"
+#include "dev/pty.h"
 
 // Bootstrap processor starts running C code here.
 // Allocate a real stack and switch to it, first
@@ -269,6 +270,7 @@ kmain(uint64 fb_addr)
   // Before the keyboard and mouse, which start producing events the moment
   // their handlers are registered.
   inputinit();
+  pty_init();
   if (boot_verbose) cprintf("verbose boot: inputinit done\n");
   // Before consoleinit, because the console writes to a terminal and there
   // has to be one. vt_init reads the framebuffer geometry, so it also has to

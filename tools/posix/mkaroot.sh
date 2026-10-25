@@ -234,6 +234,12 @@ ROOT_PI=$ROOT sh -c '
     done
     grep -qw schos "$ROOT_PI/etc/hosts" || printf "127.0.1.1\tschos\n" >> "$ROOT_PI/etc/hosts"'
 
+# The shared scratch directories, world-writable and sticky as baselayout
+# means them. apk running as an ordinary user on the build host lands them as
+# 0755, and with the kernel reporting real modes that is what tmux and every
+# other program checking /tmp would see.
+chmod 1777 "$ROOT/tmp" "$ROOT/var/tmp"
+
 # The repository goes in too, so the installed system can reinstall and
 # upgrade schos-base, and Alpine's are listed for everything else.
 mkdir -p "$ROOT/var/lib/schos"

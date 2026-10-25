@@ -7,6 +7,7 @@
 #include "fs/file.h"
 #include "arch/x86.h"
 #include "uapi/errno.h"
+#include "dev/pty.h"
 
 extern int consoleread(struct inode*, uint64, char*, int);
 extern int consolewrite(struct inode*, uint64, char*, int);
@@ -216,4 +217,10 @@ struct devsw devsw[] = {
   // The close hook plays out what is still queued: a program that writes a
   // sound and exits expects to hear the end of it.
   [12] = { dspread,   dspwrite,   0, dspclose },
+  // Pseudo-terminals, kernel/dev/pty.c. /dev/ptmx (13) is never read or
+  // written: open() swaps it for a new master (14) before it gets the chance.
+  // The slaves (15) are /dev/pts/N.
+  [PTMX_MAJOR] = { 0, 0 },
+  [PTM_MAJOR]  = { ptm_read, ptm_write, ptm_ready, ptm_close, ptm_open },
+  [PTS_MAJOR]  = { pts_read, pts_write, pts_ready, pts_close, pts_open },
 };

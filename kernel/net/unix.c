@@ -125,6 +125,11 @@ alloc_locked(int type)
       s->ref   = 1;
       s->type  = type;
       s->state = SS_UNBOUND;
+      if(myproc()){
+        s->cred_pid = myproc()->pid;
+        s->cred_uid = myproc()->euid;
+        s->cred_gid = myproc()->egid;
+      }
       return s;
     }
   }
@@ -852,6 +857,9 @@ sockconnect(struct socket *s, uint dev, uint64 ino)
 
   peer->peer  = s;
   peer->state = SS_CONNECTED;
+  peer->cred_pid = srv->cred_pid;
+  peer->cred_uid = srv->cred_uid;
+  peer->cred_gid = srv->cred_gid;
   s->peer     = peer;
   s->state    = SS_CONNECTED;
 
@@ -1015,4 +1023,22 @@ socksendto(struct socket *s, char *buf, int n, uint addr, ushort port)
   if(addr)
     return -EAFNOSUPPORT;      // an AF_INET destination on an AF_UNIX socket
   return sockwrite(s, buf, n);
+}
+
+// SO_PEERCRED: the credentials recorded for the far end of a connected Unix
+// socket. -1 if there is no far end.
+int
+sock_peercred(struct socket *s, int *pid, uint *uid, uint *gid)
+{
+  int r = -1;
+
+  acquire(&stab.lock);
+  if(s->domain != AF_INET && s->peer){
+    *pid = s->peer->cred_pid;
+    *uid = s->peer->cred_uid;
+    *gid = s->peer->cred_gid;
+    r = 0;
+  }
+  release(&stab.lock);
+  return r;
 }

@@ -355,6 +355,12 @@ struct socket {
   // the only side that can say when they have been delivered.
   struct scm_fds scm[NSCM];
   int            nscm;
+
+  // Who is at this end, for SO_PEERCRED on the other: the process that made
+  // the socket, or for the server's end of a connection, the one that made
+  // the listener -- which is what Linux records too.
+  int   cred_pid;
+  uint  cred_uid, cred_gid;
 };
 
 #endif
