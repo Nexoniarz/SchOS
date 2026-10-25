@@ -147,6 +147,23 @@ fbclose(struct inode *ip)
 // the largest struct here -- fb_fix_screeninfo is half the size of
 // fb_var_screeninfo, and a buffer sitting near the end of a mapping is a
 // legitimate place to put the smaller one.
+// Timings for a mode the firmware set and never described. GOP and VBE give a
+// size and a pixel format and nothing about the signal, so these are made up --
+// and made up the way Linux's efifb makes them up, which is what every program
+// that reads them was written against. They used to be zero, which is not "no
+// answer" but the answer "0 Hz": Xorg's fbdev driver built a RandR mode with a
+// dot clock of 0 from it, and SDL 3 sized a fullscreen window from that mode
+// as 1x1. Physical size stays zero; nothing reads it as a number.
+static void
+nominal_timings(struct fb_var_screeninfo *v)
+{
+  if (v->xres == 0 || v->yres == 0)
+    return;
+  v->pixclock    = 10000000 / v->xres * 1000 / v->yres;
+  v->left_margin = (v->xres / 8) & 0xf8;
+  v->hsync_len   = (v->xres / 8) & 0xf8;
+}
+
 int
 fb_ioctl(int request, addr_t arg)
 {
@@ -169,8 +186,7 @@ fb_ioctl(int request, addr_t arg)
     v->bits_per_pixel = gfx_fb_bpp();
     v->activate = FB_ACTIVATE_NOW;
     pixel_format(v, v->bits_per_pixel);
-    // height/width (physical millimetres) and every timing field stay zero:
-    // VBE does not report them and a guess would be worse than an admission.
+    nominal_timings(v);
     return 0;
   }
 
@@ -212,6 +228,7 @@ fb_ioctl(int request, addr_t arg)
     v->bits_per_pixel = gfx_fb_bpp();
     v->activate = act;
     pixel_format(v, v->bits_per_pixel);
+    nominal_timings(v);
     return 0;
   }
 

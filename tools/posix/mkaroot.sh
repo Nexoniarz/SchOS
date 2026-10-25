@@ -211,6 +211,32 @@ exec "$@"
 BEOF
 chmod 755 "$P/usr/bin/bwrap"
 
+# ALSA's default device, through the OSS plugin to /dev/dsp. The plug in front
+# converts whatever a program plays to what every SchOS audio driver accepts:
+# 16-bit stereo at 48 kHz (AC'97 without variable rate plays nothing else, and
+# the plugin refuses a rate the device rounds by more than 1%).
+mkdir -p "$P/etc"
+cat > "$P/etc/asound.conf" <<'AEOF'
+# SchOS: ALSA plays through OSS's /dev/dsp (kernel/dev/audio.c).
+pcm.!default {
+    type plug
+    slave {
+        pcm "dsp"
+        format S16_LE
+        channels 2
+        rate 48000
+    }
+}
+pcm.dsp {
+    type oss
+    device /dev/dsp
+}
+ctl.!default {
+    type hw
+    card 0
+}
+AEOF
+
 # Mount points and runtime directories are alpine-baselayout's; an empty
 # directory here only duplicates it.
 for d in dev proc sys run tmp srv; do

@@ -234,6 +234,12 @@ ac97_queue(struct device *d, const void *pcm, int bytes)
   // just written is what makes this a queue rather than a one-shot.
   outb(a->nabm + PO_LVI, (uint8)idx);
 
+  // An engine that ran off the end of the queue halts. QEMU resumes it when
+  // LVI moves; the datasheet asks for the run bit again, so if it is still
+  // halted after the write above, give it that.
+  if (a->running && (inw(a->nabm + PO_SR) & SR_DCH))
+    outb(a->nabm + PO_CR, CR_RPBM | CR_IOCE);
+
   release(&a->lock);
   return take;
 }
@@ -263,6 +269,13 @@ ac97_stop(struct device *d)
   acquire(&a->lock);
   outb(a->nabm + PO_CR, 0);
   outb(a->nabm + PO_CR, CR_RR);       // reset the box: CIV, LVI, PICB to 0
+  for (int spin = 0; spin < 100000 && (inb(a->nabm + PO_CR) & CR_RR); spin++)
+    ;
+  // The reset clears the descriptor list's address too, and the engine then
+  // walks a "list" at physical address 0: every write after the first stop
+  // played zeros. ALSA resets the device before each stream, so that was all
+  // of them. Linux's intel8x0 rewrites it after every reset for this reason.
+  outl(a->nabm + PO_BDBAR, a->bdl_phys);
   for (int i = 0; i < NDESC; i++)
     a->filled[i] = 0;
   a->head = 0;

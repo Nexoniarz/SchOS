@@ -90,7 +90,19 @@ getstackpcs(addr_t *rbp, addr_t pcs[])
     if(((addr_t)rbp & 7) != 0)
       break;
     pcs[i] = rbp[1];
-    rbp = (addr_t*)rbp[0];
+    // The next frame is the caller's, further up the same stack: higher, and
+    // by less than a whole kernel stack. The chain ends at the system call or
+    // interrupt entry, and the rbp saved there is the user's -- which an
+    // optimised program uses as an ordinary register. lbreakouthd left -1024
+    // in it, 0xfffffffffffffc00, which passed every test above and faulted
+    // here under the syscall tracer, taking the kernel down from inside the
+    // lock it was recording.
+    addr_t *next = (addr_t*)rbp[0];
+    if(next <= rbp || (addr_t)next - (addr_t)rbp >= KSTACKSIZE){
+      i++;                      // keep the return address just read
+      break;
+    }
+    rbp = next;
   }
   for(; i < 10; i++)
     pcs[i] = 0;

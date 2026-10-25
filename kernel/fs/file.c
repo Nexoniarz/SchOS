@@ -427,6 +427,11 @@ file_poll(struct file *f, int events)
        (f->ip->major == PTM_MAJOR || f->ip->major == PTS_MAJOR))
       return pty_poll(f->ip, events, f->readable, f->writable);
 
+    // /dev/dsp is writable when the driver has room. ALSA's OSS plugin waits
+    // in poll() for exactly this between periods.
+    if(f->ip && f->ip->type == T_DEV && f->ip->major == AUDIO_MAJOR)
+      return (events & POLLOUT) && f->writable && dsp_writable() ? POLLOUT : 0;
+
     if(f->ip && f->ip->type == T_DEV && f->ip->major == CONSOLE){
       int rev = 0;
       if((events & POLLIN) && f->readable && console_input_ready(f->ip ? f->ip->minor : 1))

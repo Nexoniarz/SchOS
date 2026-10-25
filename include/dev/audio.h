@@ -79,6 +79,7 @@ int  audio_configure(struct audio_format *f);   // 0, or negative
 int  audio_write(const void *pcm, int bytes);   // bytes queued, or negative
 void audio_drain(void);
 void audio_stop(void);
+int  dsp_writable(void);                        // poll(): room for a write
 
 // --- what userspace uses ---------------------------------------------------
 //
@@ -92,6 +93,23 @@ void audio_stop(void);
 #define SNDCTL_DSP_SYNC       0x00005001   // wait for the queue to drain
 #define SNDCTL_DSP_GETOSPACE  0x8010500C   // struct audio_buf_info out
 #define SNDCTL_DSP_RESET      0x00005000   // stop, discard
+// The rest of what a buffer-and-pointer client needs -- ALSA's OSS plugin, which
+// is how SDL and everything else that speaks ALSA reaches this device.
+#define SNDCTL_DSP_SETFRAGMENT 0xC004500A  // int in/out: count<<16 | log2(size)
+#define SNDCTL_DSP_GETFMTS    0x8004500B   // int out: AFMT_* mask
+#define SNDCTL_DSP_GETCAPS    0x8004500F   // int out: DSP_CAP_*
+#define SNDCTL_DSP_SETTRIGGER 0x40045010   // int in: PCM_ENABLE_OUTPUT or 0
+#define SNDCTL_DSP_GETOPTR    0x800C5012   // struct count_info out
+#define SNDCTL_DSP_GETODELAY  0x80045017   // int out: bytes not yet heard
+
+#define DSP_CAP_TRIGGER       0x00001000
+#define PCM_ENABLE_OUTPUT     0x00000002
+
+struct count_info {
+  int bytes;          // played since the last reset
+  int blocks;         // fragments played since the last GETOPTR
+  int ptr;            // where playback is in a ring of fragsize * fragments
+};
 
 #define AFMT_S16_LE           0x00000010
 

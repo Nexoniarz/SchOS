@@ -2794,6 +2794,10 @@ procdump(void)
       for(i=0; i<10 && pc[i] != 0; i++)
         cprintf(" %p", pc[i]);
     }
+    // Where a thread that is not asleep last was in user space: the question
+    // when a program spins without making a system call.
+    if((p->state == RUNNABLE || p->state == RUNNING) && p->tf && p->pgdir)
+      cprintf(" user rip %p rsp %p", p->tf->rip, p->tf->rsp);
     cprintf("\n");
   }
 }

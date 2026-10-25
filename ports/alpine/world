@@ -34,16 +34,25 @@ tmux
 mc
 ncdu
 fastfetch
-# Games. In the terminal: nethack, the BSD set, and two toys. On X: lbreakout2
-# (SDL 1.2) and the classic X clients.
+# Games. In the terminal: nethack, the BSD set, and two toys. On X:
+# lbreakouthd (SDL 2) and the classic X clients. Not lbreakout2: its stk.c
+# hands vsnprintf a size of 511 + the prefix length, and Alpine's fortified
+# headers trap on that before it loads its first image -- on Alpine too.
 nethack
 bsd-games
 cmatrix
 sl
-lbreakout2
+lbreakouthd
 xeyes
 xclock
 xcalc
 # A browser: NetSurf, on GTK 3 -- glib's threads, cairo, pango, TLS. The step
 # before WebKit (epiphany), which is `apk add` away.
 netsurf
+# curl's command line; libcurl is already here for NetSurf.
+curl
+# Sound for everything that speaks ALSA, SDL included: alsa-lib with the OSS
+# plugin, pointed at /dev/dsp by schos-base's /etc/asound.conf. SchOS has OSS,
+# not ALSA's kernel side, and SDL 3 has no OSS backend of its own.
+alsa-lib
+alsa-plugins
