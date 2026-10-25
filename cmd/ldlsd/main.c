@@ -264,7 +264,7 @@ resolve(void *ctx, const char *name, unsigned long long *out)
 // bargain as the logging stubs, and the same caveat -- see the memcpy note in
 // docs/architecture/ldls.md.
 
-#define PERCPU_SLOTS 8
+#define PERCPU_SLOTS 16
 #define PERCPU_SIZE  (16 * 1024)
 
 static char percpu_mem[PERCPU_SLOTS][PERCPU_SIZE];
@@ -294,6 +294,14 @@ percpu_for(void *ctx, const char *name)
         *(unsigned long long *)percpu_mem[i] =
             (unsigned long long)(void *)(percpu_mem[i] + 64);
         puts_("  per-CPU "); puts_(name); puts_(" -- a task of zeroes\n");
+    } else if (streq(name, "__preempt_count")) {
+        // x86 keeps PREEMPT_NEED_RESCHED inverted in this word, so that
+        // `decl %gs:__preempt_count; je resched` is one instruction. Zero
+        // means "count zero *and* a reschedule wanted", and every
+        // preempt_enable() then called preempt_schedule -- see the note on
+        // __SCT__preempt_schedule in ldls/kpi/base.c for what that cost.
+        *(unsigned int *)percpu_mem[i] = 0x80000000u;
+        puts_("  per-CPU "); puts_(name); puts_(" -- PREEMPT_ENABLED\n");
     } else {
         puts_("  per-CPU "); puts_(name); puts_(" -- 16K of zeroes\n");
     }

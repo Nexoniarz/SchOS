@@ -835,6 +835,17 @@ static int kpi_system_state = 3;                         // SYSTEM_RUNNING
 // A list_head: empty means pointing at itself, not zero.
 static void *kpi_leds_list[2] = { kpi_leds_list, kpi_leds_list };
 
+// --- calls that must not touch a register ---------------------------------------------
+//
+// preempt_schedule is reached through a thunk that saves every register, so
+// its callers keep live values in caller-saved ones across the call. A
+// logging stub makes a syscall, and `syscall` writes RFLAGS into r11: mdio-
+// bus kept the PHY register it had just read in r11, and every MDIO read on
+// the RTL8168H came back 0x0246 -- the PHY ID read as 0x02460246 and no
+// driver matched it. Nothing to schedule here anyway; a bare ret.
+__asm__(".text\n.globl kpi_ret\nkpi_ret:\n\tret\n");
+extern void kpi_ret(void);
+
 // --- the table ------------------------------------------------------------------------------------
 
 extern int  kpi_queue_delayed_work_on(int cpu, void *q, void *dwork, unsigned long delay);
@@ -936,6 +947,12 @@ const struct kpi_sym kpi_base_table[] = {
   { "firmware_request_nowarn", (void *)kpi_request_firmware },
   { "request_firmware",        (void *)kpi_request_firmware },
   { "release_firmware",        (void *)kpi_nop },
+
+  // must preserve every register
+  { "__SCT__preempt_schedule",         (void *)kpi_ret },
+  { "__SCT__preempt_schedule_notrace", (void *)kpi_ret },
+  { "preempt_schedule_thunk",          (void *)kpi_ret },
+  { "preempt_schedule_notrace_thunk",  (void *)kpi_ret },
 
   // must not be zero
   { "__list_add_valid_or_report",       (void *)kpi_true },
