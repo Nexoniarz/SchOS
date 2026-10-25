@@ -271,6 +271,7 @@ sockopt_set(struct socket *s, int level, int name, int val)
     case SO_REUSEADDR: s->o_reuseaddr = !!val; break;
     case SO_KEEPALIVE: s->o_keepalive = !!val; break;
     case SO_BROADCAST: s->o_broadcast = !!val; break;
+    case 16:           s->o_passcred  = !!val; break;     // SO_PASSCRED
     // Accepted and left at the size we have. Not the same lie as before:
     // Linux is explicitly free to clamp these, and sockopt_get below reports
     // the real figure rather than the requested one.
@@ -313,6 +314,7 @@ sockopt_get(struct socket *s, int level, int name, int *out)
     case SO_REUSEADDR:  *out = s->o_reuseaddr; break;
     case SO_KEEPALIVE:  *out = s->o_keepalive; break;
     case SO_BROADCAST:  *out = s->o_broadcast; break;
+    case 16:            *out = s->o_passcred;  break;     // SO_PASSCRED
     // The real buffer, not a number somebody asked for.
     case SO_SNDBUF:
     case SO_RCVBUF:     *out = SOCKBUF; break;
@@ -1023,6 +1025,12 @@ socksendto(struct socket *s, char *buf, int n, uint addr, ushort port)
   if(addr)
     return -EAFNOSUPPORT;      // an AF_INET destination on an AF_UNIX socket
   return sockwrite(s, buf, n);
+}
+
+int
+sock_passcred(struct socket *s)
+{
+  return s->domain != AF_INET && s->o_passcred;
 }
 
 // SO_PEERCRED: the credentials recorded for the far end of a connected Unix

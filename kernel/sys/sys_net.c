@@ -1030,7 +1030,7 @@ SYSCALL_DEFINE(recvmsg)
     struct file *file;
     struct msghdr m;
     struct file *fs[SCM_MAXFD];
-    char cbuf[CMSG_SPACE(SCM_MAXFD * sizeof(int))];
+    char cbuf[CMSG_SPACE(SCM_MAXFD * sizeof(int)) + CMSG_SPACE(12)];
     int ufd[SCM_MAXFD];
     addr_t umsg;
     uint64 i, clen = 0;
@@ -1138,6 +1138,35 @@ SYSCALL_DEFINE(recvmsg)
                 clen = CMSG_LEN(installed * sizeof(int));
             if (copy_to_user((addr_t)m.msg_control, cbuf, clen) < 0)
                 return -EFAULT;     // ruled out above, but not assumed
+        }
+    }
+
+    // SO_PASSCRED: who sent it, after any descriptors. On a connected Unix
+    // socket that is always the peer, so its recorded credentials are the
+    // answer. WebKit sets the option on its IPC sockets and aborts if it is
+    // refused.
+    if (sock_passcred(s) && got > 0) {
+        struct { int pid; uint uid, gid; } cr;
+        uint64 off = clen ? CMSG_SPACE(clen - CMSG_LEN(0)) : 0;
+        if (sock_peercred(s, &cr.pid, &cr.uid, &cr.gid) == 0) {
+            if (m.msg_control && off + CMSG_LEN(sizeof(cr)) <= m.msg_controllen) {
+                struct cmsghdr c;
+                char tmp[CMSG_SPACE(sizeof(cr))];
+                memset(tmp, 0, sizeof(tmp));
+                c.cmsg_len   = CMSG_LEN(sizeof(cr));
+                c.cmsg_level = SOL_SOCKET;
+                c.cmsg_type  = 2;                       // SCM_CREDENTIALS
+                memmove(tmp, &c, sizeof(c));
+                memmove(CMSG_DATA((struct cmsghdr *)tmp), &cr, sizeof(cr));
+                uint64 n2 = CMSG_SPACE(sizeof(cr));
+                if (off + n2 > m.msg_controllen)
+                    n2 = CMSG_LEN(sizeof(cr));
+                if (copy_to_user((addr_t)m.msg_control + off, tmp, n2) < 0)
+                    return -EFAULT;
+                clen = off + n2;
+            } else {
+                mflags |= MSG_CTRUNC;
+            }
         }
     }
 

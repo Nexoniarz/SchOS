@@ -19,13 +19,14 @@
 // guest cannot detect this: a key the host swallowed is indistinguishable from
 // a key nobody pressed. So it is a setting.
 //
-//   chvt -c altgr+F           AltGr+F1..F6        (the default)
-//   chvt -c ctrl+shift+F      Ctrl+Shift+F1..F6
-//   chvt -c alt+1             Alt+1..6
+//   chvt -c ctrl+alt+F        Ctrl+Alt+F1..F12    (the default)
+//   chvt -c altgr+F           AltGr+F1..F12
+//   chvt -c ctrl+shift+F      Ctrl+Shift+F1..F12
+//   chvt -c alt+1             Alt+1..9
 //   chvt -c off               no chord at all
 //
 // Whatever the modifiers are, they also bind minus and equals to the previous
-// and next terminal in use -- AltGr+- and AltGr+= by default.
+// and next terminal in use -- Ctrl+Alt+- and Ctrl+Alt+= by default.
 
 #include "core/types.h"
 #include "uapi/user.h"

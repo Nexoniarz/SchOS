@@ -292,12 +292,19 @@ net_thread(void)
     // One bit per interface, so a second one binding later is announced too.
 
 
+    uint link_checked = 0;
     for (;;) {
         int moved;
 
         lwip_sys_lock();
         moved = net_eth_poll();
         sys_check_timeouts();
+        // A quarter of a second is quick enough to notice a cable, and a
+        // register read per interface that often costs nothing.
+        if (ticks - link_checked >= 25) {
+            link_checked = ticks;
+            net_eth_link_check();
+        }
         // Loopback has no driver and no interrupt: a packet sent to 127.0.0.1
         // sits on the loopif's queue until something drains it. With NO_SYS=1
         // that something is this thread.

@@ -259,3 +259,28 @@ net_eth_poll(void)
     }
     return moved;
 }
+
+// Follow each device's link into lwIP.
+//
+// The link was read once, at attach, and never again. Under QEMU it is up
+// before the driver asks; on a real network autonegotiation takes two or
+// three seconds, so attach saw it down and the interface stayed down for
+// good -- no DHCP, no traffic, the cable plugged in and nothing to show for
+// it. Bringing the link up also restarts DHCP (lwIP does that itself).
+void
+net_eth_link_check(void)
+{
+    for (int k = 0; k < nifs; k++) {
+        struct eth_if *e = &ifs[k];
+        if (!e->used)
+            continue;
+        int up = netdev_link_up(e->dev) != 0;
+        if (up == (netif_is_link_up(&e->netif) != 0))
+            continue;
+        if (up)
+            netif_set_link_up(&e->netif);
+        else
+            netif_set_link_down(&e->netif);
+        klog("net: %s link %s\n", e->dev->name, up ? "up" : "down");
+    }
+}

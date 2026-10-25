@@ -1134,6 +1134,13 @@ copyuvm(pml4e_t *pgdir, uint64 sz)
   return 0;
 }
 
+// The PTE for va, if its page tables exist. For vm_fault().
+pte_t *
+walkpte(pml4e_t *pgdir, const void *va)
+{
+  return walkpgdir(pgdir, va, 0);
+}
+
 char*
 uva2ka(pml4e_t *pgdir, char *uva)
 {
@@ -1142,6 +1149,11 @@ uva2ka(pml4e_t *pgdir, char *uva)
 
   pte_t *pte;
   pte = walkpgdir(pgdir, uva, 0);
+  // Anonymous memory not touched yet: backed now, as the program's own
+  // access would have done. Only for the running process's own table.
+  if((pte == 0 || (*pte & PTE_P) == 0) && myproc() && pgdir == myproc()->pgdir &&
+     vm_fault((addr_t)uva) == 0)
+    pte = walkpgdir(pgdir, uva, 0);
   if(pte == 0 || (*pte & PTE_P) == 0)
     return 0;
   if((*pte & PTE_U) == 0)

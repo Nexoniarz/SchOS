@@ -546,6 +546,7 @@ int             sockbind_in(struct socket*, uint addr, ushort port);
 int             sockconnect_in(struct socket*, uint addr, ushort port);
 int             sock_domain(struct socket*);
 int             sock_peercred(struct socket*, int*, uint*, uint*);
+int             sock_passcred(struct socket*);
 // Socket options. The syscall layer does the user-memory marshalling and these
 // do the work, because struct socket's fields live in kernel/net/unix.c and the
 // syscall layer deliberately cannot see them.
@@ -733,6 +734,7 @@ int             net_eth_detach(struct device *);
 int             net_detach(struct device *);
 int             net_attach_late(struct device *);
 int             net_eth_poll(void);
+void            net_eth_link_check(void);
 int             net_eth_count(void);
 void            net_eth_counts(int i, uint64 *rx, uint64 *tx);
 struct netif   *net_eth_netif(int i);
@@ -805,6 +807,8 @@ void            inotify_file(struct file *f, uint32 mask);
 uint32          inotify_cookie(void);
 int             ev_fionread(struct evobj *o);
 int             pipe_avail(struct pipe *p);
+int             vm_fault(addr_t va);
+pte_t*          walkpte(pml4e_t *pgdir, const void *va);
 int             path_identity(char *path, int follow, int onlydir, uint *dev, uint64 *inum);
 int             memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing);
 void            shm_detach(int id);

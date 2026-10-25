@@ -164,9 +164,10 @@ usb_kbd_getc(void)
 static int
 hid_special(uchar usage, uchar mods)
 {
-  // F1..F6 with Alt, AltGr or Ctrl+Alt: switch terminals, as on Linux.
+  // F1..F12 with left Alt or Ctrl+Alt: switch terminals, as on Linux and as
+  // the PS/2 path does. AltGr alone is a layout's third level, not this.
   if (usage >= 0x3A && usage < 0x3A + NVT && (mods & HID_MOD_ALT) &&
-      !(mods & HID_MOD_SHIFT))
+      !(mods & HID_MOD_SHIFT) && ((mods & 0x04) || (mods & HID_MOD_CTRL)))
     return KBD_VT_SWITCH + (usage - 0x3A);
   if (usage >= 0x3A && usage <= 0x45)
     return KBD_F1 + (usage - 0x3A);

@@ -336,7 +336,7 @@ static struct spinlock input_lock;
 //    1        /dev/console   the active terminal, so kernel messages and a
 //                            shell started on the console both follow a switch
 //    10       /dev/tty       the caller's controlling terminal
-//    11..16   /dev/tty1..6   that terminal, whether or not it is on screen
+//    11..22   /dev/tty1..12  that terminal, whether or not it is on screen
 //
 // Anything else is the console, which is what an unrecognised minor meant
 // before there was more than one terminal to get wrong.
@@ -461,7 +461,7 @@ erase_one(struct vt *v)
 // Keyboard input
 // ---------------------------------------------------------------------------
 
-// Alt+F1..F6, Ctrl+Alt+F1..F6 and the settable chord (AltGr+F1..F6 by
+// Alt+F-key, Ctrl+Alt+F-key and the settable chord (Ctrl+Alt+F1..F12 by
 // default) switch terminals. kbd.c reports them as
 // KBD_VT_SWITCH+n so that the
 // decision of what a chord *means* is made here, where the terminals are,

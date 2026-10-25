@@ -26,10 +26,10 @@
 #include "core/param.h"
 #include "uapi/posix.h"
 
-// Six, and Linux's numbering: /dev/tty1 through /dev/tty6, reached with
-// Alt+1..Alt+6. A seventh is deliberately not bound -- that is where a
-// display server goes, and Schcom will want it.
-#define NVT 6
+// Twelve, one per function key, and Linux's numbering: /dev/tty1 through
+// /dev/tty12, reached with Ctrl+Alt+F1..F12 (and plain Alt on the text
+// console). The key codes leave room for sixteen; see KBD_VT_SWITCH.
+#define NVT 12
 
 // A cell.
 //

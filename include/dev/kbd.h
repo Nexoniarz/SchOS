@@ -92,12 +92,10 @@
 // leaves `chvt N` as the only way to switch, which is a legitimate choice on
 // a machine whose host takes everything.
 //
-// The default is AltGr+F1..F6, and the "AltGr wants it" line above needs
-// reading carefully: what a Polish layout wants is AltGr+*letter*. AltGr with
-// a function key produces nothing on any layout, no window manager binds it,
-// and no application asks for it. Right Alt being a separate modifier bit
-// here is what makes the distinction expressible at all -- it used to share
-// ALT, which is harmless for typing and useless for this.
+// The default is Ctrl+Alt+F1..F12: the keys X switches with, so the console
+// and the desktop answer the same chord. It used to be AltGr+F-key, which
+// nothing else claims -- Right Alt being a separate modifier bit here is what
+// makes that expressible, and `chvt -c altgr+F` still sets it.
 #define KBD_VT_SWITCH   (KBD_SPECIAL + 0x20)
 
 // Previous / next terminal, on the same modifiers as the chord above. The

@@ -432,6 +432,7 @@ struct statfs {
 #define MAP_PRIVATE   0x02
 #define MAP_FIXED     0x10
 #define MAP_ANONYMOUS 0x20
+#define MAP_NORESERVE 0x4000
 
 // waitpid() options. The kernel tests `options & 1`; this is that bit, named.
 #define WNOHANG   0x001

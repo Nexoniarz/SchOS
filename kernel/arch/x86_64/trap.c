@@ -160,6 +160,11 @@ trap(struct trapframe *tf)
     }
 
   unexpected:
+    // A user page fault on anonymous memory that is reserved but not backed
+    // yet: the page is made and the instruction runs again. See vm_fault().
+    if(tf->trapno == T_PGFLT && myproc() && (tf->cs&3) == DPL_USER &&
+       !(tf->err & 1) && vm_fault(rcr2()) == 0)
+      break;
     if(myproc() == 0 || (tf->cs&3) == 0){
       // A kernel-mode trap ends in panic() a dozen lines down, so the console
       // can be put into its panic mode *now* -- and it has to be, because the

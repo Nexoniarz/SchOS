@@ -349,6 +349,7 @@ struct socket {
   int   o_keepalive;
   int   o_broadcast;
   int   o_nodelay;
+  int   o_passcred;   // SO_PASSCRED: SCM_CREDENTIALS on every recvmsg
 
   // Descriptors sent to this socket and not yet received. They live on the
   // *receiving* side, next to the bytes they were sent with, because that is
