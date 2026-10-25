@@ -39,6 +39,7 @@
 #define ENAMETOOLONG 36  // File name too long
 #define ENOLCK      37   // No record locks available
 #define ENOSYS      38   // Function not implemented
+#define ETIMEDOUT  110   // Connection timed out (and a futex wait that ran out)
 #define ENOTEMPTY   39   // Directory not empty
 #define ELOOP       40   // Too many symbolic links encountered
 

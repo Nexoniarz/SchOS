@@ -664,7 +664,7 @@ do_dma(uint64 argp)
 
   struct vma *v = 0;
   for (int i = 0; i < NVMA; i++)
-    if (!p->vma[i].used) { v = &p->vma[i]; break; }
+    if (!p->mm->vma[i].used) { v = &p->mm->vma[i]; break; }
   if (!v) {
     blk->proc = 0;
     return -ENOMEM;
@@ -672,9 +672,9 @@ do_dma(uint64 argp)
 
   // Its own mapping in the caller, taken from the same bump allocator mmap
   // uses so the two cannot collide.
-  if (p->mmap_next == 0)
-    p->mmap_next = 0x40000000;
-  uint64 va = p->mmap_next;
+  if (p->mm->mmap_next == 0)
+    p->mm->mmap_next = 0x40000000;
+  uint64 va = p->mm->mmap_next;
   if (va + size < va || va + size > KERNBASE) {
     blk->proc = 0;
     return -ENOMEM;
@@ -685,7 +685,7 @@ do_dma(uint64 argp)
     blk->proc = 0;
     return -ENOMEM;
   }
-  p->mmap_next += size;
+  p->mm->mmap_next += size;
 
   uint64 phys = dma_phys(kva);
   if (mappages(p->pgdir, (void *)va, size, phys, PTE_W | PTE_U) < 0) {

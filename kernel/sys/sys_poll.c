@@ -79,12 +79,12 @@ do_poll(struct pollfd *fds, int nfds, int timeout_ticks)
             fds[i].revents = 0;
             if (fds[i].fd < 0)
                 continue; // negative fd: ignore, per poll(2)
-            if (fds[i].fd >= NOFILE || !myproc()->ofile[fds[i].fd]) {
+            if (fds[i].fd >= NOFILE || !myproc()->files->ofile[fds[i].fd]) {
                 fds[i].revents = POLLNVAL;
                 nready++;
                 continue;
             }
-            int rev = file_poll(myproc()->ofile[fds[i].fd], fds[i].events);
+            int rev = file_poll(myproc()->files->ofile[fds[i].fd], fds[i].events);
             if (rev) {
                 fds[i].revents = (short)rev;
                 nready++;
@@ -217,7 +217,7 @@ sys_select(void)
             int want_w = fdset_isset(wr, fd);
             if (!want_r && !want_w)
                 continue;
-            struct file *f = myproc()->ofile[fd];
+            struct file *f = myproc()->files->ofile[fd];
             if (!f)
                 return -EBADF;
             int rev = file_poll(f, (want_r ? POLLIN : 0) | (want_w ? POLLOUT : 0));
@@ -292,7 +292,7 @@ sys_pselect6(void)
             int want_w = fdset_isset(wr, fd);
             if (!want_r && !want_w)
                 continue;
-            struct file *f = myproc()->ofile[fd];
+            struct file *f = myproc()->files->ofile[fd];
             if (!f)
                 return -EBADF;
             int rev = file_poll(f, (want_r ? POLLIN : 0) | (want_w ? POLLOUT : 0));

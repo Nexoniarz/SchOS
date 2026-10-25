@@ -32,10 +32,12 @@ sys_enable_linux_abi(void)
 addr_t
 sys_set_tid_address(void)
 {
+    // The word zeroed and woken when this thread exits -- what pthread_join
+    // waits on. It used to be *written*, with the tid, which is CHILD_SETTID's
+    // job and not this one's.
     addr_t tidp;
     argaddr(0, &tidp);
-    if (tidp)
-        put_user(myproc()->pid, tidp);
+    myproc()->clear_child_tid = tidp;
     return myproc()->pid;
 }
 
@@ -46,12 +48,15 @@ addr_t sys_set_robust_list(void) { return 0; }
 addr_t
 sys_futex(void)
 {
-    int op;
+    addr_t uaddr, utime, uaddr2;
+    int op, val, val3;
+    argaddr(0, &uaddr);
     argint(1, &op);
-    op &= ~(FUTEX_WAIT_PRIVATE - FUTEX_WAIT);
-    if (op == FUTEX_WAKE || op == FUTEX_WAKE_PRIVATE)
-        return 0;
-    return -EAGAIN; // no blocking, musl retries
+    argint(2, &val);
+    argaddr(3, &utime);
+    argaddr(4, &uaddr2);
+    argint(5, &val3);
+    return futex_op(uaddr, op, val, utime, uaddr2, val3);
 }
 
 // arch_prctl: save FS_BASE for TLS.

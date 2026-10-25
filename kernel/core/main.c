@@ -407,6 +407,7 @@ kmain(uint64 fb_addr)
   netuser_init();
   dbg_thread_start();
   alarm_thread_start();
+  thread_reaper_start();
   if (boot_verbose) cprintf("verbose boot: dbg thread started\n");
 
   // The greeting is not printed here.

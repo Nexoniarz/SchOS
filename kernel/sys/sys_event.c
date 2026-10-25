@@ -143,7 +143,7 @@ ev_open(struct evobj *o, int flags, int readable, int writable)
     return -EMFILE;
   }
   if (flags & O_CLOEXEC)
-    myproc()->ofile_flags[fd] |= FD_CLOEXEC;
+    myproc()->files->flags[fd] |= FD_CLOEXEC;
   return fd;
 }
 
@@ -163,7 +163,7 @@ ev_arg(int n, int kind, struct file **pf)
 {
   int fd;
   struct file *f;
-  if (argint(n, &fd) < 0 || fd < 0 || fd >= NOFILE || !(f = myproc()->ofile[fd]))
+  if (argint(n, &fd) < 0 || fd < 0 || fd >= NOFILE || !(f = myproc()->files->ofile[fd]))
     return 0;
   if (f->type != FD_EVENT || f->ev->kind != kind)
     return 0;
@@ -497,7 +497,7 @@ signalfd_common(int fd, addr_t umask, uint64 size, int flags)
   // An existing signalfd: change its mask, keep the descriptor.
   if (fd != -1) {
     struct file *f;
-    if (fd < 0 || fd >= NOFILE || !(f = myproc()->ofile[fd]) ||
+    if (fd < 0 || fd >= NOFILE || !(f = myproc()->files->ofile[fd]) ||
         f->type != FD_EVENT || f->ev->kind != EV_SIGNALFD)
       return -EINVAL;
     acquiresleep(&f->ev->lock);
@@ -606,9 +606,9 @@ sys_epoll_ctl(void)
     return -EBADF;
   if (argint(1, &op) < 0 || argint(2, &fd) < 0 || argaddr(3, &uev) < 0)
     return -EINVAL;
-  if (fd < 0 || fd >= NOFILE || !myproc()->ofile[fd])
+  if (fd < 0 || fd >= NOFILE || !myproc()->files->ofile[fd])
     return -EBADF;
-  struct file *tf = myproc()->ofile[fd];
+  struct file *tf = myproc()->files->ofile[fd];
   // A set cannot watch itself. (Nor contain a set that contains it; that
   // check is the deep one Linux does, and nothing here builds such loops.)
   if (tf == ef)
@@ -662,7 +662,7 @@ ep_ready(struct evobj *o, struct epoll_event *out, int max)
   acquiresleep(&o->lock);
   for (int i = 0; i < o->ep.n && got < max; ) {
     struct epitem *it = &o->ep.items[i];
-    struct file *now = (it->fd >= 0 && it->fd < NOFILE) ? myproc()->ofile[it->fd] : 0;
+    struct file *now = (it->fd >= 0 && it->fd < NOFILE) ? myproc()->files->ofile[it->fd] : 0;
     if (now != it->f) {
       ep_drop(o, i);                // closed: it leaves the set
       continue;

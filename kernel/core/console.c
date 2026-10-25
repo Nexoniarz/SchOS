@@ -711,9 +711,21 @@ consoleread(struct inode *ip, uint64 off, char *dst, int n)
 
   iunlock(ip);
   target = n;
+  uint t0 = ticks;
   acquire(&input_lock);
   while(n > 0){
     while(v->in.r == v->in.w){
+      // Raw mode with VMIN 0 is a poll: VTIME tenths of a second at most, and
+      // none at all when that is 0 too. It waited for a key regardless, and
+      // btop -- which drains its input with exactly such reads -- hung on the
+      // read after the last key, so `q` never quit it.
+      if (!(v->tio.c_lflag & ICANON) && v->tio.c_cc[VMIN] == 0 &&
+          (target - n > 0 ||
+           (uint)(ticks - t0) >= (uint)v->tio.c_cc[VTIME] * (HZ / 10))) {
+        release(&input_lock);
+        ilock(ip);
+        return target - n;
+      }
       if (v->in.eof) {
         v->in.eof = 0;
         release(&input_lock);
@@ -752,7 +764,11 @@ consoleread(struct inode *ip, uint64 off, char *dst, int n)
         acquire(&input_lock);
         continue;
       }
-      sleep(&v->in.r, &input_lock);
+      // A VTIME wait has to see the clock move as well as a key arrive.
+      if (!(v->tio.c_lflag & ICANON) && v->tio.c_cc[VMIN] == 0)
+        sleep(&ticks, &input_lock);
+      else
+        sleep(&v->in.r, &input_lock);
     }
     c = v->in.buf[v->in.r++ % VT_INPUT_BUF];
     *dst++ = c;

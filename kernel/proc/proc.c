@@ -15,6 +15,7 @@
 #include "uapi/posix.h"
 #include "uapi/errno.h"
 #include "fs/blkdev.h"
+#include "core/uaccess.h"
 
 // Verify myproc()->fs_base offset matches the hardcoded 0x688 in trapasm.S.
 _Static_assert(__builtin_offsetof(struct proc, fs_base) == 0x18,
@@ -140,7 +141,7 @@ proc_dump(struct sbuf *out, const char *arg)
     sb_pad(out, state_name(p->state), 8);
     sb_putu_pad(out, p->sz / 1024, 6);
     sb_puts(out, "  0x");
-    sb_puthex(out, p->mmap_next, 16);
+    sb_puthex(out, p->mm ? p->mm->mmap_next : 0, 16);
     sb_puts(out, " ");
     sb_puts(out, p->name);
     if (p->killed)
@@ -174,18 +175,20 @@ vma_dump(struct sbuf *out, const char *arg)
       continue;
     if (only && p->pid != only)
       continue;
+    if (!p->mm || (p->tgid && p->tgid != p->pid))
+      continue;                 // a thread: its leader lists the mappings
     for (int i = 0; i < NVMA; i++) {
-      if (!p->vma[i].used)
+      if (!p->mm->vma[i].used)
         continue;
       any = 1;
       sb_putu_pad(out, p->pid, 5);
       sb_putu_pad(out, i, 6);
       sb_puts(out, "  0x");
-      sb_puthex(out, p->vma[i].addr, 16);
-      sb_putu_pad(out, p->vma[i].length, 12);
-      sb_puts(out, p->vma[i].no_free ? "  yes    " : "  no     ");
-      if (p->vma[i].shmid >= 0)
-        sb_putu_pad(out, p->vma[i].shmid, 5);
+      sb_puthex(out, p->mm->vma[i].addr, 16);
+      sb_putu_pad(out, p->mm->vma[i].length, 12);
+      sb_puts(out, p->mm->vma[i].no_free ? "  yes    " : "  no     ");
+      if (p->mm->vma[i].shmid >= 0)
+        sb_putu_pad(out, p->mm->vma[i].shmid, 5);
       else
         sb_puts(out, "    -");
       sb_puts(out, "  ");
@@ -239,15 +242,15 @@ maphit(void *ctx, uint64 va, uint64 pa, uint64 pte)
   {
     int i, found = 0;
     for (i = 0; i < NVMA; i++) {
-      if (!m->p->vma[i].used)
+      if (!m->p->mm->vma[i].used)
         continue;
-      if (va < m->p->vma[i].addr ||
-          va >= m->p->vma[i].addr + m->p->vma[i].length)
+      if (va < m->p->mm->vma[i].addr ||
+          va >= m->p->mm->vma[i].addr + m->p->mm->vma[i].length)
         continue;
       found = 1;
       sb_puts(m->out, "  vma[");
       sb_putu(m->out, i);
-      sb_puts(m->out, m->p->vma[i].no_free ? "] no_free" : "]");
+      sb_puts(m->out, m->p->mm->vma[i].no_free ? "] no_free" : "]");
       break;
     }
     if (!found) {
@@ -276,9 +279,196 @@ proc_whose(struct sbuf *out, struct whose *w)
   release(&ptable.lock);
 }
 
+// --- Shared objects --------------------------------------------------------
+//
+// One of each per slot is enough by construction: every struct proc holds at
+// most one mm, one files and one sighand, so NPROC of each can never run out.
+// ref 0 is free; -1 is being torn down and not yet free, so that a slot whose
+// last user is still freeing it cannot be handed out from under it.
+//
+// objlock covers the counts and nothing else, and is never held while taking
+// ptable.lock. mm_lock() sleeps on mmwait, a separate lock for the same reason.
+static struct mm      mmtab[NPROC];
+static struct files   filestab[NPROC];
+static struct sighand sightab[NPROC];
+static struct spinlock objlock, mmwait;
+
+struct mm *
+mm_alloc(void)
+{
+  acquire(&objlock);
+  for (struct mm *m = mmtab; m < &mmtab[NPROC]; m++)
+    if (m->ref == 0) {
+      memset(m, 0, sizeof(*m));
+      for (int i = 0; i < NVMA; i++)
+        m->vma[i].shmid = -1;
+      m->ref = 1;
+      release(&objlock);
+      return m;
+    }
+  release(&objlock);
+  return 0;
+}
+
+void
+mm_get(struct mm *m)
+{
+  acquire(&objlock);
+  m->ref++;
+  release(&objlock);
+}
+
+// Drop a reference. The last one releases shared segments and frees the page
+// tables, which nobody can be running on any more: a thread's reference is
+// only dropped once it is off the CPU for good.
+void
+mm_put(struct mm *m)
+{
+  if (m == 0)
+    return;
+  acquire(&objlock);
+  int last = --m->ref == 0;
+  if (last)
+    m->ref = -1;
+  release(&objlock);
+  if (!last)
+    return;
+  mm_release_shared(m);
+  if (m->pgdir)
+    freevm(m->pgdir);
+  m->pgdir = 0;
+  acquire(&objlock);
+  m->ref = 0;
+  release(&objlock);
+}
+
+int
+mm_shared(struct mm *m)
+{
+  return m && m->ref > 1;
+}
+
+// One mmap, munmap or brk at a time per address space. Sleeps: an mmap of a
+// file reads it.
+void
+mm_lock(struct mm *m)
+{
+  acquire(&mmwait);
+  while (m->locked)
+    sleep(m, &mmwait);
+  m->locked = 1;
+  release(&mmwait);
+}
+
+void
+mm_unlock(struct mm *m)
+{
+  acquire(&mmwait);
+  m->locked = 0;
+  wakeup(m);
+  release(&mmwait);
+}
+
+struct files *
+files_alloc(void)
+{
+  acquire(&objlock);
+  for (struct files *f = filestab; f < &filestab[NPROC]; f++)
+    if (f->ref == 0) {
+      memset(f, 0, sizeof(*f));
+      f->ref = 1;
+      release(&objlock);
+      return f;
+    }
+  release(&objlock);
+  return 0;
+}
+
+void
+files_get(struct files *f)
+{
+  acquire(&objlock);
+  f->ref++;
+  release(&objlock);
+}
+
+// The last reference closes every descriptor. fileclose can sleep, so this is
+// for process context only -- exit(), not the reaper.
+void
+files_put(struct files *f)
+{
+  if (f == 0)
+    return;
+  acquire(&objlock);
+  int last = --f->ref == 0;
+  if (last)
+    f->ref = -1;
+  release(&objlock);
+  if (!last)
+    return;
+  for (int fd = 0; fd < NOFILE; fd++)
+    if (f->ofile[fd]) {
+      struct file *x = f->ofile[fd];
+      f->ofile[fd] = 0;
+      f->flags[fd] = 0;
+      fileclose(x);
+    }
+  acquire(&objlock);
+  f->ref = 0;
+  release(&objlock);
+}
+
+// Slot allocation in a table two threads may be filling at once.
+void
+files_lock(void)
+{
+  acquire(&mmwait);
+}
+
+void
+files_unlock(void)
+{
+  release(&mmwait);
+}
+
+struct sighand *
+sighand_alloc(void)
+{
+  acquire(&objlock);
+  for (struct sighand *s = sightab; s < &sightab[NPROC]; s++)
+    if (s->ref == 0) {
+      memset(s, 0, sizeof(*s));
+      s->ref = 1;
+      release(&objlock);
+      return s;
+    }
+  release(&objlock);
+  return 0;
+}
+
+void
+sighand_get(struct sighand *s)
+{
+  acquire(&objlock);
+  s->ref++;
+  release(&objlock);
+}
+
+void
+sighand_put(struct sighand *s)
+{
+  if (s == 0)
+    return;
+  acquire(&objlock);
+  s->ref--;
+  release(&objlock);
+}
+
 void
 pinit(void)
 {
+  initlock(&objlock, "procobj");
+  initlock(&mmwait, "mmwait");
   initlock(&ptable.lock, "ptable");
   dbg_register("proc", proc_dump, "every process, with its state and size");
   dbg_register("vma",  vma_dump,  "mappings a process holds but does not own");
@@ -312,8 +502,6 @@ found:
   // including stale handler addresses. deliver_signals() (syscall.c)
   // would then jump to garbage on this new process's very first syscall
   // return, faulting at whatever bogus rip happened to be sitting there.
-  memset(p->sig_handler, 0, sizeof(p->sig_handler));
-  memset(p->sig_restorer, 0, sizeof(p->sig_restorer));
   p->pending_signals = 0;
   p->alarm_at = p->alarm_every = 0;   // a child's timers start disarmed
   p->utime = p->stime = p->cutime = p->cstime = 0;
@@ -368,10 +556,24 @@ found:
 
   p->syscall_map = 0;
   p->map_size = 0;
-  p->mmap_next = 0;
   p->kfn = 0;
+  p->tgid = p->pid;
+  p->clear_child_tid = 0;
+  p->futex_key = 0;
+  p->futex_woken = 0;
+  p->autoreap = 0;
+  p->vfork_parent = 0;
+  p->vfork_wait = 0;
+  p->thread_dying = 0;
+  p->group_status_set = 0;
 
-  memset(p->ofile_flags, 0, sizeof(p->ofile_flags));
+  // Every process starts with its own of each; clone() swaps in the parent's
+  // to make a thread. The pools cannot run dry -- see mm_alloc().
+  p->mm = mm_alloc();
+  p->files = files_alloc();
+  p->sighand = sighand_alloc();
+  if (!p->mm || !p->files || !p->sighand)
+    panic("allocproc: object pools");
 
   return p;
 }
@@ -394,6 +596,8 @@ sinit(void)
     panic("sinit: allocuvm failed");
 
   p->sz = 32 * PGSIZE;
+  p->mm->sz = p->sz;
+  p->mm->pgdir = p->pgdir;
 
   memset(p->tf, 0, sizeof(*p->tf));
   p->tf->cs = (SEG_UCODE << 3) | DPL_USER;
@@ -421,17 +625,52 @@ growproc(int64 n)
 {
   addr_t sz;
 
-  sz = myproc()->sz;
+  struct mm *m = myproc()->mm;
+  mm_lock(m);
+  sz = m->sz;
   if(n > 0){
-    if((sz = allocuvm(myproc()->pgdir, sz, sz + n)) == 0)
+    if((sz = allocuvm(myproc()->pgdir, sz, sz + n)) == 0){
+      mm_unlock(m);
       return -1;
+    }
   } else if(n < 0){
-    if((sz = deallocuvm(myproc()->pgdir, sz, sz + n)) == 0)
+    if((sz = deallocuvm(myproc()->pgdir, sz, sz + n)) == 0){
+      mm_unlock(m);
       return -1;
+    }
   }
+  m->sz = sz;
   myproc()->sz = sz;
+  mm_unlock(m);
   switchuvm(myproc());
   return 0;
+}
+
+// The leader of p's thread group: the process, as its parent sees it.
+struct proc *
+proc_leader(struct proc *p)
+{
+  if (p->tgid == p->pid)
+    return p;
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++)
+    if (q->pid == p->tgid && q->state != UNUSED)
+      return q;
+  return p;
+}
+
+// Give back a slot that fork() or clone() could not finish.
+static void
+fork_undo(struct proc *np)
+{
+  mm_put(np->mm);          // frees the half-copied pgdir with it
+  files_put(np->files);
+  sighand_put(np->sighand);
+  np->mm = 0;
+  np->files = 0;
+  np->sighand = 0;
+  np->pgdir = 0;
+  np->kstack = 0;          // the slot keeps its stack; see kstacks[]
+  np->state = UNUSED;
 }
 
 int
@@ -447,35 +686,41 @@ fork(void)
   // them -- so the child's copy is taken straight from there.
   fxsave(np->fpu);
 
-  if((np->pgdir = copyuvm(myproc()->pgdir, myproc()->sz)) == 0){
-    np->kstack = 0;   // the slot keeps its stack; see kstacks[]
-    np->state = UNUSED;
+  // Another thread must not be reshaping the address space mid-copy.
+  struct mm *pm = myproc()->mm;
+  mm_lock(pm);
+  if((np->pgdir = copyuvm(myproc()->pgdir, pm->sz)) == 0){
+    mm_unlock(pm);
+    fork_undo(np);
     return -1;
   }
-  np->sz = myproc()->sz;
-  np->parent = myproc();
+  np->sz = pm->sz;
+  np->mm->sz = pm->sz;
+  np->mm->pgdir = np->pgdir;
+  // A child of any thread is a child of the process.
+  np->parent = proc_leader(myproc());
 
   // copyuvm() only duplicates [0, sz) — mmap()'d regions live above that
   // and were never copied, leaving the child's vma[] bookkeeping (stale
   // from whichever process last occupied this ptable slot) pointing at
   // memory that isn't actually mapped in np->pgdir. Reset and rebuild it
   // from the parent's real, current mappings.
-  memset(np->vma, 0, sizeof(np->vma));
+  memset(np->mm->vma, 0, sizeof(np->mm->vma));
   for(i = 0; i < NVMA; i++){
-    if(!myproc()->vma[i].used)
+    if(!myproc()->mm->vma[i].used)
       continue;
-    if(copy_vma_range(np->pgdir, myproc()->pgdir, myproc()->vma[i].addr,
-                       myproc()->vma[i].length, myproc()->vma[i].no_free) < 0){
-      freevm(np->pgdir);
-      np->kstack = 0;   // the slot keeps its stack; see kstacks[]
-      np->state = UNUSED;
+    if(copy_vma_range(np->pgdir, myproc()->pgdir, myproc()->mm->vma[i].addr,
+                       myproc()->mm->vma[i].length, myproc()->mm->vma[i].no_free) < 0){
+      mm_unlock(pm);
+      fork_undo(np);
       return -1;
     }
-    np->vma[i] = myproc()->vma[i];
-    if(np->vma[i].shmid >= 0)
-      shm_ref(np->vma[i].shmid);
+    np->mm->vma[i] = myproc()->mm->vma[i];
+    if(np->mm->vma[i].shmid >= 0)
+      shm_ref(np->mm->vma[i].shmid);
   }
-  np->mmap_next = myproc()->mmap_next;
+  np->mm->mmap_next = myproc()->mm->mmap_next;
+  mm_unlock(pm);
 
   memmove(np->tf, myproc()->tf, sizeof(struct trapframe));
 
@@ -486,18 +731,20 @@ fork(void)
   // child starts with no pending signals of its own, though — those
   // aren't inherited. allocproc() already zeroed pending_signals/
   // in_signal/saved_sigtf for this fresh slot.
-  memmove(np->sig_handler, myproc()->sig_handler, sizeof(np->sig_handler));
-  memmove(np->sig_flags, myproc()->sig_flags, sizeof(np->sig_flags));
-  memmove(np->sig_restorer, myproc()->sig_restorer, sizeof(np->sig_restorer));
+  memmove(np->sighand->handler, myproc()->sighand->handler, sizeof(np->sighand->handler));
+  memmove(np->sighand->flags, myproc()->sighand->flags, sizeof(np->sighand->flags));
+  memmove(np->sighand->restorer, myproc()->sighand->restorer, sizeof(np->sighand->restorer));
   np->signal_mask = myproc()->signal_mask;
 
   np->tf->rax = 0;
 
+  files_lock();
   for(i = 0; i < NOFILE; i++)
-    if(myproc()->ofile[i]) {
-      np->ofile[i] = filedup(myproc()->ofile[i]);
-      np->ofile_flags[i] = myproc()->ofile_flags[i];
+    if(myproc()->files->ofile[i]) {
+      np->files->ofile[i] = filedup(myproc()->files->ofile[i]);
+      np->files->flags[i] = myproc()->files->flags[i];
     }
+  files_unlock();
   // POSIX: the child inherits process group, session and all four ids.
   np->pgid = myproc()->pgid;
   np->sid  = myproc()->sid;
@@ -633,6 +880,480 @@ proc_reincarnate(int status)
   return 0;
 }
 
+// --- Threads ---------------------------------------------------------------
+
+static void sched_enqueue(struct proc *p);
+
+static int reap_chan;
+
+// Every other live thread of self's group: killed, and woken so it notices.
+// Non-leaders leave as threads; the leader, if it is one of them, leaves as
+// the process. With ptable.lock.
+static void
+group_kill(struct proc *self)
+{
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++) {
+    if (q == self || q->tgid != self->tgid)
+      continue;
+    if (q->state == UNUSED || q->state == ZOMBIE || q->state == EMBRYO)
+      continue;
+    q->killed = 1;
+    if (q->tgid != q->pid)
+      q->thread_dying = 1;
+    if (q->state == SLEEPING) {
+      q->state = RUNNABLE;
+      sched_enqueue(q);
+    }
+  }
+}
+
+// A non-leader thread ending the program: the leader exits with its status.
+static void
+group_exit(struct proc *p, int status)
+{
+  acquire(&ptable.lock);
+  struct proc *l = proc_leader(p);
+  if (l != p && !l->group_status_set) {
+    l->group_status = status;
+    l->group_status_set = 1;
+  }
+  group_kill(p);
+  release(&ptable.lock);
+}
+
+// Live threads in group tgid, the caller included.
+int
+proc_thread_count(int tgid)
+{
+  int n = 0;
+  acquire(&ptable.lock);
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++)
+    if (q->tgid == tgid && q->state != UNUSED && q->state != ZOMBIE)
+      n++;
+  release(&ptable.lock);
+  return n;
+}
+
+// A vfork parent waits until its child has its own address space or is gone.
+static void
+vfork_release(struct proc *p)
+{
+  struct proc *vp = p->vfork_parent;
+  if (vp == 0)
+    return;
+  acquire(&ptable.lock);
+  if (vp->vfork_wait == p->pid) {
+    vp->vfork_wait = 0;
+    wakeup1(&vp->vfork_wait);
+  }
+  p->vfork_parent = 0;
+  release(&ptable.lock);
+}
+
+void
+proc_exec_done(void)
+{
+  vfork_release(myproc());
+}
+
+// An exec leaves one thread: the others die, and the caller becomes the
+// process if it was not already. Dispositions are unshared, ignoring stays
+// ignored and handlers reset -- exec does the resetting on its own copy.
+void
+proc_exec_threads(void)
+{
+  struct proc *p = myproc();
+
+  acquire(&ptable.lock);
+  group_kill(p);
+  if (p->tgid != p->pid) {
+    struct proc *l = proc_leader(p);
+    p->parent = l->parent;
+    p->tgid = p->pid;
+    p->autoreap = 0;
+  }
+  release(&ptable.lock);
+
+  if (p->sighand->ref > 1) {
+    struct sighand *s = sighand_alloc();
+    if (s) {
+      memmove(s->handler, p->sighand->handler, sizeof(s->handler));
+      memmove(s->flags, p->sighand->flags, sizeof(s->flags));
+      sighand_put(p->sighand);
+      p->sighand = s;
+    }
+  }
+}
+
+// CLONE_CHILD_CLEARTID: the word pthread_join waits on.
+static void
+clear_tid(struct proc *p)
+{
+  if (p->clear_child_tid == 0 || p->pgdir == 0)
+    return;
+  int *k = (int*)uva2ka(p->pgdir, (char*)p->clear_child_tid);
+  if (k && ((addr_t)k & 3) == 0) {
+    *k = 0;
+    futex_wake_key(k, 1);
+  }
+  p->clear_child_tid = 0;
+}
+
+// The end of one thread. Its descriptors and directories go now; its slot and
+// its hold on the address space go when reapd sees it is off the CPU.
+void
+thread_exit(void)
+{
+  struct proc *p = myproc();
+
+  clear_tid(p);
+  vfork_release(p);
+  files_put(p->files);
+  p->files = 0;
+  begin_op();
+  if (p->cwd)
+    iput(p->cwd);
+  if (p->root)
+    iput(p->root);
+  end_op();
+  p->cwd = 0;
+  p->root = 0;
+
+  acquire(&ptable.lock);
+  p->autoreap = 1;
+  p->state = ZOMBIE;
+  wakeup1(&reap_chan);
+  sched();
+  panic("zombie thread exit");
+}
+
+// Frees threads that have exited. A kernel thread because the last reference
+// to an address space may be dropped here, and freeing one is not something
+// to do inside the scheduler or under ptable.lock.
+static void
+reapd(void)
+{
+  acquire(&ptable.lock);
+  for (;;) {
+    struct proc *p, *found = 0;
+    for (p = ptable.proc; p < &ptable.proc[NPROC]; p++)
+      if (p->state == ZOMBIE && p->autoreap) {
+        found = p;
+        break;
+      }
+    if (!found) {
+      sleep(&reap_chan, &ptable.lock);
+      continue;
+    }
+    p = found;
+    struct mm *m = p->mm;
+    struct sighand *s = p->sighand;
+    struct proc *l = proc_leader(p);
+    if (l != p) {
+      l->utime += p->utime;     // a program's time is all of its threads'
+      l->stime += p->stime;
+    } else {
+      reaped_utime += p->utime;
+      reaped_stime += p->stime;
+    }
+    p->mm = 0;
+    p->sighand = 0;
+    p->pgdir = 0;
+    p->kstack = 0;
+    p->pid = 0;
+    p->tgid = 0;
+    p->parent = 0;
+    p->name[0] = 0;
+    p->killed = 0;
+    p->thread_dying = 0;
+    p->autoreap = 0;
+    p->xstate = 0;
+    p->killsig = 0;
+    p->pgid = 0;
+    p->sid = 0;
+    p->state = UNUSED;
+    // The leader may have been waiting on its threads to be reapable.
+    if (l != p && l->state == ZOMBIE && l->parent)
+      wakeup1(l->parent);
+    release(&ptable.lock);
+    mm_put(m);
+    sighand_put(s);
+    acquire(&ptable.lock);
+  }
+}
+
+void
+thread_reaper_start(void)
+{
+  if (kthread_create(reapd, "reapd") < 0)
+    cprintf("proc: no reaper; exited threads will not be freed\n");
+}
+
+#define CLONE_FILES_          0x00000400
+#define CLONE_VFORK_          0x00004000
+#define CLONE_PARENT_         0x00008000
+#define CLONE_SETTLS_         0x00080000
+#define CLONE_PARENT_SETTID_  0x00100000
+#define CLONE_CHILD_CLEARTID_ 0x00200000
+#define CLONE_CHILD_SETTID_   0x01000000
+
+// clone(2), Linux's argument order: flags, stack, parent_tid, child_tid, tls.
+//
+// What musl's pthread_create asks for -- VM, FS, FILES, SIGHAND, THREAD,
+// SYSVSEM, SETTLS, PARENT_SETTID, CHILD_CLEARTID -- and what its posix_spawn
+// asks for -- VM, VFORK and a stack -- are the two shapes that matter.
+int
+clone_proc(uint64 flags, uint64 stack, uint64 ptid, uint64 ctid, uint64 tls)
+{
+  struct proc *cur = myproc(), *np;
+  int i, pid;
+
+  if (!(flags & CLONE_VM)) {
+    if (stack || (flags & (CLONE_THREAD | CLONE_SIGHAND)))
+      return -EINVAL;
+    return fork();               // plain fork, which is all that is left
+  }
+  if ((flags & CLONE_THREAD) && !(flags & CLONE_SIGHAND))
+    return -EINVAL;
+
+  if ((np = allocproc()) == 0)
+    return -EAGAIN;
+
+  mm_put(np->mm);
+  np->mm = cur->mm;
+  mm_get(cur->mm);
+  np->pgdir = cur->pgdir;
+  np->sz = cur->mm->sz;
+
+  if (flags & CLONE_FILES_) {
+    files_put(np->files);
+    np->files = cur->files;
+    files_get(cur->files);
+  } else {
+    files_lock();
+    for (i = 0; i < NOFILE; i++)
+      if (cur->files->ofile[i]) {
+        np->files->ofile[i] = filedup(cur->files->ofile[i]);
+        np->files->flags[i] = cur->files->flags[i];
+      }
+    files_unlock();
+  }
+
+  if (flags & CLONE_SIGHAND) {
+    sighand_put(np->sighand);
+    np->sighand = cur->sighand;
+    sighand_get(cur->sighand);
+  } else {
+    memmove(np->sighand->handler, cur->sighand->handler, sizeof(np->sighand->handler));
+    memmove(np->sighand->flags, cur->sighand->flags, sizeof(np->sighand->flags));
+    memmove(np->sighand->restorer, cur->sighand->restorer, sizeof(np->sighand->restorer));
+  }
+
+  fxsave(np->fpu);
+  memmove(np->tf, cur->tf, sizeof(struct trapframe));
+  np->tf->rax = 0;
+  if (stack)
+    np->tf->rsp = stack;         // the top of the trapframe is the sysret RSP
+  np->fs_base = (flags & CLONE_SETTLS_) ? tls : cur->fs_base;
+
+  np->syscall_map = cur->syscall_map;
+  np->map_size = cur->map_size;
+  np->signal_mask = cur->signal_mask;
+  np->pgid = cur->pgid;
+  np->sid  = cur->sid;
+  np->ctty = cur->ctty;
+  np->uid = cur->uid;  np->euid = cur->euid;  np->suid = cur->suid;
+  np->gid = cur->gid;  np->egid = cur->egid;  np->sgid = cur->sgid;
+  np->cwd = idup(cur->cwd);
+  np->root = cur->root ? idup(cur->root) : 0;
+  memmove(np->cwd_path, cur->cwd_path, sizeof(cur->cwd_path));
+  safestrcpy(np->name, cur->name, sizeof(cur->name));
+  safestrcpy(np->exe, cur->exe, sizeof(cur->exe));
+  np->strace = cur->strace;
+  np->umask = cur->umask;
+  sched_set_nice(np, cur->nice);
+  np->vruntime = cur->vruntime;
+
+  acquire(&ptable.lock);
+  struct proc *leader = proc_leader(cur);
+  if (flags & CLONE_THREAD) {
+    np->tgid = cur->tgid;
+    np->parent = leader->parent;
+    np->autoreap = 1;
+  } else {
+    np->tgid = np->pid;
+    np->parent = (flags & CLONE_PARENT_) ? leader->parent : leader;
+  }
+  release(&ptable.lock);
+
+  pid = np->pid;
+  if (flags & CLONE_CHILD_CLEARTID_)
+    np->clear_child_tid = ctid;
+  if (flags & CLONE_PARENT_SETTID_)
+    put_user(pid, ptid);
+  if (flags & CLONE_CHILD_SETTID_)
+    put_user(pid, ctid);         // the same address space, so the same word
+
+  if (flags & CLONE_VFORK_) {
+    np->vfork_parent = cur;
+    cur->vfork_wait = pid;
+  }
+
+  __sync_synchronize();
+  acquire(&ptable.lock);
+  np->state = RUNNABLE;
+  sched_enqueue(np);
+  // vfork: the parent sleeps until the child has execed or exited, because
+  // until then they share one stack's worth of memory.
+  if (flags & CLONE_VFORK_)
+    while (cur->vfork_wait == pid && !cur->killed)
+      sleep(&cur->vfork_wait, &ptable.lock);
+  release(&ptable.lock);
+  return pid;
+}
+
+// --- Futexes ---------------------------------------------------------------
+//
+// futex() used to say EAGAIN to every wait and succeed at every wake, which
+// was enough while there was one thread per process. A waiter is keyed by the
+// kernel address of the word -- the physical page, in effect -- so two
+// mappings of one shared page meet on the same key, as they must.
+
+int
+futex_wake_key(void *k, int n)
+{
+  int woke = 0;
+  acquire(&ptable.lock);
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC] && woke < n; q++) {
+    if (q->futex_key != k || q->futex_woken)
+      continue;
+    q->futex_woken = 1;
+    woke++;
+    if (q->state == SLEEPING) {
+      q->state = RUNNABLE;
+      sched_enqueue(q);
+    }
+  }
+  release(&ptable.lock);
+  return woke;
+}
+
+static int *
+futex_word(addr_t uaddr)
+{
+  if (uaddr & 3)
+    return 0;
+  return (int*)uva2ka(myproc()->pgdir, (char*)uaddr);
+}
+
+// Wait while *uaddr == val, for at most `timeout` ticks (0: no limit).
+static int
+futex_wait(addr_t uaddr, int val, uint64 timeout)
+{
+  struct proc *p = myproc();
+  int *k = futex_word(uaddr);
+  int r;
+
+  if (k == 0)
+    return -EFAULT;
+  acquire(&ptable.lock);
+  // Checked under the lock every waker takes, so a wake between the check
+  // and the sleep cannot be missed.
+  if (*(volatile int*)k != val) {
+    release(&ptable.lock);
+    return -EAGAIN;
+  }
+  p->futex_key = k;
+  p->futex_woken = 0;
+  uint t0 = ticks;
+  for (;;) {
+    if (p->futex_woken)              { r = 0; break; }
+    if (p->killed || sig_attention(p)) { r = -EINTR; break; }
+    if (timeout && (uint64)(uint)(ticks - t0) >= timeout) { r = -ETIMEDOUT; break; }
+    sleep(timeout ? (void*)&ticks : (void*)k, &ptable.lock);
+  }
+  p->futex_key = 0;
+  release(&ptable.lock);
+  return r;
+}
+
+// Move up to n waiters from one word to another, still waiting.
+static int
+futex_requeue(int *from, int *to, int n)
+{
+  int moved = 0;
+  acquire(&ptable.lock);
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC] && moved < n; q++)
+    if (q->futex_key == from && !q->futex_woken) {
+      q->futex_key = to;
+      moved++;
+    }
+  release(&ptable.lock);
+  return moved;
+}
+
+static uint64
+ts_ticks(const struct timespec *ts)
+{
+  if (ts->tv_sec < 0 || ts->tv_nsec < 0)
+    return 1;
+  uint64 t = (uint64)ts->tv_sec * HZ +
+             ((uint64)ts->tv_nsec * HZ + 999999999) / 1000000000;
+  return t ? t : 1;
+}
+
+int
+futex_op(addr_t uaddr, int op, int val, addr_t utime, addr_t uaddr2, int val3)
+{
+  int cmd = op & 0x7f;               // without PRIVATE and CLOCK_REALTIME
+  struct timespec ts;
+  uint64 timeout = 0;
+
+  switch (cmd) {
+  case 0:                            // FUTEX_WAIT: relative timeout
+    if (utime) {
+      if (copy_from_user(&ts, utime, sizeof(ts)) < 0)
+        return -EFAULT;
+      timeout = ts_ticks(&ts);
+    }
+    return futex_wait(uaddr, val, timeout);
+  case 9: {                          // FUTEX_WAIT_BITSET: absolute timeout
+    if (utime) {
+      if (copy_from_user(&ts, utime, sizeof(ts)) < 0)
+        return -EFAULT;
+      uint64 sec, usec;
+      wallclock(&sec, &usec);
+      if (!(op & 256))
+        sec -= boot_epoch;           // CLOCK_MONOTONIC unless asked otherwise
+      long ds = ts.tv_sec - (long)sec, dn = ts.tv_nsec - (long)(usec * 1000);
+      if (dn < 0) { dn += 1000000000; ds--; }
+      if (ds < 0)
+        return -ETIMEDOUT;
+      ts.tv_sec = ds;
+      ts.tv_nsec = dn;
+      timeout = ts_ticks(&ts);
+    }
+    return futex_wait(uaddr, val, timeout);
+  }
+  case 1:                            // FUTEX_WAKE
+  case 10: {                         // FUTEX_WAKE_BITSET
+    int *k = futex_word(uaddr);
+    return k ? futex_wake_key(k, val) : -EFAULT;
+  }
+  case 3:                            // FUTEX_REQUEUE
+  case 4: {                          // FUTEX_CMP_REQUEUE
+    int *k = futex_word(uaddr), *k2 = futex_word(uaddr2);
+    if (!k || !k2)
+      return -EFAULT;
+    if (cmd == 4 && *(volatile int*)k != val3)
+      return -EAGAIN;
+    int n = futex_wake_key(k, val);
+    return n + futex_requeue(k, k2, (int)utime);   // val2 rides in utime
+  }
+  }
+  return -ENOSYS;
+}
+
 void
 exit(int status)
 {
@@ -651,6 +1372,23 @@ exit(int status)
     panic("init resurrection failed: could not exec /bin/schinit");
   }
 
+  // A thread that is not the leader ends the whole program -- that is what
+  // exit_group, a fatal signal and a fault mean -- unless it is already dying
+  // with it, and then leaves as a thread.
+  if (myproc()->tgid != myproc()->pid) {
+    if (!myproc()->thread_dying)
+      group_exit(myproc(), status);
+    thread_exit();
+  }
+  // The leader: any other thread goes too, and if one of them asked for this
+  // with exit_group, its status is the program's.
+  acquire(&ptable.lock);
+  if (myproc()->group_status_set)
+    status = myproc()->group_status;
+  group_kill(myproc());
+  release(&ptable.lock);
+  vfork_release(myproc());
+
   // Give back any device this process had claimed. A driver that crashed must
   // not keep its hardware locked away from the process that replaces it --
   // that is the entire point of running drivers outside the kernel.
@@ -661,13 +1399,10 @@ exit(int status)
 
   myproc()->xstate = status;
 
-  for(fd = 0; fd < NOFILE; fd++){
-    if(myproc()->ofile[fd]){
-      fileclose(myproc()->ofile[fd]);
-      myproc()->ofile[fd] = 0;
-      myproc()->ofile_flags[fd] = 0;
-    }
-  }
+  // Shared with other threads, the table lives on; the last one closes it.
+  (void)fd;
+  files_put(myproc()->files);
+  myproc()->files = 0;
 
   // Record locks belong to the process, not to any one descriptor.
   lock_exit(myproc()->pid);
@@ -727,6 +1462,16 @@ wait(void)
 // the already-zombie child. mksh then fell back to sigsuspend(), which
 // this kernel can't wake for a real SIGCHLD (no signal delivery), so it
 // silently retried forever: a real, low-CPU hang with no error printed.
+// Whether any thread of p's group but p still has a slot. With ptable.lock.
+static int
+group_has_others(struct proc *p)
+{
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++)
+    if (q != p && q->tgid == p->pid && q->state != UNUSED)
+      return 1;
+  return 0;
+}
+
 int
 waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
 {
@@ -747,7 +1492,11 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
         continue;
       if(pid < -1 && p->pgid != -pid)
         continue;
+      if(p->tgid != p->pid)
+        continue;                // a thread, which nobody waits for
       havekids = 1;
+      if(p->state == ZOMBIE && group_has_others(p))
+        continue;                // reaped once its last thread is
       if(p->state == ZOMBIE){
         int rpid = p->pid;
         int rstatus = p->xstate;   // copy out before the slot is recycled
@@ -764,10 +1513,12 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
         if (ut) *ut = p->utime + p->cutime;
         if (st) *st = p->stime + p->cstime;
         p->kstack = 0;   // the slot keeps its stack; see kstacks[]
-        // Give back anything shared before freevm() decides it owns the
-        // pages. See proc_release_shared() in kernel/sys/sys_mem.c.
-        proc_release_shared(p);
-        freevm(p->pgdir);
+        // The address space goes with its last user. See mm_put().
+        mm_put(p->mm);
+        p->mm = 0;
+        p->pgdir = 0;
+        sighand_put(p->sighand);
+        p->sighand = 0;
         p->pid = 0;
         p->parent = 0;
         p->name[0] = 0;
@@ -776,6 +1527,8 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
         p->killsig = 0;
         p->pgid = 0;
         p->sid = 0;
+        p->tgid = 0;
+        p->group_status_set = 0;
         p->state = UNUSED;
         release(&ptable.lock);
         if (status) *status = rstatus;
@@ -1454,12 +2207,13 @@ kthread_create(void (*fn)(void), const char *name)
     return -1;
 
   if ((p->pgdir = setupkvm()) == 0) {
-    p->kstack = 0;   // the slot keeps its stack; see kstacks[]
-    p->state = UNUSED;
+    fork_undo(p);
     return -1;
   }
 
   p->sz     = PGSIZE;      // never used; 0 upsets code that treats it as a size
+  p->mm->sz = p->sz;
+  p->mm->pgdir = p->pgdir;
   p->parent = 0;
   p->cwd    = 0;
   p->kfn    = fn;
@@ -1544,7 +2298,7 @@ wakeup(void *chan)
 static int
 init_ignores(struct proc *p, int sig)
 {
-  return p == initproc && p->sig_handler[sig] == 0;
+  return p == initproc && p->sighand->handler[sig] == 0;
 }
 
 // Whether a signal's default action is to end the process.
@@ -1572,7 +2326,7 @@ sig_kills_now(struct proc *p, int sig)
     return 1;
   if(p->signal_mask & (1ULL << sig))
     return 0;
-  return p->sig_handler[sig] == 0 && sig_default_kills(sig);
+  return p->sighand->handler[sig] == 0 && sig_default_kills(sig);
 }
 
 // SIGALRM, on time.
@@ -1622,6 +2376,7 @@ alarm_thread(void)
     sleep(&ticks, &tickslock);
     uint now = ticks;
     release(&tickslock);
+    vm_defer_tick();          // pages waiting out other CPUs' TLBs
     if (alarms_armed == 0)
       continue;
 
@@ -1745,7 +2500,7 @@ proc_stop(int sig)
 static int
 sig_interrupts(struct proc *p, int sig)
 {
-  return p->sig_handler[sig] > 1 && !(p->sig_flags[sig] & SA_RESTART);
+  return p->sighand->handler[sig] > 1 && !(p->sighand->flags[sig] & SA_RESTART);
 }
 
 // Whether a pending signal should end a blocking wait: one that will stop the
@@ -1760,7 +2515,7 @@ sig_attention(struct proc *p)
   for(int sig = 1; sig < 32; sig++)
     if((d & (1ULL << sig)) &&
        (sig == SIGSTOP || sig_interrupts(p, sig) ||
-        (sig_default_stops(sig) && p->sig_handler[sig] == 0)))
+        (sig_default_stops(sig) && p->sighand->handler[sig] == 0)))
       return 1;
   return 0;
 }
@@ -1781,7 +2536,7 @@ sig_blocking_check(void)
     for(int sig = 1; sig < 32 && !stop; sig++){
       if(!(d & (1ULL << sig)))
         continue;
-      if(sig == SIGSTOP || (sig_default_stops(sig) && p->sig_handler[sig] == 0)){
+      if(sig == SIGSTOP || (sig_default_stops(sig) && p->sighand->handler[sig] == 0)){
         p->pending_signals &= ~(1ULL << sig);
         stop = sig;
       } else if(sig_interrupts(p, sig)){
@@ -1796,6 +2551,22 @@ sig_blocking_check(void)
       continue;
     }
     return (caught || p->killed) ? -EINTR : 0;
+  }
+}
+
+// The other threads of p's group, for a stop or a resume. With ptable.lock.
+static void
+sig_to_threads(struct proc *p, int sig)
+{
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++) {
+    if (q == p || q->tgid != p->tgid || q->state == UNUSED || q->state == ZOMBIE)
+      continue;
+    q->pending_signals |= 1ULL << sig;
+    sig_job_control(q, sig);
+    if (q->state == SLEEPING) {
+      q->state = RUNNABLE;
+      sched_enqueue(q);
+    }
   }
 }
 
@@ -1816,6 +2587,9 @@ sigsend(int pid, int sig)
       }
       p->pending_signals |= 1ULL << sig;
       sig_job_control(p, sig);
+      // A stop or a resume is the whole program's, so every thread gets it.
+      if(sig == SIGCONT || sig_default_stops(sig))
+        sig_to_threads(p, sig);
       if(sig_kills_now(p, sig))
         p->killed = 1;
       if(sig == SIGKILL)
@@ -1859,6 +2633,11 @@ sigsend_pgrp(int pgid, int sig)
       continue;              // signal 0 is an existence probe only
     if(init_ignores(p, sig))
       continue;              // see init_ignores(): this is the Ctrl-C case
+    // A group signal is the process's, and goes to the leader -- once, not
+    // once per thread, or a SIGWINCH handler would run in each of them. A
+    // stop or a resume is the exception: every thread has to stop.
+    if(p->tgid != p->pid && sig != SIGCONT && !sig_default_stops(sig))
+      continue;
     p->pending_signals |= 1ULL << sig;
     sig_job_control(p, sig);
     if(sig_kills_now(p, sig)){
@@ -2043,7 +2822,14 @@ proc_peek(int idx, struct procinfo *out)
     if (n++ != idx)
       continue;
     out->pid   = p->pid;
-    out->ppid  = p->parent ? p->parent->pid : 0;
+    out->ppid  = p->parent ? p->parent->tgid : 0;
+    out->tgid  = p->tgid;
+    out->nthreads = 0;
+    for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++)
+      if (q->tgid == p->tgid && q->state != UNUSED && q->state != ZOMBIE)
+        out->nthreads++;
+    if (out->nthreads == 0)
+      out->nthreads = 1;
     out->state = p->state;
     out->sz    = p->sz;
     out->killed = p->killed;
@@ -2066,7 +2852,14 @@ proc_snapshot(int idx, struct procinfo *out)
     if (n++ != idx)
       continue;
     out->pid   = p->pid;
-    out->ppid  = p->parent ? p->parent->pid : 0;
+    out->ppid  = p->parent ? p->parent->tgid : 0;
+    out->tgid  = p->tgid;
+    out->nthreads = 0;
+    for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++)
+      if (q->tgid == p->tgid && q->state != UNUSED && q->state != ZOMBIE)
+        out->nthreads++;
+    if (out->nthreads == 0)
+      out->nthreads = 1;
     out->pgid  = p->pgid;
     out->sid   = p->sid;
     out->uid   = p->uid;
@@ -2119,8 +2912,8 @@ proc_fd_mask(int pid, uint64 mask[2])
   for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
     if (p->state == UNUSED || p->pid != pid)
       continue;
-    for (int fd = 0; fd < NOFILE && fd < 128; fd++)
-      if (p->ofile[fd])
+    for (int fd = 0; fd < NOFILE && fd < 128 && p->files; fd++)
+      if (p->files->ofile[fd])
         mask[fd / 64] |= 1ULL << (fd % 64);
     r = 0;
     break;
@@ -2141,8 +2934,8 @@ proc_fd_link(int pid, int fd, char *buf, int cap)
   for (p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
     if (p->state == UNUSED || p->pid != pid)
       continue;
-    if (p->ofile[fd])
-      r = file_describe(p->ofile[fd], buf, cap);
+    if (p->files && p->files->ofile[fd])
+      r = file_describe(p->files->ofile[fd], buf, cap);
     break;
   }
   release(&ptable.lock);

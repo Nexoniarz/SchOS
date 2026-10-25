@@ -169,7 +169,7 @@ net_interrupted(void)
     return 1;
   uint64 live = p->pending_signals & ~p->signal_mask;
   for (int sig = 1; sig < 32; sig++)
-    if ((live & (1ULL << sig)) && p->sig_handler[sig] > 1)   // not DFL/IGN
+    if ((live & (1ULL << sig)) && p->sighand->handler[sig] > 1)   // not DFL/IGN
       return 1;
   return 0;
 }

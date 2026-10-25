@@ -123,7 +123,7 @@ sock_to_fd(struct socket *s, int sflags)
     f->off      = 0;
     f->nonblock = (sflags & SOCK_NONBLOCK) != 0;
     if (sflags & SOCK_CLOEXEC)
-        myproc()->ofile_flags[fd] |= FD_CLOEXEC;
+        myproc()->files->flags[fd] |= FD_CLOEXEC;
     return fd;
 }
 
@@ -136,7 +136,7 @@ argsock(int n, struct socket **ps)
 
     if (argint(n, &fd) < 0)
         return -EBADF;
-    if (fd < 0 || fd >= NOFILE || !(f = myproc()->ofile[fd]))
+    if (fd < 0 || fd >= NOFILE || !(f = myproc()->files->ofile[fd]))
         return -EBADF;
     if (f->type != FD_SOCKET)
         return -ENOTSOCK;
@@ -471,7 +471,7 @@ SYSCALL_DEFINE(socketpair)
         return fd0;
     }
     if ((fd1 = sock_to_fd(b, sflags)) < 0) {
-        myproc()->ofile[fd0] = 0;
+        myproc()->files->ofile[fd0] = 0;
         sockclose(a);
         sockclose(b);
         return fd1;
@@ -479,8 +479,8 @@ SYSCALL_DEFINE(socketpair)
 
     int sv[2] = { fd0, fd1 };
     if (copy_to_user(usv, sv, sizeof(sv)) < 0) {
-        myproc()->ofile[fd0] = 0;
-        myproc()->ofile[fd1] = 0;
+        myproc()->files->ofile[fd0] = 0;
+        myproc()->files->ofile[fd1] = 0;
         sockclose(a);
         sockclose(b);
         return -EFAULT;
@@ -808,7 +808,7 @@ argsockfile(int n, struct socket **ps, struct file **pf)
 
     if (argint(n, &fd) < 0)
         return -EBADF;
-    if (fd < 0 || fd >= NOFILE || !(f = myproc()->ofile[fd]))
+    if (fd < 0 || fd >= NOFILE || !(f = myproc()->files->ofile[fd]))
         return -EBADF;
     if (f->type != FD_SOCKET)
         return -ENOTSOCK;
@@ -879,7 +879,7 @@ scm_gather(struct msghdr *m, struct file **fs, int *nfp)
                     r = -EINVAL;
                     goto fail;
                 }
-                if (ufd < 0 || ufd >= NOFILE || !(f = myproc()->ofile[ufd])) {
+                if (ufd < 0 || ufd >= NOFILE || !(f = myproc()->files->ofile[ufd])) {
                     r = -EBADF;
                     goto fail;
                 }
@@ -1078,7 +1078,7 @@ SYSCALL_DEFINE(recvmsg)
             if (d < 0)
                 break;
             if (flags & MSG_CMSG_CLOEXEC)
-                myproc()->ofile_flags[d] |= FD_CLOEXEC;
+                myproc()->files->flags[d] |= FD_CLOEXEC;
             ufd[installed++] = d;
         }
 

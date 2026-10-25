@@ -27,10 +27,24 @@ sys_exit(void)
 {
     int code = 0;
     argint(0, &code);
+    // Linux's exit is one thread's: pthread_exit, and a thread returning
+    // from its start function. The program ends with exit_group -- or here,
+    // when this is the last thread, or the native ABI, which has no threads.
+    struct proc *p = myproc();
+    if (p->syscall_map && p->tgid != p->pid && proc_thread_count(p->tgid) > 1)
+        thread_exit();
     exit(W_EXITCODE(code, 0));
     return 0;
 }
-addr_t sys_exit_group(void) { return sys_exit(); }
+
+addr_t
+sys_exit_group(void)
+{
+    int code = 0;
+    argint(0, &code);
+    exit(W_EXITCODE(code, 0));
+    return 0;
+}
 
 
 addr_t
@@ -62,9 +76,10 @@ sys_kill(void)
 // Defined with getrusage() further down; wait4() needs it too.
 static void rusage_fill(struct rusage *ru, uint64 ut, uint64 st);
 
-addr_t sys_getpid(void)  { return myproc()->pid; }
-addr_t sys_getppid(void) { return myproc()->parent ? myproc()->parent->pid : 1; }
-addr_t sys_gettid(void)  { return myproc()->pid; } // single-threaded: tid == pid
+// A process is its thread group: getpid is the group's id, gettid the thread's.
+addr_t sys_getpid(void)  { return myproc()->tgid; }
+addr_t sys_getppid(void) { return myproc()->parent ? myproc()->parent->tgid : 1; }
+addr_t sys_gettid(void)  { return myproc()->pid; }
 
 addr_t
 sys_waitpid(void)
@@ -122,11 +137,13 @@ sys_wait4(void)
 addr_t
 sys_clone(void)
 {
-    int flags;
-    argint(0, &flags);
-    if (flags & (CLONE_VM | CLONE_THREAD | CLONE_SIGHAND))
-        return -ENOSYS;
-    return fork();
+    uint64 flags, stack, ptid, ctid, tls;
+    argaddr(0, &flags);
+    argaddr(1, &stack);
+    argaddr(2, &ptid);
+    argaddr(3, &ctid);
+    argaddr(4, &tls);
+    return clone_proc(flags, stack, ptid, ctid, tls);
 }
 
 addr_t
@@ -424,10 +441,11 @@ addr_t sys_tgkill(void)
 {
     int tgid, tid, sig;
     argint(0, &tgid); argint(1, &tid); argint(2, &sig);
-    // In our single-threaded model tgid == tid == pid.
-    if (tgid <= 0) return 0;
-    if (sig == 0) return proc_exists(tgid) ? 0 : -ESRCH;
-    return sigsend(tgid, sig) < 0 ? -ESRCH : 0;
+    // To one thread: musl's pthread_kill, and raise(), which is tgkill on
+    // the calling thread.
+    if (tid <= 0) return -EINVAL;
+    if (sig == 0) return proc_exists(tid) ? 0 : -ESRCH;
+    return sigsend(tid, sig) < 0 ? -ESRCH : 0;
 }
 
 addr_t sys_tkill(void)
