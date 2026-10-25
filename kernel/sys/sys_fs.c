@@ -1653,6 +1653,20 @@ addr_t sys_ioctl(void)
     // terminal and nothing to choose. It records the choice now, which is what
     // /dev/tty resolves through and what a session leader on tty3 needs so
     // that its /dev/tty is tty3 and not whatever is on screen.
+    // TIOCLINUX. Only subcode 6, the modifier state, is answered -- with
+    // "none held", which is true often enough. mc asks it after every key on
+    // a Linux console, and the ioctl used to succeed without writing: the 6
+    // it passed in came back as Ctrl+AltGr held, and Enter arrived as an
+    // unknown chord printed as a dot.
+    if (request == 0x541C) {
+        uchar sub;
+        if (copy_from_user(&sub, argp, 1) < 0)
+            return -EFAULT;
+        if (sub != 6)
+            return -EINVAL;
+        sub = 0;
+        return copy_to_user(argp, &sub, 1) < 0 ? -EFAULT : 0;
+    }
     if (request == TIOCSCTTY) {
         struct vt *v = vt_for_minor(f->ip->minor);
         myproc()->ctty = vt_index(v) + 1;

@@ -61,6 +61,10 @@ int             pciuser_mmio_ok(uint64 phys, uint64 len);
 void            pciuser_release_all(struct proc*);
 int             pciuser_owner_pid(int idx);
 int             proc_reincarnate(int status);
+int             sig_default_stops(int);
+void            proc_stop(int);
+int             sig_attention(struct proc*);
+int             sig_blocking_check(void);
 void            proc_cputime(uint64 *user, uint64 *sys);
 // kernel/dev/procfs.c: /proc/strace
 int             strace_wanted(const char *name);

@@ -175,6 +175,7 @@ struct procinfo {
   char   name[16];
   char   exe[64];           // full path, for /proc/<pid>/exe
   int    kthread;           // a kernel thread, not a program
+  int    stopped;           // stopped by a signal (ps shows T)
 };
 
 struct proc {
@@ -248,6 +249,7 @@ struct proc {
   // support nested signal delivery).
   uint64 sig_handler[32];
   uint64 sig_restorer[32];
+  uint64 sig_flags[32];             // sa_flags; SA_RESTART is the one read
   struct trapframe saved_sigtf;
   int in_signal;
 
@@ -330,6 +332,13 @@ struct proc {
 
   // umask(2). Inherited across fork; 022 for the first process.
   uint umask;
+
+  // Job control. stopsig is the signal that stopped the process, 0 while it
+  // runs; stop_report and cont_report are what wait(WUNTRACED/WCONTINUED)
+  // has yet to tell the parent.
+  int stopsig;
+  int stop_report;
+  int cont_report;
 };
 #define FD_CLOEXEC 1
 

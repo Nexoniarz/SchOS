@@ -183,6 +183,14 @@ piperead(struct pipe *p, char *addr, int n)
       release(&p->lock);
       return -1;
     }
+    if(sig_attention(myproc())){     // stopped, or a handler wants to run
+      release(&p->lock);
+      int e = sig_blocking_check();
+      if(e)
+        return e;
+      acquire(&p->lock);
+      continue;
+    }
     sleep(&p->nread, &p->lock); //DOC: piperead-sleep
   }
   i = 0;

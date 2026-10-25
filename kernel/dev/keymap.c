@@ -24,6 +24,12 @@
   [0xCB] = KBD_LF,    [0xCD] = KBD_RT,               \
   [0x97] = KBD_HOME,  [0xCF] = KBD_END,              \
   [0xD2] = KBD_INS,   [0xD3] = KBD_DEL,              \
+  [0x3B] = KBD_F1,     [0x3C] = KBD_F1 + 1,          \
+  [0x3D] = KBD_F1 + 2, [0x3E] = KBD_F1 + 3,          \
+  [0x3F] = KBD_F1 + 4, [0x40] = KBD_F1 + 5,          \
+  [0x41] = KBD_F1 + 6, [0x42] = KBD_F1 + 7,          \
+  [0x43] = KBD_F1 + 8, [0x44] = KBD_F1 + 9,          \
+  [0x57] = KBD_F1 + 10, [0x58] = KBD_F12,            \
   [0x9C] = '\n',      /* KP_Enter */                 \
   [0xB5] = '/'        /* KP_Div   */
 

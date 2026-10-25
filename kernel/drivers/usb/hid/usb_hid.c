@@ -168,6 +168,8 @@ hid_special(uchar usage, uchar mods)
   if (usage >= 0x3A && usage < 0x3A + NVT && (mods & HID_MOD_ALT) &&
       !(mods & HID_MOD_SHIFT))
     return KBD_VT_SWITCH + (usage - 0x3A);
+  if (usage >= 0x3A && usage <= 0x45)
+    return KBD_F1 + (usage - 0x3A);
   switch (usage) {
   case 0x49: return KBD_INS;
   case 0x4A: return KBD_HOME;

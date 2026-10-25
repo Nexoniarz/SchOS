@@ -458,6 +458,16 @@ pts_read(struct inode *ip, uint64 off, char *dst, int n)
         ilock(ip);
         return got ? got : -EINTR;
       }
+      if (sig_attention(myproc())) {
+        release(&ptylock);
+        int e = sig_blocking_check();
+        if (e) {
+          ilock(ip);
+          return got ? got : e;
+        }
+        acquire(&ptylock);
+        continue;
+      }
       sleep(&p->ir, &ptylock);
     }
     c = p->in[p->ir++ % PTY_BUF];

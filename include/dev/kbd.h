@@ -59,6 +59,9 @@
 #define KBD_PGDN        (KBD_SPECIAL + 0x07)
 #define KBD_INS         (KBD_SPECIAL + 0x08)
 #define KBD_DEL         (KBD_SPECIAL + 0x09)
+// F1..F12, consecutive: KBD_F1 + n is F(n+1).
+#define KBD_F1          (KBD_SPECIAL + 0x10)
+#define KBD_F12         (KBD_SPECIAL + 0x1B)
 
 // Switch virtual terminal.
 //

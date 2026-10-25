@@ -624,6 +624,21 @@ consoleintr(int (*getc)(void))
       case KBD_PGDN: esc = "\033[6~"; break;
       case KBD_INS:  esc = "\033[2~"; break;
       case KBD_DEL:  esc = "\033[3~"; break;
+      // The function keys, as the Linux console sends them -- the strings
+      // the `linux` terminfo entry lists. Nothing sent them at all, so mc's
+      // F10 never quit and htop's F-key bar was decoration.
+      case KBD_F1:      esc = "\033[[A";  break;
+      case KBD_F1 + 1:  esc = "\033[[B";  break;
+      case KBD_F1 + 2:  esc = "\033[[C";  break;
+      case KBD_F1 + 3:  esc = "\033[[D";  break;
+      case KBD_F1 + 4:  esc = "\033[[E";  break;
+      case KBD_F1 + 5:  esc = "\033[17~"; break;
+      case KBD_F1 + 6:  esc = "\033[18~"; break;
+      case KBD_F1 + 7:  esc = "\033[19~"; break;
+      case KBD_F1 + 8:  esc = "\033[20~"; break;
+      case KBD_F1 + 9:  esc = "\033[21~"; break;
+      case KBD_F1 + 10: esc = "\033[23~"; break;
+      case KBD_F12:     esc = "\033[24~"; break;
       }
       if (esc) {
         // Not echoed. In raw mode -- which is where a line editor lives, and
@@ -726,6 +741,16 @@ consoleread(struct inode *ip, uint64 off, char *dst, int n)
         release(&input_lock);
         ilock(ip);
         return -EINTR;
+      }
+      if (sig_attention(myproc())) {     // Ctrl-Z, or a handler to run
+        release(&input_lock);
+        int e = sig_blocking_check();
+        if (e) {
+          ilock(ip);
+          return e;
+        }
+        acquire(&input_lock);
+        continue;
       }
       sleep(&v->in.r, &input_lock);
     }

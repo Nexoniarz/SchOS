@@ -198,7 +198,7 @@ gen_pid_stat(struct sb *s, const struct procinfo *pi)
   sbputs(s, " (");
   sbputs(s, pi->name);
   sbputs(s, ") ");
-  sbputc(s, state_char(pi->state));
+  sbputc(s, pi->stopped ? 'T' : state_char(pi->state));
   sbputc(s, ' ');
   sbputi(s, pi->ppid);   // 4  ppid
   sbputc(s, ' ');
@@ -247,7 +247,7 @@ static void
 gen_pid_status(struct sb *s, const struct procinfo *pi)
 {
   sbputs(s, "Name:\t");   sbputs(s, pi->name);            sbputc(s, '\n');
-  sbputs(s, "State:\t");  sbputc(s, state_char(pi->state));
+  sbputs(s, "State:\t");  sbputc(s, pi->stopped ? 'T' : state_char(pi->state));
   sbputs(s, "\nTgid:\t"); sbputi(s, pi->pid);
   sbputs(s, "\nPid:\t");  sbputi(s, pi->pid);
   sbputs(s, "\nPPid:\t"); sbputi(s, pi->ppid);
