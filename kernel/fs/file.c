@@ -9,6 +9,7 @@
 #include "fs/fsstat.h"
 #include "uapi/posix.h"
 #include "uapi/errno.h"
+#include "uapi/inotify.h"
 #include "core/kmem.h"
 #include "dev/pty.h"
 
@@ -112,6 +113,9 @@ fileclose(struct file *f)
   FSSTAT_DROP(fsstat.file_used);                          // 1 -> 0
   release(&ftable.lock);
 
+  // Before the path goes: the directory's watchers want the name.
+  if(ff.type == FD_INODE && ff.writable && ff.ip && ff.ip->type == T_FILE)
+    inotify_file(&ff, IN_CLOSE_WRITE);
   if(ff.path)
     kmfree(ff.path);
 
@@ -375,8 +379,10 @@ filewrite(struct file *f, char *addr, int n)
       if(r != n1)
         break;
     }
-    if(i > 0)
+    if(i > 0){
+      inotify_file(f, IN_MODIFY);
       return i;
+    }
     return r < 0 ? r : -1;
   }
   panic("filewrite");

@@ -213,8 +213,11 @@ SYSCALL(127,         92, chown)
 SYSCALL(128,         93, fchown)
 SYSCALL(129,         94, lchown)
 SYSCALL(130,         84, rmdir)
-SYSCALL(131,   NO_LINUX, fsync)
-SYSCALL(132,   NO_LINUX, fdatasync)
+// fsync and fdatasync had no Linux numbers from the first commit on, and
+// every Linux program that saves a file carefully got ENOSYS: GLib's atomic
+// file writes, gtk-update-icon-cache, dbus-uuidgen, apk's triggers.
+SYSCALL(131,         74, fsync)
+SYSCALL(132,         75, fdatasync)
 SYSCALL(133,        162, sync)
 SYSCALL(134,         17, pread)
 SYSCALL(135,         18, pwrite)
@@ -300,6 +303,11 @@ SYSCALL(207,         51, getsockname)
 SYSCALL(208,         52, getpeername)
 SYSCALL(209,        125, capget)
 SYSCALL(210,        126, capset)
+SYSCALL(211,        439, faccessat2)
+SYSCALL(212,        253, inotify_init)
+SYSCALL(213,        294, inotify_init1)
+SYSCALL(214,        254, inotify_add_watch)
+SYSCALL(215,        255, inotify_rm_watch)
 
 // --- mounts ---
 SYSCALL(185,        165, mount)

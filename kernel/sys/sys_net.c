@@ -900,10 +900,31 @@ scm_gather(struct msghdr *m, struct file **fs, int *nfp)
                 }
                 fs[(*nfp)++] = filedup(f);
             }
+        } else if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == 2 /* SCM_CREDENTIALS */) {
+            // Credentials, which GDBus sends with the first byte of every
+            // D-Bus connection. Checked as Linux checks them -- they must be
+            // the sender's own, or the sender root -- and then not delivered:
+            // nothing here sets SO_PASSCRED to receive them, and the D-Bus
+            // daemon asks SO_PEERCRED instead, which answers the same question
+            // from the kernel's side. Refusing them made every GNOME program
+            // fail its D-Bus handshake ("Error sending credentials").
+            struct { int pid; uint uid, gid; } cr;
+            struct proc *me = myproc();
+            if (c->cmsg_len < CMSG_LEN(sizeof(cr))) {
+                r = -EINVAL;
+                goto fail;
+            }
+            memmove(&cr, CMSG_DATA(c), sizeof(cr));
+            if (me->euid != 0 &&
+                (cr.pid != me->tgid ||
+                 (cr.uid != me->uid && cr.uid != me->euid) ||
+                 (cr.gid != me->gid && cr.gid != me->egid))) {
+                r = -EPERM;
+                goto fail;
+            }
         } else if (c->cmsg_level == SOL_SOCKET) {
-            // SCM_CREDENTIALS and friends. Refused rather than ignored: a
-            // caller that asked to pass credentials and was told yes would
-            // believe the receiver got them.
+            // Anything else. Refused rather than ignored: a caller that asked
+            // for something and was told yes would believe it happened.
             r = -EINVAL;
             goto fail;
         }

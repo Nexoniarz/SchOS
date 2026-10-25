@@ -799,6 +799,13 @@ uint64          memfd_size(int id);
 int             memfd_truncate(int id, uint64 len);
 int             memfd_seals(int id, int add);
 int             dsp_writable(void);
+// inotify (kernel/sys/sys_event.c), and the lookup it needs (sys_fs.c)
+void            inotify_event(uint dev, uint64 inum, uint32 mask, const char *name, uint32 cookie);
+void            inotify_file(struct file *f, uint32 mask);
+uint32          inotify_cookie(void);
+int             ev_fionread(struct evobj *o);
+int             pipe_avail(struct pipe *p);
+int             path_identity(char *path, int follow, int onlydir, uint *dev, uint64 *inum);
 int             memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing);
 void            shm_detach(int id);
 

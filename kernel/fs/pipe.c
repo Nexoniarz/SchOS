@@ -231,3 +231,13 @@ pipe_poll(struct pipe *p, int readable, int writable)
   release(&p->lock);
   return rev;
 }
+
+// Bytes waiting to be read, for FIONREAD.
+int
+pipe_avail(struct pipe *p)
+{
+  acquire(&p->lock);
+  int n = (int)(p->nwrite - p->nread);
+  release(&p->lock);
+  return n;
+}
