@@ -91,7 +91,7 @@ $(BUILDDIR)/fastfetch: $(BUILDDIR)/toolchain.cmake
 build: $(BUILDDIR)/fastfetch
 
 install: $(BUILDDIR)/fastfetch | $(SYSROOT)/bin
-	install -m 0755 $(BUILDDIR)/fastfetch $(SYSROOT)/bin/fastfetch
+	install -C -m 0755 $(BUILDDIR)/fastfetch $(SYSROOT)/bin/fastfetch
 
 clean:
 	rm -rf $(PORTDIR)

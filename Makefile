@@ -528,11 +528,18 @@ endif
 #
 # Evaluated when the Makefile is read, so the wipe happens before anything is
 # compiled against the wrong setting.
+#
+# Only the two objects that read RAMDISK_ROOT are dropped: kernel/proc/proc.c
+# (ROOTDEV is used nowhere else) and kernel/dev/ramdisk.c. The whole of
+# build/kernel, build/lib and build/cmd used to go, which made every `make iso`
+# recompile the kernel and every command, rebuild the root image from the new
+# binaries and compress it again at zstd -19 -- minutes, for a one-line change.
+# If another file ever starts to use ROOTDEV or RAMDISK_ROOT, add it here.
 RAMROOT_STATE := $(if $(RAMROOT),on,off)
 RAMROOT_STAMP := $(BUILD)/ramroot.state
 $(shell mkdir -p $(BUILD); \
         if [ "$$(cat $(RAMROOT_STAMP) 2>/dev/null)" != "$(RAMROOT_STATE)" ]; then \
-            rm -rf $(BUILD)/kernel $(BUILD)/lib $(BUILD)/cmd; \
+            rm -f $(BUILD)/kernel/proc/proc.o $(BUILD)/kernel/dev/ramdisk.o; \
             printf '%s' '$(RAMROOT_STATE)' > $(RAMROOT_STAMP); \
         fi)
 
@@ -738,7 +745,6 @@ qemu-uefi: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 # silently reused for the other, leaving ROOTDEV pointing at the wrong device.
 # Dropping the compiled objects first makes the switch always correct.
 ramroot:
-	rm -rf $(BUILD)/kernel $(BUILD)/lib $(BUILD)/cmd
 	$(MAKE) RAMROOT=1
 
 cmd: $(CMDBINS)
@@ -781,7 +787,6 @@ projects:
 # CFLAGS and make cannot see that.
 # -----------------------------------------------------------------------
 iso:
-	rm -rf $(BUILD)/kernel $(BUILD)/lib $(BUILD)/cmd
 	$(MAKE) RAMROOT=1 schos.iso
 
 # One El Torito entry, pointing at a FAT image holding the loader and kernel.
@@ -1458,19 +1463,23 @@ LOGO_ASCII = docs/branding/Ascii/ascii_50.txt
 # proves the same thing far less clearly.
 SRV_FILES = $(wildcard srv/*)
 
+# cp -p, not cp: sysroot.stamp lists every staged file with its mtime, and the
+# Alpine root, the root image and its zstd -19 compression are all rebuilt when
+# it changes. A plain cp gave every copy a new mtime, so every `make iso`
+# rebuilt all of them -- over a minute of CPU for no change at all.
 etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(ETC_ZSH) $(LOGO_ASCII) $(SRV_FILES)
 	@mkdir -p $(SYSROOT)/etc/schinit $(SYSROOT)/etc/zsh $(SYSROOT)/usr/share/schos $(SYSROOT)/srv
-	@cp $(ETC_PLAIN) $(SYSROOT)/etc/
-	@cp $(SCHINIT_JOBS) $(SYSROOT)/etc/schinit/
-	@cp $(ETC_ZSH) $(SYSROOT)/etc/zsh/
-	@cp $(LOGO_ASCII) $(SYSROOT)/usr/share/schos/logo.txt
-	@cp $(SRV_FILES) $(SYSROOT)/srv/
+	@cp -p $(ETC_PLAIN) $(SYSROOT)/etc/
+	@cp -p $(SCHINIT_JOBS) $(SYSROOT)/etc/schinit/
+	@cp -p $(ETC_ZSH) $(SYSROOT)/etc/zsh/
+	@cp -p $(LOGO_ASCII) $(SYSROOT)/usr/share/schos/logo.txt
+	@cp -p $(SRV_FILES) $(SYSROOT)/srv/
 	@# The device-name databases, where lspci and lsusb look for them: the
 	@# hwdata package's directory. They were at /usr/share/usb.ids, which no
 	@# tool searches, so lsusb printed numbers only.
 	@mkdir -p $(SYSROOT)/usr/share/hwdata
 	@rm -f $(SYSROOT)/usr/share/usb.ids
-	@for f in usb.ids pci.ids; do [ -f dist/$$f ] && cp dist/$$f $(SYSROOT)/usr/share/hwdata/; done; true
+	@for f in usb.ids pci.ids; do [ -f dist/$$f ] && cp -p dist/$$f $(SYSROOT)/usr/share/hwdata/; done; true
 	@echo "installed $(words $(ETC_PLAIN)) /etc file(s), $(words $(ETC_ZSH)) zsh file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
 
 # The mount points. Created here rather than by init, because a mkdir on a

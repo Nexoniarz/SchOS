@@ -3,6 +3,7 @@
 #
 #   ./write.sh sdc            or   ./write.sh /dev/sdc
 #   ./write.sh sdc other.iso  to write a different image
+#   ./write.sh sdc --no-verify  skip the read-back check (halves the time)
 #
 # Shows what is on the device, asks you to type the device's name back, then
 # asks for your password and writes. Everything on the device is destroyed;
@@ -26,7 +27,7 @@ fi
 die() { printf '%swrite.sh:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 
 usage() {
-    echo "usage: ./write.sh <device> [image.iso] [--any-disk]"
+    echo "usage: ./write.sh <device> [image.iso] [--any-disk] [--no-verify]"
     echo "       ./write.sh sdc        writes schos.iso to /dev/sdc"
     echo
     echo "Removable disks on this machine:"
@@ -36,11 +37,13 @@ usage() {
 }
 
 ANY=0
+VERIFY=1
 DEV=
 ISO=
 for a in "$@"; do
     case "$a" in
         --any-disk) ANY=1 ;;
+        --no-verify) VERIFY=0 ;;
         -h|--help)  usage ;;
         *) if [ -z "$DEV" ]; then DEV=$a; elif [ -z "$ISO" ]; then ISO=$a; else usage; fi ;;
     esac
@@ -127,12 +130,22 @@ sync
 # --- check ------------------------------------------------------------------
 
 # Read it back. A stick that takes the write and keeps none of it is common
-# enough among cheap ones to be worth thirty seconds.
-echo "Checking what was written..."
-if sudo cmp -n "$ISO_BYTES" "$ISO" "$DEV"; then
-    echo "${G}Done.${N} $DEV holds $(basename "$ISO") and can be removed."
+# enough among cheap ones to be worth the time.
+#
+# iflag=direct and 4 MB reads: a plain `cmp ISO /dev/sdX` reads through the page
+# cache in small requests, which a USB stick serves slowly -- and may be answered
+# from the cache rather than from the stick, checking nothing. Direct reads
+# check the stick itself, and at the speed it can actually deliver.
+if [ "$VERIFY" = 1 ]; then
+    echo "Checking what was written..."
+    BLOCKS=$(( (ISO_BYTES + 4194303) / 4194304 ))
+    if sudo dd if="$DEV" bs=4M count="$BLOCKS" iflag=direct status=none | cmp -n "$ISO_BYTES" - "$ISO"; then
+        echo "${G}Done.${N} $DEV holds $(basename "$ISO") and can be removed."
+    else
+        die "the device does not read back what was written -- the stick may be failing"
+    fi
 else
-    die "the device does not read back what was written -- the stick may be failing"
+    echo "${G}Done.${N} $DEV holds $(basename "$ISO") (not verified) and can be removed."
 fi
 
 # The kernel re-reads the partition table so the new layout shows up here
