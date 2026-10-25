@@ -839,6 +839,7 @@ static void *kpi_leds_list[2] = { kpi_leds_list, kpi_leds_list };
 
 extern int  kpi_queue_delayed_work_on(int cpu, void *q, void *dwork, unsigned long delay);
 extern int  kpi_cancel_work_sync(void *work);
+extern void kpi_kfree_skb(void *skb);
 
 const struct kpi_sym kpi_base_table[] = {
   // printing, formatted
@@ -945,6 +946,10 @@ const struct kpi_sym kpi_base_table[] = {
   { "crc32_le",                (void *)kpi_crc32_le },
   { "get_random_bytes",        (void *)kpi_get_random_bytes },
   { "__skb_pad",               (void *)kpi_skb_pad },
+  // r8169 frees every transmitted skb this way; a stub leaked one per frame
+  // until the DMA heap ran out. The budget argument changes only which cache
+  // Linux returns it to.
+  { "napi_consume_skb",        (void *)kpi_kfree_skb },
 
   // data
   { "link_mode_params",        (void *)kpi_link_mode_params },

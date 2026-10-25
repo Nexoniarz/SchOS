@@ -509,6 +509,12 @@ sockwrite_fds(struct socket *s, char *addr, int n, struct file **f, int nf)
   if(s->domain == AF_INET)
     return inet_write(s->inet, addr, n);
 
+  if(myproc()){
+    s->tx_pid = myproc()->pid;
+    s->tx_uid = myproc()->euid;
+    s->tx_gid = myproc()->egid;
+  }
+
   // A netlink request is answered immediately, into this socket's own buffer
   // rather than a peer's -- there is no peer. Doing the work here is what lets
   // the read that follows never block, which matters because musl reads with
@@ -922,6 +928,43 @@ sock_shutdown(struct socket *s, int how)
 // Readiness, for poll/select
 // ---------------------------------------------------------------------------
 
+// Netlink, for recvmsg's MSG_PEEK and MSG_TRUNC: how much is waiting, a copy
+// of it from `off` on without taking it, and taking it. Everything waiting
+// counts as one datagram -- it is the answer to the requests sent so far, and
+// a reader walks the nlmsghdrs inside it whatever their number.
+uint
+socknl_pending(struct socket *s)
+{
+  acquire(&stab.lock);
+  uint have = s->nwrite - s->nread;
+  release(&stab.lock);
+  return have;
+}
+
+int
+socknl_copy(struct socket *s, uint off, char *addr, int n)
+{
+  acquire(&stab.lock);
+  uint have = s->nwrite - s->nread;
+  if(off >= have)
+    n = 0;
+  else if((uint)n > have - off)
+    n = (int)(have - off);
+  memmove(addr, s->data + s->nread + off, (uint)n);
+  release(&stab.lock);
+  return n;
+}
+
+void
+socknl_take(struct socket *s, uint n)
+{
+  acquire(&stab.lock);
+  if(n > s->nwrite - s->nread)
+    n = s->nwrite - s->nread;
+  s->nread += n;
+  release(&stab.lock);
+}
+
 int
 sockreadable(struct socket *s)
 {
@@ -933,11 +976,17 @@ sockreadable(struct socket *s)
 }
 
 // The peer is gone and everything it sent has been read.
+//
+// A netlink socket's far end is the kernel, which never hangs up. It has no
+// `peer` either, and once drained it used to read as hung up here -- so every
+// poll() on GLib's network-monitor socket returned at once, forever.
 int
 sock_hup(struct socket *s)
 {
   if(s->domain == AF_INET)
     return inet_hup(s->inet);
+  if(s->domain == AF_NETLINK)
+    return 0;
 
   if(s->state == SS_LISTENING)
     return 0;
@@ -1031,6 +1080,27 @@ int
 sock_passcred(struct socket *s)
 {
   return s->domain != AF_INET && s->o_passcred;
+}
+
+// SCM_CREDENTIALS for SO_PASSCRED: whoever last wrote at the far end, or the
+// far end's SO_PEERCRED if nobody has. Per socket, not per message -- a
+// receiver sees the writer of the latest bytes, which for the one-writer
+// sockets that ask (WebKit's pid handshake, D-Bus) is the writer.
+int
+sock_sendercred(struct socket *s, int *pid, uint *uid, uint *gid)
+{
+  int r = -1;
+
+  acquire(&stab.lock);
+  if(s->domain != AF_INET && s->peer){
+    struct socket *p = s->peer;
+    *pid = p->tx_pid ? p->tx_pid : p->cred_pid;
+    *uid = p->tx_pid ? p->tx_uid : p->cred_uid;
+    *gid = p->tx_pid ? p->tx_gid : p->cred_gid;
+    r = 0;
+  }
+  release(&stab.lock);
+  return r;
 }
 
 // SO_PEERCRED: the credentials recorded for the far end of a connected Unix

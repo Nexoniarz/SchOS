@@ -533,6 +533,10 @@ int             sockname_inet(struct socket*, int peer, uint *addr, ushort *port
 #define SOCK_ABSTRACT_DEV 0xFFFFFFFFu   // no filesystem has it; see unix.c
 int             sockreadable(struct socket*);
 int             sock_hup(struct socket*);
+uint            socknl_pending(struct socket*);
+int             sock_sendercred(struct socket*, int*, uint*, uint*);
+int             socknl_copy(struct socket*, uint, char*, int);
+void            socknl_take(struct socket*, uint);
 int             sock_shutdown(struct socket*, int how);
 int             sockpair(struct socket **a, struct socket **b);
 const char*     sockname(struct socket*);

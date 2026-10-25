@@ -362,6 +362,13 @@ struct socket {
   // the listener -- which is what Linux records too.
   int   cred_pid;
   uint  cred_uid, cred_gid;
+
+  // Who last wrote at this end, for SCM_CREDENTIALS on the other. Not the
+  // same thing as cred_*: one end of a socketpair is made by the parent and
+  // written by the child it is handed to, and WebKit learns its children's
+  // pids from exactly that. 0 until the first write.
+  int   tx_pid;
+  uint  tx_uid, tx_gid;
 };
 
 #endif
