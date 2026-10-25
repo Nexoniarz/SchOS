@@ -48,6 +48,7 @@ struct mm {
   uint64 mmap_next;            // next free mmap VA (bump allocator, see sys_mmap)
   pml4e_t *pgdir;
   struct vma vma[NVMA];        // VMA tracking for mmap
+  struct mapname *names;       // which file each span came from; mapname.c
 };
 
 // The descriptor table, and FD_CLOEXEC beside it.

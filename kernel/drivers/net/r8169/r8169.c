@@ -128,7 +128,12 @@ struct rtl_desc {
 #define DESC_LS     0x10000000   // last fragment
 #define DESC_LEN    0x00003FFF
 
-#define NRX         32
+// 256, as the e1000 has. It was 32, and TCP advertises a 256 KB window --
+// some 180 full frames in flight -- which a gigabit link fills 32 slots with
+// in under half a millisecond. Everything past them was dropped, TCP read the
+// drops as congestion, and a download on the laptop crawled: apk sat on its
+// first index for minutes. The chip takes up to 1024.
+#define NRX         256
 #define NTX         32
 #define BUFSZ       2048         // one frame, with room for a VLAN tag
 

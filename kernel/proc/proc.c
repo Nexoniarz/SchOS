@@ -334,6 +334,7 @@ mm_put(struct mm *m)
   if (!last)
     return;
   mm_release_shared(m);
+  mapname_free(m);
   if (m->pgdir)
     freevm(m->pgdir);
   m->pgdir = 0;
@@ -720,6 +721,7 @@ fork(void)
       shm_ref(np->mm->vma[i].shmid);
   }
   np->mm->mmap_next = myproc()->mm->mmap_next;
+  mapname_copy(np->mm, pm);
   mm_unlock(pm);
 
   memmove(np->tf, myproc()->tf, sizeof(struct trapframe));
@@ -1359,6 +1361,17 @@ exit(int status)
 {
   struct proc *p;
   int fd;
+
+  // Killed by a fault of its own -- the trapframe holds an exception, not a
+  // syscall -- so say which file it was executing. The register dump from
+  // trap() gives addresses; this gives the library they are in.
+  {
+    int sig = status & 0x7f;
+    struct trapframe *tf = myproc()->tf;
+    if ((sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE) &&
+        tf && (tf->cs & 3) == DPL_USER && tf->trapno < 32)
+      mapname_report(myproc());
+  }
 
   if(myproc() == initproc) {
     // Returning from exit() is the *success* path here. exec() does not fail
@@ -3005,4 +3018,25 @@ proc_cputime(uint64 *user, uint64 *sys)
   release(&ptable.lock);
   *user = u;
   *sys = s;
+}
+
+// /proc/<pid>/maps: see mapname_gen(). 0 bytes for a pid that is gone.
+int
+proc_maps(int pid, char *buf, int cap)
+{
+  struct mm *m = 0;
+
+  acquire(&ptable.lock);
+  for (struct proc *p = ptable.proc; p < &ptable.proc[NPROC]; p++)
+    if (p->pid == pid && p->state != UNUSED && p->state != ZOMBIE && p->mm) {
+      m = p->mm;
+      mm_get(m);
+      break;
+    }
+  release(&ptable.lock);
+  if (!m)
+    return 0;
+  int n = mapname_gen(m, buf, cap);
+  mm_put(m);
+  return n;
 }

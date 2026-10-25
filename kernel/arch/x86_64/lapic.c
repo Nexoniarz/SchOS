@@ -581,3 +581,19 @@ void cmostime(struct rtcdate *r)
   *r = t1;
   r->year += 2000;
 }
+
+// A fixed interrupt to one processor, by APIC id. Waits for the local APIC
+// to say it has sent the last one before writing the next: two ICR writes
+// back to back lose the first.
+void
+lapic_send_ipi(int apicid, int vector)
+{
+  if (!lapic)
+    return;
+  while (lapic[ICRLO] & DELIVS)
+    ;
+  lapicw(ICRHI, apicid << 24);
+  lapicw(ICRLO, vector);                // fixed, physical, edge, no shorthand
+  while (lapic[ICRLO] & DELIVS)
+    ;
+}

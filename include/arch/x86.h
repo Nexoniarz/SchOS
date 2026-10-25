@@ -198,6 +198,14 @@ lcr3(uint64 val)
   asm volatile("mov %0,%%cr3" : : "r" (val));
 }
 
+static inline uint64
+rcr3(void)
+{
+  uint64 val;
+  asm volatile("mov %%cr3,%0" : "=r" (val));
+  return val;
+}
+
 // Invalidate the TLB entry for one page. Needed any time a PTE is changed
 // or cleared for an address space that may still be the active CR3 —
 // otherwise the CPU can keep translating through the stale entry until the

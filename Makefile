@@ -119,7 +119,7 @@ KERN_ZSTD += $(BUILD)/kernel/scff/scff.o
 KERN_GMMOS = $(addprefix $(BUILD)/kernel/gmmos/, gmmos.o hidkeys.o ps2.o i2c.o xhci.o)
 
 KERN_PROC = $(addprefix $(BUILD)/kernel/proc/, \
-              proc.o)
+              proc.o mapname.o)
 
 KERN_SYS  = $(addprefix $(BUILD)/kernel/sys/, \
               syscall.o sys_proc.o sys_fs.o sys_mem.o sys_net.o \

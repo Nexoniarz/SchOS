@@ -32,3 +32,21 @@ void   acpi_pci_route(void);
 int    acpi_poweroff(void);     // S5; returns only on failure
 void   acpi_poweroff_now(void); // S5 from a panic, no AML; returns only on failure
 int    acpi_reboot(void);       // the FADT reset register; ditto
+
+// Batteries and AC adapters, for /sys/class/power_supply. Units are the
+// battery's own: unit 0 is mW/mWh, 1 is mA/mAh; ACPI_UNKNOWN where the
+// firmware does not say.
+#define ACPI_UNKNOWN 0xFFFFFFFFu
+struct acpi_psu {
+  int    battery;           // else an AC adapter
+  int    present;           // battery: in the bay
+  int    online;            // adapter: plugged in
+  int    unit;
+  uint32 state;             // _BST: 1 discharging, 2 charging, 4 critical
+  uint32 rate, remaining, voltage;          // _BST, voltage in mV
+  uint32 design, full, design_voltage, cycles;
+  int    technology;        // 0 primary, 1 rechargeable
+  char   model[32], serial[32], kind[16], oem[32];
+};
+int    acpi_psu_count(void);
+int    acpi_psu_get(int i, struct acpi_psu *out);

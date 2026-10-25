@@ -71,7 +71,8 @@
 #define PF_FD       7        // the directory /proc/<pid>/fd
 #define PF_TASK     8        // the directory /proc/<pid>/task
 #define PF_COMM     9
-#define PF_MAX      9
+#define PF_MAPS     10
+#define PF_MAX      10
 #define PF_FDENT    0x80     // | fd: one link in it
 
 #define INO_PID(ino)    ((int)((ino) >> 8))
@@ -145,6 +146,9 @@ static const struct global_file pidfiles[] = {
   // The name alone, a line of it. btop reads this and nothing else for the
   // Program column.
   { "comm",    PF_COMM    },
+  // Which file each span of the address space came from. See
+  // kernel/proc/mapname.c; only the names and ranges are to be trusted.
+  { "maps",    PF_MAPS    },
 };
 #define NPIDFILES ((int)(sizeof(pidfiles) / sizeof(pidfiles[0])))
 
@@ -321,6 +325,7 @@ gen_file(uint64 ino, char *buf, int cap)
   case PF_STATM:   gen_pid_statm(&s, &pi);   break;
   case PF_EXE:     sbputs(&s, pi.exe[0] ? pi.exe : pi.name); break;
   case PF_COMM:    sbputs(&s, pi.name); sbputc(&s, '\n'); break;
+  case PF_MAPS:    return proc_maps(INO_PID(ino), buf, cap);
   case PF_SCHEDSTAT:
     sbputi(&s, (int64)pi.vruntime);   sbputc(&s, ' ');
     sbputi(&s, (int64)pi.nice);       sbputc(&s, ' ');

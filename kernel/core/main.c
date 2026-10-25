@@ -266,6 +266,7 @@ kmain(uint64 fb_addr)
   ioapicinit();
   if (boot_verbose) cprintf("verbose boot: ioapicinit done\n");
   irq_init();       // must precede any driver init that registers a handler
+  tlb_init();       // the shootdown vector, before any second CPU runs threads
   if (boot_verbose) cprintf("verbose boot: irq_init done\n");
   // Before the keyboard and mouse, which start producing events the moment
   // their handlers are registered.

@@ -282,6 +282,10 @@ mmap_locked(void)
         vm_unmap_range(myproc()->pgdir, va, length);
         int fixed_file = f && f->type == FD_INODE && f->ip->type != T_DEV &&
                          !(flags & MAP_ANONYMOUS);
+        if (fixed_file)
+            mapname_add(myproc()->mm, va, length, offset, f->path);
+        else
+            mapname_unmap(myproc()->mm, va, length);
         // Reserved, not backed. PROT_NONE is recorded too: mprotect() does not
         // change pages here, so a range reserved PROT_NONE and opened up later
         // has to be memory that can appear when it is touched.
@@ -440,6 +444,7 @@ mmap_locked(void)
             vm_unmap_range(myproc()->pgdir, va, length);
             return -ENOMEM;
         }
+        mapname_add(myproc()->mm, va, length, offset, f->path);
         return va;
     }
 
@@ -531,6 +536,7 @@ munmap_locked(void)
     if (bad_user_range(addr, length) || (addr % PGSIZE))
         return -EINVAL;
     uint64 end = addr + length;
+    mapname_unmap(p->mm, addr, length);
 
     // A segment or device mapping goes only as a whole, by its own address.
     // Part of one is refused: unmapping it the anonymous way below would kfree
