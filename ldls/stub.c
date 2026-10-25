@@ -86,6 +86,12 @@ stub_is_bare(const char *name)
 void
 stub_build(struct stubs *s, unsigned char *code, int n)
 {
+  stub_build_from(s, code, n, 0);
+}
+
+void
+stub_build_from(struct stubs *s, unsigned char *code, int n, int first)
+{
   int i;
 
   s->code = code;
@@ -107,7 +113,7 @@ stub_build(struct stubs *s, unsigned char *code, int n)
     // movl $i, %r11d  -- 41 bb imm32. The upper half of %r11 is zeroed by the
     // 32-bit form, which is what we want for a small index.
     p[4] = 0x41; p[5] = 0xBB;
-    put32(p + 6, (unsigned int)i);
+    put32(p + 6, (unsigned int)(first + i));
 
     // movabsq $ldls_thunk, %r10  -- 49 ba imm64
     p[10] = 0x49; p[11] = 0xBA;

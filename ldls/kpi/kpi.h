@@ -35,6 +35,15 @@ extern const int            kpi_count;
 // driver ever calls it.
 void *kpi_find(const char *name);
 
+// The second table, in base.c. Searched first, so that a formatted printk
+// there replaces the plain one in kpi.c.
+extern const struct kpi_sym kpi_base_table[];
+extern const int            kpi_base_count;
+
+void kpi_nop(void);
+int  kpi_zero(void);
+unsigned long kpi_jiffies_ms(void);
+
 // --- what the host gives the KPI ---------------------------------------------
 //
 // The KPI cannot open these for itself: `/dev/pci` is one device per process
@@ -92,6 +101,17 @@ struct kpi_layout {
 
   unsigned int skb_size;
   unsigned int skb_len, skb_data, skb_head, skb_tail, skb_end, skb_dev;
+
+  // The driver core (ldls/kpi/base.c): device.bus and .driver,
+  // device_driver.bus, .probe and .name, bus_type.match and .probe. core_ok
+  // says all of them were found; without them nothing is ever bound.
+  unsigned int dev_bus, dev_driver, drv_bus, drv_probe, drv_name;
+  unsigned int bus_match, bus_probe;
+  int          core_ok, dev_kobj_ok;
+
+  // struct firmware: size and data, and how big it is.
+  unsigned int fw_size, fw_data, fw_size_of;
+  int          fw_ok;
 };
 
 extern struct kpi_layout kpi_l;

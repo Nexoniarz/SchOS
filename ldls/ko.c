@@ -708,6 +708,8 @@ gs_form(const unsigned char *p, int want_pre)
   default:
     if (op >= 0x0f90 && op <= 0x0f9f)   /* setcc */
       { imm = 0; break; }
+    if (op >= 0x0f40 && op <= 0x0f4f)   /* cmovcc -- r8169 reads numa_node so */
+      { imm = 0; break; }
     return 0;
   }
   return pre + 4 + imm;

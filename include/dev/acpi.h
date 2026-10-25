@@ -50,3 +50,15 @@ struct acpi_psu {
 };
 int    acpi_psu_count(void);
 int    acpi_psu_get(int i, struct acpi_psu *out);
+
+// How an idle CPU sleeps: kernel/acpi/aml.c reads it from _CST, and the
+// scheduler's idle path in kernel/proc/proc.c acts on it.
+#define ACPI_IDLE_HLT   0
+#define ACPI_IDLE_IO    1       // read a port
+#define ACPI_IDLE_MWAIT 2       // MWAIT with a hint
+struct acpi_idle {
+  int    kind;
+  uint64 addr;                  // the port, or the MWAIT hint
+  uint   latency;               // microseconds
+};
+extern struct acpi_idle acpi_idle;

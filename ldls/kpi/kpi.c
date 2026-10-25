@@ -131,6 +131,9 @@ void *
 kpi_find(const char *name)
 {
   int i;
+  for (i = 0; i < kpi_base_count; i++)
+    if (eq(kpi_base_table[i].name, name))
+      return kpi_base_table[i].fn;
   for (i = 0; i < kpi_count; i++)
     if (eq(kpi_table[i].name, name))
       return kpi_table[i].fn;
@@ -512,18 +515,16 @@ static const unsigned char kpi_byte_rev_table[256] = {
 // reads it, re-arms itself against it, and enables the transmitter from
 // inside it, so a stopped clock is a NIC that never transmits.
 //
-// SchOS's uptime() counts 100 Hz ticks, which is a plausible HZ and is the
-// only monotonic source a process has. What matters to a driver is that it
-// advances and never goes backwards; the exact rate matters only to timeouts,
-// and a timeout measured against a slower clock is a longer timeout.
+// It counts at the module's HZ, which is compiled into the module and is 1000
+// on the kernels LDLS loads from -- phylib re-arms its link poll HZ jiffies
+// ahead, and at the 100 Hz this used to count that poll ran every ten seconds.
+// Milliseconds from CLOCK_MONOTONIC; see kpi_jiffies_ms() in base.c.
 unsigned long kpi_jiffies;
 
 unsigned long
 kpi_jiffies_now(void)
 {
-  int t = uptime();
-  if (t > 0)
-    kpi_jiffies = (unsigned long)t;
+  kpi_jiffies = kpi_jiffies_ms();
   return kpi_jiffies;
 }
 

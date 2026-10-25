@@ -16,6 +16,7 @@
 #include "uapi/errno.h"
 #include "fs/blkdev.h"
 #include "core/uaccess.h"
+#include "dev/acpi.h"
 
 // Verify myproc()->fs_base offset matches the hardcoded 0x688 in trapasm.S.
 _Static_assert(__builtin_offsetof(struct proc, fs_base) == 0x18,
@@ -1983,6 +1984,33 @@ sched_slice_expired(void)
   return (p->slice_used + ns) >= p->slice_ns;
 }
 
+// Wait for an interrupt as deeply as the firmware allows. See acpi_idle in
+// kernel/acpi/aml.c. Interrupts are off on the way down so that one arriving
+// between the decision and the sleep is not lost: a pending interrupt still
+// ends the sleep (MWAIT's ECX bit 0 says so explicitly; an I/O-entered C2
+// wakes on it by design), and is taken at the sti after.
+static void
+cpu_idle(void)
+{
+  static volatile int monitor_line[16];
+
+  switch (acpi_idle.kind) {
+  case ACPI_IDLE_IO:
+    cli();
+    (void)inb((ushort)acpi_idle.addr);
+    sti();
+    break;
+  case ACPI_IDLE_MWAIT:
+    cli();
+    asm volatile("monitor" : : "a"(monitor_line), "c"(0), "d"(0));
+    asm volatile("mwait" : : "a"((uint32)acpi_idle.addr), "c"(1));
+    sti();
+    break;
+  default:
+    hlt();
+  }
+}
+
 void
 scheduler(void)
 {
@@ -1999,7 +2027,7 @@ scheduler(void)
       // hlt() would stop every other CPU from scheduling until an interrupt
       // happened to arrive here.
       release(&ptable.lock);
-      hlt();
+      cpu_idle();
       continue;
     }
 

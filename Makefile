@@ -1098,7 +1098,7 @@ $(BUILD)/lib/%.o: lib/%.S
 # stub.c are freestanding and build unchanged for either side, which is the
 # whole point of having written them that way.
 LDLS_GUEST = $(addprefix $(BUILD)/ldls/guest/, ko.o btf.o stub.o) \
-             $(addprefix $(BUILD)/ldls/guest/kpi/, kpi.o pci.o io.o net.o skb.o string.o work.o thunk.o)
+             $(addprefix $(BUILD)/ldls/guest/kpi/, kpi.o pci.o io.o net.o skb.o string.o work.o thunk.o base.o)
 
 $(BUILD)/ldls/guest/%.o: ldls/%.c ldls/ko.h ldls/btf.h ldls/stub.h
 	@mkdir -p $(BUILD)/ldls/guest
@@ -1106,7 +1106,7 @@ $(BUILD)/ldls/guest/%.o: ldls/%.c ldls/ko.h ldls/btf.h ldls/stub.h
 
 # The KPI -- the Linux symbols, implemented. Guest-only: it reaches /dev/pci
 # and /dev/netdev, which exist on SchOS and nowhere else.
-$(BUILD)/ldls/guest/kpi/%.o: ldls/kpi/%.c ldls/kpi/kpi.h
+$(BUILD)/ldls/guest/kpi/%.o: ldls/kpi/%.c ldls/kpi/kpi.h ldls/kpi/link_modes.inc
 	@mkdir -p $(BUILD)/ldls/guest/kpi
 	$(CC) $(CFLAGS) -I./ldls -c $< -o $@
 
@@ -1377,6 +1377,33 @@ ldls-stage:
 	cp "$(KO)" $(SYSROOT)/lib/modules/
 	@test -z "$(BTF)" || cp "$(BTF)" $(SYSROOT)/lib/modules/btf
 	@echo "staged into $(SYSROOT)/lib/modules -- this image is now yours alone"
+
+# Linux's r8169 and what it needs, from the kernel this machine runs, for
+# etc/schinit/ldls-r8169.job. The module set is r8169's dependency closure less
+# what LDLS answers itself (led-class, of_mdio, fwnode_mdio, fixed_phy), in load
+# order; the firmware is the RTL8168/8111 PHY patches. SchOS is GPL-2.0-or-later
+# and ships these knowingly -- see docs/plan/gpu.md.
+LDLS_KDIR ?= /run/current-system/kernel-modules/lib/modules/$(shell uname -r)/kernel
+LDLS_FWDIR ?= /run/current-system/firmware
+LDLS_R8169 = drivers/net/phy/mdio-bus drivers/net/phy/libphy \
+             drivers/net/phy/mdio_devres drivers/net/phy/realtek/realtek \
+             drivers/net/ethernet/realtek/r8169
+ldls-r8169:
+	@mkdir -p $(SYSROOT)/lib/modules $(SYSROOT)/lib/firmware/rtl_nic
+	@set -e; list=; for m in $(LDLS_R8169); do \
+	    f=$$(ls $(LDLS_KDIR)/$$m.ko* | head -1); n=$$(basename $$m).ko; \
+	    case $$f in *.xz) xz -dc $$f;; *.zst) zstd -qdc $$f;; *) cat $$f;; esac \
+	        > $(SYSROOT)/lib/modules/$$n; \
+	    list=$$list$${list:+,}/lib/modules/$$n; done; \
+	  cp /sys/kernel/btf/vmlinux $(SYSROOT)/lib/modules/btf; \
+	  printf '#!/bin/sh\nmkdir -p /var/log\nexec /bin/ldlsd %s /lib/modules/btf > /var/log/ldls-r8169.log 2>&1\n' \
+	      "$$list" > $(SYSROOT)/lib/modules/ldls-r8169.sh
+	@for f in $(LDLS_FWDIR)/rtl_nic/rtl8168*.fw*; do \
+	    n=$$(basename $$f); case $$n in \
+	    *.zst) zstd -qdc $$f > $(SYSROOT)/lib/firmware/rtl_nic/$${n%.zst};; \
+	    *.xz)  xz -dc $$f > $(SYSROOT)/lib/firmware/rtl_nic/$${n%.xz};; \
+	    *)     cp $$f $(SYSROOT)/lib/firmware/rtl_nic/;; esac; done
+	@echo "staged Linux r8169 ($(shell uname -r)) into $(SYSROOT)"
 
 ldls-unstage:
 	rm -rf $(SYSROOT)/lib/modules

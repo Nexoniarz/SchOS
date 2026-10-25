@@ -37,7 +37,7 @@
 // Undefined symbols the report will hold. Measured over the same corpus the
 // median is 25 and the worst seen is 245, so this is room to spare -- and
 // `undef_lost` says so rather than the list quietly ending.
-#define KO_MAXUNDEF 512
+#define KO_MAXUNDEF 4096   // amdgpu alone imports well over a thousand
 
 // --- ELF64, the relocatable subset ------------------------------------------
 //

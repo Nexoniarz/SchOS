@@ -41,6 +41,7 @@ static int ready;
 static int s5_typ_a = -1, s5_typ_b = -1;
 
 static uacpi_interrupt_ret power_button(uacpi_handle ctx);
+static void cstate_find(void);
 
 void
 acpi_aml_init(void)
@@ -98,6 +99,7 @@ acpi_aml_init(void)
   }
   ready = 1;
   kinfo("acpi: namespace loaded\n");
+  cstate_find();
 }
 
 // --- power -------------------------------------------------------------------
@@ -525,4 +527,112 @@ acpi_psu_get(int i, struct acpi_psu *b)
     uacpi_object_unref(o);
   }
   return 0;
+}
+
+// --- idle states --------------------------------------------------------------
+//
+// An idle CPU used to run hlt and nothing else. hlt is C1: the core stops
+// executing and stays powered. The states below it -- CC6 on Zen, C3 and
+// deeper on Intel -- switch the core off, and the firmware lists how to reach
+// them in each processor's _CST. Without them a laptop sitting at a shell
+// keeps every core warm and the fans going.
+//
+// _CST is a count followed by one package per state: a register (a Generic
+// Register descriptor in a buffer), a type (1 = C1, 2 = C2, 3 = C3), the
+// worst-case wake-up latency in microseconds, and the power. A register in
+// system I/O space is entered by reading it; one in functional fixed hardware
+// is MWAIT, with the hint in the address.
+//
+// Only types 1 and 2 are taken. C3 asks the OS to stop bus-master activity
+// or flush caches first (ACPI 8.1.4), which this does not do.
+
+struct acpi_idle acpi_idle;
+
+static int cst_done;
+
+static void
+cst_parse(uacpi_namespace_node *node)
+{
+  uacpi_object *o = 0;
+  uacpi_object_array p, e;
+  uacpi_data_view d;
+
+  if (uacpi_eval_package(node, "_CST", 0, &o) != UACPI_STATUS_OK)
+    return;
+  if (uacpi_object_get_package(o, &p) == UACPI_STATUS_OK) {
+    for (uacpi_size i = 1; i < p.count; i++) {
+      if (uacpi_object_get_package(p.objects[i], &e) != UACPI_STATUS_OK ||
+          e.count < 4)
+        continue;
+      uint32 type = pkg_int(&e, 1), lat = pkg_int(&e, 2);
+      if (type != 2 || lat > 1000)
+        continue;
+      if (uacpi_object_get_buffer(e.objects[0], &d) != UACPI_STATUS_OK ||
+          d.length < 15 || d.const_bytes[0] != 0x82)
+        continue;
+      uint8 space = d.const_bytes[3];
+      uint64 addr = 0;
+      for (int k = 0; k < 8; k++)
+        addr |= (uint64)d.const_bytes[7 + k] << (8 * k);
+      if (space == UACPI_ADDRESS_SPACE_SYSTEM_IO && addr && addr < 0x10000) {
+        acpi_idle.kind = ACPI_IDLE_IO;
+      } else if (space == UACPI_ADDRESS_SPACE_FFIXEDHW && (d.const_bytes[4] == 1)) {
+        // Intel's FFH encoding: vendor 1, class 2 (native C-state), and
+        // the MWAIT hint in the low byte of the address.
+        acpi_idle.kind = ACPI_IDLE_MWAIT;
+      } else {
+        continue;
+      }
+      acpi_idle.addr = addr;
+      acpi_idle.latency = lat;
+      break;
+    }
+  }
+  uacpi_object_unref(o);
+}
+
+static uacpi_iteration_decision
+found_cpu(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
+{
+  (void)user; (void)depth;
+  if (cst_done)
+    return UACPI_ITERATION_DECISION_BREAK;
+  cst_parse(node);
+  cst_done = 1;                 // every processor's _CST is the same in practice
+  return UACPI_ITERATION_DECISION_BREAK;
+}
+
+static void
+cstate_find(void)
+{
+  uint32 a, b, c, dd;
+
+  // The local APIC timer is what wakes an idle CPU for the scheduler tick.
+  // Below C1 it may stop, unless the CPU says it keeps running (ARAT,
+  // CPUID 6 EAX bit 2); without that an idle CPU would sleep for good.
+  cpuid_leaf(6, &a, &b, &c, &dd);
+  if (!(a & 4)) {
+    kinfo("acpi: no always-running APIC timer; idle stays at C1\n");
+    return;
+  }
+
+  uacpi_namespace_for_each_child(uacpi_namespace_root(), found_cpu, 0,
+                                 UACPI_OBJECT_PROCESSOR_BIT,
+                                 UACPI_MAX_DEPTH_ANY, 0);
+  if (!cst_done)
+    uacpi_find_devices("ACPI0007", found_cpu, 0);
+
+  if (acpi_idle.kind == ACPI_IDLE_MWAIT) {
+    cpuid_leaf(1, &a, &b, &c, &dd);
+    if (!(c & (1u << 3)))       // no MONITOR/MWAIT after all
+      acpi_idle.kind = ACPI_IDLE_HLT;
+  }
+  if (acpi_idle.kind == ACPI_IDLE_IO)
+    kinfo("acpi: idle CPUs enter C2 through port %x (wake-up %d us)\n",
+          (uint)acpi_idle.addr, acpi_idle.latency);
+  else if (acpi_idle.kind == ACPI_IDLE_MWAIT)
+    kinfo("acpi: idle CPUs enter C2 by MWAIT hint %x (wake-up %d us)\n",
+          (uint)acpi_idle.addr, acpi_idle.latency);
+  else
+    kinfo("acpi: no usable C2 in _CST; idle stays at C1\n");
 }

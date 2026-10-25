@@ -33,7 +33,6 @@ extern const struct pci_driver xhci_driver;
 extern const struct pci_driver virtio_gpu_driver;
 extern const struct pci_driver e1000_driver;
 extern const struct pci_driver ac97_driver;
-extern const struct pci_driver r8169_driver;
 extern const struct pci_driver rtl8139_driver;
 extern const struct pci_driver ahci_driver;
 extern const struct pci_driver nvme_driver;
@@ -47,7 +46,9 @@ static const struct pci_driver *drivers[] = {
     &virtio_gpu_driver,
     &vga_pci_driver,
     &e1000_driver,
-    &r8169_driver,
+    // &r8169_driver -- the RTL8168 is driven by Linux's own r8169 through
+    // LDLS (etc/schinit/ldls-r8169.job), which a kernel driver here would
+    // claim first. The native driver stays in the tree as the fallback.
     &rtl8139_driver,
     &xhci_driver,
     &ahci_driver,

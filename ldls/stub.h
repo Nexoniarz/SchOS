@@ -35,6 +35,9 @@ struct stubs {
 //
 // `code` has to be executable memory; this only writes the bytes.
 void stub_build(struct stubs *s, unsigned char *code, int n);
+// The same, numbering the stubs from `first`: with several modules loaded,
+// each module's stubs follow the previous module's in one shared name table.
+void stub_build_from(struct stubs *s, unsigned char *code, int n, int first);
 
 // The address of stub `i`, to hand to the loader as a symbol value.
 unsigned long long stub_addr(const struct stubs *s, int i);

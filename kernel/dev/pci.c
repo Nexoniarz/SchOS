@@ -678,6 +678,41 @@ pci_dump(struct sbuf *out, const char *arg)
   }
 }
 
+// ASPM off on Realtek NICs, as Linux's r8169 does at probe through
+// pci_disable_link_state(): "Disable ASPM L1 as that cause random device stop
+// working problems as well as full system hangs". Here because the driver now
+// runs in a process, and /dev/pci gives a process no config writes. Both ends
+// of the link: the NIC's PCIe Link Control and the bridge above it, low two
+// bits, L0s and L1.
+static void
+link_aspm_off(struct pci_dev *d)
+{
+  uint8 cap = pci_find_cap(d, 0x10);
+  if (cap) {
+    uint32 v = pci_read32(d->bus, d->slot, d->func, cap + 0x10);
+    if (v & 3)
+      pci_write32(d->bus, d->slot, d->func, cap + 0x10, v & ~3u);
+  }
+}
+
+static void
+realtek_aspm_off(void)
+{
+  for (int i = 0; i < ndevs; i++) {
+    struct pci_dev *d = &devs[i];
+    if (d->vendor != 0x10EC || (d->device != 0x8168 && d->device != 0x8161 &&
+                                d->device != 0x8125 && d->device != 0x8136))
+      continue;
+    link_aspm_off(d);
+    for (int j = 0; j < ndevs; j++)
+      if ((devs[j].header_type & 0x7F) == 1 &&
+          pci_read8(devs[j].bus, devs[j].slot, devs[j].func, PCI_SECONDARY_BUS) == d->bus)
+        link_aspm_off(&devs[j]);
+    kinfo("pci: %02x:%02x.%d Realtek NIC, ASPM off on its link\n",
+          d->bus, d->slot, d->func);
+  }
+}
+
 void
 pci_init(void)
 {
@@ -693,6 +728,7 @@ pci_init(void)
 
   scan_bus(0);
   kinfo("pci: %d device%s\n", ndevs, ndevs == 1 ? "" : "s");
+  realtek_aspm_off();
 
   // Before any driver binds: the line each device's config space names is
   // the 8259's number, which is not the IOAPIC pin it is wired to. ACPI's
