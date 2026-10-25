@@ -459,7 +459,12 @@ SYSCALL_DEFINE(socketpair)
         return -EAFNOSUPPORT;
     int sflags = type & (SOCK_CLOEXEC | SOCK_NONBLOCK);
     type &= 0xFF;
-    if (type != SOCK_STREAM)
+    // Datagram and sequenced-packet pairs are carried as a stream. What they
+    // are used for between two processes is passing a descriptor or a status
+    // word -- Rust's process spawning asks for SOCK_SEQPACKET to hear back
+    // from its child -- and one message at a time is all of that. A reader
+    // that sends two and wants them kept apart would see them joined.
+    if (type != SOCK_STREAM && type != 2 /* DGRAM */ && type != 5 /* SEQPACKET */)
         return -EPROTOTYPE;
 
     if ((r = sockpair(&a, &b)) < 0)
@@ -532,15 +537,18 @@ SYSCALL_DEFINE(sendto)
     return socksendto(s, p, len, ip, port);
 }
 
+static int argsockfile(int n, struct socket **sp, struct file **fp);
+
 SYSCALL_DEFINE(recvfrom)
 {
     struct socket *s;
+    struct file *file;
     addr_t ubuf, uaddr, ulenp;
     int len, flags, r;
     uint   ip   = 0;
     ushort port = 0;
 
-    if ((r = argsock(0, &s)) < 0)
+    if ((r = argsockfile(0, &s, &file)) < 0)
         return r;
     argaddr(1, &ubuf);
     argint(2, &len);
@@ -553,6 +561,13 @@ SYSCALL_DEFINE(recvfrom)
     char *p = (char *)user_ptr(ubuf, (uint64)len);
     if (len && !p)
         return -EFAULT;
+
+    // As in recvmsg. This one blocked regardless, and musl's resolver -- which
+    // sends the A and AAAA queries together and reads its non-blocking socket
+    // until EAGAIN -- waited for ever after the first answer: NetSurf sat on
+    // "Loading" with the reply in hand.
+    if ((file->nonblock || (flags & MSG_DONTWAIT)) && !sockreadable(s))
+        return -EAGAIN;
 
     r = sockrecvfrom(s, p, len, &ip, &port);
     if (r < 0 || uaddr == 0)

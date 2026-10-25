@@ -1477,18 +1477,21 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
 {
   struct proc *p;
   int havekids;
+  // Children belong to the process, not to the thread that made them: any
+  // thread may wait for them, and their exit wakes the leader's channel.
+  struct proc *me = proc_leader(myproc());
 
   acquire(&ptable.lock);
   for(;;){
     havekids = 0;
     for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
-      if(p->parent != myproc())
+      if(p->parent != me)
         continue;
       // POSIX pid selection: >0 one child, 0 = caller's group,
       // -1 = any child, < -1 = the process group with id -pid.
       if(pid > 0 && p->pid != pid)
         continue;
-      if(pid == 0 && p->pgid != myproc()->pgid)
+      if(pid == 0 && p->pgid != me->pgid)
         continue;
       if(pid < -1 && p->pgid != -pid)
         continue;
@@ -1503,8 +1506,8 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
         // RUSAGE_CHILDREN: the child's own time *and* whatever it had already
         // reaped, which is what makes the total transitive down a whole tree
         // of processes rather than one generation deep.
-        myproc()->cutime += p->utime + p->cutime;
-        myproc()->cstime += p->stime + p->cstime;
+        me->cutime += p->utime + p->cutime;
+        me->cstime += p->stime + p->cstime;
         reaped_utime += p->utime;
         reaped_stime += p->stime;
         // wait4()'s fourth argument wants the *child's* usage, not the
@@ -1576,7 +1579,7 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
       return 0;
     }
 
-    sleep(myproc(), &ptable.lock);
+    sleep(me, &ptable.lock);
   }
 }
 
@@ -2699,7 +2702,7 @@ proc_setpgid(int pid, int pgid)
       continue;
     // A caller may only move itself or one of its own children, and never
     // across a session boundary.
-    if(p != myproc() && p->parent != myproc())
+    if(p != myproc() && p->parent != proc_leader(myproc()))
       r = -ESRCH;
     else if(p->sid != myproc()->sid)
       r = -EPERM;

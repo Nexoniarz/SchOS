@@ -298,6 +298,8 @@ SYSCALL(205,        284, eventfd)
 SYSCALL(206,         73, flock)
 SYSCALL(207,         51, getsockname)
 SYSCALL(208,         52, getpeername)
+SYSCALL(209,        125, capget)
+SYSCALL(210,        126, capset)
 
 // --- mounts ---
 SYSCALL(185,        165, mount)

@@ -797,6 +797,7 @@ void            shm_ref(int id);
 char*           shm_page(int id, int pg);
 uint64          memfd_size(int id);
 int             memfd_truncate(int id, uint64 len);
+int             memfd_seals(int id, int add);
 int             memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing);
 void            shm_detach(int id);
 

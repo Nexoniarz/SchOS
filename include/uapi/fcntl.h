@@ -46,5 +46,15 @@
 #define F_OFD_GETLK      36
 #define F_OFD_SETLK      37
 #define F_OFD_SETLKW     38
+// memfd seals (Linux values).
+#define F_ADD_SEALS      1033
+#define F_GET_SEALS      1034
+#define F_SEAL_SEAL          0x01
+#define F_SEAL_SHRINK        0x02
+#define F_SEAL_GROW          0x04
+#define F_SEAL_WRITE         0x08
+#define F_SEAL_FUTURE_WRITE  0x10
+#define MFD_CLOEXEC          0x01
+#define MFD_ALLOW_SEALING    0x02
 
 #define FD_CLOEXEC 1

@@ -134,6 +134,39 @@ sys_wait4(void)
     return wpid;
 }
 
+// Capabilities: all of them for root, none for anyone else -- which is what
+// the permission checks here amount to. glycin asks before it sandboxes an
+// image loader, and stopped at ENOSYS.
+addr_t
+sys_capget(void)
+{
+    addr_t hdrp, datap;
+    uint32 hdr[2];
+    argaddr(0, &hdrp);
+    argaddr(1, &datap);
+    if (copy_from_user(hdr, hdrp, sizeof(hdr)) < 0)
+        return -EFAULT;
+    if (hdr[0] != 0x19980330 && hdr[0] != 0x20071026 && hdr[0] != 0x20080522) {
+        hdr[0] = 0x20080522;            // the version this kernel speaks
+        put_user(hdr[0], hdrp);
+        return -EINVAL;
+    }
+    if (datap == 0)
+        return 0;
+    int words = hdr[0] == 0x19980330 ? 1 : 2;
+    uint32 all = myproc()->euid == 0 ? 0xffffffffu : 0;
+    for (int i = 0; i < words; i++) {
+        uint32 d[3] = { all, all, 0 };  // effective, permitted, inheritable
+        if (copy_to_user(datap + i * sizeof(d), d, sizeof(d)) < 0)
+            return -EFAULT;
+    }
+    return 0;
+}
+
+// Dropping capabilities is accepted and changes nothing: there are none to
+// drop that the uid does not already decide.
+addr_t sys_capset(void) { return 0; }
+
 addr_t
 sys_clone(void)
 {

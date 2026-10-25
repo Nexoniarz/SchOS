@@ -43,6 +43,7 @@ pkgs.mkShell {
     qemu                # make qemu, and every test harness
     OVMF                # firmware for the UEFI path; the Makefile searches for it
 
+    bubblewrap          # mkaroot runs Alpine's triggers in the root as /
     xorriso             # make iso
     mtools              # ESP staging
     curl gnutar         # fetching ports

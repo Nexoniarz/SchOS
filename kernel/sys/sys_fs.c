@@ -482,6 +482,13 @@ sys_fcntl(void)
     case F_SETFL:
         f->nonblock = (arg & O_NONBLOCK) != 0;
         return 0;
+    case F_ADD_SEALS:
+    case F_GET_SEALS:
+        if (f->type != FD_MEMFD)
+            return -EINVAL;
+        if (cmd == F_ADD_SEALS && !f->writable)
+            return -EPERM;
+        return memfd_seals(f->memfd_seg, cmd == F_ADD_SEALS ? arg : -1);
     case F_GETLK: case F_SETLK: case F_SETLKW:
     case F_OFD_GETLK: case F_OFD_SETLK: case F_OFD_SETLKW: {
         // A pointer, which argint() above would have cut to 32 bits.
@@ -1546,6 +1553,28 @@ addr_t sys_ioctl(void)
         iunlock(f->ip);
         return 0;
     }
+
+    // The four that apply to any descriptor at all. Rust's standard library
+    // sets close-on-exec with FIOCLEX and non-blocking with FIONBIO rather
+    // than with fcntl, and on a pipe or a socket those fell through to the
+    // ENOTTY below: glycin's image loaders failed with "Not a tty" and GTK
+    // could load no icon.
+    if (request == 0x5451 || request == 0x5450) {        // FIOCLEX, FIONCLEX
+        if (request == 0x5451)
+            myproc()->files->flags[fd] |= FD_CLOEXEC;
+        else
+            myproc()->files->flags[fd] &= ~FD_CLOEXEC;
+        return 0;
+    }
+    if (request == 0x5421) {                             // FIONBIO
+        int on;
+        if (copy_from_user(&on, argp, sizeof(on)) < 0)
+            return -EFAULT;
+        f->nonblock = on != 0;
+        return 0;
+    }
+    if (request == 0x5452)                               // FIOASYNC
+        return 0;
 
     // /dev/fb0 (major 2) — geometry queries. This has to come before the
     // catch-all below, which answers every non-tty ioctl with 0: a program

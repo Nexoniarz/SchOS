@@ -46,8 +46,7 @@ int alarm(int seconds);
 int waitpid(int pid, int *status, int options);
 int setsid(void);
 void* mmap(void*, uint64, int, int, int, uint64);
-// memfd_create(2). The flags argument exists for MFD_CLOEXEC and MFD_ALLOW_
-// SEALING, neither of which this kernel implements; pass 0.
+// memfd_create(2). flags: MFD_CLOEXEC, MFD_ALLOW_SEALING.
 int memfd_create(const char *name, uint flags);
 // Shared memory. shmat returns the attach address, or a small negative value
 // on failure — there is no errno in this runtime, so check for < 0.
