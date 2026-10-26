@@ -1677,7 +1677,7 @@ xhci_probe(struct pci_dev *d)
   // Number the bus and announce its root hub before the first port can be
   // scanned, so `usbN` is in /sys, and udev knows of it, ahead of anything
   // plugged into it.
-  usb_bus_add(x);
+  usb_bus_add(x, d->bus, d->slot, d->func);
 
   // Now, and only now, turn interrupts on. The order is: claim the line
   // (which unmasks it and sets level/active-low), clear anything the

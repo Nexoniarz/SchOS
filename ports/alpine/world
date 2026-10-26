@@ -78,3 +78,6 @@ seatd
 seatd-launch
 # lsusb that reads /sys/bus/usb/devices, which busybox's does not.
 usbutils
+
+# usb.ids, which lsusb reads to name devices.
+hwdata-usb

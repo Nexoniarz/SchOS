@@ -57,6 +57,10 @@ struct usb_info {
   uint16 vid, pid, bcd;
   uint8  cls, subcls, proto;   // the device descriptor's
   uint8  nconf;
+  uint16 bcdusb;               // the version the device speaks
+  uint8  maxp0;                // bMaxPacketSize0
+  uint8  nif, confval, attrs;  // the configuration descriptor's
+  uint16 maxpower;             // in mA
   char   path[24];             // Linux's name: "1-3", "2-1.4"
   char   driver[16];           // the first interface's, or empty
 };
@@ -66,5 +70,18 @@ int usb_nbuses(void);
 // Tell /sys and udev a USB device appeared ("add") or is about to go ("remove").
 void sysfs_usb_uevent(const struct usb_info *u, const char *action);
 void sysfs_usb_root_uevent(int bus, const char *action);
-// A USB controller is up; number its bus and announce its root hub.
-void usb_bus_add(void *hc);
+// A USB controller is up, at this PCI address; number its bus and announce its
+// root hub.
+void usb_bus_add(void *hc, int pci_bus, int pci_slot, int pci_func);
+// The PCI address of the controller behind bus number `bus`; 0, or -1 if none.
+int  usb_bus_pci(int bus, int *pci_bus, int *pci_slot, int *pci_func);
+
+// One interface of a configured USB device, in the order the configuration
+// descriptor lists them (alternate setting 0 only).
+struct usb_if_info {
+  uint8  num, cls, subcls, proto, nendp;
+  char   driver[16];           // what is bound to it, or empty
+};
+int usb_if_nth(int bus, int devnum, int n, struct usb_if_info *out);
+void sysfs_usb_if_uevent(const struct usb_info *u, const struct usb_if_info *i,
+                         const char *action);
