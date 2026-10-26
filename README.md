@@ -30,13 +30,13 @@ features. It boots from a USB stick on three different real machines.
 <!-- stats:begin -->
 | | |
 |---|---|
-| **First-party code** | 72,766 lines, plus 23,668 lines of comments (25%) in 307 files |
+| **First-party code** | 72,766 lines, plus 23,670 lines of comments (25%) in 307 files |
 | **Kernel** (`kernel/`, `include/`) | 51,893 lines of code, 17,213 of comments |
 | **Syscalls** | 215, of which 193 on Linux numbering |
 | **Drivers** | 15 in the kernel |
 | **First-party programs** | 29 in `cmd/` |
 | **Alpine packages in the root** | 179, from 29 asked for in `ports/alpine/world` |
-| **History** | 289 commits since 2026-08-09 (78 days) |
+| **History** | 292 commits since 2026-08-09 (78 days) |
 
 <details>
 <summary>Lines by language</summary>
@@ -47,7 +47,7 @@ features. It boots from a USB stick on three different real machines.
 | Assembly | 1,750 | 336 |
 | PowerShell | 1,362 | 638 |
 | Python | 943 | 150 |
-| Shell | 896 | 529 |
+| Shell | 896 | 531 |
 | Perl | 129 | 45 |
 | Linker script | 71 | 66 |
 
