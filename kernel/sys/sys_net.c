@@ -913,6 +913,13 @@ scm_gather(struct msghdr *m, struct file **fs, int *nfp)
 
     for (off = 0; off + sizeof(struct cmsghdr) <= m->msg_controllen; ) {
         c = (struct cmsghdr *)(buf + off);
+        // The control buffer may be longer than its messages: seatd passes
+        // the whole of a zeroed CMSG_SPACE(MAX_FDS) array with one descriptor
+        // in it. Linux's CMSG_NXTHDR treats a following header too short to
+        // be one as the end, not as an error, and so does this. (A first
+        // header that short is still wrong.)
+        if (off > 0 && c->cmsg_len < sizeof(struct cmsghdr))
+            break;
         if (c->cmsg_len < CMSG_LEN(0) || c->cmsg_len > m->msg_controllen - off) {
             r = -EINVAL;
             goto fail;

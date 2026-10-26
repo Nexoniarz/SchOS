@@ -1112,6 +1112,12 @@ sockconnect(struct socket *s, uint dev, uint64 ino)
     return -ENFILE;
   }
 
+  // The accepted end is an AF_UNIX socket like the one that connected. It was
+  // left at domain 0, and nothing minded until a server passed a descriptor
+  // back through it: sendmsg refuses SCM_RIGHTS on a socket that is not
+  // AF_UNIX, so seatd could never hand over a device, and a Wayland
+  // compositor could never have sent its clients a buffer.
+  peer->domain = AF_UNIX;
   peer->peer  = s;
   peer->state = SS_CONNECTED;
   peer->cred_pid = srv->cred_pid;

@@ -65,3 +65,17 @@ udev-init-scripts
 
 # Privilege for ordinary users: setuid doas (opendoas), configured in /etc/doas.d.
 doas
+
+# Input and seats for Wayland: libinput turns the evdev nodes udev tagged into
+# pointer, keyboard and touch events; libseat hands a compositor its devices
+# without making it root, through seatd's socket (or directly when it is root).
+# xf86-input-libinput is the same library for Xorg.
+libinput
+libinput-libs
+libinput-udev
+libseat
+seatd
+seatd-launch
+xf86-input-libinput
+# lsusb that reads /sys/bus/usb/devices, which busybox's does not.
+usbutils

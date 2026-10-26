@@ -14,10 +14,10 @@ Wayland needs — udev, `/sys/devices`, libinput, a DRM device — is in [../pla
 Every Wayland compositor worth running — labwc, and everything built on wlroots — needs
 DRM/KMS, libinput, udev and libseat. DRM/KMS is the largest of them by far: a kernel graphics
 subsystem, and in practice a great deal taken from Linux. Xorg runs on a plain framebuffer
-through `fbdev` and reads input through `evdev`, both interfaces SchOS already had. That is
-the shorter road to a desktop by a long way, and it brings the window managers with it.
-DRM/KMS is not planned; libinput, udev and libseat are worth having for their own sake and
-may come later.
+through `fbdev`, which SchOS already had. That is the shorter road to a desktop by a long way,
+and it brings the window managers with it. udev, libinput and libseat are now in the image
+([udev.md](udev.md)); DRM/KMS is the part still missing, and it is the GPU plan
+([../plan/gpu.md](../plan/gpu.md)).
 
 ## What it stands on
 

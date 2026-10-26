@@ -1,0 +1,17 @@
+# The seat daemon: hands a Wayland compositor (through libseat) the input and
+# display devices it needs without running the compositor as root. seatd opens
+# them as itself and passes the file descriptors over its socket; the socket is
+# group `video`, which the first user is in.
+#
+# Alpine's seatd package. A compositor that runs as root, or one started with
+# seatd-launch, needs none of this.
+
+Label     = os.schos.seatd
+Program   = /usr/bin/seatd
+Args      = seatd -g video
+RunAtLoad = yes
+KeepAlive = yes
+ThrottleInterval = 3
+
+StandardOut   = /dev/null
+StandardError = /dev/null
