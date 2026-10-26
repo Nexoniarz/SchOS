@@ -10,15 +10,13 @@
 # for six lines each is the wrong trade.
 
 Label         = os.schos.tty5-shell
-Program       = /bin/zsh
-Args          = -zsh
+Program       = /bin/sh
+Args          = sh /etc/schos-getty
 RunAtLoad     = yes
 KeepAlive     = yes
 
 Environment = TERM=linux
 Environment = PATH=/bin:/usr/bin
-Environment = HOME=/root
-Environment = SHELL=/bin/zsh
 
 ControllingTerminal = yes
 

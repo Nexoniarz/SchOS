@@ -180,6 +180,10 @@ void            mountinit(void);
 // 1 if the filesystem on this device refuses writes -- a mounted snapshot.
 // Ask before mutating, not after: the create path panics on a failed dirlink.
 int             fs_readonly(uint dev);
+int             in_group(uint gid, int real);
+uint            inode_mode_bits(struct inode *ip);
+int             inode_permission(struct inode *ip, int mask, int real);
+int             capable(void);
 int             mount_add(uint dev, uint64 inum, uint fsdev, uint64 root,
                     const char *path, const char *source, const char *type);
 // Walk the mount table for /proc/mounts. `path` and `source` need MAXPATH
@@ -601,6 +605,8 @@ int             fork(void);
 int             growproc(int64);
 int             kill(int);
 int             sigsend_pgrp(int pgid, int sig);
+int             sigsend_user(int pid, int sig);
+int             sigsend_pgrp_user(int pgid, int sig);
 int             proc_pgid(int pid);
 int             proc_setpgid(int pid, int pgid);
 int             proc_setsid(void);

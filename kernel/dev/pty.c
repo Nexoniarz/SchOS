@@ -144,6 +144,7 @@ ptmx_open(struct inode *ip)
     ptys[n].used = 0;
     return 0;
   }
+  devfs_pty_claim(n, myproc() ? myproc()->euid : 0);
   iunlockput(ip);
   ilock(m);
   return m;

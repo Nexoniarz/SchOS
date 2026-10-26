@@ -39,3 +39,4 @@ void pts_close(struct inode*);
 
 // From kernel/fs/devfs.c: the inode of master N.
 struct inode *devfs_pty_master(int n);
+void devfs_pty_claim(int n, uint uid);

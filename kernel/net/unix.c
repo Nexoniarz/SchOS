@@ -723,6 +723,14 @@ sockwrite_fds(struct socket *s, char *addr, int n, struct file **f, int nf)
   // look for it. Same contract as a pipe with no reader: a signal, then an
   // error. A process that writes to a dead connection and is not told about
   // it spins forever believing it is making progress.
+  //
+  // A datagram socket is not a connection, so having no peer is not a broken
+  // pipe: syslog() sends to /dev/log whether or not anything listens, and a
+  // signal for that killed doas.
+  if(s->domain == AF_UNIX && s->type == SOCK_DGRAM && s->peer == 0){
+    release(&stab.lock);
+    return -ENOTCONN;
+  }
   if(s->peer == 0 || s->wr_shut){
     release(&stab.lock);
     sigsend(myproc()->pid, SIGPIPE);

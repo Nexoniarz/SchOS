@@ -75,4 +75,5 @@ through ACPI, and reach X as a mouse: pointer, click and tap.
 - **Touchpads are mice**: no two-finger scroll, no gestures, no palm rejection.
 - **No resolution change from inside X.** The mode is the console's; `schmode` changes the
   `vgpud` head only, and the loader's menu is where a real panel's mode is chosen.
-- **Not a security boundary.** X runs as root on a system that enforces no file permissions.
+- **Runs as an ordinary user.** `startx` as `schos` works by group permission alone
+  ([users.md](users.md)); X itself is still a single seat with no logind or seatd.

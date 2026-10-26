@@ -102,9 +102,8 @@ tracked. Two rules, with the two errnos POSIX gives them:
   alone. Without it nice is not a courtesy but a way for any process to
   outrank the rest of the system by asking.
 
-Both are inert today, because everything runs as root. They are written now
-because the alternative is growing a priority knob and a permission model in
-separate commits, and the window between the two is exactly the bug.
+Both bite now that there are users ([users.md](users.md)); root is exempt from
+both.
 
 ## Deliberately not a red-black tree
 

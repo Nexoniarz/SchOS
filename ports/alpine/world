@@ -62,3 +62,6 @@ alsa-plugins
 eudev
 eudev-libs
 udev-init-scripts
+
+# Privilege for ordinary users: setuid doas (opendoas), configured in /etc/doas.d.
+doas

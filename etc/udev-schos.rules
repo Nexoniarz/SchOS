@@ -1,0 +1,14 @@
+# SchOS's own device permissions, applied after Alpine's (the name sorts last
+# once installed as 90-schos.rules).
+#
+# The kernel makes these nodes with the permissions it means them to have
+# (kernel/fs/devfs.c). udev, with no rule that names a node, would chmod it to
+# 0600 -- which made /dev/null unusable to everyone but root -- so every kernel
+# device is named here with the same answer the kernel gave.
+
+SUBSYSTEM=="mem", MODE="0666"
+SUBSYSTEM=="tty", KERNEL=="console", GROUP="root", MODE="0600"
+SUBSYSTEM=="tty", KERNEL=="tty0|tty[0-9]|tty1[0-2]", GROUP="tty", MODE="0660"
+SUBSYSTEM=="input", GROUP="input", MODE="0660"
+SUBSYSTEM=="graphics", GROUP="video", MODE="0660"
+SUBSYSTEM=="block", GROUP="disk", MODE="0660"

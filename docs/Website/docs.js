@@ -35,6 +35,8 @@
       ["architecture/terminals.md",   "Virtual terminals"],
       ["architecture/devices.md",     "Device model"],
       ["architecture/usb.md",         "USB"],
+      ["architecture/udev.md",        "udev"],
+      ["architecture/users.md",       "Users and permissions"],
       ["architecture/graphics.md",    "Graphics"],
       ["architecture/audio.md",       "Audio"],
       ["architecture/networking.md",  "Networking"],

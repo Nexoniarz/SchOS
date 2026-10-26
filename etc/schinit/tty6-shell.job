@@ -1,3 +1,6 @@
+# A root shell on /dev/tty6, with no login: the way in when login itself is
+# what has broken. Every other terminal asks who is there.
+#
 # An interactive shell on /dev/tty6.
 #
 # NVT is 6 (include/dev/vt.h) and the kernel creates all six terminals, but only

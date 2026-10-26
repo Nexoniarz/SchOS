@@ -6,15 +6,13 @@
 # what /dev/tty1 and /dev/tty2 being different terminals means.
 
 Label         = os.schos.tty2-shell
-Program       = /bin/zsh
-Args          = -zsh
+Program       = /bin/sh
+Args          = sh /etc/schos-getty
 RunAtLoad     = yes
 KeepAlive     = yes
 
 Environment = TERM=linux
 Environment = PATH=/bin:/usr/bin
-Environment = HOME=/root
-Environment = SHELL=/bin/zsh
 
 ControllingTerminal = yes
 
