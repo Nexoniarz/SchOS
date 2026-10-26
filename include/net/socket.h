@@ -344,6 +344,11 @@ struct socket {
   // AF_NETLINK only: which protocol, and the multicast groups bound.
   int   nlproto;
   uint  nlgroups;
+  uint  nlpid;                  // port id, assigned at bind
+  uint  nllast;                 // groups of the datagram read last
+  uint  nlfrom;                 // port id (netlink) or pid (Unix) of its sender
+  uint  pk_uid, pk_gid;         // Unix packet: credentials of its sender
+  int   pk_valid;               // a packet has been read
 
   // Connections waiting to be accepted, on a listener.
   struct socket *queue[NBACKLOG];

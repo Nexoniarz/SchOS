@@ -541,7 +541,13 @@ int             sock_shutdown(struct socket*, int how);
 int             sockpair(struct socket **a, struct socket **b);
 int             sockpair_type(struct socket **a, struct socket **b, int type);
 int             sock_is_packet(struct socket *s);
-int             sock_netlink_bind(struct socket *s, uint groups);
+uint            sock_nl_groups(struct socket *s);
+int             sock_netlink_bind(struct socket *s, uint pid, uint groups);
+int             sock_uevent_send(struct socket *s, const char *msg, int len, uint dpid, uint dgroups);
+uint            sock_nl_from(struct socket *s);
+uint            sock_nl_pid(struct socket *s);
+uint            sock_nl_bound_groups(struct socket *s);
+void            dev_stat_numbers(int major, int minor, int *maj, int *min);
 void            uevent_send(uint groups, const char *msg, int len, struct socket *from);
 const char*     sockname(struct socket*);
 // AF_INET addressing. Separate from sockbind/sockconnect because the families

@@ -133,6 +133,16 @@ stati_linux(struct inode *ip, struct linux_stat *st)
     st->st_atime = ip->atime; st->st_mtime = ip->mtime; st->st_ctime = ip->ctime;
 }
 
+// The number stat() reports for a device node, split back into major and
+// minor. /sys must agree with stat() -- udev matches one against the other.
+void
+dev_stat_numbers(int major, int minor, int *maj, int *min)
+{
+    uint64 r = linux_tty_rdev((uint32)major, (uint32)minor);
+    *maj = (int)(((r >> 8) & 0xfff) | ((r >> 32) & ~0xfffULL));
+    *min = (int)((r & 0xff) | ((r >> 12) & ~0xffULL));
+}
+
 // -----------------------------------------------------------------------
 // Internal helpers
 // -----------------------------------------------------------------------
