@@ -56,3 +56,9 @@ curl
 # not ALSA's kernel side, and SDL 3 has no OSS backend of its own.
 alsa-lib
 alsa-plugins
+# udev: the daemon that names devices and tells Xorg (and libinput, and every
+# Wayland compositor) what is plugged in. eudev is udev without systemd.
+# `udevadm`, the rules, and libudev come with it.
+eudev
+eudev-libs
+udev-init-scripts

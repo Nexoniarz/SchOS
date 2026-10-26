@@ -539,6 +539,10 @@ int             socknl_copy(struct socket*, uint, char*, int);
 void            socknl_take(struct socket*, uint);
 int             sock_shutdown(struct socket*, int how);
 int             sockpair(struct socket **a, struct socket **b);
+int             sockpair_type(struct socket **a, struct socket **b, int type);
+int             sock_is_packet(struct socket *s);
+int             sock_netlink_bind(struct socket *s, uint groups);
+void            uevent_send(uint groups, const char *msg, int len, struct socket *from);
 const char*     sockname(struct socket*);
 // AF_INET addressing. Separate from sockbind/sockconnect because the families
 // do not name the same kind of thing; `addr` and `port` are network order.
