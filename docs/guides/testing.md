@@ -14,7 +14,7 @@ reporting that it started.
 |---|---|---|
 | `make schfs-check`, `make kmem-test`, `ldls-inspect`/`ldls-run` | Host-native unit suites and the Linux-module loader run on the build machine | The filesystem's logic, the slab allocator's bookkeeping, and a `.ko`'s layout, in about a second |
 | `tools/windows/bootcheck.ps1` | A real boot, driven over the serial console | That the system answers correctly |
-| `make crashqr`, `make schcom-test` | A boot, then pixel assertions from the host | That the *screen* is right |
+| `make crashqr` | A boot, then pixel assertions from the host | That the *screen* is right |
 
 The levels exist because each catches what the one below cannot. A unit test
 cannot tell you the kernel fails to boot; a boot test cannot tell you the screen
@@ -97,16 +97,10 @@ can; the rest are run by hand or by a script:
 
 ```sh
 make crashshot && make crashqr   # crash the kernel, decode the QR out of the framebuffer
-make schcom-test                 # boot, run the compositor and a client, check the pixels
 ```
 
 `tools/windows/splashshot.ps1` counts colours. **That exists because a log-only
 harness once passed on a blank screen.**
-
-`schcom-test` asserts **from the host** — the compositor's own report that it
-composited something proves nothing. It runs two overlapping clients and checks
-that the newer one wins in the overlap, because a compositor that cannot order
-two surfaces cannot host a window manager.
 
 Other capture tools, all in `tools/windows/`: `dispshot`, `fbshot`,
 `splashshot`, `textshot`, `ttyshot`.

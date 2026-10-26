@@ -67,7 +67,6 @@ features. It boots from a USB stick on three different real machines.
 | Image format | **SCFF** | The SchOS Compressed File Format the live root ships in |
 | Packages | **apk** | Alpine's package manager manages the root; SchOS itself is the package `schos-base` |
 | Desktop | **Xorg + Window Maker** | Alpine's, on the framebuffer |
-| Compositor | **Schcom** | SchOS's own compositor — v0 runs; the installer's GUI first, a desktop (**SchDE**) later |
 | Crash screen | **PSOGM / GMMOS** | The Purple Screen of Guru Meditation, and the micro OS that runs under it |
 | API | **SchAPI** | The long-term native interface — *designed, not built* |
 

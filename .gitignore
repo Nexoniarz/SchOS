@@ -36,8 +36,6 @@ dist/
 
 # Build output under projects/ -- these are programs that run on SchOS, and
 # their binaries were tracked by accident.
-projects/schcom/schcom
-projects/schcom/schcom-demo
 
 # A built ISO dropped next to the site for download.html. 62 MB; not source.
 docs/Website/releases/

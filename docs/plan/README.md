@@ -40,8 +40,8 @@ Plans leave this directory when they are done. These did, and what replaced them
 
 And one that was **decided against**: `wayland.md`. Wayland needs DRM/KMS, libinput, udev and libseat, and DRM/KMS
 alone is a kernel graphics subsystem. The desktop is X. The reasoning moved to [desktop.md](../architecture/desktop.md).
-`SchWM` and `SchDE` were removed from the tree as READMEs with no code: Schcom is its own window manager, and SchDE returns as
-ordinary clients of Schcom when there is a Schcom to build them on. Meanwhile the window manager is Window Maker.
+`SchWM`, `SchDE` and the compositor `Schcom` are gone from the tree: SchOS uses other people's window manager and desktop — Window Maker
+now; XLibre, Xorg or a Wayland compositor later — and puts its work into what they need underneath (udev, DRM).
 
 ---
 
@@ -50,11 +50,11 @@ ordinary clients of Schcom when there is a Schcom to build them on. Meanwhile th
 Set by [1.0.md](1.0.md), which is the authority. **1.0 is reached** (a live system; persistence is not part of it).
 What is left before anything new starts:
 
-1. **Empty the register**: decide the unused in-kernel LDLS window (delete it, or use it), build socket activation
-   or remove the key, and give `projects/schcom/` its first client.
-2. **Then**, whatever [roadmap.md](roadmap.md) says is next. The two things the owner wants most are the installer
-   drawn by Schcom — SchOS's own compositor, and the road to SchDE ([roadmap.md](roadmap.md) §5) — and GPU
-   acceleration on the laptop ([gpu.md](gpu.md)). Finch inside SchOS ([finch.md](finch.md)) comes after.
+1. **Empty the register**: decide the unused in-kernel LDLS window (delete it, or use it), and build socket activation or
+   remove the key.
+2. **The owner's list** ([roadmap.md](roadmap.md)): the Wayland groundwork (udev first, §5), making LDLS good enough that the GPU
+   driver can run ([gpu.md](gpu.md)), a boot manager worth looking at (§5b), then the installer, then Finch inside SchOS
+   ([finch.md](finch.md)).
 
 ## What this plan does not address
 

@@ -5,8 +5,9 @@ driver and the `evdev` input driver, Window Maker as the window manager, and `xt
 `startx` runs `wmaker`. Nothing here is written by SchOS except the kernel interfaces it
 stands on and four small files in `tools/posix/mkaroot.sh`.
 
-**Xorg is the desktop for now, not for ever.** SchOS's own compositor, Schcom, is the road to a desktop of its own — the installer's
-GUI first, SchDE on top later ([../plan/roadmap.md](../plan/roadmap.md) §5).
+**Xorg is the desktop for now, not for ever.** SchOS will not write its own compositor (the one it had, Schcom, was deleted).
+What comes next is whichever of XLibre (the Xorg fork), Xorg or a Wayland compositor from Alpine suits the machine; the groundwork
+Wayland needs — udev, `/sys/devices`, libinput, a DRM device — is in [../plan/roadmap.md](../plan/roadmap.md) §5.
 
 ## Why X and not Wayland
 
