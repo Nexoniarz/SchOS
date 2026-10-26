@@ -2,6 +2,7 @@
 #include "core/defs.h"
 #include "uapi/stat.h"
 #include "core/param.h"
+#include "core/proc.h"
 #include "fs/fs.h"
 #include "core/spinlock.h"
 #include "core/sleeplock.h"
@@ -278,7 +279,9 @@ fileread(struct file *f, char *addr, int n)
     }
 
     if((f->ip->rwmode & 2) == 0){
-      cprintf("SchOS: permission denied (read)\n");
+      cprintf("SchOS: %s (pid %d): permission denied (read) on inode %d:%ld, rwmode %d\n",
+              myproc()->name, myproc()->pid, (int)f->ip->dev, (long)f->ip->inum,
+              (int)f->ip->rwmode);
       iunlock(f->ip);
       return -1;
     }
@@ -344,7 +347,9 @@ filewrite(struct file *f, char *addr, int n)
     }
 
     if((f->ip->rwmode & 1) == 0){
-      cprintf("SchOS: permission denied (write)\n");
+      cprintf("SchOS: %s (pid %d): permission denied (write) on inode %d:%ld, rwmode %d\n",
+              myproc()->name, myproc()->pid, (int)f->ip->dev, (long)f->ip->inum,
+              (int)f->ip->rwmode);
       iunlock(f->ip);
       return -1;
     }
