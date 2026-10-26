@@ -17,6 +17,9 @@ hundred megabytes, kept in `dist/`) and compiles Xorg's dependencies not at all:
 packages are Alpine's binaries, pinned in `ports/alpine/world.lock`. See
 [packages](../architecture/packages.md).
 
+Which drivers go into the kernel is `config/drivers.conf` (all of the optional ones by default);
+`make DRV_E1000=n` leaves one out for a build. See [devices](../architecture/devices.md).
+
 ## Prerequisites
 
 | Need | Why | Windows | Linux | macOS | BSD |

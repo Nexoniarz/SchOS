@@ -61,6 +61,10 @@ ours.
 
 2. Declare it in `kernel/drivers/registry.c` and add it to the array.
 3. Add the object to `KERN_DRIVERS` in the `Makefile`.
+3½. If nothing else in the kernel calls it, make it optional: a `DRV_<NAME>` line in
+   `config/drivers.conf`, the name in `DRV_LIST` in the Makefile, the object behind
+   `$(filter y,$(DRV_<NAME>))`, and an `#ifdef CONFIG_DRV_<NAME>` around its line in `registry.c`.
+   A driver other code calls (`vga_fb`, the USB stack) cannot be optional.
 4. Fill in the **class vtable** for what it is, and point `.ops` at it. That is
    the whole of what the rest of the kernel sees:
 
@@ -113,7 +117,7 @@ That is data; the logic stays ours.
 - [ ] One directory under `kernel/drivers/<class>/<name>/`
 - [ ] Exports a `struct pci_driver` or `struct usb_driver`
 - [ ] Declared in `kernel/drivers/registry.c` **and** added to its array
-- [ ] Object added to `KERN_DRIVERS` in the `Makefile`
+- [ ] Object added to `KERN_DRIVERS` in the `Makefile`, and an option in `config/drivers.conf` if it can be left out
 - [ ] Class vtable filled in and `.ops` pointed at it
 - [ ] `.attached` implemented if it can drive more than one card
 - [ ] `devclass` set, if it is a USB driver

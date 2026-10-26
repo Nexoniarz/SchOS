@@ -9,6 +9,17 @@ Drivers that live in a process rather than in the kernel are described below
 
 ---
 
+## Which drivers are compiled in
+
+`config/drivers.conf` lists the drivers that can be left out of a kernel, `y` (compiled in and offered every device it can
+drive) or `n` (not linked at all), all `y` unless a line says otherwise — the one exception is the native `r8169`, `n`
+because Linux's runs in its place under LDLS. Override one for a build with `make DRV_E1000=n DRV_NVME=n`. A changed
+choice rebuilds only `registry.o` and the link. The list is short on purpose: a driver is optional only if nothing else in
+the kernel calls it (display: `vga_pci`, `virtio_gpu`; network: `e1000`, `rtl8139`, `r8169`; storage: `ahci`, `nvme`;
+audio: `ac97`). `vga_fb`, the USB stack and the legacy PS/2, IDE and UART devices are always there, because the console, the
+keyboard and the root disk can depend on them. A kernel with every optional driver off builds and links; whether such a
+kernel is useful on any particular machine is the person who turned them off to say.
+
 ## What stays in the kernel, and what may leave
 
 "Hybrid" is used to mean everything from "a monolith with a nice device model" to
