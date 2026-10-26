@@ -334,7 +334,7 @@ is a mode switch whose failure mode is a triple fault with no console. The
 
 F8 (or `o` on a serial line) opens the boot manager. It used to be a text list
 on a dark plate; it is now drawn in the Niveus language the site is drawn in
-(`docs/Website/niveus`): a window with three lights, keys with a lit upper edge
+(`docs/Website/niveus`): a window with a title bar, keys with a lit upper edge
 and a shadow beneath, panels cut into the surface as wells, a graphite ground
 that darkens towards the bottom, and the mark above the list.
 
