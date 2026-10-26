@@ -9,10 +9,10 @@
 //
 //     ldlsd <module.ko> [vmlinux-btf]
 //
-// **Neither file ships with SchOS.** Both are the user's: a module they
-// obtained, and the BTF of the kernel it was built for. docs/licensing.md §6
-// is the whole argument, and `.gitignore` refusing `*.ko` is how it is kept
-// mechanically rather than by intention.
+// The module and the BTF of the kernel it was built for come from a Linux build
+// (`make ldls-stage`, `make ldls-r8169`). SchOS ships Linux's r8169 set in its
+// ISO; docs/licensing.md §6 has the licensing, and `.gitignore` refusing `*.ko`
+// only keeps binaries out of git.
 //
 // What it does *not* yet do is implement any of the symbols the driver asks
 // for -- every one is still a stub that reports itself and returns zero, which

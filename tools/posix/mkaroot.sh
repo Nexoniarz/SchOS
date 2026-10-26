@@ -98,11 +98,13 @@ grep -v '^export \(PATH\|HOME\|TERM\)=' "$P/etc/profile" > "$P/etc/profile.d/sch
 rm -f "$P/etc/profile"
 
 # How startx starts the X server for root: Alpine's xserverrc, plus
-# -dumbSched. Xorg reads input on a thread of its own, SchOS has no threads
-# yet, and the server crashed on its way out the first time a client
-# disconnected, in pthread_join on a thread that was never made. -dumbSched is
-# Xorg's own switch for input on the main loop. The file is root's own rather
-# than /etc/X11/xinit/xserverrc, which belongs to the xinit package.
+# -dumbSched. Xorg reads input on a thread of its own; when SchOS had no threads
+# the server crashed on its way out the first time a client disconnected, in
+# pthread_join on a thread that was never made. -dumbSched is Xorg's own switch
+# for input on the main loop. SchOS has threads now (clone, futex), so this may
+# no longer be needed -- it has simply not been tried without it. The file is
+# root's own rather than /etc/X11/xinit/xserverrc, which belongs to the xinit
+# package.
 mkdir -p "$P/root"
 cat > "$P/root/.xserverrc" <<'XEOF'
 #!/bin/sh

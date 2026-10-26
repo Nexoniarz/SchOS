@@ -1369,13 +1369,12 @@ ldls: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES)
 #
 #     make ldls-stage KO=/path/to/8139too.ko BTF=/sys/kernel/btf/vmlinux
 #
-# This is the model docs/architecture/ldls.md describes, carried out on the machine
-# that is doing the testing: the user obtains a module and loads it on their
-# own machine. Deliberately **not** a dependency of `all`, so an ordinary build
-# never picks it up, and `.gitignore` refuses `*.ko` so it cannot be committed
-# by accident. An image built after this has somebody else's GPL code in it and
-# must not be redistributed -- which is exactly what licensing.md §6 says about
-# the combination, and why it is one command you have to type on purpose.
+# For trying any module, not just the one that ships. Deliberately **not** a
+# dependency of `all`, so an ordinary build never picks it up, and `.gitignore`
+# refuses `*.ko` so a binary cannot be committed by accident. An image with a
+# module in it is a distribution of that module's code, under its own licence
+# (docs/licensing.md §6) -- fine for the ones SchOS ships (r8169, below), and
+# a thing to check for any other.
 ldls-stage:
 	@test -n "$(KO)" || { 	  echo "usage: make ldls-stage KO=<module.ko> [BTF=<vmlinux-btf>]"; exit 1; }
 	@mkdir -p $(SYSROOT)/lib/modules
@@ -1386,8 +1385,9 @@ ldls-stage:
 # Linux's r8169 and what it needs, from the kernel this machine runs, for
 # etc/schinit/ldls-r8169.job. The module set is r8169's dependency closure less
 # what LDLS answers itself (led-class, of_mdio, fwnode_mdio, fixed_phy), in load
-# order; the firmware is the RTL8168/8111 PHY patches. SchOS is GPL-2.0-or-later
-# and ships these knowingly -- see docs/plan/gpu.md.
+# order; the firmware is the RTL8168/8111 PHY patches. These are the modules and
+# firmware SchOS ships in its ISO (docs/licensing.md §6, NOTICE): run this before
+# `make iso` for an image that has the laptop's network.
 LDLS_KDIR ?= /run/current-system/kernel-modules/lib/modules/$(shell uname -r)/kernel
 LDLS_FWDIR ?= /run/current-system/firmware
 LDLS_R8169 = drivers/net/phy/mdio-bus drivers/net/phy/libphy \

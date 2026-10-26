@@ -192,6 +192,36 @@ it under the BSD licence above. The glue written for SchOS (kernel/scff/) is
 GPL-2.0-or-later and is not part of zstd; zstd's own sources are unmodified.
 
 --------------------------------------------------------------------------------
+Linux kernel drivers (r8169 and its modules)                      GPL-2.0-only
+--------------------------------------------------------------------------------
+Copyright (c) the Linux kernel contributors
+
+The ISO carries these Linux kernel modules, unmodified, as built for the
+kernel version that `make ldls-r8169` took them from (see
+/var/log/ldls-r8169.log on a running system for the version):
+
+    drivers/net/phy/mdio-bus.ko   drivers/net/phy/libphy.ko
+    drivers/net/phy/mdio_devres.ko   drivers/net/phy/realtek/realtek.ko
+    drivers/net/ethernet/realtek/r8169.ko
+
+They are loaded into an ordinary process by ldlsd (ldls/, cmd/ldlsd), which is
+GPL-2.0-or-later and part of SchOS, and not linked into the kernel. The
+licence of the modules is the GNU General Public License, version 2 only; the
+corresponding source is the same release of the Linux kernel, available from
+https://www.kernel.org/ . The BTF type data staged beside them
+(/lib/modules/btf) is generated from that kernel build.
+
+--------------------------------------------------------------------------------
+Realtek RTL8168/8111 PHY firmware (rtl_nic/rtl8168*.fw)   Realtek / linux-firmware
+--------------------------------------------------------------------------------
+Copyright (c) Realtek Semiconductor Corp.
+
+Redistributed unmodified from the linux-firmware collection, under the terms
+in its WHENCE file and the Realtek licence there: redistribution in binary
+form is permitted provided the copyright notice is reproduced. Staged by
+`make ldls-r8169` into /lib/firmware/rtl_nic and read by the PHY driver.
+
+--------------------------------------------------------------------------------
 Intel 8254x device identifiers                                BSD 3-Clause
 --------------------------------------------------------------------------------
 Copyright (c) 2001-2020, Intel Corporation

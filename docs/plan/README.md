@@ -40,21 +40,21 @@ Plans leave this directory when they are done. These did, and what replaced them
 
 And one that was **decided against**: `wayland.md`. Wayland needs DRM/KMS, libinput, udev and libseat, and DRM/KMS
 alone is a kernel graphics subsystem. The desktop is X. The reasoning moved to [desktop.md](../architecture/desktop.md).
-`SchWM` and `SchDE`, which were to be the window manager and the desktop on top of it, are gone from the tree: Window
-Maker is the window manager, and a panel or launcher is an ordinary client.
+`SchWM` and `SchDE` were removed from the tree as READMEs with no code: Schcom is its own window manager, and SchDE returns as
+ordinary clients of Schcom when there is a Schcom to build them on. Meanwhile the window manager is Window Maker.
 
 ---
 
 ## The order
 
-Set by [1.0.md](1.0.md), which is the authority. In short:
+Set by [1.0.md](1.0.md), which is the authority. **1.0 is reached** (a live system; persistence is not part of it).
+What is left before anything new starts:
 
-1. **Close the one open gate**: decide what makes a root survive a reboot — the installer, or a narrower
-   definition of 1.0 (see *The one open decision* there).
-2. **Empty the register.** Delete `projects/schcom/` and the unused in-kernel LDLS window, or say what they are for; build
-   socket activation or remove the key.
-3. **Then**, and only then, whatever [roadmap.md](roadmap.md) says is next. GPU acceleration is the thing the laptop
-   wants most ([gpu.md](gpu.md)), and Finch inside SchOS is the thing the author wants next ([finch.md](finch.md)).
+1. **Empty the register**: decide the unused in-kernel LDLS window (delete it, or use it), build socket activation
+   or remove the key, and give `projects/schcom/` its first client.
+2. **Then**, whatever [roadmap.md](roadmap.md) says is next. The two things the owner wants most are the installer
+   drawn by Schcom — SchOS's own compositor, and the road to SchDE ([roadmap.md](roadmap.md) §5) — and GPU
+   acceleration on the laptop ([gpu.md](gpu.md)). Finch inside SchOS ([finch.md](finch.md)) comes after.
 
 ## What this plan does not address
 
@@ -62,4 +62,4 @@ Stated here so it is not mistaken for covered:
 
 - **No IOMMU**, so a driver in a process is isolated against its own bugs and not against a hostile driver.
 - **No page cache**, so a general writable `MAP_SHARED` of a file is refused; `memfd` is the narrow answer.
-- **No installer**, so nothing a live system writes survives a reboot.
+- **No installer**, so nothing a live system writes survives a reboot — by decision, for 1.0.

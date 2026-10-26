@@ -67,6 +67,7 @@ features. It boots from a USB stick on three different real machines.
 | Image format | **SCFF** | The SchOS Compressed File Format the live root ships in |
 | Packages | **apk** | Alpine's package manager manages the root; SchOS itself is the package `schos-base` |
 | Desktop | **Xorg + Window Maker** | Alpine's, on the framebuffer |
+| Compositor | **Schcom** | SchOS's own compositor — v0 runs; the installer's GUI first, a desktop (**SchDE**) later |
 | Crash screen | **PSOGM / GMMOS** | The Purple Screen of Guru Meditation, and the micro OS that runs under it |
 | API | **SchAPI** | The long-term native interface — *designed, not built* |
 
@@ -231,7 +232,8 @@ fonts, and Alpine's packages, each under its own licence) keeps that licence;
 
 Drivers may be adapted from BSD sources and, since the move to the GPL, from
 Linux — GPL-2.0-only code combines with GPL-2.0-or-later, and the result ships
-under GPLv2; Linux's own drivers can also be run unmodified through LDLS. Best of
+under GPLv2. Linux's own drivers run unmodified through LDLS, and the ISO ships the
+Realtek `r8169` set and its firmware; their licences and source are in [NOTICE](NOTICE). Best of
 all is still the public specification — xHCI, virtio, AHCI, e1000 — which carries
 no licence on what you write from it.
 

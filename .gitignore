@@ -42,11 +42,11 @@ projects/schcom/schcom-demo
 # A built ISO dropped next to the site for download.html. 62 MB; not source.
 docs/Website/releases/
 
-# Kernel modules, ever. docs/plan/ldls.md rule 1: LDLS ships the layer and
-# never the thing it loads, and that applies to this tree as well as to an
-# image. The loader's test input is built from ldls/test/refmod.c, which is
-# ours; a .ko here would be someone else's code, with its own provenance, in
-# a tree that is otherwise all first-party or attributed in NOTICE.
+# Kernel modules are build artefacts, not source: they are staged into the
+# image by `make ldls-r8169` / `make ldls-stage` from a Linux build and ship
+# in the ISO (docs/architecture/ldls.md rule 1), but a binary does not belong
+# in git. The loader's test input is built from ldls/test/refmod.c, which is
+# ours.
 *.ko
 *.ko.xz
 

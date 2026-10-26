@@ -328,18 +328,16 @@ because it is easy to get wrong in both directions:
 
 - **Distribution is what triggers the GPL.** SchOS is GPL-2.0-or-later, so shipping a
   GPL-2.0-only driver in an image is *lawful* — see [../licensing.md](../licensing.md) §6 —
-  and the owner has decided it is allowed (code and firmware blobs). The repository does
-  not carry one all the same: `.gitignore` refuses `*.ko`, and the modules are staged into
-  a *local* image from the build machine's own Linux kernel (`make ldls-stage`,
-  `make ldls-r8169`), where the matching BTF is.
+  and the owner has decided it is wanted (code and firmware blobs). The ISO ships Linux's
+  r8169 set. The repository holds no binary: `.gitignore` refuses `*.ko`, and
+  `make ldls-r8169` stages the modules from a Linux build, where the matching BTF is.
 - **Implementing a loader is not copying.** Writing support for a module format and
   a driver ABI from published documentation produces our own work; the layouts come
   from the kernel's BTF at load time on the user's machine, so the source holds none
   of Linux's.
 
-The loader is ours and GPL-2.0-or-later; what it loads is not in the tree.
-`RAMDISK_EXCLUDE` and `NOTPORTS` are the mechanisms that keep that true mechanically
-rather than by intention.
+The loader is ours and GPL-2.0-or-later; what it loads is Linux's, unmodified, with its own
+licence and source recorded in `NOTICE`.
 
 ---
 

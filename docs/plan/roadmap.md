@@ -54,7 +54,24 @@ what is present ([boot.md](../architecture/boot.md)).
 - **udev's job** — a uevent socket and `/sys/devices` — so X and others are told about devices instead of being
   given a list.
 
-## 5. The installer and `.sip`
+## 5. Schcom, the installer, and SchDE
+
+**Schcom** (`projects/schcom/`) is SchOS's own compositor. v0 is 715 lines that composite clients over a wire format of its
+own, and everything it was blocked on in the kernel now exists: Unix sockets, descriptor passing, `memfd`, evdev, framebuffer
+`mmap`. The plan is in three steps, each useful on its own:
+
+1. **The installer's GUI is Schcom's first real client.** An installer wants a window, a list, a progress bar and a handful of
+   input events — small enough to be the program that forces Schcom's protocol to be real, and independent of Xorg, which is not in
+   the installation environment. It needs a wire format for clients that is designed (Wayland-shaped: surfaces, buffers shared by
+   descriptor, input events), not the v0 one.
+2. **If that works, Schcom becomes useful in its own right**: window management as a module of the compositor (a compositor *is*
+   its window manager), multiple clients with focus and stacking, damage tracking.
+3. **SchDE on top of it**: a panel, a launcher, a wallpaper and settings, as ordinary clients — only once there is a Schcom worth
+   putting them on. Until then the desktop is Xorg with Window Maker ([desktop.md](../architecture/desktop.md)).
+
+Nothing here starts before [1.0.md](1.0.md)'s register is empty.
+
+### The installer and `.sip`
 
 Scoped in [`projects/schinst/README.md`](../../projects/schinst/README.md), which holds the detail. In short:
 
@@ -79,7 +96,7 @@ Open questions, all wanting a decision before code:
   now, or not?
 - **Can the kernel mount a `.sip` read-only directly?** If it can, the installation environment's root can simply *be* the `.sip`.
 
-The GUI for this is an X client, like everything else on the desktop.
+The GUI for this is a Schcom client (above).
 
 ## 6. SchFS beyond SchOS
 

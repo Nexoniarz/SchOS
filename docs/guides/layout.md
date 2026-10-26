@@ -159,7 +159,8 @@ ours to redistribute does not merely ride along -- it makes the kernel itself
 undistributable. `RAMDISK_EXCLUDE` in the Makefile is the list of paths kept out,
 and enforcing it in the build rather than relying on someone remembering to unstage
 something first is deliberate. (Linux modules for LDLS are staged by `make
-ldls-stage`/`ldls-r8169` only on request, and `.gitignore` refuses `*.ko`.)
+ldls-stage`/`ldls-r8169` on request, and `.gitignore` refuses `*.ko`: binaries stay out of git. The
+r8169 set is meant to be staged before `make iso`, since the ISO ships it.)
 
 The knobs: `RAMDISK_BLOCKS` (image size), `RAMDISK_NINODES` (the inode table is
 *preallocated*: the default of 12000 once cost a quarter of a small image to

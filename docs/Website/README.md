@@ -70,22 +70,16 @@ rm -rf docs/Website/niveus && cp -r docs/niveus docs/Website/niveus
 
 ## The download page
 
-`download.html` links to `releases/schos.iso`, a path relative to this
-directory. **Nothing puts a file there** — the ISO is 62 MB and does not belong
-in the repository — so the link is dead until a build is dropped next to the
-site:
+`download.html` links to the ISO attached to the release on the project's Forgejo
+(`https://pandor.pl/git/nexoniarz/SchOS/releases/download/v0.1.0/schos-v0.1.0.iso`). The ISO is
+hundreds of megabytes and does not belong in the repository, so nothing is stored under
+`docs/Website/`; publishing a release is `tools/posix/release.sh vX.Y.Z`, and **when the tag
+changes, change the link and the version beside it** (only the newest release keeps its ISO).
 
-```sh
-make iso
-mkdir -p docs/Website/releases && cp schos.iso docs/Website/releases/
-```
-
-The page is written so that this is the only thing that needs doing, and so
-that nothing on it is a promise the tree cannot keep. In particular the support
-table says **one real machine, under test** rather than listing hardware,
-because one Chromebox is the entire bare-metal record and a compatibility list
-would be fiction. When that changes, change the table; do not soften the
-wording.
+The page is written so that nothing on it is a promise the tree cannot keep. In
+particular the support table lists the three machines SchOS has booted on and nothing else,
+because that is the entire bare-metal record and a compatibility list would be fiction. When
+that changes, change the table; do not soften the wording.
 
 The `dd` command is split across two lines on purpose. It was one long line
 first, and the card clipped it at `conv=` — a destructive command that can

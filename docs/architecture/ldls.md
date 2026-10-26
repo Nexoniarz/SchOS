@@ -50,20 +50,25 @@ Every one was a call that succeeded, returned zero, and did nothing.
 
 Five, and everything else is an implementation of them.
 
-### 1. Linux code may ship; so far the tree holds none
+### 1. Linux's drivers ship in the image
 
-This rule used to say nothing GPL would ever enter an image we build. It was a policy,
-never a licence constraint — SchOS is GPL-2.0-or-later, and GPL-2.0-only code combines
-with it — and the owner has overridden it: **Linux code and firmware blobs may be
-shipped.** What survives of the rule is mechanical, not legal. The repository carries no
-`*.ko` (`.gitignore` refuses them), and `make ldls-stage KO=…` / `make ldls-r8169` stage
-modules into a *local* image from the Linux kernel on the build machine, because a module,
-its dependencies and the BTF that describes them have to come from the same Linux build
-and that kernel is the easiest place to get a matching set.
+SchOS is GPL-2.0-or-later, and GPL-2.0-only code combines with it, so there is no
+licensing reason to keep Linux's drivers out of an image. They are in: the **r8169 set**
+(`mdio-bus`, `libphy`, `mdio_devres`, the Realtek PHY driver and `r8169`, unmodified) and
+the RTL8168 PHY firmware are what the ISO carries for the laptop's network, with their
+licence and corresponding source recorded in `NOTICE`
+([../licensing.md](../licensing.md) §6).
 
-Shipping one is therefore a decision about the release, not about the code: an ISO that
-contains `r8169.ko` is a distribution of GPL-2.0-only code and carries the usual
-obligation — its source goes with it — see [../licensing.md](../licensing.md) §6.
+(An earlier version of this rule said the opposite — that LDLS would ship the layer and never
+the thing it loads. That was written when SchOS was Apache-2.0 and the combination could not
+be distributed; it stopped being true with the move to the GPL, and the owner has said Linux
+code and blobs may be shipped.)
+
+What is left is mechanical. The repository holds no `*.ko` — a binary does not belong in git, so
+`.gitignore` refuses them — and `make ldls-r8169` (before `make iso`) stages the set from a
+Linux build, together with its BTF, because a module, its dependencies and the BTF that
+describes them have to come from the same build. `make ldls-stage KO=…` does the same for any
+other module, which is then a distribution of *that* module's code, under its own licence.
 
 ### 2. It runs in a process, never in the kernel
 
