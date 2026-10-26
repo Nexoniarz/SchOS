@@ -32,6 +32,7 @@
 #include "fs/file.h"
 #include "dev/pci.h"
 #include "dev/usb.h"
+#include "core/hwinfo.h"
 #include "xhci.h"
 
 #define RING_TRBS   64                  // TRBs per ring, including the link
@@ -1672,6 +1673,11 @@ xhci_probe(struct pci_dev *d)
   if(x->ndevices == 0)
     kinfo("xhci: no devices attached\n");
 
+
+  // Number the bus and announce its root hub before the first port can be
+  // scanned, so `usbN` is in /sys, and udev knows of it, ahead of anything
+  // plugged into it.
+  usb_bus_add(x);
 
   // Now, and only now, turn interrupts on. The order is: claim the line
   // (which unmasks it and sets level/active-low), clear anything the

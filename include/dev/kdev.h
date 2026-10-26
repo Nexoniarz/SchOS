@@ -40,5 +40,7 @@ int  kdev_path(int i, char *buf, int cap);
 
 // Announce a device on the uevent socket: action is "add", "remove", "change".
 void kdev_uevent(int i, const char *action);
+// The next SEQNUM: events from every source (kdev, PCI, USB) share one count.
+uint kdev_seqnum(void);
 // What reading a device's `uevent` file says.
 int  kdev_uevent_text(int i, char *buf, int cap);

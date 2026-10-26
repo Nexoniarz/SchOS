@@ -61,3 +61,10 @@ struct usb_info {
   char   driver[16];           // the first interface's, or empty
 };
 int usb_info_nth(int i, struct usb_info *out);
+// How many USB buses have shown a device so far; bus numbers run 1..this.
+int usb_nbuses(void);
+// Tell /sys and udev a USB device appeared ("add") or is about to go ("remove").
+void sysfs_usb_uevent(const struct usb_info *u, const char *action);
+void sysfs_usb_root_uevent(int bus, const char *action);
+// A USB controller is up; number its bus and announce its root hub.
+void usb_bus_add(void *hc);

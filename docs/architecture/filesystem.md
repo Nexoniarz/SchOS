@@ -252,8 +252,8 @@ mounted by init with `mount("sysfs", "/sys", "sysfs", 0, 0)`.
 
 | path | contents |
 |------|----------|
-| `/sys/bus/pci/devices/0000:BB:DD.F/` | `vendor device class revision subsystem_vendor subsystem_device irq resource config uevent` |
-| `/sys/bus/usb/devices/B-P[.P...]/` | `idVendor idProduct bcdDevice busnum devnum speed bDeviceClass bDeviceSubClass bDeviceProtocol bNumConfigurations uevent` |
+| `/sys/devices/pci0000:00/0000:BB:DD.F/` (and `/sys/bus/pci/devices/` links to it) | `vendor device class revision subsystem_vendor subsystem_device irq resource config uevent subsystem driver` |
+| `/sys/devices/pci0000:00/<xHCI>/usbB/B-P[.P...]/` (and `/sys/bus/usb/devices/` links) | `idVendor idProduct bcdDevice busnum devnum speed bDeviceClass bDeviceSubClass bDeviceProtocol bNumConfigurations uevent subsystem driver` |
 | `/sys/firmware/acpi/tables/` | each ACPI table, raw; a repeated signature is numbered from 1 (`SSDT1`, `SSDT2`) |
 | `/sys/firmware/dmi/tables/` | `smbios_entry_point` and `DMI`, raw |
 | `/sys/firmware/memmap/N/` | `start end type`, the firmware's map as the loader handed it over |
@@ -281,9 +281,12 @@ link, `/sys/class/<class>/<name>` and `/sys/dev/{char,block}/MAJ:MIN` as symlink
 into it, and input capabilities; `uevent` is writable, and a write is announced
 on the uevent netlink socket ([udev.md](udev.md)).
 
-What is missing, compared with Linux: PCI and USB devices in that tree (the
-`bus/*/devices` entries are directories rather than links into it),
-`/sys/class` entries for them, `/sys/block`, and most of what is writable. PCI `config` is
+PCI and USB devices are in that tree too, under `/sys/devices/pci0000:00`, with
+the `bus/*/devices` entries as links into it and `add`/`remove` events for USB
+hot-plug ([udev.md](udev.md)).
+
+What is missing, compared with Linux: PCI bridges as parents, USB interfaces,
+`/sys/class` entries for most devices, `/sys/block`, and most of what is writable. PCI `config` is
 256 bytes, because config space is read through port `0xCF8`, which reaches
 no further.
 

@@ -146,6 +146,13 @@ kdev_path(int i, char *buf, int cap)
 
 static uint kseq;
 
+// One counter for every uevent the kernel sends, whoever builds it.
+uint
+kdev_seqnum(void)
+{
+  return ++kseq;
+}
+
 static int
 put(char *b, int cap, int n, const char *s)
 {
@@ -190,7 +197,7 @@ vars(int i, char *buf, int cap, const char *action, int nl)
   buf[n++] = sep;
   if (action) {
     n = put(buf, cap, n, "SEQNUM=");
-    n = putnum(buf, cap, n, ++kseq);
+    n = putnum(buf, cap, n, kdev_seqnum());
     buf[n++] = sep;
   }
   if (k.devname[0]) {

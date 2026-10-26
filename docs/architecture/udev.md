@@ -22,6 +22,10 @@ internal ones: `/dev/tty1` is `4:1` to a Linux program (`linux_tty_rdev` in
 ## `/sys`: `kernel/fs/sysfs.c`
 
 ```
+/sys/devices/pci0000:00/0000:00:1f.2/         vendor device class ... uevent  subsystem -> ../../../bus/pci  driver
+/sys/devices/pci0000:00/0000:00:14.0/usb1/1-3 idVendor idProduct ... uevent  subsystem -> ../../../../../bus/usb
+/sys/bus/pci/devices/0000:00:1f.2             -> ../../../devices/pci0000:00/0000:00:1f.2
+/sys/bus/usb/devices/1-3                      -> ../../../devices/pci0000:00/0000:00:14.0/usb1/1-3
 /sys/devices/virtual/input/input0/            name capabilities/{ev,key,rel,abs} properties
 /sys/devices/virtual/input/input0/event0/     dev  uevent  subsystem -> ../../../../../class/input
 /sys/class/input/event0                       -> ../../devices/virtual/input/input0/event0
@@ -31,9 +35,22 @@ internal ones: `/dev/tty1` is `4:1` to a Linux program (`linux_tty_rdev` in
 Symlinks are real (`T_SYMLINK` inodes whose target is generated). `uevent` is
 readable (`DEVPATH=`, `SUBSYSTEM=`, `MAJOR=`, `MINOR=`, `DEVNAME=`) and
 writable: `echo add > uevent` — which is what `udevadm trigger` does — makes the
-kernel announce the device again. A write to a PCI or USB device's `uevent` is
-accepted and says nothing yet, because those devices are not in the
-`/sys/devices` tree and an event's `DEVPATH` has to name something that exists.
+kernel announce the device again. PCI and USB devices announce the same way:
+`MODALIAS`, `PCI_ID`, `PCI_CLASS`, `PCI_SLOT_NAME` for a PCI device, `PRODUCT`,
+`TYPE`, `BUSNUM`, `DEVNUM` for a USB one.
+
+**PCI devices** are flat under `pci0000:00` however the bridges are wired: the
+kernel keeps no bridge tree, so a device behind a bridge is not nested inside
+it. **USB devices** sit under the xHCI controller that carries their bus, below
+that bus's root hub `usbN`; a hub's children are its siblings, not its
+children. The bus-to-controller mapping is a convention (bus N is the Nth xHCI
+in PCI order), since the USB core numbers a bus without recording which
+controller it came from.
+
+**Hot-plug is real**: the USB core announces `add` when a device is attached
+and `remove` as it detaches, and `usbN` is announced when its controller comes
+up. With `udevadm monitor`, plugging in a mouse prints the kernel event and
+then the same event after udev's rules have run. PCI has no hot-plug here.
 
 The input capability files are what `input_id` reads to decide
 `ID_INPUT_KEYBOARD` or `ID_INPUT_MOUSE`. SchOS has two input devices whatever
@@ -65,9 +82,9 @@ and regular files in `/dev` are refused.
 
 ## What is not there
 
-- PCI and USB devices in `/sys/devices`, and `add`/`remove` events from the
-  hotplug thread. A USB keyboard works because every keyboard is `event0`, not
-  because udev knew it arrived.
+- USB interfaces (`1-3:1.0`), `/dev/bus/usb` nodes, and PCI bridges as parents.
+  A USB keyboard works because every keyboard is `event0`; udev now knows the
+  device arrived but not which interface became the keyboard.
 - `hwdb` (`/etc/udev/hwdb.bin`): `udevadm hwdb --update` has not been run in the
   image, so `60-input-id` logs "returned non-zero" for the hwdb import. The
   properties that matter come from `input_id`.
