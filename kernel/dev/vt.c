@@ -1241,20 +1241,26 @@ vt_cycle(int dir)
 void
 vt_feed(struct vt *v, int c)
 {
-  // The grid is the truth, so the old cursor cell can be repainted from it
-  // *after* the byte is consumed -- which lets two cases cost nothing:
-  //  - a byte inside an escape sequence changes nothing on screen;
-  //  - a plain glyph is drawn over the cell the cursor sat on, which repaints
-  //    it anyway (unless a wrap is pending, when it lands on the next line).
+  // A plain glyph is drawn over the cell the cursor sits on, which repaints it
+  // anyway (unless a wrap is pending, when it lands on the next line), so the
+  // cursor needs no separate erase there.
   int mid = v->esc_state != VE_NORMAL;
   int over = !mid && !v->wrap_pending && c >= 0x20 && c < 0x7f &&
              v->u8_need == 0;
-  vt_feed_1(v, c);
-  if (mid && v->esc_state != VE_NORMAL)
-    return;
-  if (over)
+
+  if (over) {
+    vt_feed_1(v, c);
     v->curs_drawn = 0;
-  else
-    cursor_erase(v);
+    cursor_draw(v);
+    return;
+  }
+
+  // Anything else may move the cursor, and a line feed at the bottom scrolls
+  // the *pixels*, block and all. So the cursor comes off first. Erased after
+  // the scroll, it was repainted where the cell had been and the old block
+  // went up a row with the text: a white block at the end of every line of a
+  // verbose boot.
+  cursor_erase(v);
+  vt_feed_1(v, c);
   cursor_draw(v);
 }

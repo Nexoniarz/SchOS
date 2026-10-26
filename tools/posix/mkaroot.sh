@@ -358,46 +358,24 @@ chmod 1777 "$ROOT/tmp" "$ROOT/var/tmp"
 # --- accounts -------------------------------------------------------------------
 #
 # Alpine's baselayout has root and the system accounts, with root's password
-# locked. A live image needs a way in, so: root with no password, and an
-# ordinary user, `schos`, who can become root with doas and su (they are in the
-# wheel group) and uses the desktop. Both have empty passwords -- login lets
-# them in without asking -- and `passwd` sets one.
-#
-# The numbers are Alpine's: wheel 10, tty 5, video 27, input 23, audio 18.
-add_member() {   # add_member GROUP USER
-    if grep -q "^$1:[^:]*:[^:]*:$" "$ROOT/etc/group"; then
-        sed -i "s/^\($1:[^:]*:[^:]*:\)$/\1$2/" "$ROOT/etc/group"
-    else
-        sed -i "s/^\($1:[^:]*:[^:]*:.*\)$/\1,$2/" "$ROOT/etc/group"
-    fi
-}
+# locked. A live image needs a way in, so: root, with no password -- login lets
+# root in without asking, and `passwd` sets one. That is the only account; an
+# ordinary user is one `adduser` away, and the permission checks, su and doas
+# are all still there for when there is one.
 sed -i 's/^root:[^:]*:/root::/' "$ROOT/etc/shadow"
-grep -q '^schos:' "$ROOT/etc/passwd" ||
-    echo 'schos:x:1000:1000:SchOS user:/home/schos:/bin/zsh' >> "$ROOT/etc/passwd"
-grep -q '^schos:' "$ROOT/etc/group" ||
-    echo 'schos:x:1000:' >> "$ROOT/etc/group"
-grep -q '^schos:' "$ROOT/etc/shadow" ||
-    echo 'schos::0:0:::::' >> "$ROOT/etc/shadow"
-for g in wheel tty video input audio cdrom; do
-    grep -q "^$g:.*[:,]schos\(,\|\$\)" "$ROOT/etc/group" || add_member $g schos
-done
 chmod 640 "$ROOT/etc/shadow"
 
-# Who may become root with doas: the wheel group, without being asked again.
-# The file has to be root's and not writable by anyone else, or doas refuses it.
+# doas: members of wheel run anything, without being asked again. Nobody is in
+# wheel yet. The file has to be root's and not writable by anyone else.
 cat > "$ROOT/etc/doas.conf" <<'DEOF'
 # doas: see doas.conf(5). Members of wheel run anything as anyone.
 permit nopass :wheel
 DEOF
 chmod 644 "$ROOT/etc/doas.conf"
 
-# The user's home, with what startx wants there. root's are in /root.
-mkdir -p "$ROOT/home/schos"
-cp "$ROOT/root/.xinitrc" "$ROOT/root/.xserverrc" "$ROOT/home/schos/"
-chmod 755 "$ROOT/home/schos/.xserverrc"
 # zsh offers to write one on first login; /etc/zsh is where the settings are.
-: > "$ROOT/home/schos/.zshrc"
-chmod 700 "$ROOT/home/schos" "$ROOT/root"
+: > "$ROOT/root/.zshrc"
+chmod 700 "$ROOT/root"
 
 # The setuid programs. Run as an ordinary user, apk may have dropped the bit,
 # and nothing here should depend on whether it did.
@@ -406,9 +384,8 @@ for f in bin/su usr/bin/passwd usr/bin/doas; do
 done
 
 # Who owns what inside the image: everything is root's -- the build host's
-# user means nothing here -- except the user's home.
+# user means nothing here.
 cat > "$OUT/owners" <<'OEOF'
-/home/schos 1000 1000 0700
 /root 0 0 0700
 /tmp 0 0 1777
 /var/tmp 0 0 1777

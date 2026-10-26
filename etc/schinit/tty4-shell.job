@@ -1,13 +1,6 @@
-# An interactive shell on /dev/tty4.
-#
-# NVT is 6 (include/dev/vt.h) and the kernel creates all six terminals, but only
-# two ever had anything running on them -- so Alt+F4 switched to a terminal
-# that was working perfectly and had nobody to talk to, which looks exactly
-# like a broken one.
-#
-# Identical to tty2-shell apart from the number. Six manifests rather than one
-# with a range, because schinit has no notion of a template and inventing one
-# for six lines each is the wrong trade.
+# A login on /dev/tty4: every one of the twelve virtual terminals asks who is there.
+# Alt+F4 (or Ctrl+Alt+F4) shows it. Twelve manifests rather than one with a
+# range, because schinit has no notion of a template.
 
 Label         = os.schos.tty4-shell
 Program       = /bin/sh

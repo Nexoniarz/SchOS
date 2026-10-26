@@ -149,9 +149,10 @@ memread(struct inode *ip, uint64 off, char *dst, int n)
     case 1: return consoleread(ip, off, dst, n); 
     case 2: return nullread(ip, off, dst, n);    
     case 3: return consoleread(ip, off, dst, n);
-    /* 10 = /dev/tty, 11..16 = /dev/tty1..tty6. consoleread resolves the
+    /* 10 = /dev/tty, 11..22 = /dev/tty1..tty12. consoleread resolves the
        minor to a terminal; see vt_for_minor(). */
     case 10: case 11: case 12: case 13: case 14: case 15: case 16:
+    case 17: case 18: case 19: case 20: case 21: case 22:
             return consoleread(ip, off, dst, n);
     case 5: return zeroread(ip, off, dst, n);
     case 7: return zeroread(ip, off, dst, n);   // /dev/full reads as zeros
@@ -169,6 +170,7 @@ memwrite(struct inode *ip, uint64 off, char *dst, int n)
   switch(ip->minor) {
     case 1: return consolewrite(ip, off, dst, n);
     case 10: case 11: case 12: case 13: case 14: case 15: case 16:
+    case 17: case 18: case 19: case 20: case 21: case 22:
             return consolewrite(ip, off, dst, n);
     case 7: return fullwrite(ip, off, dst, n);   // /dev/full: always ENOSPC
     case 3:                                      // /dev/keyboard: discarded

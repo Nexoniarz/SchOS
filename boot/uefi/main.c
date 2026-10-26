@@ -1064,14 +1064,14 @@ pointer_poll(void)
 
 /* Wait for a key, a click on a key, or the pointer moving onto one.
  *
+ * The cursor is shown whenever a pointer device is present: hiding it until
+ * something moved left a machine whose pointer sends no events to the
+ * loader with nothing on screen to say a pointer was even looked for.
+ *
  * `budget` is a countdown in milliseconds that survives across calls: a
  * caller that returns here after a hover continues the same ten seconds
  * instead of being given a fresh ten. NULL waits for ever.
- *
- * The cursor stays hidden until the pointer has actually done something. The
- * firmware's console layer installs a pointer protocol whether or not a mouse
- * is attached, so "a protocol exists" proves nothing -- and a cursor parked in
- * the middle of the menu of a laptop with no mouse is worse than none. */
+ */
 static int
 wait_event(EFI_INPUT_KEY *key, int *item, UINTN *budget)
 {
@@ -1082,6 +1082,8 @@ wait_event(EFI_INPUT_KEY *key, int *item, UINTN *budget)
         PTR_X = (int)ui_width() / 2;
         PTR_Y = (int)ui_height() / 2;
     }
+    if (have)
+        PTR_ACTIVE = 1;
     ui_cursor(PTR_X, PTR_Y, PTR_ACTIVE);
     for (;;) {
         if (ST->ConIn && !EFI_ERROR(ST->ConIn->ReadKeyStroke(ST->ConIn, key)))
@@ -1094,6 +1096,10 @@ wait_event(EFI_INPUT_KEY *key, int *item, UINTN *budget)
             PTR_RESCANS++;
             pointers_find();
             have = PTR_NREL + PTR_NABS;
+            if (have && !PTR_ACTIVE) {
+                PTR_ACTIVE = 1;
+                ui_cursor(PTR_X, PTR_Y, 1);
+            }
         }
         if (have) {
             int e = pointer_poll();

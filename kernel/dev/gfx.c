@@ -406,6 +406,11 @@ draw_glyph_px(int x, int y, uint32 cp, uint32 fg, uint32 bg)
     for (int c = 0; c < cell_w; c++)
       gfx_draw_pixel(x + c, y + r, bg);
 
+  // Dirty before the early return: a blank cell is a background fill and
+  // nothing else, and that fill is what rubs the text cursor out. Marked
+  // only after the glyph, the blank was drawn to the back buffer and never
+  // copied to the screen -- a block left at the end of every line.
+  dirty(x, y, x + cell_w - 1, y + cell_h - 1);
   if (cp == ' ')
     return;                      // nothing to draw over the background
 

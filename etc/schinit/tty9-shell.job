@@ -1,0 +1,20 @@
+# A login on /dev/tty9: every one of the twelve virtual terminals asks who is there.
+# Alt+F9 (or Ctrl+Alt+F9) shows it. Twelve manifests rather than one with a
+# range, because schinit has no notion of a template.
+
+Label         = os.schos.tty9-shell
+Program       = /bin/sh
+Args          = sh /etc/schos-getty
+RunAtLoad     = yes
+KeepAlive     = yes
+
+Environment = TERM=linux
+Environment = PATH=/bin:/usr/bin
+
+ControllingTerminal = yes
+
+StandardIn    = /dev/tty9
+StandardOut   = /dev/tty9
+StandardError = /dev/tty9
+
+ThrottleInterval = 1

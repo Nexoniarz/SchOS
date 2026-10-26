@@ -302,7 +302,7 @@ consputc(int c)
     uartputc('\b'); uartputc(' '); uartputc('\b');
     if (!cons_serial_only) {
       struct vt *v = vt_current();
-      vt_putc(v, '\b'); vt_putc(v, ' '); vt_putc(v, '\b');
+      vt_feed(v, '\b'); vt_feed(v, ' '); vt_feed(v, '\b');
     }
     return;
   }
@@ -452,8 +452,12 @@ erase_one(struct vt *v)
   v->in.e--;
   if (v->tio.c_lflag & ECHOE) {
     if (v == vt_current()) { uartputc('\b'); uartputc(' '); uartputc('\b'); }
-    if (!cons_serial_only)
-      vt_putc(v, '\b');
+    // Back, blank, back -- and through vt_feed, which keeps the text cursor
+    // in step. A bare \b only moves (see vt.c), so this used to leave the
+    // rubbed-out character on screen and the cursor block behind it.
+    if (!cons_serial_only) {
+      vt_feed(v, '\b'); vt_feed(v, ' '); vt_feed(v, '\b');
+    }
   }
 }
 

@@ -6,15 +6,15 @@ the part that makes it a multi-user system.
 
 ## What you meet
 
-- **`login` on tty1–tty5.** `etc/schos-getty` takes the terminal back from
-  whoever had it and runs `login`, which asks who is there and starts their
-  shell; when the shell exits `schinit` starts the prompt again.
-- **tty6 is a root shell with no login**, on purpose: the way in when login
-  itself is what is broken.
-- **Two accounts in the image.** `root`, and `schos` (uid 1000, home
-  `/home/schos`, in `wheel tty video input audio cdrom`). Both have empty
-  passwords, so `login` lets them in without asking — it is a live image.
-  `passwd` sets one.
+- **`login` on all twelve terminals, tty1–tty12.** `etc/schos-getty` takes the
+  terminal back from whoever had it and runs `login`, which asks who is there
+  and starts their shell; when the shell exits `schinit` starts the prompt
+  again. Alt+F1…F12 (or Ctrl+Alt+F1…F12) switches between them. (There is no
+  longer a login-free root shell on tty6.)
+- **One account in the image: `root`**, with an empty password, so `login` lets
+  it in without asking — it is a live image. `passwd` sets one. More users are
+  an `adduser` away; `wheel` is empty, so `su` and `doas` have no one to serve
+  until then.
 - **`su` and `passwd`** (`cmd/su`, `cmd/passwd`) are setuid root and small
   programs of their own, not toybox applets: toybox is one binary under every
   name, and a setuid copy of it can be asked for any applet by naming it, as
@@ -61,8 +61,8 @@ kernel's devices with the answers the kernel gave.
 
 Everything in the image is owned by root: the build host's user means nothing
 inside it. `mkschfs --owners FILE` takes the exceptions, one `path uid gid
-[mode]` per line (`tools/posix/mkaroot.sh` writes it: `/home/schos 1000 1000
-0700`, and the modes of `/tmp`, `/var/tmp` and `/root`). The setuid bits are set
+[mode]` per line (`tools/posix/mkaroot.sh` writes it: the modes of `/tmp`,
+`/var/tmp` and `/root`). The setuid bits are set
 on `su`, `passwd` and `doas` in the root tree directly, because `apk` run as an
 ordinary user may have dropped them.
 

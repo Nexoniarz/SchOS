@@ -82,7 +82,7 @@ static uint64
 linux_tty_rdev(uint32 major, uint32 minor)
 {
     if (major == 1 && minor == 0)                  return linux_makedev(4, 0);
-    if (major == 1 && minor >= 11 && minor <= 16)  return linux_makedev(4, minor - 10);
+    if (major == 1 && minor >= 11 && minor <= 22)  return linux_makedev(4, minor - 10);
     if (major == 1 && minor == 10)                 return linux_makedev(5, 0);
     if (major == 1 && minor == 1)                  return linux_makedev(5, 1);
     // Pseudo-terminals, as Linux numbers them: ptmx (5, 2), slaves 136.

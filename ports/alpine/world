@@ -76,6 +76,5 @@ libinput-udev
 libseat
 seatd
 seatd-launch
-xf86-input-libinput
 # lsusb that reads /sys/bus/usb/devices, which busybox's does not.
 usbutils

@@ -1,0 +1,20 @@
+# A login on /dev/tty11: every one of the twelve virtual terminals asks who is there.
+# Alt+F11 (or Ctrl+Alt+F11) shows it. Twelve manifests rather than one with a
+# range, because schinit has no notion of a template.
+
+Label         = os.schos.tty11-shell
+Program       = /bin/sh
+Args          = sh /etc/schos-getty
+RunAtLoad     = yes
+KeepAlive     = yes
+
+Environment = TERM=linux
+Environment = PATH=/bin:/usr/bin
+
+ControllingTerminal = yes
+
+StandardIn    = /dev/tty11
+StandardOut   = /dev/tty11
+StandardError = /dev/tty11
+
+ThrottleInterval = 1
