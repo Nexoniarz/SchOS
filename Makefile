@@ -653,7 +653,7 @@ UEFI_CFLAGS = $(UEFI_DEBUG_FLAGS) --target=x86_64-unknown-windows -ffreestanding
 # Hence the check and the message. It is worth the four lines.
 $(BUILD)/uefi/BOOTX64.EFI: boot/uefi/main.c boot/uefi/efi.h include/arch/schboot.h \
                            boot/common/ui.c boot/common/ui.h \
-                           include/gfx/logo.h include/gfx/theme.h include/gfx/font.h
+                           include/gfx/logo.h include/gfx/theme.h include/gfx/font.h include/gfx/nvfont.h
 	@mkdir -p $(BUILD)/uefi
 	@command -v clang >/dev/null 2>&1 || { \
 	  echo ""; \
@@ -1775,6 +1775,13 @@ LOGO_PX  = 128
 logo:
 	$(PYTHON) tools/python/mklogo.py "$(LOGO_SRC)" include/gfx/logo.h $(LOGO_PX)
 
+# include/gfx/nvfont.h: the boot manager's typeface (Instrument Sans, from
+# docs/Website/niveus/fonts), rasterised once and committed, same arrangement as
+# logo.h. Needs Pillow, so it is run by hand: nix-shell -p 'python3.withPackages
+# (p: [p.pillow])' --run "make nvfont"
+nvfont:
+	$(PYTHON) tools/python/mknvfont.py docs/Website/niveus/fonts/static include/gfx/nvfont.h
+
 # The USB vendor/product name database, from linux-usb.org.
 #
 # Dual-licensed GPL-2.0-or-later **or** 3-clause BSD; SchOS takes the BSD
@@ -1839,7 +1846,7 @@ qrcheck: $(QRTEST)
 .PHONY: disk all kernel ramroot cmd ports projects sysroot-install qemu qemu-console qemu-kvm \
         schfs-test schfs-objtest schfs-image-test schfs-check kmem-test mkschfs \
         schfs-fsck crashshot qemu-schfs iso qemu-iso clean distclean \
-        logo qrtest qrcheck crashqr usb-ids pci-ids hwdata ovmf esp uefi
+        logo nvfont qrtest qrcheck crashqr usb-ids pci-ids hwdata ovmf esp uefi
 .PRECIOUS: $(BUILD)/%.o
 
 # 'clean' removes generated output only. dist/ (upstream tarballs) survives,

@@ -27,3 +27,11 @@ What this will need, in rough order:
 
 The image goes at `EFI/BOOT/BOOTX64.EFI` on a FAT ESP, which also means the
 ISO carries a single El Torito EFI entry.
+
+## The boot manager
+
+`F8` (or `o` on a serial line) opens a Niveus-styled boot manager, drawn by
+`../common/ui.c` in Instrument Sans (`include/gfx/nvfont.h`, regenerate with
+`make nvfont`). It takes keyboard and pointer, lists other systems it finds on
+the disks and can chain-load them, and has working Firmware Setup, Restart and
+Shut Down. See [docs/architecture/boot.md](../../docs/architecture/boot.md#the-boot-manager).

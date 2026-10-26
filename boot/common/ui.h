@@ -77,6 +77,21 @@ void ui_splash(const char *subtitle);
 void ui_menu(const char *title, const char *const *items, int n, int selected,
              const char *hint);
 
+/* Repaint only the keys that changed when the highlight moves (a full paint
+ * redraws the screen). Returns without effect on a panel. */
+void ui_menu_select(int selected);
+
+/* Which key is under a point, or -1. A panel has one key, index 0. */
+int  ui_menu_hit(int x, int y);
+
+/* The pointer: drawn on top of everything, with what is under it saved and put
+ * back. Menus hide it while they repaint and show it again afterwards. */
+void ui_cursor(int x, int y, int show);
+
+/* A message in the same window as the panels, with one button. */
+void ui_notice(const char *title, const char *const *lines, int n,
+               const char *button, const char *hint);
+
 /* A panel of label/value rows -- the system information screen. */
 void ui_panel(const char *title, const char *const *labels,
               const char *const *values, int n, const char *hint);

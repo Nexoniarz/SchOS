@@ -29,10 +29,10 @@ asked for one. That is the right default and it has one bad consequence —
 to enable it.** A laptop with no serial port that stops before it can draw has
 nowhere to say why, and `schinitd enable` needs a prompt that does not exist.
 
-So a build made with `make DEBUG=1` has a sixth entry in the F8 menu:
+So a build made with `make DEBUG=1` has one more entry at the end of the F8 menu:
 
 ```
-  > 6. Remote debugging: off
+  > Remote debugging: off
 ```
 
 Picking it toggles the entry, booting carries the choice through
