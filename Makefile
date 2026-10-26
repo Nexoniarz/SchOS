@@ -804,6 +804,7 @@ projects:
 # CFLAGS and make cannot see that.
 # -----------------------------------------------------------------------
 iso:
+	@$(MAKE) --no-print-directory ldls-r8169-if-present
 	$(MAKE) RAMROOT=1 schos.iso
 
 # One El Torito entry, pointing at a FAT image holding the loader and kernel.
@@ -1427,6 +1428,15 @@ ldls-r8169:
 	    *)     cp $$f $(SYSROOT)/lib/firmware/rtl_nic/;; esac; done
 	@echo "staged Linux r8169 ($(shell uname -r)) into $(SYSROOT)"
 
+# `make iso` runs this first: the ISO ships Linux's r8169 set (NOTICE), so stage it whenever
+# this machine has the modules and the BTF to stage it from, and say so when it does not.
+ldls-r8169-if-present:
+	@if ls $(LDLS_KDIR)/drivers/net/ethernet/realtek/r8169.ko* >/dev/null 2>&1 && [ -r /sys/kernel/btf/vmlinux ]; then \
+	    $(MAKE) --no-print-directory ldls-r8169; \
+	else \
+	    echo "iso: no Linux r8169 modules or BTF on this machine ($(LDLS_KDIR)) -- this ISO will not carry them"; \
+	fi
+
 ldls-unstage:
 	rm -rf $(SYSROOT)/lib/modules
 	@echo "removed"
@@ -1497,6 +1507,10 @@ etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(ETC_ZSH) $(LOGO_ASCII) $(SRV_FILES)
 	@mkdir -p $(SYSROOT)/usr/share/hwdata
 	@rm -f $(SYSROOT)/usr/share/usb.ids
 	@for f in usb.ids pci.ids; do [ -f dist/$$f ] && cp -p dist/$$f $(SYSROOT)/usr/share/hwdata/; done; true
+	@# The licences travel with the image: SchOS's, xv6's, and NOTICE, which carries the
+	@# third-party ones -- including Linux's r8169 modules, whose source offer it records.
+	@mkdir -p $(SYSROOT)/usr/share/licenses/schos
+	@cp -p LICENSE LICENSE.MIT NOTICE $(SYSROOT)/usr/share/licenses/schos/
 	@echo "installed $(words $(ETC_PLAIN)) /etc file(s), $(words $(ETC_ZSH)) zsh file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
 
 # The mount points. Created here rather than by init, because a mkdir on a
@@ -1844,4 +1858,4 @@ distclean: clean
 -include $(shell find $(BUILD) \( -path $(BUILD)/aroot -o -path $(BUILD)/iso -o -path $(BUILD)/ports \) -prune -o -type f -name '*.d' -print 2>/dev/null)
 
 FORCE:
-.PHONY: FORCE
+.PHONY: FORCE ldls-r8169-if-present

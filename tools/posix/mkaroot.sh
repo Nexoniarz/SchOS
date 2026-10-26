@@ -97,12 +97,12 @@ mkdir -p "$P/etc/profile.d"
 grep -v '^export \(PATH\|HOME\|TERM\)=' "$P/etc/profile" > "$P/etc/profile.d/schos.sh"
 rm -f "$P/etc/profile"
 
-# How startx starts the X server for root: Alpine's xserverrc, plus
-# -dumbSched. Xorg reads input on a thread of its own; when SchOS had no threads
-# the server crashed on its way out the first time a client disconnected, in
-# pthread_join on a thread that was never made. -dumbSched is Xorg's own switch
-# for input on the main loop. SchOS has threads now (clone, futex), so this may
-# no longer be needed -- it has simply not been tried without it. The file is
+# How startx starts the X server for root: Alpine's xserverrc. (It used to add
+# -dumbSched, Xorg's switch for reading input on the main loop, because when SchOS
+# had no threads the server crashed on its way out the first time a client
+# disconnected, in pthread_join on a thread that was never made. SchOS has threads
+# now; X was run without the switch under QEMU -- clients connecting and
+# disconnecting, an xterm starting and exiting -- and it stays up.) The file is
 # root's own rather than /etc/X11/xinit/xserverrc, which belongs to the xinit
 # package.
 mkdir -p "$P/root"
@@ -111,7 +111,7 @@ cat > "$P/root/.xserverrc" <<'XEOF'
 # The VT X runs on is the one startx was started from. startx works that out
 # only when `uname -s` says Linux, and SchOS's says SchIFT.
 vt=$(tty | sed -n 's|^/dev/tty\([0-9][0-9]*\)$|vt\1|p')
-exec /usr/bin/X -nolisten tcp -dumbSched $vt "$@"
+exec /usr/bin/X -nolisten tcp $vt "$@"
 XEOF
 
 # What startx runs inside it: Window Maker, which world installs. Without this
