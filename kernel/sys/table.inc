@@ -141,11 +141,11 @@ SYSCALL(192,         55, getsockopt)
 // reads whatever it last left there and invents a flag out of stack litter.
 SYSCALL(198,        288, accept4)
 // sendmsg/recvmsg exist for the one thing only they can do: carry a descriptor
-// from one process to another (SCM_RIGHTS). docs/plan/foundations.md item 1.
+// from one process to another (SCM_RIGHTS). docs/architecture/kernel.md item 1.
 SYSCALL(199,         46, sendmsg)
 SYSCALL(200,         47, recvmsg)
 // memfd_create: an anonymous shared memory object reached by descriptor.
-// docs/plan/foundations.md item 2 -- the thing a Wayland buffer crosses on,
+// docs/architecture/kernel.md item 2 -- the thing a Wayland buffer crosses on,
 // and the reason the descriptor passing above had to exist first.
 SYSCALL(201,        319, memfd_create)
 

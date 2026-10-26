@@ -302,7 +302,7 @@ pciuser_mmio_ok(uint64 phys, uint64 len)
       //
       // Nothing had noticed because the only consumer was virtio-gpu, whose
       // BARs are large. The first foreign driver found it in its first minute,
-      // which is the thing docs/plan/hybrid.md said a foreign driver would be
+      // which is the thing docs/architecture/devices.md said a foreign driver would be
       // good for.
       //
       // The widening is real and is worth naming: a sub-page BAR hands the
@@ -477,13 +477,13 @@ do_claim(uint64 argp)
   //
   // Two drivers on one device is not a subtle failure -- it is two writers of
   // the same registers, and what it looks like from outside is hardware that
-  // has started lying. The eviction path (docs/plan/hybrid.md) is for the
+  // has started lying. The eviction path (docs/architecture/devices.md) is for the
   // kernel to *hand over* a device deliberately; until a driver can be told to
   // let go, the honest answer to "may I have the one you are using" is no.
   if (d->driver) {
     // Ask it to let go. A driver with no release hook keeps its device, which
     // is always safe and, for anything on the path to a shell, correct: the
-    // rule in docs/plan/hybrid.md is that the kernel keeps a minimal driver
+    // rule in docs/architecture/devices.md is that the kernel keeps a minimal driver
     // for everything needed to reach a prompt and userspace owns the good one.
     if (!d->drv || !d->drv->release)
       return -EBUSY;

@@ -812,7 +812,7 @@ SYSCALL_DEFINE(getsockopt)
 // programs that need it are not ours: libwayland and toybox's ping both call
 // recvmsg with Linux's structures and would not notice a friendlier door.
 //
-// docs/plan/foundations.md item 1, and docs/plan/hybrid.md mechanism 1.
+// docs/architecture/kernel.md item 1, and docs/architecture/devices.md mechanism 1.
 // ---------------------------------------------------------------------------
 
 // Linux caps an iovec at UIO_MAXIOV = 1024, and so does this. It was 32, and

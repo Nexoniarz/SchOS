@@ -686,7 +686,7 @@ shm_detach(int id)
 // or race to invent a key.
 //
 // It is the same segment machinery underneath, which is exactly what
-// docs/plan/foundations.md proposed: shmget()'s pages, refcounts, no_free
+// docs/architecture/kernel.md proposed: shmget()'s pages, refcounts, no_free
 // VMAs and the fork/exit accounting are all already right. What memfd adds is
 // a segment that starts empty and is sized by ftruncate(), and a file that
 // owns one reference to it.

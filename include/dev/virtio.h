@@ -4,7 +4,7 @@
 //
 // It lived next to the driver while exactly one driver read it, with a note
 // saying it should move when a second reader appeared. One has: cmd/vgpud is
-// the same device driven from userspace (docs/plan/hybrid.md's first
+// the same device driven from userspace (docs/architecture/devices.md's first
 // eviction), and it needs the same register offsets and the same commands.
 //
 // Still one file rather than transport-and-protocol split in two. Both readers

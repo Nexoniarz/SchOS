@@ -16,11 +16,10 @@ its distribution.
 | Kernel | **SchIFT** | Multi-core x86-64 kernel with a modular VFS |
 | Filesystem | **SchFS** | Transactional, copy-on-write, the root filesystem |
 | API | **SchAPI** | The native programming interface — *designed, not built* |
-| Compositor | **Schcom** | Owns the display; v0 runs |
+| Packages | **apk** | Alpine's package manager manages the root; SchOS itself is the package `schos-base` |
 
 Twelve virtual terminals sit under all of it -- `/dev/tty1`..`tty12`, Ctrl+Alt+F1..F12
-or `chvt N` --
-each with its own screen, line discipline and foreground process group. See
+or `chvt N` -- each with its own screen, line discipline and foreground process group. See
 [terminals.md](terminals.md).
 
 ---
@@ -29,9 +28,11 @@ each with its own screen, line discipline and foreground process group. See
 
 ```
       ┌─────────────────────────────────────────────────┐
-      │ toybox  kilo  mksh  zsh  musl  first-party cmd/ │   userland
+      │ Xorg + Window Maker · Alpine's packages (apk)   │   desktop, userland
+      │ toybox  mksh  musl  first-party cmd/            │
       ├─────────────────────────────────────────────────┤
-      │  vgpud — a driver that is an ordinary process   │
+      │ vgpud, ldlsd — drivers that are ordinary        │
+      │ processes (and Linux's r8169 inside ldlsd)      │
       ├─────────────────────────────────────────────────┤
       │  schinit — PID 1, job manifests, supervision    │
       ├─────────────────────────────────────────────────┤
@@ -45,7 +46,8 @@ each with its own screen, line discipline and foreground process group. See
       ├─────────────────────────────────────────────────┤
       │  /dev/pci — MMIO, DMA and IRQs to a process     │   ← the eviction seam
       ├─────────────────────────────────────────────────┤
-      │ drivers: xHCI  e1000  virtio-gpu  VBE  IDE  PS/2│
+      │ drivers: xHCI AHCI NVMe e1000 8139 r8169 AC97   │
+      │          virtio-gpu VBE IDE PS/2 I2C-HID        │
       ├─────────────────────────────────────────────────┤
       │  scheduler │ paging │ traps │ IRQ │ SMP │ DMA   │   SchIFT core
       └─────────────────────────────────────────────────┘
@@ -59,7 +61,8 @@ never names its consumer and a consumer never names a driver. And at
 **`/dev/pci`**, a driver stops having to be in the kernel at all: a process is
 handed a device's registers, DMA memory and interrupts, and the in-kernel driver
 that held it releases it cleanly. `vgpud` is the virtio-gpu driver living out
-there today. See [../plan/hybrid.md](../plan/hybrid.md).
+there today, and `ldlsd` runs Linux's own drivers the same way. See
+[devices.md](devices.md) and [ldls.md](ldls.md).
 
 ---
 
@@ -91,9 +94,12 @@ Read in this order if you are new:
 | [fat.md](fat.md) | FAT12/16/32 with long names: USB sticks, SD cards, the ESP. |
 | [devices.md](devices.md) | Buses, classes, binding, and the vtables consumers talk to. |
 | [usb.md](usb.md) | xHCI, the USB core, and the three class drivers. |
-| [graphics.md](graphics.md) | Framebuffer, text rendering, the console, and PSOGM. |
-| [terminals.md](terminals.md) | The six virtual terminals, and the chord that switches them. |
-| [networking.md](networking.md) | NIC drivers, lwIP, and both socket families. |
+| [graphics.md](graphics.md) | Framebuffer, `/dev/fb0`, text rendering, the console, PSOGM and GMMOS. |
+| [desktop.md](desktop.md) | Xorg on the framebuffer, Window Maker, and what they stand on. |
+| [packages.md](packages.md) | The apk root: Alpine's packages, and SchOS as one of them. |
+| [scff.md](scff.md) | The compressed image the live root ships as. |
+| [terminals.md](terminals.md) | The twelve virtual terminals, ptys, and handing one to a display server. |
+| [networking.md](networking.md) | NIC drivers, lwIP, and the socket families. |
 | [audio.md](audio.md) | `/dev/dsp`, AudioEngine, and the AC'97 driver under it. |
 | [init.md](init.md) | `schinit`, PID 1 as a role, and the job manifests. |
 | [debugging.md](debugging.md) | Symbols, a log that outlives the kernel, and asking the kernel a question. |

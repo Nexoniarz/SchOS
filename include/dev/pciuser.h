@@ -2,7 +2,7 @@
 //
 // /dev/pci -- device access from userspace.
 //
-// docs/plan/hybrid.md, mechanisms 2 and 4: MMIO and DMA to a process. This is
+// docs/architecture/devices.md, mechanisms 2 and 4: MMIO and DMA to a process. This is
 // the interface a driver that does not live in the kernel talks to, and it is
 // deliberately about *PCI devices*, not about any particular driver model.
 //
@@ -23,7 +23,7 @@
 //
 // There is no IOMMU. A process holding a DMA buffer can point the device at
 // any physical address, so this isolates a driver against its own *bugs* and
-// not against its own *intent*. docs/plan/hybrid.md says so at length and it
+// not against its own *intent*. docs/architecture/devices.md says so at length and it
 // remains true here: a crashed driver that restarts instead of taking the
 // machine down is the whole benefit, and it is not a security boundary.
 

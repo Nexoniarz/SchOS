@@ -16,7 +16,7 @@ blobs may be shipped. That supersedes LDLS's rule 1.
 
 FreeBSD's drm-kmod compiles Linux's DRM source into kernel modules against a
 shim (linuxkpi). SchOS has already chosen the other route, and for good reasons
-([hybrid.md](hybrid.md)): GPU drivers live outside the kernel, a crashed driver
+([devices.md](../architecture/devices.md)): GPU drivers live outside the kernel, a crashed driver
 falls back to the framebuffer instead of taking the machine down, and LDLS
 loads unmodified `.ko` files against the running kernel's BTF instead of
 needing a source port per Linux release. vgpud already drives a GPU from a
@@ -77,8 +77,8 @@ descriptors. The kernel has to forward each of those to the driver process:
   physical ranges (VRAM through the BAR, or GTT pages from the arena), and the
   kernel maps those into the client's address space.
 - **dma-buf** becomes a kernel file object naming a buffer the server owns.
-  `SCM_RIGHTS` passes it between processes (already built, foundations.md
-  item 1), and X's DRI3 needs exactly that.
+  `SCM_RIGHTS` passes it between processes (already built; see
+  [networking.md](../architecture/networking.md#descriptor-passing)), and X's DRI3 needs exactly that.
 - **sysfs**: `/sys/class/drm/card0`, `/sys/dev/char/226:*`, and the
   vendor/device files that libdrm and Mesa read to pick a driver.
 

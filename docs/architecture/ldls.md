@@ -330,7 +330,7 @@ one flag and hands over all 65536 ports, including the interrupt controller,
 the timer and the disk; the TSS I/O permission bitmap is per port. A foreign
 driver already has DMA with no IOMMU, and the answer to "this is not a security
 boundary" is not to move it further — so it is the bitmap, at 8 KB per CPU of
-resident memory. See [../../include/ioperm.h](../../include/ioperm.h).
+resident memory. See [../../include/arch/ioperm.h](../../include/arch/ioperm.h).
 
 Writing it found a latent hole. The TSS's I/O map base is at offset 102 and the
 old code wrote offset 64; the field it meant to set stayed 0, and a base of 0

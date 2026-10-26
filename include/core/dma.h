@@ -26,7 +26,7 @@
 //
 // 4 MB was one framebuffer at 1280x800, which was fine while exactly one driver
 // wanted one. It stopped being fine the day a display driver could be handed to
-// userspace (docs/plan/hybrid.md): either side of that handover **both drivers
+// userspace (docs/architecture/devices.md): either side of that handover **both drivers
 // exist**, and the incoming one has to allocate its framebuffer before the
 // outgoing one lets go of its own. So the real requirement is two framebuffers
 // at once, not one.

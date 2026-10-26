@@ -72,29 +72,36 @@ good chance it is in there.
 | | |
 |---|---|
 | [README](architecture/README.md) | The system, layer by layer. Read first. |
-| [boot.md](architecture/boot.md) | Firmware to the first userspace process. |
-| [kernel.md](architecture/kernel.md) | SchIFT: memory, processes, scheduling, traps, signals, SMP. |
+| [boot.md](architecture/boot.md) | Firmware to the first userspace process, and where the loader puts the kernel. |
+| [kernel.md](architecture/kernel.md) | SchIFT: memory, processes and threads, traps, signals, SMP. |
+| [scheduler.md](architecture/scheduler.md) | Fair share by virtual runtime, slices, and `nice`. |
 | [syscalls.md](architecture/syscalls.md) | The call table, and the Linux personality that lets real software run. |
-| [filesystem.md](architecture/filesystem.md) | The VFS, the buffer cache, procfs, mounts. |
+| [filesystem.md](architecture/filesystem.md) | The VFS, the buffer cache, procfs, sysfs, devtmpfs, mounts. |
 | [schfs.md](architecture/schfs.md) | SchFS: the copy-on-write root filesystem. |
-| [devices.md](architecture/devices.md) | The device model, driver binding, the class vtables. |
+| [scff.md](architecture/scff.md) | SCFF: the compressed image the live root ships as. |
+| [fat.md](architecture/fat.md) | FAT12/16/32 with long names: USB sticks, SD cards, the ESP. |
+| [devices.md](architecture/devices.md) | The device model, driver binding, the class vtables, and drivers that live in a process. |
+| [ldls.md](architecture/ldls.md) | Running Linux's drivers: a `.ko` in a process, reaching hardware through `/dev/pci`. |
 | [usb.md](architecture/usb.md) | xHCI, the USB core, and the class drivers. |
-| [graphics.md](architecture/graphics.md) | Framebuffer, text rendering, console, and the crash screen. |
-| [terminals.md](architecture/terminals.md) | The six virtual terminals, and how one is switched to. |
-| [networking.md](architecture/networking.md) | Drivers, lwIP, sockets — Unix and INET. |
+| [graphics.md](architecture/graphics.md) | Framebuffer, `/dev/fb0`, text rendering, the console, PSOGM and GMMOS. |
+| [terminals.md](architecture/terminals.md) | The twelve virtual terminals, ptys, and handing one to a display server. |
+| [audio.md](architecture/audio.md) | `/dev/dsp`, AudioEngine, AC'97, and ALSA over OSS. |
+| [networking.md](architecture/networking.md) | NIC drivers, lwIP, sockets — Unix, INET and netlink. |
 | [init.md](architecture/init.md) | `schinit`, PID 1 as a role, and the job manifests. |
+| [packages.md](architecture/packages.md) | The apk root: Alpine's packages, and SchOS as one of them. |
+| [desktop.md](architecture/desktop.md) | Xorg on the framebuffer, Window Maker, and what they stand on. |
+| [debugging.md](architecture/debugging.md) | Symbols, a log that outlives the kernel, and asking the kernel a question. |
 
 ## plan/ — what SchOS will be
 
 | | |
 |---|---|
-| [README](plan/README.md) | The three current decisions and the order they happen in. |
-| [1.0.md](plan/1.0.md) | **The finish line, and the freeze.** What 1.0 contains, what is deferred, and the register of every half-built thing in the tree. |
-| [foundations.md](plan/foundations.md) | The kernel work everything else is blocked on. |
-| [wayland.md](plan/wayland.md) | The GUI stack, and what gets deleted to make room. |
-| [hybrid.md](plan/hybrid.md) | Moving drivers out of the kernel. |
+| [README](plan/README.md) | What is here, what used to be, and the order. |
+| [1.0.md](plan/1.0.md) | **The finish line, and the freeze.** What 1.0 contains, where it stands, and the register of every half-built thing in the tree. |
+| [roadmap.md](plan/roadmap.md) | Everything else scoped and still open. |
+| [gpu.md](plan/gpu.md) | Linux's `amdgpu` through LDLS, and `/dev/dri` served by a process. |
+| [finch.md](plan/finch.md) | The author's language for SchOS's own programs. |
 | [schapi.md](plan/schapi.md) | The long-term API layering, and the compatibility promise. |
-| [roadmap.md](plan/roadmap.md) | Everything else still open. |
 
 ## guides/ — how to work on it
 

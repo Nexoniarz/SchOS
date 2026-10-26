@@ -557,7 +557,7 @@ static struct {
 
 // Hand the device to a userspace driver.
 //
-// docs/plan/hybrid.md's first eviction, and the reason it is this device: the
+// docs/architecture/devices.md's first eviction, and the reason it is this device: the
 // boundary already exists (struct display_ops), it has exactly one consumer,
 // and there is a working fallback underneath. So letting go is safe in a way
 // it would not be for the disk the root filesystem is on.
@@ -580,7 +580,7 @@ vgpu_release(struct pci_dev *d)
   if (!g)
     return -1;
 
-  // The rule from docs/plan/hybrid.md, enforced rather than described: **the
+  // The rule from docs/architecture/devices.md, enforced rather than described: **the
   // kernel keeps a minimal driver for everything on the path to a shell.** If
   // there is no framebuffer to fall back to, this device is the only screen the
   // machine has, and handing it to a process that might crash would make a
@@ -645,7 +645,7 @@ vgpu_release(struct pci_dev *d)
 
 // --- the crash screen, on a device this driver was told to let go ----------
 //
-// docs/plan/hybrid.md's bargain has a clause nobody wrote down: a device the
+// docs/architecture/devices.md's bargain has a clause nobody wrote down: a device the
 // kernel hands away is a device the kernel cannot use to tell you the machine
 // died. The second monitor sat there showing a shell prompt from before the
 // panic, which is the most misleading thing a screen can do.

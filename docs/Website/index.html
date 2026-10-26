@@ -398,13 +398,13 @@
 
     <article class="nv-card">
       <div class="nv-card__header">
-        <h3 class="nv-card__title"><span class="nv-tile nv-tile--sm" style="--nv-tile-tint: var(--nv-color-warning)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="13" height="10" rx="1.5"/><rect x="8" y="10" width="13" height="10" rx="1.5"/></svg></span>Schcom</h3>
-        <span class="nv-badge nv-badge--warning">in progress</span>
+        <h3 class="nv-card__title"><span class="nv-tile nv-tile--sm" ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="13" height="10" rx="1.5"/><rect x="8" y="10" width="13" height="10" rx="1.5"/></svg></span>The desktop</h3>
+        <span class="nv-badge nv-badge--success">runs</span>
       </div>
       <div class="nv-card__body nv-text-secondary">
-        The compositor that will own the display. v0 runs, and descriptor
-        passing — the one thing a Wayland client cannot do without — now
-        exists. What a buffer still needs is a shareable memory object.
+        Xorg on the framebuffer with Window Maker, <code class="nv-code">xterm</code> and a few X clients;
+        NetSurf for the web. No acceleration yet — the GPU is a plan, and the plan is Linux's own
+        <code class="nv-code">amdgpu</code> through LDLS.
       </div>
     </article>
 
@@ -415,7 +415,7 @@
       </div>
       <div class="nv-card__body nv-text-secondary">
         The native programming interface — specified, not built, and deliberately
-        so. It should be designed <i>from</i> the compositor's experience rather
+        so. It should be designed <i>from</i> the desktop's experience rather
         than before it.
       </div>
     </article>
@@ -549,19 +549,19 @@
   <dl class="nv-stat-group">
     <div class="nv-stat">
       <dt class="nv-stat__label">lines of code in <code class="nv-code">kernel/</code> and <code class="nv-code">include/</code></dt>
-      <dd class="nv-stat__value">45,207</dd>
+      <dd class="nv-stat__value">51,893</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">lines of comments alongside them</dt>
-      <dd class="nv-stat__value">16,111</dd>
+      <dd class="nv-stat__value">17,213</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">first-party lines in all</dt>
-      <dd class="nv-stat__value">61,367</dd>
+      <dd class="nv-stat__value">72,766</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">syscalls, Linux numbering</dt>
-      <dd class="nv-stat__value">184</dd>
+      <dd class="nv-stat__value">193</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">drivers in the kernel</dt>
@@ -569,15 +569,15 @@
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">Alpine packages in the live root</dt>
-      <dd class="nv-stat__value">88</dd>
+      <dd class="nv-stat__value">179</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">commits</dt>
-      <dd class="nv-stat__value">253</dd>
+      <dd class="nv-stat__value">289</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">days since the first one</dt>
-      <dd class="nv-stat__value">76</dd>
+      <dd class="nv-stat__value">78</dd>
     </div>
     <div class="nv-stat">
       <dt class="nv-stat__label">patches carried against fastfetch</dt>

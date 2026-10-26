@@ -11,7 +11,7 @@ layer, the crash screen — and `/dev/fb0`, which is how Xorg reaches the screen
 This distinction causes confusion every time somebody meets it, so it is the
 first thing here.
 
-| | [`gfx.h`](../../include/gfx.h) | [`display.h`](../../include/display.h) |
+| | [`gfx.h`](../../include/gfx/gfx.h) | [`display.h`](../../include/gfx/display.h) |
 |---|---|---|
 | **What** | The kernel's own drawing surface | A frame interface for a display server |
 | **About** | Pixels and text | *Frames* |
@@ -281,7 +281,7 @@ beyond that.
 
 ## Text
 
-[`include/gfx/text.h`](../../include/text.h) + `kernel/dev/text.c`.
+[`include/gfx/text.h`](../../include/gfx/text.h) + `kernel/dev/text.c`.
 
 **The font was never the problem — the character-cell grid was.** The console
 draws text by indexing `font_data[256][16]` and stepping the cursor eight
@@ -609,7 +609,7 @@ is the report and the keyboards the laptops have; the xHCI path is the least exe
 
 ## One palette
 
-[`include/gfx/theme.h`](../../include/theme.h). There were three unrelated designs
+[`include/gfx/theme.h`](../../include/gfx/theme.h). There were three unrelated designs
 and the seams showed: the splash was deep purple with gold text deliberately
 matching the *panic* screen, the console was cream with near-black text, and so
 a healthy boot was dressed as a crash and then abruptly became an amber

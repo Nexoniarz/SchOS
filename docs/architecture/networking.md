@@ -168,7 +168,7 @@ Recorded because both would have worked, quietly:
 
 ## The netdev class
 
-A driver publishes a [`struct netdev_ops`](../../include/netdev.h) and is then
+A driver publishes a [`struct netdev_ops`](../../include/dev/netdev.h) and is then
 finished with the network stack forever: it never mentions lwIP, and the stack
 never mentions it.
 

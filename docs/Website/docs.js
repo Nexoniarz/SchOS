@@ -30,6 +30,7 @@
       ["architecture/syscalls.md",    "Syscalls"],
       ["architecture/filesystem.md",  "The VFS"],
       ["architecture/schfs.md",       "SchFS"],
+      ["architecture/scff.md",        "SCFF"],
       ["architecture/fat.md",         "FAT"],
       ["architecture/terminals.md",   "Virtual terminals"],
       ["architecture/devices.md",     "Device model"],
@@ -38,6 +39,8 @@
       ["architecture/audio.md",       "Audio"],
       ["architecture/networking.md",  "Networking"],
       ["architecture/init.md",        "init"],
+      ["architecture/packages.md",    "Packages (apk)"],
+      ["architecture/desktop.md",     "The desktop (Xorg)"],
       ["architecture/ldls.md",        "Linux drivers (LDLS)"],
       ["architecture/debugging.md",   "Debugging"]
     ]},
@@ -51,9 +54,8 @@
     { group: "Plan", items: [
       ["plan/README.md",              "What plan/ is for"],
       ["plan/roadmap.md",             "Roadmap"],
-      ["plan/foundations.md",         "Foundations"],
-      ["plan/wayland.md",             "Wayland"],
-      ["plan/hybrid.md",              "Hybrid kernel"],
+      ["plan/gpu.md",                 "The GPU"],
+      ["plan/finch.md",               "Finch"],
       ["plan/schapi.md",              "SchAPI"]
     ]},
     { group: "History", items: [

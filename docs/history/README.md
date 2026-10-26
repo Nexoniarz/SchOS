@@ -5,7 +5,7 @@ and the few write-ups that have nowhere better to live.
 
 | | |
 |---|---|
-| [kernel.md](kernel.md) | The expensive ones. Boot, SMP, signals, ABI assumptions, `/proc`, input. |
+| [kernel.md](kernel.md) | The expensive ones. Boot, SMP, signals, ABI assumptions, `/proc`, input, TLBs, a stub that returned a flag word. |
 | [schfs.md](schfs.md) | How the filesystem was built, and what each phase cost. |
 | [moving-to-linux.md](moving-to-linux.md) | The Windows-to-Fedora move. |
 

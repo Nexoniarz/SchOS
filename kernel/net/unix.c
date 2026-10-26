@@ -339,7 +339,7 @@ sockname(struct socket *s)
 // ---------------------------------------------------------------------------
 // Descriptor passing
 //
-// docs/plan/hybrid.md mechanism 1, and item 1 of foundations.md. The kernel
+// docs/architecture/devices.md mechanism 1, and item 1 of the descriptor-passing work (kernel.md). The kernel
 // holds a reference on every descriptor in flight, which is what makes the
 // sender free to close its own copy the instant sendmsg returns -- and what
 // makes dropping a socket with descriptors still queued a thing that has to be

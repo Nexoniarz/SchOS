@@ -151,7 +151,7 @@ struct pci_driver {
     void (*attached)(struct pci_dev *, struct device *);
     // Give the device up, so a userspace driver can take it.
     //
-    // docs/plan/hybrid.md is built on the kernel *handing over* a device
+    // docs/architecture/devices.md is built on the kernel *handing over* a device
     // rather than a process wrestling it away: two drivers writing one set of
     // registers is not a subtle failure, it is hardware that appears to have
     // started lying. So the transfer is the incumbent's decision, and this is

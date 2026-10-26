@@ -423,7 +423,7 @@ e1000_link_up(struct device *dev)
 
 // Let go of the device, so a userspace driver can have it.
 //
-// The same hook virtio-gpu grew for H1, on a NIC. docs/plan/hybrid.md's rule
+// The same hook virtio-gpu grew for H1, on a NIC. docs/architecture/devices.md's rule
 // is that the kernel keeps a minimal driver for everything on the path to a
 // shell -- and a network interface is not on that path, so this one may leave.
 //

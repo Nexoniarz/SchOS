@@ -8,7 +8,14 @@ change that only works on one of them is a bug.
 ```sh
 make          # kernel + UEFI loader + root filesystem
 make qemu     # build and boot it
+make iso      # a bootable ISO (the live system) for VMware or real hardware
+./write.sh sdX   # write that ISO to a USB stick (Linux; it checks what it is writing over)
 ```
+
+The first build downloads what it needs (musl, toybox, Alpine's packages -- a few
+hundred megabytes, kept in `dist/`) and compiles Xorg's dependencies not at all: the
+packages are Alpine's binaries, pinned in `ports/alpine/world.lock`. See
+[packages](../architecture/packages.md).
 
 ## Prerequisites
 
@@ -17,7 +24,7 @@ make qemu     # build and boot it
 | `clang`, `ld.lld`, `llvm-objcopy`, `llvm-objdump` | cross-compiles the kernel, the 16/32-bit boot code, and musl userland | LLVM installer | `clang lld llvm` | `brew install llvm` | `pkg install llvm` |
 | `make` | — | Git Bash | `make` | Xcode CLT | `gmake` |
 | `perl` | generates the interrupt vector table | Git Bash | usually present | present | `pkg install perl5` |
-| `python3` | boot logo, crash-screen QR | python.org (`python`) | `python3` | `brew install python` | `pkg install python3` |
+| `python3` | boot logo, crash-screen QR, the numbers in the README | python.org (`python`) | `python3` | `brew install python` | `pkg install python3` |
 | `qemu-system-x86_64` | running and testing | `scoop install qemu` | `qemu-system-x86` | `brew install qemu` | `pkg install qemu` |
 | `curl`, `tar` | fetching ports | Git Bash | present | present | present |
 | `xorriso` **or** `mkisofs` | `make iso` only | `scoop install cdrtools` | `xorriso` | `brew install xorriso` | `pkg install xorriso` |
@@ -81,10 +88,11 @@ produce.
 
 ## Ports
 
-`musl`, `toybox` and `mksh` are built from source into `sysroot/`. **This does
-not work on a Windows host** — `make` prints `ports: skipped` and uses whatever
-is already staged in `sysroot/`. Building them needs a Linux host (or any other
-Unix); do it once and the staged result serves the Windows builds.
+`musl`, `toybox`, `mksh`, lwIP, uACPI, zstd, ncurses and the rest of `ports/` are built from source
+into `sysroot/`; Alpine's packages are unpacked into the root from `dist/alpine/`. **This does not work
+on a Windows host** -- `make` prints `ports: skipped` and uses whatever is already staged in
+`sysroot/`. Building them needs a Linux host (or any other Unix); do it once and the staged result
+serves the Windows builds.
 
 ## Where the tools live
 

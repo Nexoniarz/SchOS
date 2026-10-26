@@ -191,7 +191,7 @@ bitmap, and loses them when it releases or exits. Granting it is not optional â€
 a driver's `outl` is an instruction compiled into it, not a call anything can
 intercept â€” and granting it *coarsely* is not acceptable, because `IOPL=3` is
 one flag that hands over the interrupt controller and the disk along with the
-NIC. See [../../include/ioperm.h](../../include/ioperm.h).
+NIC. See [../../include/arch/ioperm.h](../../include/arch/ioperm.h).
 
 ### Handing a device over
 

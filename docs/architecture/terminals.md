@@ -272,12 +272,10 @@ Three layers, in increasing order of how much a program is claiming:
 `VT_SETMODE` used to be accepted and ignored — a program could ask for the
 chord, be told yes, and still not get it. It works now.
 
-What `VT_PROCESS` does **not** do yet is the release handshake: Linux signals
-the owning process on every switch request and blocks until it answers
-`VT_RELDISP`, which is how a display server releases the GPU before the screen
-changes hands. Nothing here has anything to release, so the kernel simply
-stops switching rather than negotiating. `struct vt_mode` already carries
-`relsig`/`acqsig` for when Schcom needs it.
+`VT_PROCESS` also does the release handshake Linux does: a switch away from a terminal in
+that mode signals the owning process (`relsig`) and waits for `VT_RELDISP`, which is how a
+display server stops drawing before the screen changes hands; switching back sends `acqsig`.
+See *Handing a terminal to a program*, below.
 
 Input goes to whichever terminal is on screen. That is what makes a terminal a
 terminal: the keyboard follows the eyes.

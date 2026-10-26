@@ -63,7 +63,7 @@
 // is not a number: it names an object the kernel already knows, and handing it
 // over is the difference between "here is a buffer" and "here is a *copy* of a
 // buffer". Wayland's wl_shm_create_pool passes one and has no integer-shaped
-// alternative; docs/plan/hybrid.md's mechanism 1 is this and nothing else.
+// alternative; docs/architecture/devices.md's mechanism 1 is this and nothing else.
 //
 // Every structure below is Linux's, byte for byte, because a musl-linked
 // program builds them with Linux's headers and we do not get a vote. The

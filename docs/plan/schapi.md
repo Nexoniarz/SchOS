@@ -1,6 +1,9 @@
 # SchAPI, and SchOS as a system
 
-Status: **direction agreed, not yet implemented.** Nothing in this document
+Status: **direction agreed, not yet implemented**, and frozen until 1.0 ships
+([1.0.md](1.0.md)). Read it as a direction and not as a schedule: written when the plan was a
+compositor of SchOS's own, it has not been revisited since the desktop became Xorg and the
+packages became Alpine's, and §7 (what happens now) in particular predates both. Nothing in this document
 changes what is being built this week; it changes what everything is being
 built *towards*. See §7 for what actually happens now.
 

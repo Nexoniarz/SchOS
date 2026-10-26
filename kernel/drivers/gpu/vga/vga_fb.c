@@ -272,7 +272,7 @@ const struct display_ops vga_display_ops = {
 // driver that leaves has to name its replacement rather than simply detaching;
 // detaching alone leaves gfx pointing at a device nobody is driving.
 //
-// This is the fallback rule from docs/plan/hybrid.md made real: the kernel
+// This is the fallback rule from docs/architecture/devices.md made real: the kernel
 // keeps a minimal driver for everything on the path to a shell, so a fancy
 // driver leaving degrades to a working screen instead of to no screen.
 int

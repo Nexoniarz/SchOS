@@ -545,7 +545,7 @@ $(shell mkdir -p $(BUILD); \
 
 # -----------------------------------------------------------------------
 # The root filesystem is an Alpine root that apk manages, with SchOS installed
-# into it as the package schos-base -- see docs/plan/alpine.md and "The
+# into it as the package schos-base -- see docs/architecture/packages.md and "The
 # apk-managed root" below. Both images are made from it: schfs.img, which
 # `make qemu` boots, and the ramdisk inside the kernel, which `make iso`
 # boots. sysroot/ is what schos-base is packaged from, not a root of its own.
@@ -1321,7 +1321,7 @@ crashqr:
 	$(PYTHON) tools/python/crashqr.py
 
 # -----------------------------------------------------------------------
-# LDLS -- the Linux Driver Layer. docs/plan/ldls.md.
+# LDLS -- the Linux Driver Layer. docs/architecture/ldls.md.
 #
 # ldls/ko.c is freestanding and builds on both sides: here as part of a host
 # tool, and later as part of the SchOS-side host. Same discipline as SchFS,
@@ -1346,7 +1346,7 @@ $(LDLS_RUN): ldls/host/run.c ldls/ko.c ldls/stub.c ldls/btf.c \
 	$(HOSTCC) $(HOSTWARN) -O1 -fno-strict-aliasing -o $@ \
 	    ldls/host/run.c ldls/ko.c ldls/stub.c ldls/btf.c
 
-# The test object, compiled and never linked. Ours, because docs/plan/ldls.md
+# The test object, compiled and never linked. Ours, because docs/architecture/ldls.md
 # rule 1 means no .ko is committed here -- see the header of refmod.c.
 #
 # -fno-pic matters: a PIC object routes its data through the GOT, and a GOT is
@@ -1369,7 +1369,7 @@ ldls: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES)
 #
 #     make ldls-stage KO=/path/to/8139too.ko BTF=/sys/kernel/btf/vmlinux
 #
-# This is the model docs/plan/ldls.md describes, carried out on the machine
+# This is the model docs/architecture/ldls.md describes, carried out on the machine
 # that is doing the testing: the user obtains a module and loads it on their
 # own machine. Deliberately **not** a dependency of `all`, so an ordinary build
 # never picks it up, and `.gitignore` refuses `*.ko` so it cannot be committed

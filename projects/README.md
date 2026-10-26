@@ -27,18 +27,14 @@ Concretely, code in here:
 
 | Directory  | What it is                                                      |
 |------------|-----------------------------------------------------------------|
-| `schcom/`  | SchOS Compositor. Owns the display, composites clients, routes input. |
+| `schcom/`  | SchOS Compositor v0. Superseded by Xorg; awaiting deletion (see Status). |
 | `schinst/` | The installer, the installation environment, and `.sip` tooling. |
 | `schfs-linux/` | SchFS as a filesystem for Linux. FUSE first, a kernel module later. |
 
-`schwm/` and `schde/` used to be here and have been **deleted**. In Wayland the
-compositor *is* the window manager — there is no protocol by which a second
-process places another's windows — and a panel or a launcher is an ordinary
-client that needs no home of its own until one is written. Both directories held
-a README and no code, and both had said "to be deleted" for long enough to prove
-that a directory marked for deletion is not deleted by being marked. What they
-argued for survives as a module boundary inside Schcom; see
-[`docs/plan/wayland.md`](../docs/plan/wayland.md).
+`schwm/` and `schde/` used to be here and have been **deleted**: both held a README and no code, and both
+had said "to be deleted" for long enough to prove that a directory marked for deletion is not deleted by being
+marked. The desktop is Xorg with Window Maker ([`docs/architecture/desktop.md`](../docs/architecture/desktop.md)),
+so the window manager is someone else's and a panel or launcher is an ordinary client.
 
 **`schfs-linux/` is written to stand on its own.** It does not mention SchOS
 anywhere, and that is deliberate rather than an oversight: it is intended to be
@@ -55,17 +51,9 @@ by anything above it.
 
 ## Status
 
-`schcom/` has a v0: 715 lines that run, over a wire format of its own. **That
-wire format is superseded** — the compositor moves onto Wayland, keeping the
-architecture and replacing the protocol. See
-[`docs/plan/wayland.md`](../docs/plan/wayland.md).
+`schcom/` is a compositor v0, 715 lines that run, over a wire format of its own. **It is superseded**: the desktop is
+Xorg on the framebuffer, not a compositor of ours, and nothing speaks Schcom's protocol. It is on the register in
+[`docs/plan/1.0.md`](../docs/plan/1.0.md) as *built and not connected*: delete it, or say what it is for.
 
-Everything Schcom was blocked on in the kernel now exists: unix domain sockets,
-raw input events, shared memory, framebuffer `mmap`, and — as of the descriptor
-passing work — `SCM_RIGHTS`, which is the one thing a Wayland client cannot be
-written without. What is still missing is a **shareable memory object**, item 2
-of [`docs/plan/foundations.md`](../docs/plan/foundations.md): a Wayland buffer
-is a file descriptor for memory, and a System V segment id is not one.
-
-`schinst/` and `schfs-linux/` are scoped and unstarted, and are **frozen** —
-see [`docs/plan/1.0.md`](../docs/plan/1.0.md).
+`schinst/` and `schfs-linux/` are scoped and unstarted, and are **frozen** -- see
+[`docs/plan/1.0.md`](../docs/plan/1.0.md).

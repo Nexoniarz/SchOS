@@ -8,8 +8,8 @@
   Finch repository and does not touch this tree. It can proceed now; see
   [the gap](#the-self-hosting-gap).
 
-Finch is the author's own language: <https://pandor.pl/git/nexoniarz/Finch>
-(GitHub mirror: `Nexoniarz/Finch`). The plan is to write SchOS's own
+Finch is the author's own language: <https://github.com/Nexoniarz/Finch> (mirrored to
+`pandor.pl/git/nexoniarz/Finch`, which is read-only). The plan is to write SchOS's own
 applications and tools in it, in place of C, and so leave behind what C does
 badly: silent narrowing, signed/unsigned mixing, undefined behaviour on an
 out-of-range index, a forgotten `free`.
@@ -45,7 +45,7 @@ Measured from the repository, not from its README alone:
 
 1. **A `schos` target.** `finch` picks a triple, a C compiler and a linker per
    target. SchOS runs unmodified Alpine binaries and Alpine's musl
-   (see [alpine.md](alpine.md)), so the first target is **the existing
+   (see [packages](../architecture/packages.md)), so the first target is **the existing
    `x86_64-unknown-linux-musl`**, and a Finch program built on the host should
    run on SchOS before anything in Finch is made SchOS-specific. Test that
    before writing a line of target code.

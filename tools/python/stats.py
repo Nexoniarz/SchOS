@@ -23,7 +23,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-FIRST_PARTY = ["kernel", "include", "boot", "lib", "cmd", "tools"]
+FIRST_PARTY = ["kernel", "include", "boot", "lib", "cmd", "tools", "ldls", "etc"]
 LANGS = {
     ".c": "C", ".h": "C", ".S": "Assembly", ".s": "Assembly", ".asm": "Assembly",
     ".py": "Python", ".sh": "Shell", ".ps1": "PowerShell", ".pl": "Perl",
