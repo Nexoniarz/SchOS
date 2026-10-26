@@ -1,0 +1,9 @@
+#!/bin/sh
+# Wait for udevd to listen, then ask the kernel to announce every device again.
+i=0
+while [ ! -S /run/udev/control ] && [ $i -lt 100 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+udevadm trigger --action=add
+udevadm settle --timeout=60

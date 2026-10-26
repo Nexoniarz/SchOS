@@ -121,35 +121,24 @@ cat > "$P/root/.xinitrc" <<'XEOF'
 exec wmaker
 XEOF
 
-# X's input devices, named rather than found. Alpine's Xorg asks udev for
-# them, SchOS has no udev, and X came up with no keyboard and no mouse: the
-# pointer did not move, Ctrl+Alt+F-keys did nothing and nothing could end the
-# session. SchOS has exactly two input nodes whatever the machine -- every
-# keyboard on event0, every mouse on event1 (kernel/dev/input.c) -- so a
-# fixed list is the whole answer. The file is SchOS's, in xorg.conf.d, which
-# no Alpine package writes into.
+# X's input devices are found, not named: udevd (etc/schinit/udevd.job) turns
+# the kernel's uevents into /run/udev data, and Xorg asks libudev for every
+# device with ID_INPUT set. That was a hand-written list of event0 and event1
+# while SchOS had no udev. The file is SchOS's, in xorg.conf.d, which no Alpine
+# package writes into; what is left here is the options the defaults do not
+# give, and the framebuffer driver.
 mkdir -p "$P/etc/X11/xorg.conf.d"
 cat > "$P/etc/X11/xorg.conf.d/10-schos.conf" <<'XEOF'
-# SchOS has no udev, so X is told its input devices instead of finding them.
-# event0 is every keyboard and event1 every mouse (kernel/dev/input.c).
 Section "ServerFlags"
-    Option "AutoAddDevices" "false"
     # Ctrl+Alt+Backspace ends X.
     Option "DontZap" "false"
 EndSection
 
-Section "InputDevice"
-    Identifier "keyboard"
-    Driver "evdev"
-    Option "Device" "/dev/input/event0"
+Section "InputClass"
+    Identifier "SchOS keyboards"
+    MatchIsKeyboard "on"
     Option "XkbRules" "evdev"
     Option "XkbOptions" "terminate:ctrl_alt_bksp"
-EndSection
-
-Section "InputDevice"
-    Identifier "mouse"
-    Driver "evdev"
-    Option "Device" "/dev/input/event1"
 EndSection
 
 Section "Device"
@@ -165,8 +154,6 @@ EndSection
 Section "ServerLayout"
     Identifier "schos"
     Screen "screen"
-    InputDevice "keyboard" "CoreKeyboard"
-    InputDevice "mouse" "CorePointer"
 EndSection
 XEOF
 
