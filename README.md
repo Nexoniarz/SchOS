@@ -213,7 +213,7 @@ Another: **syscalls are declared in exactly one place**,
 - **Touchpads run in mouse mode**: pointer, click and tap, but no two-finger
   scroll yet.
 - **No page cache**, so writable `MAP_SHARED` of a file is refused rather than
-  faked, and `mprotect` is accepted and ignored (nothing has NX).
+  faked.
 - **No Wi-Fi, no HDA audio**, and the Realtek NIC on the laptop has reached the
   point of finding its PHY; whether it carries traffic there is not confirmed.
 - SchFS has no Linux driver yet; the plan is on-disk format version first, then

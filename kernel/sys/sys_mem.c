@@ -73,7 +73,7 @@ vma_note_anon(struct proc *p, uint64 va, uint64 len)
     if (!v)
         return -ENOMEM;
     v->addr = va; v->length = len; v->used = 1;
-    v->no_free = 0; v->shmid = -1;
+    v->no_free = 0; v->shmid = -1; v->never_write = 0;
     return 0;
 }
 
@@ -121,6 +121,174 @@ mmap_va(struct proc *p, uint64 len, int mergeable)
         return 0;
     p->mm->mmap_next += len;
     return va;
+}
+
+// --- protection --------------------------------------------------------------
+//
+// mprotect() used to be `return 0`, and PROT_NONE in mmap() reserved memory
+// that became read-write the first time it was touched. So musl's guard page
+// below every thread stack guarded nothing -- a thread that overflowed its
+// stack wrote into whatever lay beneath -- RELRO left relocated data writable,
+// and a JIT's read-only code could be overwritten.
+//
+// mm->prot records every range that is not plain read-write; a page that is
+// present carries the same answer in its PTE (vm_protect_range() in vm.c),
+// and a page that is not yet there gets it from vm_fault(). PROT_EXEC is
+// enforced too, through NX (vm.c): memory that did not ask to run cannot.
+//
+// The default, and the one thing not recorded, is read-write and not
+// executable -- what anonymous memory and a data mapping are on Linux.
+
+#define PROT_RW (PROT_READ | PROT_WRITE)
+
+// The record lives in pages taken as they are needed (mm->protpg), because the
+// number of ranges is the number of things a program has loaded: every shared
+// library brings its code, its read-only data and its RELRO, and they cannot
+// merge with each other. A fixed table of 128 ran out inside Xorg once read-only
+// and read-execute became different answers -- loading Mesa failed with "Out of
+// memory" -- and a fixed table big enough for a browser's 150 libraries would
+// cost every process slot its share whether it loaded one library or none.
+#define PROT_PER_PG ((int)(PGSIZE / sizeof(struct prot_range)))
+#define NPROT       (NPROTPG * PROT_PER_PG)     // 1360
+
+static struct prot_range *
+pr(struct mm *m, int i)
+{
+    return &m->protpg[i / PROT_PER_PG][i % PROT_PER_PG];
+}
+
+// Room for `more` ranges beyond those recorded: 0, or -ENOMEM.
+static int
+prot_reserve(struct mm *m, int more)
+{
+    int want = m->nprot + more;
+    if (want > NPROT)
+        return -ENOMEM;
+    for (int pg = 0; pg * PROT_PER_PG < want; pg++)
+        if (!m->protpg[pg] && (m->protpg[pg] = (struct prot_range *)kalloc()) == 0)
+            return -ENOMEM;
+    return 0;
+}
+
+// Give the pages back, at the end of an address space (mm_put()).
+void
+prot_free(struct mm *m)
+{
+    for (int pg = 0; pg < NPROTPG; pg++)
+        if (m->protpg[pg]) {
+            kfree((char *)m->protpg[pg]);
+            m->protpg[pg] = 0;
+        }
+    m->nprot = 0;
+}
+
+// fork(): the child's record is a copy of the parent's. 0, or -ENOMEM.
+int
+prot_copy(struct mm *dst, struct mm *src)
+{
+    dst->nprot = 0;
+    if (prot_reserve(dst, src->nprot) < 0)
+        return -ENOMEM;
+    for (int i = 0; i < src->nprot; i++)
+        *pr(dst, i) = *pr(src, i);
+    dst->nprot = src->nprot;
+    return 0;
+}
+
+// What user code may do at va: some of PROT_READ, PROT_WRITE and PROT_EXEC.
+static int
+prot_at(struct mm *m, uint64 va)
+{
+    for (int i = 0; i < m->nprot; i++) {
+        struct prot_range *r = pr(m, i);
+        if (va >= r->addr && va - r->addr < r->len)
+            return r->prot;
+    }
+    return PROT_RW;
+}
+
+// The protection x86 can give: write implies read, and execute alone is
+// readable.
+static int
+prot_effective(int prot)
+{
+    int p = prot & (PROT_RW | PROT_EXEC);
+    if (p & (PROT_WRITE | PROT_EXEC))
+        p |= PROT_READ;
+    return p;
+}
+
+// Forget [va, va+len): trim the ranges it touches, split the one it falls in
+// the middle of. When a split needs a slot there is not, the whole range is
+// dropped and its pages opened up again: losing a guard is better than a
+// program failing because it asked for more access than it had.
+static void
+prot_forget(struct mm *m, uint64 va, uint64 len)
+{
+    uint64 end = va + len;
+    for (int i = 0; i < m->nprot; i++) {
+        struct prot_range *r = pr(m, i);
+        uint64 rs = r->addr, re = r->addr + r->len;
+        if (end <= rs || va >= re)
+            continue;
+        if (va <= rs && end >= re) {
+            *r = *pr(m, --m->nprot);
+            i--;
+        } else if (va <= rs) {
+            r->addr = end; r->len = re - end;
+        } else if (end >= re) {
+            r->len = va - rs;
+        } else if (prot_reserve(m, 1) == 0) {
+            struct prot_range *n = pr(m, m->nprot);
+            n->addr = end;
+            n->len  = re - end;
+            n->prot = r->prot;
+            m->nprot++;
+            r->len = va - rs;
+        } else {
+            vm_protect_range(m->pgdir, rs, re - rs, PROT_RW);
+            *r = *pr(m, --m->nprot);
+            i--;
+        }
+    }
+}
+
+// Record [va, va+len) as `prot`, which is not PROT_RW, after prot_forget() has
+// cleared the way. Joins a neighbour with the same protection rather than
+// taking a slot, which is what keeps a JIT's reservation one range as it is
+// opened up and closed down piece by piece. -ENOMEM when there is no slot.
+static int
+prot_note(struct mm *m, uint64 va, uint64 len, int prot)
+{
+    for (int i = 0; i < m->nprot; i++) {
+        struct prot_range *r = pr(m, i);
+        if (r->prot != prot)
+            continue;
+        if (r->addr + r->len == va) { r->len += len; return 0; }
+        if (va + len == r->addr)    { r->addr = va; r->len += len; return 0; }
+    }
+    if (prot_reserve(m, 1) < 0)
+        return -ENOMEM;
+    struct prot_range *n = pr(m, m->nprot);
+    n->addr = va;
+    n->len  = len;
+    n->prot = prot;
+    m->nprot++;
+    return 0;
+}
+
+// Set [va, va+len) to `prot` in the record and in the page tables.
+static int
+prot_set(struct mm *m, uint64 va, uint64 len, int prot)
+{
+    prot = prot_effective(prot);
+    if (prot != PROT_RW && prot_reserve(m, 2) < 0)
+        return -ENOMEM;             // checked first, so nothing has changed yet
+    prot_forget(m, va, len);
+    if (prot != PROT_RW && prot_note(m, va, len, prot) < 0)
+        return -ENOMEM;
+    vm_protect_range(m->pgdir, va, len, prot);
+    return 0;
 }
 
 // --- demand paging ---------------------------------------------------------
@@ -172,6 +340,11 @@ vm_fault(addr_t va)
     }
     if (!found)
         return -1;
+    // A guard page, or anything else made PROT_NONE, is a real fault however
+    // lazily it was reserved; a read-only page appears read-only.
+    int prot = prot_at(p->mm, va);
+    if (prot == PROT_NONE)
+        return -1;
     if ((mem = kalloc()) == 0)
         return -1;
     memset(mem, 0, PGSIZE);
@@ -189,10 +362,15 @@ vm_fault(addr_t va)
         kfree(mem);
         return ours ? 0 : -1;
     }
-    if (mappages(p->pgdir, (void *)va, PGSIZE, V2P((uint64)mem), PTE_W | PTE_U) < 0) {
+    if (mappages(p->pgdir, (void *)va, PGSIZE, V2P((uint64)mem),
+                 (prot & PROT_WRITE) ? PTE_W | PTE_U : PTE_U) < 0) {
         release(&faultlock);
         kfree(mem);
         return -1;
+    }
+    if (nx_enabled && !(prot & PROT_EXEC)) {
+        pte = walkpte(p->pgdir, (void *)va);
+        *pte |= PTE_NX;
     }
     release(&faultlock);
     return 0;
@@ -398,6 +576,7 @@ mmap_locked(void)
         v->addr = va; v->length = length; v->used = 1;
         v->no_free = 1;                  // the segment owns these pages
         v->shmid = id;
+        v->never_write = !(flags & MAP_SHARED);
         return va;
     }
     // File-backed mapping of a regular file.
@@ -469,7 +648,7 @@ mmap_locked(void)
             return -ENOMEM;
         v->addr = va; v->length = len; v->used = 1;
         v->no_free = 1;                 // device memory is not ours to free
-        v->shmid = -1;
+        v->shmid = -1; v->never_write = 0;
         return va;
     }
 
@@ -521,7 +700,7 @@ mmap_locked(void)
     }
 
     v->addr = va; v->length = length; v->used = 1;
-    v->no_free = is_fb; v->shmid = shmid;
+    v->no_free = is_fb; v->shmid = shmid; v->never_write = 0;
     return va;
 }
 
@@ -584,7 +763,7 @@ munmap_locked(void)
             struct vma *w = vma_free_slot(p);
             if (w) {
                 w->addr = end; w->length = ve - end; w->used = 1;
-                w->no_free = 0; w->shmid = -1;
+                w->no_free = 0; w->shmid = -1; w->never_write = 0;
                 v->length = addr - vs;
             }
         }
@@ -593,7 +772,102 @@ munmap_locked(void)
     return 0;
 }
 
-addr_t sys_mprotect(void) { return 0; }
+// Is every page of [va, va+len) something this process has mapped: the image
+// and heap below sz, or a VMA?
+static int
+range_mapped(struct proc *p, uint64 va, uint64 len)
+{
+    uint64 a = va, end = va + len;
+    while (a < end) {
+        if (a < PGROUNDUP(p->sz)) { a = PGROUNDUP(p->sz); continue; }
+        int hit = 0;
+        for (int i = 0; i < NVMA; i++) {
+            struct vma *v = &p->mm->vma[i];
+            if (v->used && a >= v->addr && a < v->addr + v->length) {
+                a = v->addr + v->length;
+                hit = 1;
+                break;
+            }
+        }
+        if (!hit)
+            return 0;
+    }
+    return 1;
+}
+
+// mprotect(addr, len, prot). Linux's errors: EINVAL for an unaligned address
+// or a flag it does not know, ENOMEM for a page that is not mapped, EACCES for
+// write access to a mapping that may never have it.
+static addr_t
+mprotect_locked(void)
+{
+    uint64 addr, len;
+    int prot;
+    struct proc *p = myproc();
+
+    if (argaddr(0, &addr) < 0 || argaddr(1, &len) < 0 || argint(2, &prot) < 0)
+        return -EINVAL;
+    if (addr % PGSIZE || (prot & ~(PROT_READ | PROT_WRITE | PROT_EXEC)))
+        return -EINVAL;
+    len = PGROUNDUP(len);
+    if (len == 0)
+        return 0;
+    if (bad_user_range(addr, len) || !range_mapped(p, addr, len))
+        return -ENOMEM;
+    if (prot_effective(prot) & PROT_WRITE)
+        for (int i = 0; i < NVMA; i++) {
+            struct vma *v = &p->mm->vma[i];
+            if (v->used && v->never_write && addr < v->addr + v->length &&
+                v->addr < addr + len)
+                return -EACCES;
+        }
+    return prot_set(p->mm, addr, len, prot);
+}
+
+// After a mapping is made: give it the protection mmap() was asked for, and
+// forget whatever an earlier mapping at these addresses had.
+static addr_t
+mmap_prot_locked(void)
+{
+    uint64 len;
+    int prot;
+    struct mm *m = myproc()->mm;
+
+    argaddr(1, &len);
+    argint(2, &prot);
+    len = PGROUNDUP(len);
+    // Room for the record is checked before anything is mapped, so that what
+    // follows cannot fail: a mapping made and then found unprotectable would
+    // have to be taken down again, and taking down a shared one is not this
+    // function's to do. Three slots: forgetting the old range may split one,
+    // and prot_set() wants two.
+    if (prot_effective(prot) != PROT_RW && prot_reserve(m, 3) < 0)
+        return -ENOMEM;
+
+    addr_t r = mmap_locked();
+    if (r >= KERNBASE)                  // -errno
+        return r;
+    prot_forget(m, r, len);
+    if (prot_effective(prot) != PROT_RW)
+        prot_set(m, r, len, prot);
+    else
+        vm_protect_range(m->pgdir, r, len, PROT_RW);    // NX, for what is present
+    return r;
+}
+
+static addr_t
+munmap_prot_locked(void)
+{
+    uint64 addr, len;
+    addr_t r = munmap_locked();
+
+    if (r == 0) {
+        argaddr(0, &addr);
+        argaddr(1, &len);
+        prot_forget(myproc()->mm, addr, PGROUNDUP(len));
+    }
+    return r;
+}
 
 // ---------------------------------------------------------------------------
 // Shared memory
@@ -622,8 +896,23 @@ struct shmseg {
     int    seals;               // a memfd's F_SEAL_* bits
     int    npages;
     int    nattach;             // live attachments across all processes
+    // What shmctl(IPC_STAT) reports. Xorg's MIT-SHM asks for these before it
+    // attaches a client's segment, to check the client may hand it over.
+    int    memfd;               // a memfd_create object, not a System V segment
+    int    removed;             // IPC_RMID while attached: gone at last detach
+    uint   uid, gid, cuid, cgid, mode;
+    int    cpid, lpid;
+    uint64 atime, dtime, ctime;
     char  *pages[SHM_MAXPAGES]; // kernel virtual addresses
 };
+
+static uint64
+shm_now(void)
+{
+    uint64 sec;
+    wallclock(&sec, 0);
+    return sec;
+}
 
 static struct shmseg shm[NSHM];
 static struct spinlock shmlock;
@@ -671,6 +960,9 @@ shm_detach(int id)
     shm_init_once();
     acquire(&shmlock);
     if (shm[id].used && shm[id].nattach > 0) {
+        shm[id].dtime = shm_now();
+        if (myproc())
+            shm[id].lpid = myproc()->pid;
         if (--shm[id].nattach == 0)
             shm_free(&shm[id]);
     }
@@ -900,6 +1192,7 @@ sys_memfd_create(void)
             shm[i].size    = 0;
             shm[i].npages  = 0;
             shm[i].nattach = 1;         // the file holds this one
+            shm[i].memfd   = 1;
             // Without MFD_ALLOW_SEALING the object is sealed against sealing.
             shm[i].seals   = (flags & MFD_ALLOW_SEALING) ? 0 : F_SEAL_SEAL;
             id = i;
@@ -940,7 +1233,7 @@ sys_shmget(void)
 
     if (key != IPC_PRIVATE) {
         for (int i = 0; i < NSHM; i++) {
-            if (shm[i].used && shm[i].key == key) {
+            if (shm[i].used && !shm[i].removed && shm[i].key == key) {
                 if ((flags & IPC_CREAT) && (flags & IPC_EXCL)) {
                     release(&shmlock);
                     return -EEXIST;
@@ -980,6 +1273,11 @@ sys_shmget(void)
         s->key  = key;
         s->size = size;
         s->nattach = 0;
+        s->uid  = s->cuid = myproc()->euid;
+        s->gid  = s->cgid = myproc()->egid;
+        s->mode = (uint)flags & 0777;
+        s->cpid = myproc()->pid;
+        s->ctime = shm_now();
         release(&shmlock);
         return i;
     }
@@ -1008,6 +1306,8 @@ shmat_locked(void)
     uint64 len = shm[id].size;
     int npages = shm[id].npages;
     shm[id].nattach++;                  // claimed before the lock is dropped
+    shm[id].lpid  = myproc()->pid;
+    shm[id].atime = shm_now();
     release(&shmlock);
 
     struct vma *v = 0;
@@ -1033,7 +1333,7 @@ shmat_locked(void)
 
     v->addr = va; v->length = len; v->used = 1;
     v->no_free = 1;                     // the segment owns these pages
-    v->shmid = id;
+    v->shmid = id; v->never_write = 0;
     return va;
 }
 
@@ -1074,6 +1374,7 @@ shmdt_locked(void)
         if (myproc()->mm->vma[i].used && myproc()->mm->vma[i].addr == addr &&
             myproc()->mm->vma[i].shmid >= 0) {
             vm_unmap_norelease(myproc()->pgdir, addr, myproc()->mm->vma[i].length);
+            prot_forget(myproc()->mm, addr, myproc()->mm->vma[i].length);
             shm_detach(myproc()->mm->vma[i].shmid);
             myproc()->mm->vma[i].used = myproc()->mm->vma[i].addr = myproc()->mm->vma[i].length = 0;
             myproc()->mm->vma[i].no_free = 0;
@@ -1084,8 +1385,157 @@ shmdt_locked(void)
     return -EINVAL;
 }
 
-// Memory advice/hints — all no-ops; kernel decides on its own.
-addr_t sys_madvise(void)   { return 0; }
+// shmctl(2). Linux's x86-64 layouts, which are musl's: struct ipc64_perm is 48
+// bytes and struct shmid64_ds 112.
+struct linux_ipc_perm {
+    int    key;
+    uint   uid, gid, cuid, cgid, mode;
+    ushort seq, pad;
+    uint64 unused1, unused2;
+};
+struct linux_shmid_ds {
+    struct linux_ipc_perm perm;
+    uint64 segsz;
+    int64  atime, dtime, ctime;
+    int    cpid, lpid;
+    uint64 nattch;
+    uint64 unused4, unused5;
+};
+_Static_assert(sizeof(struct linux_ipc_perm) == 48, "ipc64_perm is 48 bytes");
+_Static_assert(sizeof(struct linux_shmid_ds) == 112, "shmid64_ds is 112 bytes");
+
+#define IPC_RMID 0
+#define IPC_SET  1
+#define IPC_STAT 2
+#define IPC_64   0x100          // "the 64-bit layout", which is the only one here
+
+// The creator, the owner and root may change or remove a segment.
+static int
+shm_owner(struct shmseg *s)
+{
+    uint e = myproc()->euid;
+    return e == 0 || e == s->uid || e == s->cuid;
+}
+
+addr_t
+sys_shmctl(void)
+{
+    int id, cmd;
+    addr_t buf;
+    struct shmseg *s;
+    struct linux_shmid_ds ds;
+
+    if (argint(0, &id) < 0 || argint(1, &cmd) < 0 || argaddr(2, &buf) < 0)
+        return -EINVAL;
+    cmd &= ~IPC_64;
+    if (id < 0 || id >= NSHM)
+        return -EINVAL;
+
+    shm_init_once();
+    if (cmd == IPC_SET) {
+        if (copy_from_user(&ds, buf, sizeof ds) < 0)
+            return -EFAULT;
+    }
+
+    acquire(&shmlock);
+    s = &shm[id];
+    // A memfd is a segment too, but not a System V one: it has no id anybody
+    // was given, and removing it would pull the pages out from under its file.
+    if (!s->used || s->memfd) {
+        release(&shmlock);
+        return -EINVAL;
+    }
+
+    switch (cmd) {
+    case IPC_STAT:
+        memset(&ds, 0, sizeof ds);
+        ds.perm.key  = s->removed ? IPC_PRIVATE : s->key;
+        ds.perm.uid  = s->uid;   ds.perm.gid  = s->gid;
+        ds.perm.cuid = s->cuid;  ds.perm.cgid = s->cgid;
+        // 01000 is SHM_DEST: removed, waiting for the last detach. ipcs shows it.
+        ds.perm.mode = s->mode | (s->removed ? 01000 : 0);
+        ds.segsz  = s->size;
+        ds.atime  = (int64)s->atime;
+        ds.dtime  = (int64)s->dtime;
+        ds.ctime  = (int64)s->ctime;
+        ds.cpid   = s->cpid;
+        ds.lpid   = s->lpid;
+        ds.nattch = (uint64)s->nattach;
+        release(&shmlock);
+        return copy_to_user(buf, &ds, sizeof ds) < 0 ? -EFAULT : 0;
+
+    case IPC_SET:
+        if (!shm_owner(s)) { release(&shmlock); return -EPERM; }
+        s->uid   = ds.perm.uid;
+        s->gid   = ds.perm.gid;
+        s->mode  = ds.perm.mode & 0777;
+        s->ctime = shm_now();
+        release(&shmlock);
+        return 0;
+
+    case IPC_RMID:
+        if (!shm_owner(s)) { release(&shmlock); return -EPERM; }
+        // Unattached, it goes now. Attached, shmget stops finding it and the
+        // last detach frees it -- which is when an attached segment is freed
+        // here anyway. (Linux keeps an unremoved segment with nothing attached
+        // until IPC_RMID; this kernel frees it at the last detach, so a program
+        // that removes after detaching is told EINVAL instead of 0.)
+        if (s->nattach == 0)
+            shm_free(s);
+        else
+            s->removed = 1;
+        release(&shmlock);
+        return 0;
+    }
+    release(&shmlock);
+    return -EINVAL;             // IPC_INFO, SHM_INFO, SHM_STAT, SHM_LOCK: not here
+}
+
+// madvise(addr, len, advice). Everything but the two pieces of advice that
+// change what memory holds is a hint, and hints are taken as given.
+//
+// MADV_DONTNEED and MADV_FREE were hints here too, and they are not: after
+// DONTNEED, Linux promises that anonymous memory reads back as zeros, and
+// allocators that hand pages back this way (jemalloc, Go's runtime) rely on it
+// to get clean memory without writing it. So the pages go, and the next touch
+// faults in a zeroed one through vm_fault(), with the range's protection.
+// Only anonymous memory: a private copy of a file reads back the *file* on
+// Linux, which this kernel cannot do (there is no page cache), so it is left
+// as it is; and the heap below sz is not demand-paged, so it is left too.
+#define MADV_DONTNEED 4
+#define MADV_FREE     8
+static addr_t
+madvise_locked(void)
+{
+    uint64 addr, len;
+    int advice;
+    struct proc *p = myproc();
+    char name[8];
+
+    argaddr(0, &addr); argaddr(1, &len); argint(2, &advice);
+    if (addr % PGSIZE)
+        return -EINVAL;
+    len = PGROUNDUP(len);
+    if (len == 0)
+        return 0;
+    if (bad_user_range(addr, len))
+        return -ENOMEM;
+    if (advice != MADV_DONTNEED && advice != MADV_FREE)
+        return 0;
+    for (uint64 a = addr; a < addr + len; a += PGSIZE) {
+        if (a < PGROUNDUP(p->sz))
+            continue;
+        int anon = 0;
+        for (int i = 0; i < NVMA && !anon; i++) {
+            struct vma *v = &p->mm->vma[i];
+            anon = vma_anon(v) && a >= v->addr && a < v->addr + v->length;
+        }
+        if (anon && mapname_find(p->mm, a, name, sizeof(name), 0) < 0)
+            vm_unmap_range(p->pgdir, a, PGSIZE);
+    }
+    return 0;
+}
+
 addr_t sys_msync(void)     { return 0; }
 addr_t sys_mincore(void)   { return 0; }
 addr_t sys_mlock(void)     { return 0; }
@@ -1094,10 +1544,12 @@ addr_t sys_mlockall(void)  { return 0; }
 addr_t sys_munlockall(void){ return 0; }
 addr_t sys_fadvise64(void) { return 0; }
 
-// mremap: we don't support region relocation; return ENOMEM.
+// mremap: not done; ENOMEM is what Linux says when a mapping cannot move, and
+// every caller (musl's realloc among them) falls back to allocate and copy.
 addr_t sys_mremap(void) { return -ENOMEM; }
 
-// Resource limits: always report unlimited.
+// setrlimit: accepted and not enforced. getrlimit reports what is really
+// there (sys_compat.c); a shell's `ulimit -c 0` in a profile must not fail.
 addr_t sys_setrlimit(void) { return 0; }
 
 // Process priority. These returned a flat 0 for as long as the scheduler had
@@ -1149,7 +1601,13 @@ sys_##name(void)                            \
     mm_unlock(m);                           \
     return r;                               \
 }
-MM_LOCKED(mmap)
-MM_LOCKED(munmap)
+MM_LOCKED(mmap_prot)
+MM_LOCKED(munmap_prot)
+MM_LOCKED(mprotect)
+MM_LOCKED(madvise)
 MM_LOCKED(shmat)
 MM_LOCKED(shmdt)
+
+// The syscall names: mmap and munmap keep the protection record in step.
+addr_t sys_mmap(void)   { return sys_mmap_prot(); }
+addr_t sys_munmap(void) { return sys_munmap_prot(); }

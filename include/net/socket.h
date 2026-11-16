@@ -308,6 +308,10 @@ struct socket {
   int   state;
   int   domain;                 // AF_UNIX or AF_INET
 
+  // SO_RCVTIMEO and SO_SNDTIMEO, in ticks; 0 waits for ever. A blocking read
+  // or write that waits this long gives up with EAGAIN, as on Linux.
+  uint  rcvtimeo, sndtimeo;
+
   // For AF_INET: the lwIP-backed socket in kernel/net/inet.c. Opaque here so
   // that socket.h does not have to drag lwIP's headers into every file that
   // wants a struct socket.

@@ -356,9 +356,3 @@ dma_largest_bytes(void)
   release(&arena.lock);
   return best;
 }
-
-uint64
-dma_total_bytes(void)
-{
-  return arena.total;
-}

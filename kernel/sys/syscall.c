@@ -29,12 +29,6 @@
 // the one page it translated).
 
 int
-fetchint(addr_t addr, int *ip)
-{
-    return copy_from_user(ip, addr, sizeof(*ip)) ? -1 : 0;
-}
-
-int
 fetchaddr(addr_t addr, addr_t *ip)
 {
     return copy_from_user(ip, addr, sizeof(*ip)) ? -1 : 0;

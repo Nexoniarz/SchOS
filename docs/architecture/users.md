@@ -76,4 +76,4 @@ ordinary user may have dropped them.
   `/etc/X11/Xwrapper.config` lets anyone start it, because the wrapper's "console users" test
   looks for a Linux VT on a standard descriptor that xinit's server child does not keep.
 - **`/proc` and `/sys` hide nothing from other users.**
-- **`mprotect` is still not enforced** ([kernel.md](kernel.md)).
+- **Memory protection is enforced**: `mprotect` and NX ([kernel.md](kernel.md)). A syscall told to write into read-only memory still succeeds (`CR0.WP` is clear).

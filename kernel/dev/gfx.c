@@ -190,12 +190,6 @@ gfx_attach_scanout(const struct fb_info *info)
   vt_resize();
 }
 
-const struct fb_info *
-gfx_scanout(void)
-{
-  return fb ? &scanout : 0;
-}
-
 void
 gfx_set_bg(uint32 color)
 {
@@ -257,15 +251,6 @@ gfx_draw_char(int x, int y, uchar c, uint32 color)
   // out in pixels because it is a report, not a terminal. Same glyph path as
   // the grid uses, which it did not used to be; see draw_glyph_px().
   draw_glyph_px(x, y, c, color, gfx_bg);
-}
-
-void
-gfx_puts(int x, int y, char *s, uint32 color)
-{
-  while (*s) {
-    gfx_putc((uchar)*s, color);
-    s++;
-  }
 }
 
 // The screen, `by` bytes towards the top. memmove() goes a byte at a time,
@@ -757,26 +742,6 @@ gfx_cursor_get(int *col, int *row)
   if (row) *row = cursor_y / CHAR_HEIGHT;
 }
 
-// Clamped rather than validated: an escape sequence is untrusted input that
-// arrives from any program that can write to the terminal, and "CUP to row
-// 9999" should put the cursor on the last row, not off the end of the
-// framebuffer.
-void
-gfx_cursor_set(int col, int row)
-{
-  int maxc = gfx_cols(), maxr = gfx_rows();
-
-  if (maxc <= 0 || maxr <= 0)
-    return;
-  if (col < 0) col = 0;
-  if (row < 0) row = 0;
-  if (col >= maxc) col = maxc - 1;
-  if (row >= maxr) row = maxr - 1;
-
-  cursor_x = col * CHAR_WIDTH;
-  cursor_y = row * CHAR_HEIGHT;
-}
-
 // Fill a run of character cells with the background colour.
 static void
 erase_cells(int col, int row, int count)
@@ -789,34 +754,6 @@ erase_cells(int col, int row, int count)
       for (int j = 0; j < CHAR_WIDTH; j++)
         gfx_draw_pixel(x + j, y + i, gfx_bg);
     if (++col >= maxc) { col = 0; row++; }
-  }
-}
-
-// ED -- erase in display. 0: cursor to end, 1: start to cursor, 2: all.
-void
-gfx_erase_display(int mode)
-{
-  int col, row, maxc = gfx_cols(), maxr = gfx_rows();
-
-  gfx_cursor_get(&col, &row);
-  switch (mode) {
-  case 0: erase_cells(col, row, (maxr - row) * maxc - col); break;
-  case 1: erase_cells(0, 0, row * maxc + col + 1);          break;
-  default: gfx_clear(gfx_bg);                               break;
-  }
-}
-
-// EL -- erase in line. Same three modes, bounded to the current row.
-void
-gfx_erase_line(int mode)
-{
-  int col, row, maxc = gfx_cols();
-
-  gfx_cursor_get(&col, &row);
-  switch (mode) {
-  case 0: erase_cells(col, row, maxc - col); break;
-  case 1: erase_cells(0, row, col + 1);      break;
-  default: erase_cells(0, row, maxc);        break;
   }
 }
 
@@ -852,15 +789,6 @@ gfx_fill_rect(int x0, int y0, int w, int h, uint32 color)
     for (int x = 0; x < w; x++)
       row[x] = color;
   }
-}
-
-void
-gfx_fill_circle(int cx, int cy, int r, uint32 color)
-{
-  for (int dy = -r; dy <= r; dy++)
-    for (int dx = -r; dx <= r; dx++)
-      if (dx * dx + dy * dy <= r * r)
-        gfx_draw_pixel(cx + dx, cy + dy, color);
 }
 
 // Text at an absolute position, leaving the console cursor alone. The crash
@@ -913,13 +841,4 @@ gfx_draw_logo(int x, int y, uint32 color, uint32 bg)
       gfx_draw_pixel(x + dx, y + dy, a == 255 ? color : blend(bg, color, a));
     }
   }
-}
-
-// Centred, for callers that own the whole screen.
-void
-gfx_logo_centered(int cy, uint32 color, uint32 bg)
-{
-  if (!fb || scanout.width < LOGO_W)
-    return;
-  gfx_draw_logo(((int)scanout.width - LOGO_W) / 2, cy - LOGO_H / 2, color, bg);
 }

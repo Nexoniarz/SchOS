@@ -364,12 +364,33 @@ user mode, and if a pending unblocked signal has a handler it rewrites the
 trapframe to enter the handler instead of resuming — stashing the original in
 `proc->saved_sigtf`. `sys_rt_sigreturn()` puts it back.
 
-The return address is **not** `sa_restorer`. `SA_RESTORER` is not defined in
-this musl build, so `sigaction()` never fills one in, and pushing 0 as a return
-address crashes with `rip = 0` the moment the handler returns. Instead a 7-byte
-trampoline (`mov eax,15; syscall`) is injected onto the user's own stack below
-`rsp`, clear of the SysV red zone — the standard technique when the C library
-supplies no restorer.
+**A CPU fault reaches a handler too.** A page fault, general protection fault,
+divide error or invalid opcode in user mode becomes SIGSEGV, SIGFPE or SIGILL,
+and if the program has a handler for it, has not blocked it and is not already
+in one, `trap()` hands it to `deliver_signals()` instead of killing the process.
+Every fault used to kill outright, so no such handler ever ran; Go's nil-pointer
+panics, Rust's stack-overflow message and a JIT's deliberate faults need one.
+The handler returns through `rt_sigreturn` to the faulting instruction, and
+because a fault's frame is not a syscall's, `syscall_trapret` returns it with
+`iretq` (any frame whose `cs` is set) instead of `sysretq`, which would take the
+return address from `rcx`.
+
+**`SA_SIGINFO` handlers get a `siginfo_t` and a `ucontext_t`** in Linux's
+x86-64 layout, on the handler's stack: the signal, `si_code`, `si_addr` (the
+faulting address), and every general register at the time. Changing
+`uc_mcontext` in a handler changes nothing: `rt_sigreturn` restores the frame the
+kernel kept, not the one on the user's stack.
+
+**`SA_ONSTACK` and `sigaltstack()`**: a handler that asked for it runs on the
+thread's alternate stack when there is one and the thread is not already on it,
+which is the only way to handle the fault of an overflowed stack.
+
+The return address is musl's `sa_restorer`, `__restore_rt` (`mov $15,%eax;
+syscall`). musl always sets `SA_RESTORER` -- in its internal `ksigaction.h`, not
+the public headers, which is how this was once believed never to happen. First-party
+programs on the native ABI have no restorer, and for them a 7-byte trampoline is
+written onto the stack below `rsp`, clear of the red zone; their stacks are left
+executable for it (NX does not apply to the native ABI's stack and heap).
 
 Signals without a handler fall back to a default action: termination for the
 fatal set, dropped otherwise.
@@ -437,9 +458,26 @@ allocation over 8 MB mapped straight into a neighbouring live mapping.
   paging covers anonymous memory only.
 - **Root is `euid == 0` and nothing finer.** No capabilities; file access, `kill`, `exec`
   and the privileged calls are enforced as [users.md](users.md) says.
-- **`mprotect` is accepted and not enforced** (`sys_mprotect` returns 0). RELRO is not read-only,
-  a `PROT_NONE` guard does not fault, and nothing has `NX` (`EFER.NXE` is never set), so every
-  mapping is executable.
+- **`mprotect` and `mmap`'s `prot` are enforced: read, write and execute.** Every range that
+  is not plain read-write-no-execute is recorded per address space (`mm->prot`, in up to eight
+  pages taken as needed -- a shared library brings three ranges and cannot merge them) and
+  carried in the PTEs of present pages; `vm_fault()` gives a page that is not there yet the same
+  answer, and `fork()` keeps both. So a thread's stack guard faults, RELRO is read-only, and
+  memory that did not ask for `PROT_EXEC` cannot run: `EFER.NXE` is set on every CPU that has
+  it, `exec` gives an ELF image's non-executable segments NX, and a Linux program's stack and
+  heap are NX unless `PT_GNU_STACK` asks otherwise. First-party native programs keep an
+  executable stack and heap, because their signal handlers return through a trampoline
+  written on the stack; a musl program returns through its C library's restorer.
+- **The range walkers skip what is not mapped.** `vm_protect_range`, `vm_set_nx` and
+  `vm_unmap_range` move on a 2 MB, 1 GB or 512 GB step at a time where a page table does not
+  exist (`walkpte_skip`), so `mmap` and `munmap` of a large lazy reservation cost what is in
+  it, not its length.
+- **`CR0.WP` is clear.** Syscalls write to user memory through the user's address once
+  `access_ok()` has checked it; with WP set, a syscall told to write into a read-only page
+  faulted in kernel mode, and that is a panic. So such a write succeeds where Linux returns
+  `EFAULT` (a `PROT_NONE` page is still `EFAULT`). Linux keeps WP and recovers through an
+  exception table, which is the real fix. No kernel mapping is read-only, so WP protected
+  nothing on the kernel's side.
 - **`poll`, `select` and `epoll` wait a tick at a time** (10 ms at `HZ=100`) unless something
   that can make a descriptor ready calls `poll_kick()` — which the pipe, socket and event paths
   do. busybox's `wget` polls before every read and downloaded at 85 KB/s, a segment per tick,
@@ -447,7 +485,8 @@ allocation over 8 MB mapped straight into a neighbouring live mapping.
 - **No swap**, and no memory pressure handling of any kind. `kalloc` failing is
   reported up as `-ENOMEM` and that is the whole policy.
 - **Nested signal delivery is not supported.** `in_signal` guards against
-  re-entering a handler while one is running.
+  re-entering a handler while one is running, so a signal that arrives during a
+  handler waits for it to return, and a fault inside a handler kills the process.
 - **One global run queue.** Fair share and `nice` exist; per-CPU run queues, work
   stealing and CPU affinity do not, and `sched_setaffinity` is accepted and
   ignored.

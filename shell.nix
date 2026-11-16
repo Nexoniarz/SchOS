@@ -29,6 +29,7 @@ pkgs.mkShell {
     # bare-metal ELF, 16-bit code and PE/COFF from one install; lld-link is what
     # produces BOOTX64.EFI.
     clang
+    llvmPackages.libclang  # Finch's C importer (make finch, and any cmd/*/main.fch)
     lld
     llvm                # llvm-objcopy, llvm-objdump
 

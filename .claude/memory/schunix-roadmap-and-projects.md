@@ -8,6 +8,10 @@ metadata:
   modified: 2026-08-09T20:20:11.342Z
 ---
 
+**Superseded in part (2026-11-16):** Schcom, SchWM and SchDE were deleted from the tree; the desktop is
+Xorg + Window Maker and the road to Wayland is Alpine's compositors (docs/plan/roadmap.md §5). The
+authority on order is docs/plan/1.0.md and docs/plan/README.md, not this memory.
+
 **Set out 2026-08-04.** Recorded in `docs/plan/roadmap.md`; the naming and the
 split are Nexoniarz's.
 

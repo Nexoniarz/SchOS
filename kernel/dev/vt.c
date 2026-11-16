@@ -430,13 +430,6 @@ vt_cursor_set(struct vt *v, int col, int row)
   v->wrap_pending = 0;     // an explicit move is not a wrap
 }
 
-void
-vt_cursor_get(struct vt *v, int *col, int *row)
-{
-  if (col) *col = v->cx;
-  if (row) *row = v->cy;
-}
-
 static void
 put_blank_at(struct vt *v, int col, int row)
 {
@@ -732,77 +725,6 @@ vt_clear(struct vt *v)
 // framebuffer. Two consumers, two right answers.
 // ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Unicode -> glyph
-//
-// The font's upper half is CP437, not Latin-1, so a codepoint cannot be used
-// as an index. It looks like it can -- font.h's own comments say so, labelling
-// each glyph with the Unicode character of the same number -- but the bitmaps
-// disagree: index 0xE9 draws a capital theta, and rendering U+00E9 there turns
-// "cafe" into "caf" followed by a theta. Every accented character came out as
-// an unrelated symbol, consistently enough to look almost deliberate.
-//
-// So: a table. Entry i covers codepoint 0x80 + i, and 0 means "this font has
-// no glyph for that". The C1 range (0x80-0x9F) has no printable characters at
-// all, hence the leading run of zeros.
-// ---------------------------------------------------------------------------
-static const uchar latin1_to_cp437[128] = {
-  /* 0x80-0x9F: C1 controls, nothing to draw */
-  0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
-  0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,
-  /* 0xA0 */ 0x20, 0xAD, 0x9B, 0x9C, 0,    0x9D, 0,    0x15,
-  /* 0xA8 */ 0,    0,    0xA6, 0xAE, 0xAA, 0x2D, 0,    0,
-  /* 0xB0 */ 0xF8, 0xF1, 0xFD, 0,    0,    0xE6, 0x14, 0xFA,
-  /* 0xB8 */ 0,    0,    0xA7, 0xAF, 0xAC, 0xAB, 0,    0xA8,
-  /* 0xC0 */ 0,    0,    0,    0,    0x8E, 0x8F, 0x92, 0x80,
-  /* 0xC8 */ 0,    0x90, 0,    0,    0,    0,    0,    0,
-  /* 0xD0 */ 0,    0xA5, 0,    0,    0,    0,    0x99, 0,
-  /* 0xD8 */ 0,    0,    0,    0,    0x9A, 0,    0,    0xE1,
-  /* 0xE0 */ 0x85, 0xA0, 0x83, 0,    0x84, 0x86, 0x91, 0x87,
-  /* 0xE8 */ 0x8A, 0x82, 0x88, 0x89, 0x8D, 0xA1, 0x8C, 0x8B,
-  /* 0xF0 */ 0,    0xA4, 0x95, 0xA2, 0x93, 0,    0x94, 0xF6,
-  /* 0xF8 */ 0,    0x97, 0xA3, 0x96, 0x81, 0,    0,    0x98,
-};
-
-// The handful of characters above U+00FF that CP437 does have. Box drawing
-// and block elements matter because they are what every text-mode program
-// draws frames and progress bars out of.
-struct cp_pair { uint32 cp; uchar glyph; };
-static const struct cp_pair cp437_extra[] = {
-  { 0x2022, 0x07 },                                   /* bullet */
-  { 0x2500, 0xC4 }, { 0x2502, 0xB3 },                 /* light horizontal/vertical */
-  { 0x250C, 0xDA }, { 0x2510, 0xBF },
-  { 0x2514, 0xC0 }, { 0x2518, 0xD9 },
-  { 0x251C, 0xC3 }, { 0x2524, 0xB4 },
-  { 0x252C, 0xC2 }, { 0x2534, 0xC1 }, { 0x253C, 0xC5 },
-  { 0x2550, 0xCD }, { 0x2551, 0xBA },                 /* double */
-  { 0x2554, 0xC9 }, { 0x2557, 0xBB },
-  { 0x255A, 0xC8 }, { 0x255D, 0xBC },
-  { 0x2580, 0xDF }, { 0x2584, 0xDC }, { 0x2588, 0xDB },
-  { 0x258C, 0xDD }, { 0x2590, 0xDE },
-  { 0x2591, 0xB0 }, { 0x2592, 0xB1 }, { 0x2593, 0xB2 },
-  { 0x25A0, 0xFE },                                   /* black square */
-  { 0x221A, 0xFB }, { 0x221E, 0xEC },                 /* root, infinity */
-  { 0x2260, 0,    }, { 0x2264, 0xF3 }, { 0x2265, 0xF2 },
-  { 0x2248, 0xF7 }, { 0x2261, 0xF0 },
-};
-
-// Returns the glyph to draw for a codepoint, or 0 if there is none.
-static int
-glyph_for(uint32 cp)
-{
-  if (cp < 0x80)
-    return (int)cp;                       // ASCII is CP437's lower half
-  if (cp < 0x100)
-    return latin1_to_cp437[cp - 0x80];
-
-  for (unsigned i = 0; i < NELEM(cp437_extra); i++)
-    if (cp437_extra[i].cp == cp)
-      return cp437_extra[i].glyph;
-  return 0;
-}
-
-
 // SGR. Simpler than it was, because a cell stores a palette index rather than
 // an RGB value: "bright" is +8 and "default" is a named index, where before
 // both had to be recovered by searching the palette for a matching colour.
@@ -1042,9 +964,9 @@ vt_feed_1(struct vt *v, int c)
     v->u8_cp = (v->u8_cp << 6) | (c & 0x3F);
     if (--v->u8_need > 0)
       return;
-    // The codepoint itself, not a CP437 approximation of it. glyph_for() is
-    // still here for the bitmap fallback, but the grid no longer needs it:
-    // what reaches the font is what the program sent.
+    // The codepoint itself, not a CP437 approximation of it: what reaches the
+    // font is what the program sent. The bitmap fallback maps to CP437 on its
+    // own (to_cp437() in text.c).
     vt_putc(v, (int)v->u8_cp);
     return;
   }

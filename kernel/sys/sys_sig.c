@@ -6,6 +6,45 @@
 #include "core/syscall.h"
 #include "core/uaccess.h"
 #include "uapi/errno.h"
+
+#define SA_ONSTACK 0x08000000   // Linux's: run the handler on the sigaltstack()
+#define SA_SIGINFO 0x00000004   // the handler takes (sig, siginfo_t *, ucontext_t *)
+
+// Linux x86-64's siginfo_t (128 bytes) and the part of ucontext_t a handler
+// reads: uc_stack at 16, the general registers at 40 in REG_* order, the
+// signal mask at 296. The whole structure is under 1 KB; 1 KB is reserved.
+#define SIGFRAME_INFO 128
+#define SIGFRAME_UC   1024
+static void
+build_sigframe(struct proc *p, struct trapframe *tf, int sig, uint8 *info, uint8 *uc)
+{
+    memset(info, 0, SIGFRAME_INFO);
+    memset(uc, 0, SIGFRAME_UC);
+    *(int *)(info + 0) = sig;                       // si_signo
+    if (p->fault_sig == sig) {
+        // SEGV_MAPERR (1) for an address nothing is mapped at, SEGV_ACCERR (2)
+        // for one the access was not allowed to: the present bit says which.
+        // The same codes are right enough for SIGBUS, SIGFPE and SIGILL here.
+        *(int *)(info + 8) = (p->fault_err & 1) ? 2 : 1;   // si_code
+        *(uint64 *)(info + 16) = p->fault_addr;            // si_addr
+    } else {
+        *(int *)(info + 8) = 0;                     // SI_USER: sent, not a fault
+    }
+    *(uint64 *)(uc + 16) = p->altstack_sp;          // uc_stack
+    *(int *)(uc + 24) = p->altstack_size ? 0 : 2;   // SS_DISABLE when none
+    *(uint64 *)(uc + 32) = p->altstack_size;
+    uint64 *g = (uint64 *)(uc + 40);                // uc_mcontext.gregs
+    g[0] = tf->r8;  g[1] = tf->r9;  g[2] = tf->r10; g[3] = tf->r11;
+    g[4] = tf->r12; g[5] = tf->r13; g[6] = tf->r14; g[7] = tf->r15;
+    g[8] = tf->rdi; g[9] = tf->rsi; g[10] = tf->rbp; g[11] = tf->rbx;
+    g[12] = tf->rdx; g[13] = tf->rax; g[14] = tf->rcx; g[15] = tf->rsp;
+    g[16] = tf->rip; g[17] = tf->rflags; g[18] = tf->cs;
+    g[19] = p->fault_sig == sig ? p->fault_err : 0;
+    g[20] = p->fault_sig == sig ? tf->trapno : 0;
+    g[21] = p->signal_mask >> 1;                    // oldmask, Linux's bit order
+    g[22] = p->fault_sig == sig ? p->fault_addr : 0;   // cr2
+    *(uint64 *)(uc + 296) = p->signal_mask >> 1;    // uc_sigmask
+}
 #include "uapi/posix.h"   /* SIG_BLOCK, SIG_UNBLOCK, SIG_SETMASK, signal numbers */
 
 // Linux sigset_t puts signal N at bit N-1; kernel-internal masks
@@ -36,20 +75,23 @@ sys_sigprocmask(void)
     argaddr(1, &setp);
     argaddr(2, &oldsetp);
 
-    // oldset is optional (NULL = don't return previous mask)
-    if (oldsetp) {
-        uint64 old = sigset_to_user(myproc()->signal_mask);
-        put_user(old, oldsetp);
-    }
-    // set is optional (NULL = just query)
+    // The new set is read before the old one is written: POSIX lets both
+    // point at the same buffer, and writing first replaced the set being
+    // installed with the mask it was meant to replace. And a set that cannot
+    // be read is EFAULT -- it was skipped and the call still said 0, so a
+    // mask change that never happened looked like one that had.
+    uint64 uset = 0, old = sigset_to_user(myproc()->signal_mask);
+    if (setp && copy_from_user(&uset, setp, sizeof(uset)) < 0)
+        return -EFAULT;
+    if (setp && how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK)
+        return -EINVAL;
+    if (oldsetp && put_user(old, oldsetp) < 0)
+        return -EFAULT;
     if (setp) {
-        uint64 uset;
-        if (copy_from_user(&uset, setp, sizeof(uset)) == 0) {
-            uint64 set = sigset_from_user(uset);
-            if (how == SIG_BLOCK)        myproc()->signal_mask |= set;
-            else if (how == SIG_UNBLOCK) myproc()->signal_mask &= ~set;
-            else                         myproc()->signal_mask  = set;
-        }
+        uint64 set = sigset_from_user(uset);
+        if (how == SIG_BLOCK)        myproc()->signal_mask |= set;
+        else if (how == SIG_UNBLOCK) myproc()->signal_mask &= ~set;
+        else                         myproc()->signal_mask  = set;
     }
     return 0;
 }
@@ -193,7 +235,7 @@ deliver_signals(struct trapframe *tf)
 {
     if (myproc()->in_signal) return; // no nested delivery
     uint64 deliverable = myproc()->pending_signals & ~myproc()->signal_mask;
-    if (!deliverable) return;
+    if (!deliverable) goto no_handler;
 
     for (int sig = 1; sig < 32; sig++) {
         if (!(deliverable & (1ULL << sig))) continue;
@@ -235,13 +277,43 @@ deliver_signals(struct trapframe *tf)
             continue;
         }
 
-        uint64 tramp_addr = (tf->rsp - 256) & ~0xFULL;
-        uint8 *tramp = (uint8*)uva2ka(myproc()->pgdir, (char*)tramp_addr);
-        if (!tramp) continue; // can't deliver safely; try another pending signal
-
+        // SA_ONSTACK: the handler runs on the alternate stack when there is
+        // one and the thread is not already on it -- which is the only way a
+        // handler can run at all after the thread's own stack has overflowed
+        // into its guard page.
+        uint64 base = tf->rsp;
+        struct proc *me = myproc();
+        if ((me->sighand->flags[sig] & SA_ONSTACK) && me->altstack_size &&
+            !(tf->rsp > me->altstack_sp && tf->rsp <= me->altstack_sp + me->altstack_size))
+            base = me->altstack_sp + me->altstack_size;
+        // SA_SIGINFO: the siginfo and the ucontext go first, past the red
+        // zone, and the return address below them.
+        int with_info = (me->sighand->flags[sig] & SA_SIGINFO) != 0;
+        uint64 frame = 0;
+        if (with_info) {
+            frame = (base - 128 - SIGFRAME_UC - SIGFRAME_INFO) & ~0xFULL;
+            base = frame;
+        }
+        uint64 tramp_addr = (base - 256) & ~0xFULL;
         uint64 sp = tramp_addr - 8;
         uint64 *retaddr = (uint64*)uva2ka(myproc()->pgdir, (char*)sp);
         if (!retaddr) continue;
+
+        // The handler returns into the C library's restorer when it gave one.
+        // musl always does -- its sigaction() sets SA_RESTORER and points it
+        // at __restore_rt, which is `mov $15, %eax; syscall`, the code below.
+        // (SA_RESTORER is in musl's internal ksigaction.h, not its public
+        // headers, which is why this was once believed never to be set.)
+        // Since the stack stopped being executable that is not a nicety: code
+        // written onto an NX stack cannot run. Linux has no stack trampoline
+        // on x86-64 at all; the native ABI's programs still need this one.
+        uint64 restorer = myproc()->sighand->restorer[sig];
+        if (restorer > 1 && myproc()->syscall_map) {
+            *retaddr = restorer;
+            goto frame_ready;
+        }
+        uint8 *tramp = (uint8*)uva2ka(myproc()->pgdir, (char*)tramp_addr);
+        if (!tramp) continue; // can't deliver safely; try another pending signal
 
         // The return trampoline: `mov eax, <rt_sigreturn> ; syscall`.
         //
@@ -264,6 +336,22 @@ deliver_signals(struct trapframe *tf)
         tramp[4] = (uint8)(sret >> 24);
         tramp[5] = 0x0f; tramp[6] = 0x05;           // syscall
         *retaddr = tramp_addr;
+    frame_ready:
+        if (with_info) {
+            // Built in a page of its own: 1 KB is too much for the kernel
+            // stack, and a static buffer would be shared by every CPU.
+            uint8 *pg = (uint8 *)kalloc();
+            if (!pg)
+                continue;
+            build_sigframe(me, tf, sig, pg + SIGFRAME_UC, pg);
+            int bad = copy_to_user(frame, pg, SIGFRAME_UC) < 0 ||
+                      copy_to_user(frame + SIGFRAME_UC, pg + SIGFRAME_UC, SIGFRAME_INFO) < 0;
+            kfree((char *)pg);
+            if (bad)
+                continue;
+        }
+        if (me->fault_sig == sig)
+            me->fault_sig = 0;
 
         myproc()->pending_signals &= ~(1ULL << sig);
         myproc()->saved_sigtf = *tf;
@@ -274,6 +362,10 @@ deliver_signals(struct trapframe *tf)
 
         tf->rsp = sp;
         tf->rdi = (uint64)sig;
+        if (with_info) {
+            tf->rsi = frame + SIGFRAME_UC;          // siginfo_t *
+            tf->rdx = frame;                        // ucontext_t *
+        }
         // Both return paths must point at the handler: iretq-based returns
         // use tf->rip, but syscall_trapret exits via sysretq, which takes
         // the user RIP from RCX and *discards* tf->rip (trapasm.S pops rcx
@@ -287,11 +379,62 @@ deliver_signals(struct trapframe *tf)
         tf->rcx = myproc()->sighand->handler[sig];
         return;
     }
+
+no_handler:
+    // Nothing was handed to a handler. If sigsuspend() left its temporary mask
+    // in place for one, there is no rt_sigreturn coming to restore the old
+    // mask, so it is restored here.
+    if (myproc()->sigsusp_active) {
+        myproc()->signal_mask = myproc()->sigsusp_oldmask;
+        myproc()->sigsusp_active = 0;
+    }
 }
 
-// sigaltstack: set/get alternate signal stack.
-// We don't deliver signals, so just store/return zeros.
-addr_t sys_sigaltstack(void) { return 0; }
+// sigaltstack(ss, old_ss). Linux's stack_t: ss_sp, ss_flags (int, padded),
+// ss_size. This returned 0 and kept nothing, so a program that installed a
+// stack-overflow handler -- Rust and Go do, on every thread -- believed it had
+// one, and the overflow it was for faulted again on the stack that had
+// overflowed.
+#define SS_ONSTACK  1
+#define SS_DISABLE  2
+#define MINSIGSTKSZ 2048
+struct linux_stack { uint64 sp; int flags; int pad; uint64 size; };
+
+addr_t sys_sigaltstack(void)
+{
+    addr_t ssp, oldp;
+    struct proc *p = myproc();
+    struct linux_stack ss, old;
+
+    argaddr(0, &ssp);
+    argaddr(1, &oldp);
+    uint64 rsp = p->tf->rsp;
+    int on = p->altstack_size && rsp > p->altstack_sp && rsp <= p->altstack_sp + p->altstack_size;
+
+    old.sp = p->altstack_sp;
+    old.size = p->altstack_size;
+    old.flags = p->altstack_size ? (on ? SS_ONSTACK : 0) : SS_DISABLE;
+    old.pad = 0;
+    if (ssp) {
+        if (copy_from_user(&ss, ssp, sizeof(ss)) < 0)
+            return -EFAULT;
+        if (on)
+            return -EPERM;              // cannot change the stack it is running on
+        if (ss.flags & ~(SS_DISABLE | SS_ONSTACK))
+            return -EINVAL;
+        if (ss.flags & SS_DISABLE) {
+            p->altstack_sp = p->altstack_size = 0;
+        } else {
+            if (ss.size < MINSIGSTKSZ)
+                return -ENOMEM;
+            p->altstack_sp = ss.sp;
+            p->altstack_size = ss.size;
+        }
+    }
+    if (oldp && copy_to_user(oldp, &old, sizeof(old)) < 0)
+        return -EFAULT;
+    return 0;
+}
 
 // rt_sigpending: write the set of pending signals to user buffer.
 addr_t sys_rt_sigpending(void)
@@ -343,8 +486,16 @@ addr_t sys_rt_sigsuspend(void)
     // installed, or we were killed) restore it right now.
     uint64 deliverable = myproc()->pending_signals & ~myproc()->signal_mask;
     int will_deliver = 0;
+    // A handler, not SIG_IGN: handler 1 is "ignore", and counting it here kept
+    // the temporary mask for a handler that never ran -- so nothing restored
+    // the old one, and an interactive shell (which ignores SIGTERM, SIGQUIT
+    // and SIGTTOU) that got one of those during a sigsuspend kept the
+    // sigsuspend mask for good. Everything it started inherited it: xinit
+    // waited for ever for a SIGUSR1 it had blocked, timeout(1)'s SIGALRM
+    // never came, and no trap ran. deliver_signals() also puts the mask back
+    // whenever no handler is set up, so no other path can strand it.
     for (int sig = 1; sig < 32; sig++)
-        if ((deliverable & (1ULL << sig)) && myproc()->sighand->handler[sig])
+        if ((deliverable & (1ULL << sig)) && myproc()->sighand->handler[sig] > 1)
             { will_deliver = 1; break; }
 
     if (will_deliver && !myproc()->in_signal) {

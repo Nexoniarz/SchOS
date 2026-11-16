@@ -29,7 +29,7 @@ or `chvt N` -- each with its own screen, line discipline and foreground process 
 ```
       ┌─────────────────────────────────────────────────┐
       │ Xorg + Window Maker · Alpine's packages (apk)   │   desktop, userland
-      │ toybox  mksh  musl  first-party cmd/            │
+      │ toybox  mksh  musl  first-party cmd/ (C, Finch) │
       ├─────────────────────────────────────────────────┤
       │ vgpud, ldlsd — drivers that are ordinary        │
       │ processes (and Linux's r8169 inside ldlsd)      │
@@ -106,6 +106,7 @@ Read in this order if you are new:
 | [init.md](init.md) | `schinit`, PID 1 as a role, and the job manifests. |
 | [debugging.md](debugging.md) | Symbols, a log that outlives the kernel, and asking the kernel a question. |
 | [ldls.md](ldls.md) | Running somebody else's drivers: a Linux `.ko`, in a process, reaching hardware through `/dev/pci`. |
+| [finch.md](finch.md) | SchOS programs written in Finch instead of C: how they build, which to move, and what moving `httpd` found. |
 
 ---
 

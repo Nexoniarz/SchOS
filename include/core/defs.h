@@ -10,9 +10,7 @@ struct rtcdate;
 struct spinlock;
 struct sleeplock;
 struct stat;
-struct superblock;
 struct trapframe;
-struct dirent;
 struct device;
 
 // entryother.S / syscall.S
@@ -162,8 +160,7 @@ int             file_poll(struct file*, int events);
 int             filestat(struct file*, struct stat*);
 int             filewrite(struct file*, char*, int n);
 
-// fs.c
-void            fsinit(int);
+// inode.c -- the VFS core
 int             dirlink(struct inode*, char*, uint64);
 struct inode*   dirlookup(struct inode*, char*, uint*);
 // Remove the entry `name` at the cookie dirlookup returned in *poff.
@@ -210,15 +207,10 @@ void            stati(struct inode*, struct stat*);
 int             writei(struct inode*, int, uint64, uint64, uint);
 void            itrunc(struct inode*);
 void            itrunc_to(struct inode*, uint64);
-unsigned int    BKDRHash(char * str);
-uint            tree_expand(struct inode *ip, uint off);
-void            tree_search(struct inode* dp, char* name, uint* poff, struct dirent* de,uint add);
-void            build_dir_tree(struct inode* dp,uint64 pinum);
 // A socket node for AF_UNIX bind(2), and unlink by path for the failure that
 // follows it. See the notes on each in kernel/sys/sys_fs.c.
 struct inode*   create_sock(char *path);
 int             unlink_path(char *path);
-void            readsb(int dev, struct superblock *sb);
 
 // pci.c -- bus enumeration. Drivers that need to *find* their hardware use
 // these; drivers for things that have lived at a fixed address since 1984
@@ -236,8 +228,6 @@ uint8           pci_find_cap(struct pci_dev *, uint8 id);
 int             pci_msi_enable(struct pci_dev *, int vector, int cpu);
 int             pci_count(void);
 struct pci_dev *pci_get(int);
-struct pci_dev *pci_find_class(uint8 class, uint8 subclass);
-struct pci_dev *pci_find_id(uint16 vendor, uint16 device);
 void            pci_bind(const struct pci_driver *);
 int             pci_info(char *buf, int cap);
 
@@ -275,7 +265,6 @@ int             schfs_kmounted(void);
 
 // Read side. `dev` is a filesystem device number -- a live volume or a mounted
 // snapshot -- not the block device underneath it.
-uint64          schfs_klookup(uint dev, const char *path);
 long            schfs_kread_dev(uint dev, uint64 ino, uint64 off, void *buf,
                     unsigned n);
 int             schfs_kstat_dev(uint dev, uint64 ino, struct schfs_inode *out);
@@ -297,19 +286,11 @@ int             schfs_kinfo(char *buf, int cap);
 
 // Write side. Each is one transaction and is durable by the time it returns,
 // unless the caller has a bracket open -- see schfs_ktx_open.
-int             schfs_kcreate(uint dev, uint64 dir, const char *name,
-                    unsigned namelen, unsigned short type, uint mode,
-                    unsigned short major, unsigned short minor, uint64 *out);
 long            schfs_kwrite(uint dev, uint64 ino, uint64 off, const void *buf,
                     unsigned n);
 int             schfs_ktruncate(uint dev, uint64 ino, uint64 size);
 int             schfs_kunlink(uint dev, uint64 dir, const char *name,
                     unsigned namelen);
-int             schfs_klink(uint dev, uint64 dir, const char *name,
-                    unsigned namelen, uint64 ino);
-int             schfs_krename(uint dev, uint64 olddir, const char *oldname,
-                    unsigned oldlen, uint64 newdir, const char *newname,
-                    unsigned newlen);
 int             schfs_ksetattr(uint dev, uint64 ino,
                     const struct schfs_inode *in);
 int             schfs_ksync(uint dev);
@@ -398,7 +379,6 @@ void            mouse_set_abs(int x, int y, int buttons);
 void            input_sync(int dev);
 int             input_ready(int dev);
 void            input_ps2_scancode(int raw, int e0);
-void            input_key(int hid_usage, int down);
 int             input_hid_keycode(int hid_usage);
 void            input_mouse(int dx, int dy, int buttons);
 
@@ -463,7 +443,6 @@ addr_t          dma_phys(const void*);
 // /dev/random and /dev/urandom. Seeded once at boot; see kernel/dev/cdev.c.
 void            random_init(void);
 uint64          dma_free_bytes(void);
-uint64          dma_total_bytes(void);
 
 // kalloc.c
 char*           kalloc(void);
@@ -490,6 +469,12 @@ void            cmostime(struct rtcdate *r);
 // time.c -- wall-clock time, from the RTC read once at boot plus uptime.
 void            time_init(void);
 void            wallclock(uint64 *sec, uint64 *usec);
+void            wallclock_set(uint64 sec, uint64 usec);
+// The clock a Linux clockid names: the wall clock for the realtime ones,
+// time since boot for the rest. Never "wall clock minus boot_epoch", which
+// stops being time since boot the moment somebody sets the clock.
+int             clock_is_realtime(int clkid);
+void            clock_read(int clkid, uint64 *sec, uint64 *usec);
 extern uint64   boot_epoch;
 int             cpunum(void);
 extern volatile uint*    lapic;
@@ -499,12 +484,6 @@ void            lapic_nmi_others(void);
 void            lapicinit(void);
 void            lapicstartap(uchar, uint);
 void            microdelay(int);
-
-// log.c
-void            initlog(int dev);
-void            log_write(struct buf*);
-void            begin_op();
-void            end_op();
 
 // mp.c
 extern int      ismp;
@@ -521,7 +500,6 @@ struct socket;
 void            sockinit(void);
 struct socket*  socknew(int domain, int type, int proto);
 void            sockclose(struct socket*);
-void            sockdup(struct socket*);
 int             sockread(struct socket*, char*, int);
 int             sockwrite(struct socket*, char*, int);
 // The same two, carrying descriptors. See kernel/net/unix.c.
@@ -542,7 +520,6 @@ int             sock_sendercred(struct socket*, int*, uint*, uint*);
 int             socknl_copy(struct socket*, uint, char*, int);
 void            socknl_take(struct socket*, uint);
 int             sock_shutdown(struct socket*, int how);
-int             sockpair(struct socket **a, struct socket **b);
 int             sockpair_type(struct socket **a, struct socket **b, int type);
 int             sock_is_packet(struct socket *s);
 uint            sock_nl_groups(struct socket *s);
@@ -578,6 +555,9 @@ void*           inet_new(int type, int proto);
 int             inet_bind(void *h, uint addr, ushort port);
 int             inet_listen(void *h, int backlog);
 int             inet_setopt(void *h, int level, int name, int val);
+void            inet_set_timeouts(void *h, uint rcv, uint snd);
+void            sockopt_set_timeo(struct socket *s, int rcv, uint ticks);
+uint            sockopt_get_timeo(struct socket *s, int rcv);
 void*           inet_accept(void *h);
 int             inet_connect(void *h, uint addr, ushort port);
 int             inet_read(void *h, char *buf, int n);
@@ -628,6 +608,10 @@ void            procdump(void);
 void            scheduler(void) __attribute__((noreturn));
 void            sched(void);
 void            sleep(void*, struct spinlock*);
+void            sleep_until(void*, struct spinlock*, uint deadline);
+uint            deadline_after(uint dt);
+int             deadline_passed(uint deadline);
+void            wake_deadlines(void);
 int             wait(void);
 int             waitpid(int, int*, int, uint64*, uint64*);
 void            wakeup(void*);
@@ -680,7 +664,6 @@ int             argstr(int, char**);
 int             argaddr(int, addr_t*);
 int             fetchaddr(addr_t, addr_t*);
 int             fetchstr(addr_t, char**);
-int             fetchint(addr_t, int*);
 
 // trap.c
 void            idtinit(void);
@@ -738,7 +721,6 @@ int             diskwrite(struct inode*, uint64, char*, int);
 // net/net.c -- the TCP/IP stack (lwIP). netinit starts the network thread;
 // net_is_up reports whether an address has been obtained.
 void            netinit(void);
-int             net_is_up(void);
 int             net_is_ready(void);
 void            net_wake_counts(uint64 *rx, uint64 *tick);
 int             net_info(char *buf, int cap);
@@ -852,6 +834,14 @@ int             memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int wr
 void            shm_detach(int id);
 
 int             copy_vma_range(pml4e_t *dstpgdir, pml4e_t *srcpgdir, uint64 va, uint64 length, int is_fb);
+void            vm_protect_range(pml4e_t*, uint64, uint64, int);
+void            vm_set_nx(pml4e_t*, uint64, uint64, int);
+// mprotect()'s record of an address space, sys_mem.c.
+struct mm;
+void            prot_free(struct mm *m);
+int             prot_copy(struct mm *dst, struct mm *src);
+void            nx_init(void);
+extern int      nx_enabled;
 void            clearpteu(pml4e_t *pgdir, char *uva);
 
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))

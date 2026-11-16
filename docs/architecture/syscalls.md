@@ -74,18 +74,18 @@ machine off, and Linux number 48 is the socket call. Two syscalls cannot share a
 
 ## What is implemented
 
-About 215 native numbers (193 of them with a Linux number) covering:
+About 220 native numbers (202 of them with a Linux number) covering:
 
 | Area | |
 |---|---|
 | Process | fork, exec, exit, exit_group, wait/waitpid/wait4/waitid, clone (processes and threads), futex, kill, tgkill, sessions, process groups |
-| Identity | the full real/effective/saved set for both uid and gid, groups, umask |
-| Memory | mmap, munmap, mremap, mprotect, brk/sbrk, madvise, System V shared memory, memfd |
-| Filesystem | the ordinary set, the whole `*at()` family, statfs, xattr, mount/umount2 |
-| I/O | read/write, readv/writev, pread/pwrite, sendfile, poll/select/ppoll/pselect6, epoll (create, create1, ctl, wait, pwait), ioctl, fcntl |
+| Identity | the full real/effective/saved set for both uid and gid, groups, umask, uname, sethostname/setdomainname |
+| Memory | mmap, munmap, mprotect (read, write and execute), brk/sbrk, madvise (`MADV_DONTNEED`/`MADV_FREE` zero anonymous memory; the rest are hints), System V shared memory with shmctl, memfd |
+| Filesystem | the ordinary set, the whole `*at()` family, utime/utimes/utimensat, statfs, xattr, mount/umount2 |
+| I/O | read/write, readv/writev, pread/pwrite, preadv/pwritev and the -v2 forms, fallocate, poll/select/ppoll/pselect6, epoll (create, create1, ctl, wait, pwait), ioctl, fcntl |
 | Sockets | socket, bind, listen, accept/accept4, connect, sendto/recvfrom, sendmsg/recvmsg, socketpair, getsockname/getpeername, setsockopt/getsockopt, over AF_UNIX, AF_INET and AF_NETLINK |
-| Signals | rt_sigaction, rt_sigreturn, rt_sigsuspend, rt_sigpending, rt_sigtimedwait, sigaltstack |
-| Time | gettimeofday, clock_gettime, clock_getres, nanosleep, clock_nanosleep, alarm, timers |
+| Signals | rt_sigaction (with `SA_SIGINFO`, `SA_ONSTACK`), rt_sigreturn, rt_sigsuspend, rt_sigpending, rt_sigtimedwait, sigaltstack; CPU faults delivered to handlers |
+| Time | gettimeofday, settimeofday, clock_gettime, clock_settime, clock_getres, nanosleep, clock_nanosleep, alarm, timers |
 | Notification | eventfd, timerfd, signalfd, inotify -- see `kernel/sys/sys_event.c` |
 
 ### Argument fetching
@@ -119,9 +119,19 @@ field by field, each through its own translation, or use `copyin`/`copyout`.
   See [networking.md](networking.md#descriptor-passing).
 - **`setsockopt` applies the options it understands** — they reach lwIP's pcb or
   the Unix socket — and answers `ENOPROTOOPT` for everything else, never a
-  success that did nothing. The options that take a `struct` (`SO_RCVTIMEO`,
-  `SO_SNDTIMEO`) are among the refused.
+  success that did nothing. `SO_RCVTIMEO` and `SO_SNDTIMEO` (a `struct timeval`)
+  work on read, write, send, receive and `connect` for both families; `accept` waits
+  without one, since its in-kernel interface has no way to say `EAGAIN`.
 - **`sched_setaffinity` is accepted and ignored.**
+- **`uname -r` is a Linux release**, `4.19.0-schift-0.1.0`: what programs reading it are asking is
+  which Linux interfaces they may use, and 4.19 is the Linux whose headers SchOS's ports are built
+  against. `uname -s` stays `SchIFT`. It was `0.1.0`, which libusb refused.
+- **`sendfile` and `mremap` answer `ENOSYS`/`ENOMEM`**, and every caller falls back. `sendfile`
+  was registered under Linux 187 (`readahead`) until 2026-11-16.
+- **`shmctl` frees a segment at its last detach**, as this kernel always has; Linux keeps an
+  unremoved one until `IPC_RMID`. `IPC_INFO`, `SHM_INFO` and `SHM_STAT` are `EINVAL`.
+- **The CPU-time clocks** (`CLOCK_PROCESS_CPUTIME_ID`, `CLOCK_THREAD_CPUTIME_ID`) read time since
+  boot: CPU time is not kept per process.
 - **The ABI is chosen by link address.** Anything linked at `0x100000` or above
   — musl's programs, and every dynamically linked one, whose interpreter is
   placed at `0x40000000` — gets the Linux map; a first-party program linked at

@@ -446,24 +446,6 @@ pci_get(int i)
   return (i >= 0 && i < ndevs) ? &devs[i] : 0;
 }
 
-struct pci_dev *
-pci_find_class(uint8 class, uint8 subclass)
-{
-  for (int i = 0; i < ndevs; i++)
-    if (devs[i].class == class && devs[i].subclass == subclass)
-      return &devs[i];
-  return 0;
-}
-
-struct pci_dev *
-pci_find_id(uint16 vendor, uint16 device)
-{
-  for (int i = 0; i < ndevs; i++)
-    if (devs[i].vendor == vendor && devs[i].device == device)
-      return &devs[i];
-  return 0;
-}
-
 // ---------------------------------------------------------------------------
 // Driver binding
 // ---------------------------------------------------------------------------

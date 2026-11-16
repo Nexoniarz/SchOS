@@ -22,7 +22,7 @@ schos/
 ├─ ldls/          The Linux driver layer: the .ko loader, the BTF reader, the
 │                 Linux symbols reimplemented (kpi/), and host-side test tools.
 │                 The process that runs it is cmd/ldlsd.
-├─ include/       Headers shared by kernel, userland, and tools/mkfs, by
+├─ include/       Headers shared by kernel, userland, and the host tools, by
 │                 subsystem -- see "include/" below
 ├─ lib/           First-party userland runtime: _start glue, syscall stubs,
 │                 the initcode blob embedded in the kernel, user.ld
@@ -162,10 +162,9 @@ something first is deliberate. (Linux modules for LDLS are staged by `make
 ldls-stage`/`ldls-r8169` on request, and `.gitignore` refuses `*.ko`: binaries stay out of git. The
 r8169 set is meant to be staged before `make iso`, since the ISO ships it.)
 
-The knobs: `RAMDISK_BLOCKS` (image size), `RAMDISK_NINODES` (the inode table is
-*preallocated*: the default of 12000 once cost a quarter of a small image to
-describe about 260 files), `RAMDISK_EXCLUDE`. If `mkfs` reports the image is full,
-read its message: it prints the metadata breakdown and names the right knob.
+The knobs: `RAMDISK_SLACK` (free blocks left in the image beyond what `mkschfs`
+used) and `RAMDISK_EXCLUDE`. SchFS has no preallocated inode table, so there is no
+inode count to size.
 
 The ISO build is fast on purpose (a few seconds when little changed): it copies with
 `cp -p` and `install -C` so unchanged files keep their time stamps, and toggling the

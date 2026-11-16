@@ -548,17 +548,6 @@ input_hid_keycode(int usage)
   return hid_keycode[usage];
 }
 
-void
-input_key(int usage, int down)
-{
-  int key = input_hid_keycode(usage);
-
-  if(key == 0)
-    return;
-  input_report(INPUT_KBD, EV_KEY, key, down);
-  input_sync(INPUT_KBD);
-}
-
 // One mouse report: relative motion plus the current button state. `buttons`
 // is a bitmask in the order both PS/2 and HID boot protocol use -- left,
 // right, middle -- which is why neither caller has to reorder it.

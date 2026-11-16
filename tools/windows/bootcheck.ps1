@@ -783,9 +783,8 @@ if ($Usb) {
     # returning the true geometry is what separates a driver that parsed the
     # reply from one that assumed a size.
     Expect 'usb-storage: 32768 sectors of 512 bytes' 'READ CAPACITY returned the true size'
-    # And then an actual transfer: block 1 of a v1 image is its superblock.
-    Expect 'block 1 magic 10203040' 'a real block came back off the USB disk'
-    Expect 'size 4096'             'the superblock read over USB is the right one'
+    # And then an actual transfer: build/usbstick.img has this text at block 1.
+    Expect 'block 1 reads "SCHOS-USB-TEST-BLOCK-1' 'a real block came back off the USB disk'
 }
 
 if ($Sock) {

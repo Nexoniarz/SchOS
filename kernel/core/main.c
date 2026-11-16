@@ -449,6 +449,17 @@ enable_sse(void)
   asm volatile("mov %%cr0, %0" : "=r"(cr0));
   cr0 &= ~(1UL << 2);  // clear CR0.EM (no FP emulation)
   cr0 |=  (1UL << 1);  // set   CR0.MP (monitor coprocessor)
+  // Clear CR0.WP, so the kernel may write to a user page that user code may
+  // only read. Syscalls write to user memory through the user's own address
+  // once access_ok() has checked the page is there (uaccess.c); with WP set, a
+  // read-only page -- which mprotect() makes, and a read-only memfd mapping
+  // always was -- turned read(fd, buf) into a kernel page fault, and a kernel
+  // page fault is a panic. Linux keeps WP and recovers through an exception
+  // table; that is the better answer and is not written. What WP protected on
+  // the kernel's side was nothing: every kernel mapping is writable.
+  // The cost: a syscall told to write into read-only memory does, where Linux
+  // says EFAULT. User code writing there still faults, which is the point.
+  cr0 &= ~(1UL << 16);
   asm volatile("mov %0, %%cr0" :: "r"(cr0));
   asm volatile("mov %%cr4, %0" : "=r"(cr4));
   cr4 |= (1UL << 9);   // CR4.OSFXSR    — OS handles FXSAVE/FXRSTOR
@@ -484,6 +495,7 @@ mpmain(void)
   // The general rule this is an instance of: a processor announces that it
   // is up after it is able to run, not before.
   enable_sse();    // allow user XMM/SSE instructions
+  nx_init();       // EFER.NXE, before this CPU runs a page that has NX set
   idtinit();       // load idt register
   syscallinit();   // syscall set up
 

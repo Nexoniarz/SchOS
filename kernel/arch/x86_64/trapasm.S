@@ -277,6 +277,17 @@ syscall_trapret:
     popq    %r14
     popq    %r15
 
+    # A frame with a real code segment did not come from SYSCALL, whose entry
+    # pushes cs as 0: it is a trap frame that rt_sigreturn put back, after a
+    # handler for a fault or for a signal that interrupted user code. sysretq
+    # would take rip from rcx -- the program's own rcx, not where it was -- so
+    # that frame goes back the way it came, through iretq, which restores rip,
+    # cs, rflags, rsp and ss exactly. (Process 1's first return is the other
+    # frame with cs set, and iretq is right for it too.)
+    # Stack: [rsp]=trapno, +8 err, +16 rip, +24 cs, +32 rflags, +40 rsp, +48 ss.
+    cmpq    $0, 24(%rsp)
+    jne     .Lsyscall_iret
+
     addq    $40, %rsp  # discard trapno, errorcode, rip, cs, rflags
 
     # Mask interrupts: sysretq is unsafe with IF set on non-canonical RSP.
@@ -284,3 +295,7 @@ syscall_trapret:
     cli
     movq    (%rsp), %rsp  # restore the user stack
     sysretq
+
+.Lsyscall_iret:
+    addq    $16, %rsp     # discard trapno and errorcode
+    iretq

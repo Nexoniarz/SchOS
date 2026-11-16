@@ -62,6 +62,10 @@ SYSCALL( 36,         11, munmap)
 SYSCALL( 37,         29, shmget)
 SYSCALL( 38,         30, shmat)
 SYSCALL( 39,         67, shmdt)
+// shmctl was missing, so Window Maker's image library could not use MIT-SHM
+// ("error occured while aborting shmctl, Function not implemented"), and Xorg
+// asks it who owns a client's segment before attaching one.
+SYSCALL(216,         31, shmctl)
 SYSCALL( 59,         10, mprotect)
 SYSCALL( 74,         12, brk)
 
@@ -81,15 +85,6 @@ SYSCALL( 21,          3, close)
 SYSCALL( 24,          8, lseek)
 SYSCALL( 33,         33, dup2)
 SYSCALL( 34,         72, fcntl)
-// `delete` -- the recycle bin. It hides a file instead of removing it, so the
-// blocks are never freed and a program that deletes a temp file gets no space
-// back. Inherited from the third-party filesystem in kernel/fs/fs.c and
-// orphaned by the decision to keep only Linux syscall numbering, so nothing
-// reaches it. Its effect on read and write has been removed; the entry stays
-// only because sys_delete() is still compiled, and both die with fs.c.
-SYSCALL( 51,   NO_LINUX, delete)
-SYSCALL( 52,   NO_LINUX, show)
-SYSCALL( 53,   NO_LINUX, showstat)
 SYSCALL( 54,         77, ftruncate)
 SYSCALL( 55,         76, truncate)
 SYSCALL( 56,         82, rename)
@@ -164,6 +159,8 @@ SYSCALL( 90,         13, rt_sigaction)
 // --- POSIX / Linux-ABI compat ---
 SYSCALL( 62,        158, arch_prctl)
 SYSCALL( 95,         63, uname)
+SYSCALL(221,        170, sethostname)
+SYSCALL(222,        171, setdomainname)
 SYSCALL( 96,        217, getdents64)
 SYSCALL( 63,        218, set_tid_address)
 SYSCALL( 64,        273, set_robust_list)
@@ -224,9 +221,15 @@ SYSCALL(135,         18, pwrite)
 SYSCALL(148,        132, utime)
 SYSCALL(149,        235, utimes)
 SYSCALL(150,        261, utimensat)
-SYSCALL(151,        187, sendfile)
-SYSCALL(152,   NO_LINUX, preadv2)
-SYSCALL(153,   NO_LINUX, pwritev2)
+// sendfile is 40. It was registered under 187, which is readahead, so a call
+// to readahead got sendfile's ENOSYS and a call to sendfile got "bad syscall".
+// It is still ENOSYS -- every caller falls back to read and write.
+SYSCALL(151,         40, sendfile)
+SYSCALL(152,        327, preadv2)
+SYSCALL(153,        328, pwritev2)
+// preadv and pwritev were aliases for readv and writev, which ignore the offset.
+SYSCALL(217,        295, preadv)
+SYSCALL(218,        296, pwritev)
 SYSCALL(154,        285, fallocate)
 SYSCALL(155,        137, statfs)
 SYSCALL(156,        138, fstatfs)
@@ -275,6 +278,8 @@ SYSCALL(169,        316, renameat2)
 SYSCALL(170,        201, time)
 SYSCALL(171,        229, clock_getres)
 SYSCALL(172,        230, clock_nanosleep)
+SYSCALL(219,        164, settimeofday)
+SYSCALL(220,        227, clock_settime)
 
 // --- misc ---
 SYSCALL(173,        103, syslog)
@@ -317,5 +322,3 @@ SYSCALL(186,        166, umount2)
 // --- additional Linux numbers routed to an existing handler ---
 SYSCALL_ALIAS(  58, fork)
 SYSCALL_ALIAS( 280, utimensat)
-SYSCALL_ALIAS( 295, readv)
-SYSCALL_ALIAS( 296, writev)

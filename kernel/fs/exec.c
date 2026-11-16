@@ -188,20 +188,34 @@ static int exec_elf(char *path, struct argsrc *av, struct argsrc *ev);
 // Segments are mapped from where the previous one's last page ended: two
 // segments may share a page, and asking allocuvm() for it twice would map it
 // twice.
+//
+// *exec_stack says whether the image asked for an executable stack: PT_GNU_STACK
+// with PF_X, or no PT_GNU_STACK at all, which Linux reads the same way.
+//
+// A page no executable segment touches gets NX. Two segments may share a page
+// -- the end of the code and the start of the data -- and then it stays
+// executable, which is what Linux's mapping of the same file would give.
+#define PT_GNU_STACK 0x6474e551
+#define NXSEG 16
 static int
 load_image(pml4e_t *pgdir, struct inode *ip, struct elfhdr *elf, uint64 base,
-           uint64 *hi, uint64 *phdr_va)
+           uint64 *hi, uint64 *phdr_va, int *exec_stack)
 {
   struct proghdr ph;
   uint64 mapped = 0;
+  uint64 xs[NXSEG][2], ds[NXSEG][2];
+  int nx = 0, nd = 0, overflow = 0;
 
   *hi = 0;
   *phdr_va = 0;
+  *exec_stack = 1;
   for (int i = 0, off = elf->phoff; i < elf->phnum; i++, off += elf->phentsize) {
     if (readi(ip, 0, (uint64)&ph, off, sizeof(ph)) != sizeof(ph))
       return -1;
     if (ph.type == PT_PHDR)
       *phdr_va = base + ph.vaddr;
+    if (ph.type == PT_GNU_STACK)
+      *exec_stack = (ph.flags & ELF_PROG_FLAG_EXEC) != 0;
     if (ph.type != ELF_PROG_LOAD)
       continue;
     if (ph.memsz < ph.filesz || ph.vaddr + ph.memsz < ph.vaddr)
@@ -227,7 +241,29 @@ load_image(pml4e_t *pgdir, struct inode *ip, struct elfhdr *elf, uint64 base,
 
     if (end > *hi)
       *hi = end;
+
+    uint64 (*r)[2] = (ph.flags & ELF_PROG_FLAG_EXEC) ? &xs[nx] : &ds[nd];
+    if ((ph.flags & ELF_PROG_FLAG_EXEC) ? nx >= NXSEG : nd >= NXSEG) {
+      overflow = 1;
+    } else {
+      (*r)[0] = PGROUNDDOWN(base + ph.vaddr);
+      (*r)[1] = PGROUNDUP(end);
+      if (ph.flags & ELF_PROG_FLAG_EXEC) nx++; else nd++;
+    }
   }
+
+  // More segments than this counts is not an image anybody links; it keeps
+  // the old behaviour, executable throughout, rather than guess.
+  if (!overflow)
+    for (int i = 0; i < nd; i++)
+      for (uint64 a = ds[i][0]; a < ds[i][1]; a += PGSIZE) {
+        int code = 0;
+        for (int j = 0; j < nx; j++)
+          if (a >= xs[j][0] && a < xs[j][1])
+            code = 1;
+        if (!code)
+          vm_set_nx(pgdir, a, PGSIZE, 1);
+      }
   return 0;
 }
 
@@ -286,15 +322,12 @@ script_interp(char *path, char *line, char **argp)
   struct inode *ip;
   int err, n;
 
-  begin_op();
   if ((ip = nameifollow(0, path, &err)) == 0) {
-    end_op();
     return -err;
   }
   ilock(ip);
   n = readi(ip, 0, (uint64)line, 0, 256);
   iunlockput(ip);
-  end_op();
   if (n < 2 || line[0] != '#' || line[1] != '!')
     return 0;
 
@@ -401,9 +434,8 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   uint64 base = 0, phdr_va = 0, interp_end = 0, interp_entry = 0;
   char interp[128];
 
-  begin_op();
-  int in_op = 1;          // the error path closes the transaction only once
   int ret = -1;
+  int exec_stack = 1;              // PT_GNU_STACK; see load_image()
   // What the file's mode asks for, read while it is still locked: a program
   // with the set-user-id bit runs as its owner, set-group-id as its group.
   int  want_suid = 0, want_sgid = 0;
@@ -411,7 +443,6 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
 
   int err;
   if((ip = nameifollow(0, path, &err)) == 0){
-    end_op();
     // Must be ENOENT, not a bare -1: execvp() relies on this exact errno to
     // know it should try the next $PATH component rather than give up.
     return -err;
@@ -452,7 +483,7 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   base = elf.type == ET_DYN ? PIE_BASE : 0;
   if (find_interp(ip, &elf, interp, sizeof(interp)) < 0)
     goto bad;
-  if (load_image(pgdir, ip, &elf, base, &max_sz, &phdr_va) < 0)
+  if (load_image(pgdir, ip, &elf, base, &max_sz, &phdr_va, &exec_stack) < 0)
     goto bad;
   iunlockput(ip);
   ip = 0;
@@ -470,14 +501,13 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
     if (readi(ip, 0, (uint64)&ielf, 0, sizeof(ielf)) != sizeof(ielf) ||
         ielf.magic != ELF_MAGIC || ielf.type != ET_DYN)
       goto bad;
-    if (load_image(pgdir, ip, &ielf, INTERP_BASE, &interp_end, &ihdr) < 0)
+    int interp_xstack;              // the program's PT_GNU_STACK decides
+    if (load_image(pgdir, ip, &ielf, INTERP_BASE, &interp_end, &ihdr, &interp_xstack) < 0)
       goto bad;
     interp_entry = INTERP_BASE + ielf.entry;
     iunlockput(ip);
     ip = 0;
   }
-  end_op();
-  in_op = 0;
 
   // The stack: 63 pages plus a guard, as always, and on top of that room for
   // the arguments, the pointer table and AT_RANDOM.
@@ -488,6 +518,12 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   if((sz = allocuvm(pgdir, sz, sz + stackpages*PGSIZE)) == 0)
     goto bad;
   clearpteu(pgdir, (char*)(sz - stackpages*PGSIZE));
+  // Not code, unless the program said its stack is. A first-party program on
+  // the native ABI keeps an executable stack: its signal handlers return
+  // through a trampoline written there (deliver_signals()), where a musl
+  // program returns through its C library's restorer.
+  if (exec_stack == 0 && base + elf.entry >= LINUX_ABI_ENTRY_THRESHOLD)
+    vm_set_nx(pgdir, sz - stackpages*PGSIZE, stackpages*PGSIZE, 1);
 
   // From the top: the strings, then 16 random bytes, then the table that
   // points at them -- argc, argv, 0, envp, 0, the auxiliary vector -- with
@@ -617,7 +653,11 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   myproc()->pending_signals  = 0;
   myproc()->in_signal        = 0;
   myproc()->sigsusp_active   = 0;
+  myproc()->altstack_sp      = 0;     // the old image's memory
+  myproc()->altstack_size    = 0;
   myproc()->mm->mmap_next        = 0;
+  // mprotect()'s ranges described the old image's addresses.
+  myproc()->mm->nprot            = 0;
 
   // The interpreter is ordinary memory to everything after this: fork copies
   // it, exit frees it. mmap carries on above it.
@@ -627,6 +667,7 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
     myproc()->mm->vma[0].used    = 1;
     myproc()->mm->vma[0].no_free = 0;
     myproc()->mm->vma[0].shmid   = -1;
+    myproc()->mm->vma[0].never_write = 0;
     myproc()->mm->mmap_next      = INTERP_BASE + PGROUNDUP(interp_end);
   }
 
@@ -680,7 +721,5 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
     freevm(pgdir);
   if(ip)
     iunlockput(ip);
-  if(in_op)
-    end_op();
   return ret;
 }

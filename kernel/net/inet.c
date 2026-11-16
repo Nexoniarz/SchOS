@@ -117,6 +117,7 @@ struct inet_sock {
   int    peer_closed;        // FIN seen, or the connection died
   int    wr_shut;            // shutdown(SHUT_WR): our FIN is sent
   int    listening;
+  uint   rcvtimeo, sndtimeo;   // SO_RCVTIMEO, SO_SNDTIMEO in ticks; 0 = for ever
 
   // Connections lwIP has completed but nobody has accept()ed yet.
   struct inet_sock *acceptq[NBACKLOG];
@@ -183,6 +184,32 @@ net_wait(uint seen)
   while (netwait_seq == seen && !net_interrupted())
     sleep(&netwait_seq, &netwait_lock);
   release(&netwait_lock);
+}
+
+// net_wait(), giving up once `dl` (a deadline_after()) passes: 0 if something
+// moved or a signal came, -EAGAIN if the time ran out first.
+static int
+net_wait_until(uint seen, uint dl)
+{
+  acquire(&netwait_lock);
+  while (netwait_seq == seen && !net_interrupted()) {
+    if (deadline_passed(dl)) {
+      release(&netwait_lock);
+      return -EAGAIN;
+    }
+    sleep_until(&netwait_seq, &netwait_lock, dl);
+  }
+  release(&netwait_lock);
+  return 0;
+}
+
+// SO_RCVTIMEO and SO_SNDTIMEO, in ticks, from sockopt_set().
+void
+inet_set_timeouts(void *h, uint rcv, uint snd)
+{
+  struct inet_sock *is = h;
+  is->rcvtimeo = rcv;
+  is->sndtimeo = snd;
 }
 
 // Something a waiter might care about has happened. Called from the lwIP
@@ -760,6 +787,9 @@ inet_connect(void *h, uint32 addr, uint16 port)
     return -ECONNREFUSED;
   }
 
+  // Linux times connect() out on SO_SNDTIMEO, with EINPROGRESS: the attempt
+  // goes on, and poll() says when it is done.
+  uint dl = is->sndtimeo ? deadline_after(is->sndtimeo) : 0;
   for (;;) {
     lwip_sys_lock();
     int  done = is->connected, failed = is->conn_failed;
@@ -771,7 +801,8 @@ inet_connect(void *h, uint32 addr, uint16 port)
       return -ECONNREFUSED;
     if (net_interrupted())
       return -EINTR;
-    net_wait(seen);
+    if (net_wait_until(seen, dl) == -EAGAIN)
+      return -EINPROGRESS;
   }
 }
 
@@ -827,6 +858,7 @@ int
 inet_recvfrom(void *h, char *buf, int n, uint *addr, ushort *port)
 {
   struct inet_sock *is = h;
+  uint dl = is->rcvtimeo ? deadline_after(is->rcvtimeo) : 0;
 
   if (n <= 0)
     return 0;
@@ -870,7 +902,8 @@ inet_recvfrom(void *h, char *buf, int n, uint *addr, ushort *port)
       return 0;                       // end of file, not an error
     if (net_interrupted())
       return -EINTR;
-    net_wait(seen);
+    if (net_wait_until(seen, dl) == -EAGAIN)
+      return -EAGAIN;                 // SO_RCVTIMEO ran out
   }
 }
 
@@ -956,6 +989,7 @@ inet_sendto(void *h, char *buf, int n, uint addr, ushort port)
   }
 
   // TCP: the send buffer is finite, so a large write becomes several passes.
+  uint dl = is->sndtimeo ? deadline_after(is->sndtimeo) : 0;
   while (done < n) {
     uint seen;
 
@@ -995,7 +1029,9 @@ inet_sendto(void *h, char *buf, int n, uint addr, ushort port)
       // Woken by inet_sent_cb when an acknowledgement frees send buffer, or by
       // a failure. Without tcp_sent registered this would be a sleep with
       // nobody left to end it, which is why that callback exists.
-      net_wait(seen);
+      if (net_wait_until(seen, dl) == -EAGAIN)
+        return done > 0 ? done : -EAGAIN;   // SO_SNDTIMEO ran out
+
     }
   }
   return done;

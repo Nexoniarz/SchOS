@@ -1,10 +1,10 @@
-// POSIX / Linux-ABI compatibility syscalls.
-// These are stubs or thin wrappers that make musl and ksh happy
-// without implementing full semantics.
+// POSIX and Linux-ABI calls that belong nowhere else: uname and the host
+// name, resource limits, prctl, the kernel log, getrandom and the like.
 
 #include "core/types.h"
 #include "core/defs.h"
 #include "core/param.h"
+#include "core/spinlock.h"
 #include "arch/memlayout.h"
 #include "arch/mmu.h"
 #include "arch/traps.h"
@@ -116,7 +116,54 @@ sys_prlimit(void)
     return 0;
 }
 
-// uname: return fake but plausible kernel/host info
+// The machine's name, as sethostname and setdomainname leave it. uname used to
+// say "schos" whatever anyone asked, and `hostname foo` failed.
+static char hostname[65] = "schos";
+static char domainname[65] = "(none)";
+static struct spinlock utslock;
+static int utslock_ready;
+
+static int
+set_uts(char *dst)
+{
+    addr_t namep;
+    int len;
+    char buf[65];
+
+    argaddr(0, &namep);
+    argint(1, &len);
+    if (!capable())
+        return -EPERM;
+    if (len < 0 || len > 64)
+        return -EINVAL;
+    if (len > 0 && copy_from_user(buf, namep, (uint64)len) < 0)
+        return -EFAULT;
+    buf[len] = 0;
+    if (!utslock_ready) {
+        initlock(&utslock, "uts");
+        utslock_ready = 1;
+    }
+    acquire(&utslock);
+    memset(dst, 0, 65);
+    memmove(dst, buf, len);
+    release(&utslock);
+    return 0;
+}
+
+addr_t sys_sethostname(void)   { return set_uts(hostname); }
+addr_t sys_setdomainname(void) { return set_uts(domainname); }
+
+// uname(2).
+//
+// The release is a Linux one, with SchIFT's own version after it, because that
+// is what the programs reading it are asking: "which Linux interfaces may I
+// use". It was "0.1.0", which libusb refuses outright (it wants 2.6.32 or
+// newer) and which every version check reads as a kernel from before Linux 1.
+// FreeBSD's Linux layer answers the same way. 4.19 is the Linux whose headers
+// SchOS's own ports are built against (ports/linux-headers), so a program that
+// gates a feature on a version sees an old kernel and stays conservative;
+// anything newer it wants is found by asking for it, and gets ENOSYS.
+#define UTS_RELEASE "4.19.0-schift-" SCHIFT_VERSION
 addr_t
 sys_uname(void)
 {
@@ -134,11 +181,13 @@ sys_uname(void)
     if (!u) return -EFAULT;
     memset(u, 0, sizeof(*u));
     memmove(u->sysname,    "SchIFT",   7);
-    memmove(u->nodename,   "schos",    6);
-    memmove(u->release,    "0.1.0",    6);
-    memmove(u->version,    "#1",       3);
+    memmove(u->release,    UTS_RELEASE, sizeof(UTS_RELEASE));
+    memmove(u->version,    "#1 SMP",   7);
     memmove(u->machine,    "x86_64",   7);
-    memmove(u->domainname, "(none)",   7);
+    if (utslock_ready) acquire(&utslock);
+    memmove(u->nodename,   hostname,   65);
+    memmove(u->domainname, domainname, 65);
+    if (utslock_ready) release(&utslock);
     return 0;
 }
 

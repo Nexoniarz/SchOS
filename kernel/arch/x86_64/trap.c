@@ -101,6 +101,7 @@ trap(struct trapframe *tf)
       acquire(&tickslock);
       ticks++;
       wakeup(&ticks);
+      wake_deadlines();
       release(&tickslock);
     }
     // Charge the tick to whoever it interrupted. Every CPU does this, not just
@@ -198,6 +199,31 @@ trap(struct trapframe *tf)
                   tf, myproc()->tf, myproc()->kstack, (uint64)tf - (uint64)myproc()->kstack);
       }
       panic("trap");
+    }
+    // A fault the program has a handler for, and has not blocked: the handler
+    // runs, as on Linux. Every fault used to kill outright, so no SIGSEGV,
+    // SIGBUS, SIGFPE or SIGILL handler ever ran -- Go's nil-pointer panics,
+    // Rust's "stack overflow" message and a JIT's deliberate faults all need
+    // one. The handler gets the fault in its siginfo (deliver_signals), runs
+    // on the alternate stack if it asked for SA_ONSTACK, and returns through
+    // rt_sigreturn to the faulting instruction (syscall_trapret's iretq path).
+    // Inside a handler already, or blocked, or with no handler: the process
+    // dies as before.
+    {
+      struct proc *fp = myproc();
+      int fsig = trapsig(tf->trapno);
+      if (!fp->in_signal && fp->sighand->handler[fsig] > 1 &&
+          !(fp->signal_mask & (1ULL << fsig))) {
+        fp->fault_sig  = fsig;
+        fp->fault_addr = tf->trapno == T_PGFLT ? rcr2() : tf->rip;
+        fp->fault_err  = tf->err;
+        fp->pending_signals |= 1ULL << fsig;
+        deliver_signals(tf);
+        if (fp->in_signal)
+          break;                    // a handler is set up; return into it
+        fp->pending_signals &= ~(1ULL << fsig);
+        fp->fault_sig = 0;
+      }
     }
     cprintf("pid %d %s: trap %d err %d on cpu %d "
             "rip 0x%p addr 0x%p--kill proc\n",

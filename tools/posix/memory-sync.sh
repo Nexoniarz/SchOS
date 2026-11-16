@@ -63,8 +63,11 @@ esac
 # D-DEV-SchOS, which matches nothing.
 key=$(printf '%s' "$native_path" | tr '/\\:' '---')
 
+# CLAUDE_CONFIG_DIR moves Claude Code's whole directory (~/.claude-2 on the
+# NixOS laptop); without honouring it, import wrote to a memory nothing reads.
 home_dir=${HOME:-$USERPROFILE}
-host_mem="$home_dir/.claude/projects/$key/memory"
+config_dir=${CLAUDE_CONFIG_DIR:-$home_dir/.claude}
+host_mem="$config_dir/projects/$key/memory"
 
 count() { [ -d "$1" ] && find "$1" -name '*.md' 2>/dev/null | wc -l | tr -d ' ' || echo 0; }
 

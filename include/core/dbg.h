@@ -89,18 +89,6 @@ typedef void (*dbg_whose_fn)(struct sbuf *out, struct whose *w);
 // Publish a claimant. `name` is the column it prints under.
 void dbg_register_whose(const char *name, dbg_whose_fn fn);
 
-// Run one command line and render the answer. Returns the number of bytes
-// written into `out`.
-//
-// The protocol is lines of text -- see docs/architecture/debugging.md for why that and
-// not a typed binary format. Commands:
-//
-//   help            what this kernel can be asked
-//   all             every view, in registration order
-//   <name> [arg]    that view, optionally narrowed
-//   whose <addr>    every subsystem's claim on one page
-int dbg_command(const char *line, struct sbuf *out);
-
 // Every view, straight to the console. This is what sysrq 'g' runs, and it is
 // the level-0 path from the plan: no process, no filesystem, no client.
 void dbg_dump_all(void);

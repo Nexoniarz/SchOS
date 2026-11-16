@@ -415,9 +415,9 @@ point of having built it against our own:
   drivers the distinction between bug and intent is one we are in no position
   to make. This is the strongest argument for an IOMMU the project has
   produced.
-- **It relies on SchOS having no NX.** Every mapping is executable because
-  `EFER.NXE` is never set. If that is ever fixed — and it should be — `ldlsd`
-  needs a way to ask for executable memory, and `mmap` does not offer one.
+- **Module memory is mapped `PROT_EXEC`.** `ldlsd` relied on every mapping being
+  executable until NX was enforced (2026-11-16); its allocator for module sections
+  and stubs now asks for execute permission, and its data allocations do not.
 - **Nothing is ever freed.** A hosted driver's allocations last as long as the
   process, which is a leak in the strict sense and the right trade for a
   program that will be killed to restart it.

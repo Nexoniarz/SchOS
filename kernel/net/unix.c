@@ -374,14 +374,6 @@ sockclose(struct socket *s)
   poll_kick();                  // the peer's poll() sees the hangup now
 }
 
-void
-sockdup(struct socket *s)
-{
-  acquire(&stab.lock);
-  s->ref++;
-  release(&stab.lock);
-}
-
 // ---------------------------------------------------------------------------
 // Socket options
 //
@@ -431,6 +423,34 @@ sockopt_set(struct socket *s, int level, int name, int val)
   if (inet && h)
     r = inet_setopt(h, level, name, val);
   return r;
+}
+
+// SO_RCVTIMEO and SO_SNDTIMEO, already turned from a struct timeval into ticks
+// by setsockopt (sys_net.c) -- the one pair of options that is not an int,
+// which is why they are not in the switch above. They were refused, so a
+// server that set one to stop a silent client holding a connection open got
+// ENOPROTOOPT and no timeout.
+void
+sockopt_set_timeo(struct socket *s, int rcv, uint ticks)
+{
+  acquire(&stab.lock);
+  if (rcv) s->rcvtimeo = ticks;
+  else     s->sndtimeo = ticks;
+  int inet = (s->domain == AF_INET);
+  void *h  = s->inet;
+  uint r = s->rcvtimeo, w = s->sndtimeo;
+  release(&stab.lock);
+  if (inet && h)
+    inet_set_timeouts(h, r, w);
+}
+
+uint
+sockopt_get_timeo(struct socket *s, int rcv)
+{
+  acquire(&stab.lock);
+  uint t = rcv ? s->rcvtimeo : s->sndtimeo;
+  release(&stab.lock);
+  return t;
 }
 
 int
@@ -569,12 +589,17 @@ sockread_fds(struct socket *s, char *addr, int n, struct file **fout, int *nfout
   // A datagram socket has no end of stream: a reader whose peer has gone just
   // waits, as on Linux, instead of reading "zero bytes" for ever.
   acquire(&stab.lock);
+  uint dl = s->rcvtimeo ? deadline_after(s->rcvtimeo) : 0;
   while(s->nread == s->nwrite && !(s->peer_closed && s->type != SOCK_DGRAM)){
     if(myproc()->killed || s->state == SS_FREE){
       release(&stab.lock);
       return -EINTR;
     }
-    sleep(&s->nread, &stab.lock);
+    if(deadline_passed(dl)){
+      release(&stab.lock);
+      return -EAGAIN;                // SO_RCVTIMEO ran out
+    }
+    sleep_until(&s->nread, &stab.lock, dl);
   }
 
   // One message, whole or truncated; descriptors ride with the header.
@@ -749,6 +774,7 @@ sockwrite_fds(struct socket *s, char *addr, int n, struct file **f, int nf)
       release(&stab.lock);
       return -EMSGSIZE;
     }
+    uint dl = s->sndtimeo ? deadline_after(s->sndtimeo) : 0;
     for(;;){
       dst = s->peer;
       if(dst == 0){
@@ -762,8 +788,12 @@ sockwrite_fds(struct socket *s, char *addr, int n, struct file **f, int nf)
         release(&stab.lock);
         return -EINTR;
       }
+      if(deadline_passed(dl)){
+        release(&stab.lock);
+        return -EAGAIN;              // SO_SNDTIMEO ran out
+      }
       wakeup(&dst->nread);
-      sleep(&dst->nwrite, &stab.lock);
+      sleep_until(&dst->nwrite, &stab.lock, dl);
     }
     if(nf > 0){
       if(dst->nscm >= NSCM){
@@ -787,6 +817,7 @@ sockwrite_fds(struct socket *s, char *addr, int n, struct file **f, int nf)
     return n;
   }
 
+  uint wdl = s->sndtimeo ? deadline_after(s->sndtimeo) : 0;
   for(i = 0; i < n; i++){
     // Re-read every iteration: the peer can go away while we sleep below.
     dst = s->peer;
@@ -795,8 +826,12 @@ sockwrite_fds(struct socket *s, char *addr, int n, struct file **f, int nf)
         release(&stab.lock);
         return i > 0 ? i : -EINTR;
       }
+      if(deadline_passed(wdl)){
+        release(&stab.lock);
+        return i > 0 ? i : -EAGAIN;  // SO_SNDTIMEO: what went in, or nothing
+      }
       wakeup(&dst->nread);
-      sleep(&dst->nwrite, &stab.lock);
+      sleep_until(&dst->nwrite, &stab.lock, wdl);
       dst = s->peer;
     }
     if(dst == 0){
@@ -915,12 +950,6 @@ sockpair_type(struct socket **pa, struct socket **pb, int type)
   *pa = a;
   *pb = b;
   return 0;
-}
-
-int
-sockpair(struct socket **pa, struct socket **pb)
-{
-  return sockpair_type(pa, pb, SOCK_STREAM);
 }
 
 // bind(2) for AF_UNIX. The caller has already created the filesystem node and
@@ -1055,6 +1084,10 @@ sockaccept(struct socket *s)
       return 0;
     }
     c->inet = h;
+    // An accepted connection starts with its listener's timeouts, as on Linux.
+    c->rcvtimeo = s->rcvtimeo;
+    c->sndtimeo = s->sndtimeo;
+    inet_set_timeouts(h, c->rcvtimeo, c->sndtimeo);
     return c;
   }
 

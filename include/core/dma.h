@@ -70,4 +70,3 @@ uint64 dma_free_bytes(void);
 // difference between this and dma_free_bytes() is the difference between a
 // full arena and a fragmented one -- see the message in dma_alloc().
 uint64 dma_largest_bytes(void);
-uint64 dma_total_bytes(void);

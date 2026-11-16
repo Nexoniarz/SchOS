@@ -12,6 +12,7 @@
 #include "ldls/kldls.h"
 #include "core/irq.h"
 #include "arch/traps.h"
+#include "uapi/posix.h"        // PROT_*, for vm_protect_range()
 
 int mappages(pml4e_t *pgdir, void *va, addr_t size, addr_t pa, int perm);
 static pte_t * walkpgdir(pml4e_t *pml4, const void *va, int alloc);
@@ -704,6 +705,36 @@ walkpgdir(pml4e_t *pml4, const void *va, int alloc)
   return (pte_t*)&pgtab[PTX(va)];
 }
 
+// The PTE for *a if the page table holding it exists. Otherwise 0, with *a
+// moved on to the start of the next 2 MB, 1 GB or 512 GB that could have one.
+//
+// For walking a range of user address space page by page, which is mostly
+// reserved and not backed: musl, Mesa and WebKit reserve hundreds of megabytes
+// and touch a little. Asking walkpgdir() about every page of a 1 GB
+// reservation is 262144 walks that all find nothing, and that made every
+// mmap() pay for its whole length once mmap() began setting NX -- X took
+// visibly longer to start.
+static pte_t *
+walkpte_skip(pml4e_t *pml4, uint64 *a)
+{
+  pml4e_t e = pml4[PMX(*a)];
+  if (!(e & PTE_P)) {
+    *a = (*a | ((1ULL << 39) - 1)) + 1;
+    return 0;
+  }
+  pdpe_t f = ((pdpe_t *)P2V(PTE_ADDR(e)))[PDPX(*a)];
+  if (!(f & PTE_P)) {
+    *a = (*a | ((1ULL << 30) - 1)) + 1;
+    return 0;
+  }
+  pde_t g = ((pde_t *)P2V(PTE_ADDR(f)))[PDX(*a)];
+  if (!(g & PTE_P)) {
+    *a = (*a | ((1ULL << 21) - 1)) + 1;
+    return 0;
+  }
+  return &((pte_t *)P2V(PTE_ADDR(g)))[PTX(*a)];
+}
+
 // --- Pages another processor may still have in its TLB -----------------
 //
 // Threads put one address space on several processors at once, and there is
@@ -923,15 +954,18 @@ vm_unmap_range(pml4e_t *pgdir, uint64 va, uint64 length)
   uint64 a   = PGROUNDDOWN(va);
   uint64 end = PGROUNDUP(va + length);
   int any = 0;
-  for (; a < end; a += PGSIZE) {
-    pte_t *pte = walkpgdir(pgdir, (void*)a, 0);
-    if (pte && (*pte & PTE_P)) {
+  for (; a < end; ) {
+    pte_t *pte = walkpte_skip(pgdir, &a);
+    if (!pte)
+      continue;
+    if (*pte & PTE_P) {
       uint64 pa = PTE_ADDR(*pte);
       *pte = 0;
       invlpg((void*)a);
       user_page_free(pgdir, pa);
       any = 1;
     }
+    a += PGSIZE;
   }
   if (any)
     tlb_after_unmap(pgdir);
@@ -955,6 +989,116 @@ vm_unmap_norelease(pml4e_t *pgdir, uint64 va, uint64 length)
     pte_t *pte = walkpgdir(pgdir, (void*)a, 0);
     if (pte && (*pte & PTE_P)) {
       *pte = 0;
+      invlpg((void*)a);
+      any = 1;
+    }
+  }
+  if (any)
+    tlb_after_unmap(pgdir);
+}
+
+// --- NX -----------------------------------------------------------------------
+//
+// Every mapping used to be executable: EFER.NXE was never set, so a stack, a
+// heap and a buffer full of data a program had just read were all code as far
+// as the processor was concerned. nx_init() sets it on each CPU (mpmain(),
+// before the scheduler), when the processor has it -- CPUID 0x80000001 EDX
+// bit 20, which every x86-64 processor worth booting does.
+int nx_enabled;
+
+void
+nx_init(void)
+{
+  uint32 a, b, c, d;
+  cpuid_leaf(0x80000001, &a, &b, &c, &d);
+  if (!(d & (1u << 20)))
+    return;
+  wrmsr(MSR_EFER, rdmsr(MSR_EFER) | EFER_NXE);
+  nx_enabled = 1;
+}
+
+// Make the present pages of [va, va+len) non-executable (nx) or executable.
+void
+vm_set_nx(pml4e_t *pgdir, uint64 va, uint64 length, int nx)
+{
+  uint64 a, end = PGROUNDUP(va + length);
+  int any = 0;
+
+  if (!nx_enabled)
+    return;
+  for (a = PGROUNDDOWN(va); a < end; ) {
+    pte_t *pte = walkpte_skip(pgdir, &a);
+    if (!pte)
+      continue;
+    if (*pte & PTE_P) {
+      pte_t n = nx ? (*pte | PTE_NX) : (*pte & ~PTE_NX);
+      if (n != *pte) {
+        *pte = n;
+        invlpg((void*)a);
+        any = 1;
+      }
+    }
+    a += PGSIZE;
+  }
+  if (any)
+    tlb_after_unmap(pgdir);
+}
+
+// mappages() makes every page it maps user-accessible, and PTE_FLAGS() holds
+// the low twelve bits only. A page that mprotect() made PROT_NONE has PTE_U
+// taken away and a page that may not run has NX, and fork() must give the
+// child neither back: the guard below a thread stack would stop guarding, and
+// the child's stack would be code again.
+static void
+copy_keep_u(pml4e_t *dst, void *va, pte_t src)
+{
+  if (!(src & PTE_U) || (src & PTE_NX)) {
+    pte_t *p = walkpgdir(dst, va, 0);
+    if (p) {
+      if (!(src & PTE_U))
+        *p &= ~PTE_U;
+      if (src & PTE_NX)
+        *p |= PTE_NX;
+    }
+  }
+}
+
+// Change what user code may do with the present pages in [va, va+len), for
+// mprotect(): PROT_NONE takes PTE_U away (the page stays, so its contents
+// survive being opened up again), read-only takes PTE_W away, and read-write
+// gives both back; without PROT_EXEC the page gets NX. Pages not present are
+// vm_fault()'s business, which reads the same answer from mm->prot. Other
+// threads' TLBs are shot down as for an unmap, so a page made read-only is
+// read-only on every CPU when this returns.
+void
+vm_protect_range(pml4e_t *pgdir, uint64 va, uint64 length, int prot)
+{
+  uint64 a   = PGROUNDDOWN(va);
+  uint64 end = PGROUNDUP(va + length);
+  int any = 0;
+
+  for (; a < end; a += PGSIZE) {
+    pte_t *pte = walkpte_skip(pgdir, &a);
+    if (!pte) {
+      a -= PGSIZE;                    // already moved on; the loop adds a page
+      continue;
+    }
+    if (!(*pte & PTE_P))
+      continue;
+    pte_t n = *pte;
+    if (prot == PROT_NONE) {
+      n &= ~PTE_U;
+    } else {
+      n |= PTE_U;
+      if (prot & PROT_WRITE) n |= PTE_W;
+      else                   n &= ~PTE_W;
+    }
+    if (nx_enabled) {
+      if (prot & PROT_EXEC) n &= ~PTE_NX;
+      else                  n |= PTE_NX;
+    }
+    if (n != *pte) {
+      *pte = n;
       invlpg((void*)a);
       any = 1;
     }
@@ -987,6 +1131,7 @@ copy_vma_range(pml4e_t *dstpgdir, pml4e_t *srcpgdir, uint64 va, uint64 length, i
         continue;
       if (mappages(dstpgdir, (void*)a, PGSIZE, PTE_ADDR(*spte), PTE_FLAGS(*spte)) < 0)
         return -1;
+      copy_keep_u(dstpgdir, (void*)a, *spte);
       continue;
     }
     pte_t *spte = walkpgdir(srcpgdir, (void*)a, 0);
@@ -1000,6 +1145,7 @@ copy_vma_range(pml4e_t *dstpgdir, pml4e_t *srcpgdir, uint64 va, uint64 length, i
       kfree(mem);
       return -1;
     }
+    copy_keep_u(dstpgdir, (void*)a, *spte);
   }
   return 0;
 }
@@ -1220,6 +1366,7 @@ copyuvm(pml4e_t *pgdir, uint64 sz)
         kfree(mem);
         goto bad;
       }
+      copy_keep_u(d, (void*)i, *pte);
     }
   }
   return d;

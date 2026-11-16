@@ -329,6 +329,8 @@ usb_storage_flush(void)
 }
 
 // Read block 1 through the ordinary buffer cache and report what is there.
+// build/usbstick.img carries the text SCHOS-USB-TEST-BLOCK-1 at that block, so
+// the test can tell a real transfer from a buffer that was already zero.
 //
 // This is the only test that proves the whole path rather than a piece of it:
 // bread() -> bdevrw() -> usb_storage_rw() -> bulk-only transport -> SCSI
@@ -341,7 +343,8 @@ void
 usb_storage_dump(void)
 {
   struct buf *b;
-  struct superblock *sb;
+  char text[32];
+  int i;
   struct ums *u = legacy();
 
   if(u == 0){
@@ -353,9 +356,12 @@ usb_storage_dump(void)
           u->sector_size);
 
   b = bread(USBDISK_DEV, 1);
-  sb = (struct superblock*)b->data;
-  kinfo("usb-storage: block 1 magic %x size %d nblocks %d ninodes %d\n",
-          sb->magic, sb->size, sb->nblocks, sb->ninodes);
+  for (i = 0; i < (int)sizeof(text) - 1; i++) {
+    char c = b->data[i];
+    text[i] = (c >= 0x20 && c < 0x7f) ? c : '.';
+  }
+  text[i] = 0;
+  kinfo("usb-storage: block 1 reads \"%s\"\n", text);
   brelse(b);
 }
 

@@ -53,7 +53,7 @@ needs it. See the note at the end of this file.
 
 A host C compiler (`cc`) is also needed, for the tools that build the disk
 images. On Windows that must be **mingw-w64's gcc**, not clang: clang defaults
-to an MSVC target there, and `tools/mkfs.c` needs `<unistd.h>` and `<dirent.h>`,
+to an MSVC target there, and the host tools need `<unistd.h>` and `<dirent.h>`,
 which the Windows SDK does not have.
 
 ## Why clang rather than a cross-gcc

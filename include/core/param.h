@@ -1,5 +1,9 @@
 #pragma once
 
+// SchIFT's own version. uname -r reports it after a Linux release; see
+// sys_uname() in kernel/sys/sys_compat.c.
+#define SCHIFT_VERSION "0.1.0"
+
 // The timer interrupt rate the kernel is built around. Everything that turns
 // ticks into a duration divides by this. It used to be the literal 100 written
 // out at each site, which made it look like a fact about the hardware; it is
@@ -48,11 +52,9 @@
 #define ARG_MAX        (2 * 1024 * 1024)
 #define ARG_STRLEN_MAX (128 * 1024)
 #define MAXPATH       128 // max path 
-#define MAXOPBLOCKS   30  // max # of blocks any FS op writes
-#define LOGSIZE      (MAXOPBLOCKS*3)  // max data blocks in on-disk log
 // Disk block cache, in blocks. 256 * BSIZE = 1 MB.
 //
-// Was MAXOPBLOCKS*3 = 90 blocks, and at the old 1 KB BSIZE that is a 90 KB
+// Was 90 blocks (v1's log size, three times the most one operation wrote), and at the old 1 KB BSIZE that is a 90 KB
 // cache -- smaller than the toybox binary that every single command execs. So
 // nothing was ever still resident on the next command and each one paid the
 // full read again. 1 MB holds toybox with room to spare, which is what makes
@@ -62,7 +64,6 @@
 // this is memory the system always spends. 1 MB is affordable on a machine
 // with tens of megabytes; 8 MB would not be.
 #define NBUF         256
-#define FSSIZE       150000 // size of file system in blocks
 
 // Network interfaces the stack will attach. Two is already an ordinary machine
 // -- a laptop with Ethernet plus a virtual adapter -- and each one costs a

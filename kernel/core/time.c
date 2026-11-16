@@ -150,14 +150,63 @@ monotonic(uint64 *sec, uint64 *usec)
   if (usec) *usec = (rem * 1000000) / tsc_hz;
 }
 
+// How far settimeofday/clock_settime have moved the wall clock from the RTC's
+// reading at boot, in microseconds. One aligned 64-bit word: a reader sees the
+// old value or the new one, never half of each.
+static int64 wall_adj_us;
+
+static int64
+wall_us_unadjusted(void)
+{
+  uint64 s, us;
+  monotonic(&s, &us);
+  return (int64)(boot_epoch + s) * 1000000 + (int64)us;
+}
+
 // Seconds and microseconds since the epoch. One place, so gettimeofday,
 // clock_gettime and anything added later cannot disagree about what time it is.
 void
 wallclock(uint64 *sec, uint64 *usec)
 {
-  uint64 s, us;
+  int64 t = wall_us_unadjusted() + wall_adj_us;
 
-  monotonic(&s, &us);
-  if (sec)  *sec  = boot_epoch + s;
-  if (usec) *usec = us;
+  if (t < 0)
+    t = 0;
+  if (sec)  *sec  = (uint64)(t / 1000000);
+  if (usec) *usec = (uint64)(t % 1000000);
+}
+
+// Set the wall clock. Only the wall clock moves: monotonic time and everything
+// timed by it -- sleeps, timeouts, timerfds on CLOCK_MONOTONIC -- go on as if
+// nothing happened, which is the difference between the two clocks.
+void
+wallclock_set(uint64 sec, uint64 usec)
+{
+  wall_adj_us = (int64)sec * 1000000 + (int64)usec - wall_us_unadjusted();
+}
+
+// The clock a clockid names. The realtime ones are the wall clock; every other
+// clock Linux defines is some flavour of time since boot, and here they are all
+// the same one.
+//
+// clock_gettime used to treat everything but CLOCK_MONOTONIC as the wall clock,
+// so CLOCK_BOOTTIME, CLOCK_MONOTONIC_RAW and CLOCK_MONOTONIC_COARSE returned
+// the date -- and a timeout computed on one of them would jump when the clock
+// was set. CLOCK_PROCESS_CPUTIME_ID and CLOCK_THREAD_CPUTIME_ID should count
+// CPU time, which is not kept per process; time since boot at least never runs
+// backwards.
+int
+clock_is_realtime(int clkid)
+{
+  return clkid == 0 /* REALTIME */ || clkid == 5 /* REALTIME_COARSE */ ||
+         clkid == 8 /* REALTIME_ALARM */ || clkid == 11 /* TAI */;
+}
+
+void
+clock_read(int clkid, uint64 *sec, uint64 *usec)
+{
+  if (clock_is_realtime(clkid))
+    wallclock(sec, usec);
+  else
+    monotonic(sec, usec);
 }

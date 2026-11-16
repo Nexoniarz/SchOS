@@ -267,6 +267,19 @@ gen_pid_status(struct sb *s, const struct procinfo *pi)
   sbputs(s, "\nVmSize:\t"); sbputi(s, (int64)(pi->sz / 1024));
   sbputs(s, " kB\nThreads:\t"); sbputi(s, pi->nthreads); sbputc(s, '\n');
 
+  // The four signal masks, in Linux's 16-hex-digit form. ps and pgrep read
+  // them, and without them there was no way to see that a process had a
+  // signal blocked -- which is how a stuck mask in a shell went unnoticed.
+  static const char *const sn[4] = { "SigPnd:\t", "SigBlk:\t", "SigIgn:\t", "SigCgt:\t" };
+  uint64 sv[4] = { pi->sigpnd, pi->sigblk, pi->sigign, pi->sigcgt };
+  for (int k = 0; k < 4; k++) {
+    char hx[17];
+    for (int d = 0; d < 16; d++)
+      hx[d] = "0123456789abcdef"[(sv[k] >> (60 - 4 * d)) & 15];
+    hx[16] = 0;
+    sbputs(s, sn[k]); sbputs(s, hx); sbputc(s, '\n');
+  }
+
   // Where Linux keeps them, under the names Linux uses. The two are worth
   // telling apart: a process with a high voluntary count is waiting on
   // something, and one with a high involuntary count is being preempted --

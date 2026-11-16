@@ -72,7 +72,7 @@ KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/storage/usb_storage.o
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/hub/usb_hub.o
 
 KERN_FS   = $(addprefix $(BUILD)/kernel/fs/, \
-              exec.o file.o fs.o log.o pipe.o procfs.o devfs.o sysfs.o lock.o)
+              exec.o file.o inode.o pipe.o procfs.o devfs.o sysfs.o lock.o)
 
 # SchFS. Every one of these is the very same source the host tools compile, so
 # the kernel and mkschfs cannot disagree about the on-disk format: there is one
@@ -161,7 +161,7 @@ KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest xready locktest su passwd
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest xready locktest su passwd abitest
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -401,7 +401,7 @@ HOSTCC ?= cc
 
 ifdef WINHOST
   # mingw-w64's gcc, not clang: clang defaults to an MSVC target here, and
-  # tools/mkfs.c includes <unistd.h> and <dirent.h>, which the Windows SDK
+  # the host tools include <unistd.h> and <dirent.h>, which the Windows SDK
   # does not have.
   HOSTCC   = gcc
   # mingw-w64's gcc warns about things glibc's does not (notably %lld/%zu in
@@ -409,7 +409,7 @@ ifdef WINHOST
   # say nothing about the image, so they must not stop it.
   HOSTWARN = -Wall
   # MinGW gcc appends .exe when the -o name has no extension, so a rule whose
-  # target lacks it is never considered built -- mkfs was recompiled on every
+  # target lacks it is never considered built -- a tool was recompiled on every
   # single invocation of make, forever, because of this.
   EXE      = .exe
   # `python3` is not on PATH from the python.org installer; `python` is.
@@ -423,7 +423,6 @@ endif
 # Host tools are generated output and live under build/, per docs/layout.md.
 # $(EXE) matters: MinGW appends it, and a rule whose target lacks it never
 # looks satisfied.
-MKFS       = $(BUILD)/tools/mkfs$(EXE)
 MKSCHFS    = $(BUILD)/tools/mkschfs$(EXE)
 MKSCFF     = $(BUILD)/tools/mkscff$(EXE)
 SCHFS_TEST = $(BUILD)/tools/schfs_test$(EXE)
@@ -1159,6 +1158,62 @@ DYNLD    = -Wl,-dynamic-linker,/lib/ld-musl-x86_64.so.1 -Wl,-rpath,/lib
 $(MUSLPREFIX)/lib/libc.so:
 	$(MAKE) -C ports musl CC=gcc
 
+# -----------------------------------------------------------------------
+# Finch programs: cmd/<name>/main.fch -> sysroot/bin/<name>
+#
+# Finch is the author's own language (docs/architecture/finch.md). A program
+# in it is an ordinary static musl program: the compiler emits LLVM IR, clang
+# compiles it with Finch's runtime, and the link is against the same musl the
+# C programs above use -- so nothing on SchOS knows or cares which language a
+# program was written in.
+#
+# To move a program to Finch: write cmd/foo/main.fch, delete cmd/foo/main.c,
+# and add "foo" to FINCH_CMDS (it stays in CMDS). Other .fch files in
+# cmd/foo/ are its modules and are dependencies too.
+#
+# The compiler is not vendored. FINCH_SRC is a checkout of the Finch
+# repository; `make finch` bootstraps it there from its committed seed (three
+# stages, the last two checked byte-identical). Set FINCH to use a finch that
+# is already built somewhere else.
+#
+# FINCH_TARGET is musl, not glibc: `--target linux` would link the host's
+# libc and the program would not start on SchOS. -nostdlibinc rather than
+# -nostdinc keeps clang's own headers (cpuid.h, stdarg.h) and drops the
+# host's, so Finch's C importer reads musl's <netinet/in.h>, not glibc's.
+# -----------------------------------------------------------------------
+FINCH_CMDS   = httpd
+FINCH_SRC   ?= $(abspath ../Projects/Finch_IDE/Finch-main)
+FINCH       ?= $(FINCH_SRC)/build/finch
+FINCH_TARGET = x86_64-unknown-linux-musl
+FINCH_CC     = clang --target=$(FINCH_TARGET) -fuse-ld=lld --sysroot=$(MUSLPREFIX) \
+               -nostdlibinc -isystem $(MUSLPREFIX)/include -static
+
+$(FINCH):
+	@test -x $(FINCH_SRC)/bootstrap/build.sh || { \
+	  echo "finch: no Finch source in $(FINCH_SRC)." >&2; \
+	  echo "       Clone https://github.com/Nexoniarz/Finch there, or run" >&2; \
+	  echo "       make FINCH_SRC=/path/to/Finch (or FINCH=/path/to/finch)." >&2; \
+	  exit 1; }
+	cd $(FINCH_SRC) && bootstrap/build.sh
+
+finch: $(FINCH)
+	@$(FINCH) version
+
+.SECONDEXPANSION:
+$(addprefix $(BUILD)/cmd/, $(FINCH_CMDS)): $(BUILD)/cmd/%: $$(wildcard cmd/$$*/*.fch) $(FINCH) $(MUSLPREFIX)/lib/libc.so
+	@mkdir -p $(BUILD)/cmd
+	FINCH_CC='$(FINCH_CC)' FINCH_COLOR=never $(FINCH) build cmd/$*/main.fch -o $@ --target $(FINCH_TARGET)
+	$(OBJCOPY) -S $@
+
+# Each Finch program's  test "..." { }  blocks, run on the build machine. They
+# test the logic (httpd's path check, for one), not the system calls, so they
+# build for the host rather than for SchOS.
+finch-test: $(FINCH)
+	@for p in $(FINCH_CMDS); do \
+	  echo "==> cmd/$$p"; \
+	  FINCH_COLOR=never $(FINCH) test cmd/$$p/main.fch || exit 1; \
+	done
+
 # <linux/*.h>, for programs that spell ioctls the way Linux does. See
 # ports/linux-headers/Makefile.
 LINUXHDR = $(MUSLPREFIX)/include/linux/input.h
@@ -1217,6 +1272,16 @@ $(BUILD)/cmd/evtest: cmd/evtest/main.c $(MUSLPREFIX)/lib/libc.so
 	$(DYNCC) -fno-pic -c $< -o $(BUILD)/cmd/evtest.o
 	$(DYNCC) -no-pie -nostdlib $(DYNLD) -o $@ \
 	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $(BUILD)/cmd/evtest.o \
+	    -L$(MUSLPREFIX)/lib -lc $(PORTEND)
+
+# abitest: Linux system calls checked through musl as a program reaches them --
+# preadv/pwritev, fallocate, shmctl, clock_settime, uname. Musl and dynamic,
+# like evtest.
+$(BUILD)/cmd/abitest: cmd/abitest/main.c $(MUSLPREFIX)/lib/libc.so
+	@mkdir -p $(BUILD)/cmd
+	$(DYNCC) -fno-pic -c $< -o $(BUILD)/cmd/abitest.o
+	$(DYNCC) -no-pie -nostdlib $(DYNLD) -o $@ \
+	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $(BUILD)/cmd/abitest.o \
 	    -L$(MUSLPREFIX)/lib -lc $(PORTEND)
 
 $(SYSROOT)/lib/libdynhello.so: $(BUILD)/cmd/libdynhello.so
@@ -1482,10 +1547,6 @@ ldls-unstage:
 ldls-check: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES) $(LDLS_REFMOD)
 	$(PYTHON) tools/python/ldls_check.py $(LDLS_INSPECT) $(LDLS_REFMOD) $(LDLS_RUN)
 
-$(MKFS): tools/mkfs.c include/fs/fs.h include/uapi/stat.h include/core/param.h
-	@mkdir -p $(BUILD)/tools
-	$(HOSTCC) $(HOSTWARN) -I. -iquote ./include -o $(MKFS) tools/mkfs.c
-
 # Stage everything a running system needs into sysroot/, then image it.
 #
 # ports/ is built via its own Makefile rather than per-port from here, because
@@ -1595,58 +1656,24 @@ $(BUILD)/sysroot.stamp: sysroot-install
 # block 1 off it, which is the only check that separates "a device answered
 # INQUIRY" from "the driver can actually transfer data".
 #
-# Its own image, not the root volume and not build/fs.img:
-#   - attaching the root volume twice (once as hdb, once over USB) broke the
-#     xHCI interrupt check as well as the storage ones;
-#   - build/fs.img is no longer built by anything, since SchFS became the root,
-#     so pointing at it meant QEMU refused to start at all;
-#   - at FSSIZE blocks it would now be ~600 MB, because BSIZE went from 1024 to
-#     4096. The size is load-bearing: tools/windows/bootcheck.ps1 asserts on
-#     READ CAPACITY returning 32768 sectors of 512 bytes, which is this.
+# 16 MB of zeros with a line of text at block 1 -- no filesystem. What is in it
+# was never the point, and it used to be a v1 image made by tools/mkfs, which
+# went with v1. The size is load-bearing: tools/windows/bootcheck.ps1 asserts
+# on READ CAPACITY returning 32768 sectors of 512 bytes. The text is what
+# usb_storage_dump() prints, and a block of zeros could not show that a
+# transfer happened.
 #
-#     The exclusions matter more than they look, because the size above cannot
-#     move to accommodate content. This image exists to prove the USB driver
-#     can read a block and for no other reason, so what is in it is irrelevant
-#     and only its total size is not.
-#
-#     --exclude bin: mkfs writes each hard link as its own copy, so once
-#       toybox's applets became links to one binary the /bin tree expanded to
-#       more than 60 MB on the way in -- hundreds of copies of something
-#       nothing here will ever execute.
-#     --exclude lib: `make ldls-stage` puts a kernel module and its BTF here,
-#       and a vmlinux BTF is 5 MB on its own. That filled this image and broke
-#       `make` for anyone who had staged a module -- a build failure a long way
-#       from its cause. It also kept somebody else's GPL module out of a test
-#       artifact, which RAMDISK_EXCLUDE does for the ramdisk and nothing was
-#       doing for this.
-#     --exclude usr: 7 MB of fonts, for a test that reads one block.
+# Its own image, not the root volume: attaching the root volume twice (once
+# as hdb, once over USB) broke the xHCI interrupt check as well as the storage
+# ones.
 USBSTICK = $(BUILD)/usbstick.img
-$(USBSTICK): $(MKFS) $(BUILD)/sysroot.stamp
+$(USBSTICK):
 	@mkdir -p $(BUILD)
 	@rm -f $@
-	$(MKFS) $@ --size 4096 --exclude bin --exclude lib --exclude usr \
-	    --sysroot $(SYSROOT)
+	dd if=/dev/zero of=$@ bs=4096 count=4096 2>/dev/null
+	printf 'SCHOS-USB-TEST-BLOCK-1' | dd of=$@ bs=4096 seek=1 conv=notrunc 2>/dev/null
 
 usbstick: $(USBSTICK)
-
-$(BUILD)/fs.img: $(MKFS) $(BUILD)/sysroot.stamp
-	@mkdir -p $(BUILD)
-	@echo "Creating SchOS File System Image..."
-	@# A running QEMU holds this file open, and on Windows that makes rm fail
-	@# with "Device or resource busy" -- which stops the build *after* the
-	@# kernel has already relinked, leaving the staged ESP holding a kernel
-	@# from the previous build. The next test run then boots that one and the
-	@# change appears to have done nothing, which has cost several debugging
-	@# cycles. Say so plainly.
-	@rm -f $@ || { \
-	  echo ""; \
-	  echo "  $@ is in use -- a QEMU is still holding it."; \
-	  echo "  Close it, or: pwsh -Command \"Get-Process qemu-system-x86_64 |"; \
-	  echo "                 Where-Object { -not \$$_.MainWindowTitle } | Stop-Process -Force\""; \
-	  echo ""; \
-	  exit 1; \
-	}
-	$(MKFS) $@ --sysroot $(SYSROOT)
 
 # -----------------------------------------------------------------------
 # QEMU
@@ -1863,7 +1890,7 @@ qrtest: $(QRTEST)
 qrcheck: $(QRTEST)
 	$(PYTHON) tools/python/qrcheck.py
 
-.PHONY: disk all kernel ramroot cmd ports projects sysroot-install qemu qemu-console qemu-kvm \
+.PHONY: disk all kernel ramroot cmd ports projects finch finch-test sysroot-install qemu qemu-console qemu-kvm \
         schfs-test schfs-objtest schfs-image-test schfs-check kmem-test mkschfs \
         schfs-fsck crashshot qemu-schfs iso qemu-iso clean distclean \
         logo nvfont qrtest qrcheck crashqr usb-ids pci-ids hwdata ovmf esp uefi

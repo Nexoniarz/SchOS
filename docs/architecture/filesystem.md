@@ -39,7 +39,21 @@ struct fs_ops {
 
 The implementations: `schfs_ops` (`kernel/fs/schfs/vfs.c`), `fat_ops`
 (`kernel/fs/fat/fat.c`, see [fat.md](fat.md)), `procfs_ops`
-(`kernel/fs/procfs.c`) and `devfs_ops` (`kernel/fs/devfs.c`).
+(`kernel/fs/procfs.c`), `devfs_ops` (`kernel/fs/devfs.c`) and `sysfs_ops`
+(`kernel/fs/sysfs.c`). The VFS itself (the inode cache, `ops_for()`,
+permissions, path lookup and the mount table) is `kernel/fs/inode.c`.
+
+**A device nobody serves is a panic.** `ops_for()` used to fall back to v1, the
+filesystem SchOS started with; v1 could no longer be mounted, and it was deleted
+on 2026-11-16 with its redo log (`log.c`, whose `begin_op()`/`end_op()` had been
+no-ops since SchFS became the root) and `tools/mkfs`. An inode on an unknown
+device now stops the kernel with `ops_for: no filesystem on this device` instead
+of being read as somebody else's format.
+
+**A directory's `.` and `..` belong to its filesystem.** The create path used to
+write v1-style entries into every new directory's data, which SchFS stored and
+never read, and which FAT and devfs had to swallow. It no longer does, and a
+directory read as a file is `EISDIR` everywhere.
 
 **Creation can fail, and is undone when it does.** `ialloc` and `dirlink` used
 to panic on failure, because on v1 and SchFS they cannot fail for a reason the

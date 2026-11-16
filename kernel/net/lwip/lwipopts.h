@@ -34,6 +34,14 @@
 #define MEMP_NUM_PBUF               32
 #define MEMP_NUM_UDP_PCB            8
 #define MEMP_NUM_TCP_PCB            16
+
+// SO_REUSEADDR does nothing in lwIP unless this is on, and it was not: the
+// option was accepted and pushed into the pcb (inet_setopt) and then ignored,
+// so a server restarted on its port could not bind it while the last run's
+// connections sat in TIME_WAIT -- two minutes, at lwIP's MSL. Linux lets
+// SO_REUSEADDR bind over TIME_WAIT, which is what every server that sets it is
+// asking for. Found by running abitest twice.
+#define SO_REUSE                    1
 #define MEMP_NUM_TCP_PCB_LISTEN     8
 #define MEMP_NUM_TCP_SEG            256   // a window held out of order
 #define MEMP_NUM_ARP_QUEUE          16

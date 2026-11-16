@@ -136,9 +136,7 @@ fileclose(struct file *f)
        ff.ip->major < NDEV && devsw[ff.ip->major].close)
       devsw[ff.ip->major].close(ff.ip);
 
-    begin_op();
     iput(ff.ip);
-    end_op();
   }
 }
 
@@ -367,13 +365,11 @@ filewrite(struct file *f, char *addr, int n)
       if(max && (uint)n1 > max)
         n1 = (int)max;
 
-      begin_op();
       ilock(f->ip);
       if ((r = writei(f->ip, 1, (uint64)(addr + i), f->off, n1)) > 0)
         f->off += r;
 
       iunlock(f->ip);
-      end_op();
 
       if(r < 0)
         break;

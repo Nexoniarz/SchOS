@@ -1321,13 +1321,9 @@ fat_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
   struct fvol *v = vol_of(ip->dev);
 
   if (ip->type == T_DIR) {
-    // build_dir_tree() reads a new directory's first two entries in the v1
-    // layout before overwriting them. FAT writes its own "." and ".." in
-    // dirlink, so there is nothing to show it.
-    if (user_dst)
-      return -EISDIR;
-    memset((void *)dst, 0, n);
-    return n;
+    // FAT writes its own "." and ".." in dirlink; a directory's contents are
+    // read through getdents, never as a file.
+    return -EISDIR;
   }
   if (!v)
     return -EIO;
@@ -1389,7 +1385,7 @@ fat_write(struct inode *ip, int user_src, uint64 src, uint64 off, uint n)
   struct fvol *v = vol_of(ip->dev);
 
   if (ip->type == T_DIR)
-    return n;                     // build_dir_tree(); see fat_read
+    return -EISDIR;
   if (!v)
     return -EIO;
   if (v->ro)

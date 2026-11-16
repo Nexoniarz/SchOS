@@ -17,6 +17,18 @@
 // which is worth it to stop a shell dying on a machine that has 1000 MB spare.
 #define NVMA 256
 
+// Protected ranges per address space: one per thread stack's guard page, a few
+// per shared library (code, read-only data, RELRO), and a JIT's reservation
+// broken up by the pieces it opens. Kept in up to NPROTPG pages taken as they
+// are needed, 170 ranges a page, so a process that loads nothing spends
+// nothing (sys_mem.c). When they are full, opening a range up still works --
+// the protection around it is dropped instead -- and closing one down is
+// refused with ENOMEM, which is what Linux says when a process has too many
+// mappings.
+#define NPROTPG 8
+
+struct prot_range { uint64 addr, len; int prot; };
+
 struct vma {
   uint64 addr;
   uint64 length;
@@ -29,6 +41,10 @@ struct vma {
   // of bug that shows up somewhere else entirely, hours later.
   int no_free;
   int shmid;                     // shared segment this came from, or -1
+  // Mapped without write access, and mprotect() may not add it: a private
+  // mapping of a memfd is the segment's own pages, so a writable one would
+  // write into every other process's copy. Linux's answer is EACCES.
+  int never_write;
 };
 
 // --- What threads share ---------------------------------------------------
@@ -49,6 +65,12 @@ struct mm {
   pml4e_t *pgdir;
   struct vma vma[NVMA];        // VMA tracking for mmap
   struct mapname *names;       // which file each span came from; mapname.c
+  // What mprotect() and mmap's prot have made of the address space, for the
+  // ranges that are not read-write: PROT_NONE or read-only. Read-write is the
+  // default and is not recorded. vm_fault() consults this for a page that is
+  // not there yet; a page that is there carries it in its PTE. See sys_mem.c.
+  struct prot_range *protpg[NPROTPG];
+  int nprot;
 };
 
 // The descriptor table, and FD_CLOEXEC beside it.
@@ -207,6 +229,9 @@ struct procinfo {
   int    nice;              // scheduling priority, -20..19
   uint64 vruntime;          // weighted CPU nanoseconds, for `top` and debugging
   uint64 nvcsw, nivcsw;     // voluntary / involuntary context switches
+  // Signals: pending, blocked, ignored, caught -- /proc/<pid>/status's
+  // SigPnd, SigBlk, SigIgn and SigCgt, bit (n-1) for signal n as Linux has it.
+  uint64 sigpnd, sigblk, sigign, sigcgt;
   char   name[16];
   char   exe[64];           // full path, for /proc/<pid>/exe
   int    kthread;           // a kernel thread, not a program
@@ -229,7 +254,7 @@ struct proc {
   struct context *context;     //                                     [+0x38]
   void *chan;                  //                                     [+0x40]
   int killed;                  //                                     [+0x48]
-  int _pad;                    //                                     [+0x4c]
+  uint wake_at;                // sleep_until()'s deadline, in ticks; was _pad [+0x4c]
   struct files *files;         // Open files, shared by threads       [+0x50]
   struct inode *cwd;           //                                     follows
   char name[16];               //
@@ -294,6 +319,13 @@ struct proc {
   // for the duration of the wait -- POSIX). sigsusp_active is set while a
   // restore is owed; sys_rt_sigreturn() performs it.
   uint64 sigsusp_oldmask;
+  // sigaltstack(): where a handler installed with SA_ONSTACK runs. A thread's
+  // own; inherited across fork, cleared by exec. altstack_size 0 is disabled.
+  uint64 altstack_sp, altstack_size;
+  // The CPU fault being turned into a signal, for the handler's siginfo:
+  // which signal, the address (cr2 for a page fault) and the error code.
+  int fault_sig;
+  uint64 fault_addr, fault_err;
   int sigsusp_active;
 
   struct mm *mm;               // address space, shared by threads

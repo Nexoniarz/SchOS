@@ -966,27 +966,6 @@ schfs_kmounted(void)
   return kmnt[0].mounted;
 }
 
-// Resolve a path within one volume. Returns the object id, or 0.
-uint64_t
-schfs_klookup(uint dev, const char *path)
-{
-  if (!mounted_for(dev))
-    return 0;
-  klock(dev);
-  struct schfs_cursor c;
-  fsstat.descents++;
-  schfs_cursor_init(&c, &vol_for(dev)->tree, curblk_for(dev));
-  uint64_t r = schfs_path_lookup(vol_for(dev), &c, path);
-  kunlock(dev);
-  return r;
-}
-
-struct schfs_vol *
-schfs_kvol(uint dev)
-{
-  return mounted_for(dev) ? vol_for(dev) : 0;
-}
-
 /* ------------------------------------------------------------------ */
 /* Write side                                                          */
 /*                                                                     */
@@ -1000,21 +979,6 @@ schfs_kvol(uint dev)
 /* name the single volume directly, which is why sys_mount had nothing  */
 /* it could do with its source argument.                                */
 /* ------------------------------------------------------------------ */
-
-int
-schfs_kcreate(uint dev, uint64_t dir, const char *name, unsigned namelen,
-              uint16_t type, uint32_t mode, uint16_t major, uint16_t minor,
-              uint64_t *out)
-{
-  if (!writable_for(dev))
-    return -1;
-  ktx_begin(dev);
-  if (klow(dev))
-    return ktx_end(dev, 0, -3);
-  int r = schfs_create(vol_for(dev), dir, name, namelen, type, mode, major,
-                       minor, know(), out);
-  return ktx_end(dev, 1, r);
-}
 
 long
 schfs_kwrite(uint dev, uint64_t ino, uint64_t off, const void *buf, unsigned n)
@@ -1049,31 +1013,6 @@ schfs_kunlink(uint dev, uint64_t dir, const char *name, unsigned namelen)
     return -1;
   ktx_begin(dev);
   int r = schfs_unlink(vol_for(dev), dir, name, namelen);
-  return ktx_end(dev, 1, r);
-}
-
-int
-schfs_klink(uint dev, uint64_t dir, const char *name, unsigned namelen,
-            uint64_t ino)
-{
-  if (!writable_for(dev))
-    return -1;
-  ktx_begin(dev);
-  if (klow(dev))
-    return ktx_end(dev, 0, -3);
-  int r = schfs_link(vol_for(dev), dir, name, namelen, ino);
-  return ktx_end(dev, 1, r);
-}
-
-int
-schfs_krename(uint dev, uint64_t olddir, const char *oldname, unsigned oldlen,
-              uint64_t newdir, const char *newname, unsigned newlen)
-{
-  if (!writable_for(dev))
-    return -1;
-  ktx_begin(dev);
-  int r = schfs_rename(vol_for(dev), olddir, oldname, oldlen,
-                       newdir, newname, newlen);
   return ktx_end(dev, 1, r);
 }
 

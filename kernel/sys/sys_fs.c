@@ -396,10 +396,12 @@ createat_x(int dirfd, char *path, short type, short major, short minor,
         ip->mode = (uint)(mode >= 0 ? mode : type == T_DIR ? 0777 : 0666)
                    & 07777 & ~myproc()->umask;
     iupdate(ip);
+    // A directory's "." and ".." are the filesystem's business: SchFS and FAT
+    // answer them from their own structures. (This used to write v1 directory
+    // entries into the new directory's data, which SchFS stored and nothing read.)
     if (type == T_DIR) {
         dp->nlink++;
         iupdate(dp);
-        build_dir_tree(ip, dp->inum);
     }
     int r;
     if ((r = dirlink(dp, name, ip->inum)) < 0) {
@@ -423,16 +425,14 @@ path_identity(char *path, int follow, int onlydir, uint *dev, uint64 *inum)
     struct inode *ip;
     int err = ENOENT, r = 0;
 
-    begin_op();
     ip = follow ? at_nameif(AT_FDCWD, path, &err) : at_namei(AT_FDCWD, path);
-    if (!ip) { end_op(); return -err; }
+    if (!ip) { return -err; }
     ilock(ip);
     if (onlydir && ip->type != T_DIR)
         r = -ENOTDIR;
     *dev = ip->dev;
     *inum = ip->inum;
     iunlockput(ip);
-    end_op();
     return r;
 }
 
@@ -571,7 +571,12 @@ addr_t sys_read(void)
     struct file *f;
     int n;
     char *p;
-    if (argfd(0, 0, &f) < 0 || argint(2, &n) < 0 || argptr(1, &p, n) < 0) return -1;
+    // The errnos POSIX names. These were a bare -1, which musl reports as
+    // EPERM: a read into memory the process may not touch said "operation not
+    // permitted" instead of "bad address".
+    if (argfd(0, 0, &f) < 0) return -EBADF;
+    if (argint(2, &n) < 0 || n < 0) return -EINVAL;
+    if (argptr(1, &p, n) < 0) return -EFAULT;
     return fileread(f, p, n);
 }
 
@@ -755,18 +760,17 @@ addr_t sys_open(void)
     struct file *f;
     struct inode *ip;
     if (argstr(0, &path) < 0 || argint(1, &omode) < 0) return -EFAULT;
-    begin_op();
     if (omode & O_CREATE) {
         // O_EXCL means "create it or fail", so the file existing is the error.
         if (omode & O_EXCL) {
             struct inode *ex = namei(path);
-            if (ex) { iput(ex); end_op(); return -EEXIST; }
+            if (ex) { iput(ex); return -EEXIST; }
         }
         int cerr = 0;
         if ((ip = open_existing(AT_FDCWD, path, omode)) != 0) {
             ilock(ip);
-            if (ip->type == T_DIR) { iunlockput(ip); end_op(); return -EISDIR; }
-            if ((cerr = open_perm(ip, omode)) < 0) { iunlockput(ip); end_op(); return cerr; }
+            if (ip->type == T_DIR) { iunlockput(ip); return -EISDIR; }
+            if ((cerr = open_perm(ip, omode)) < 0) { iunlockput(ip); return cerr; }
         } else
             ip = createat_x(AT_FDCWD, path,
                             (omode & O_EXTENT) ? T_EXTENT : T_FILE, 0, 0, &cerr,
@@ -775,32 +779,32 @@ addr_t sys_open(void)
         // A shell prints the same sentence for every create failure, so
         // returning ENOENT here made writing to a snapshot look like a missing
         // directory.
-        if (!ip) { end_op(); return cerr ? -cerr : -ENOENT; }
+        if (!ip) { return cerr ? -cerr : -ENOENT; }
         if ((omode & O_TRUNC) && (ip->type == T_FILE || ip->type == T_EXTENT))
             itrunc(ip);
     } else {
         int err;
-        if (!(ip = open_lookup(AT_FDCWD, path, omode, &err))) { end_op(); return -err; }
+        if (!(ip = open_lookup(AT_FDCWD, path, omode, &err))) { return -err; }
         ilock(ip);
-        if ((err = open_perm(ip, omode)) < 0) { iunlockput(ip); end_op(); return err; }
+        if ((err = open_perm(ip, omode)) < 0) { iunlockput(ip); return err; }
         // Directories may only be opened for reading, but callers (e.g.
         // opendir()) legitimately OR in flags like O_DIRECTORY/O_CLOEXEC/
         // O_NONBLOCK alongside O_RDONLY — only the access-mode bits matter.
-        if (ip->type == T_DIR && (omode & O_ACCMODE) != O_RDONLY) { iunlockput(ip); end_op(); return -EISDIR; }
+        if (ip->type == T_DIR && (omode & O_ACCMODE) != O_RDONLY) { iunlockput(ip); return -EISDIR; }
         if ((omode & O_TRUNC) && ip->type == T_FILE) itrunc(ip);
     }
     // /dev/ptmx: every open is a new pseudo-terminal, and the file holds its
     // master rather than the ptmx node. See kernel/dev/pty.c.
     if (ip->type == T_DEV && ip->major == PTMX_MAJOR) {
         struct inode *m = ptmx_open(ip);
-        if (!m) { iunlockput(ip); end_op(); return -ENOSPC; }
+        if (!m) { iunlockput(ip); return -ENOSPC; }
         ip = m;
     }
     if (!(f = filealloc()) || (fd = fdalloc(f)) < 0) {
         if (f) fileclose(f);
-        iunlockput(ip); end_op(); return -EMFILE;
+        iunlockput(ip); return -EMFILE;
     }
-    iunlock(ip); end_op();
+    iunlock(ip);
     f->type = FD_INODE; f->ip = ip;
     file_setpath(f, AT_FDCWD, path);
     f->off = (omode & O_APPEND) ? ip->size : 0;
@@ -824,32 +828,30 @@ addr_t sys_openat(void)
     struct inode *ip;
     argint(0, &dirfd); // AT_FDCWD = -100, or a real fd to resolve `path` from
     if (argstr(1, &path) < 0 || argint(2, &omode) < 0) return -EFAULT;
-    begin_op();
     if (omode & O_CREATE) {
         // O_EXCL means "create it or fail", so the file existing is the error.
         if (omode & O_EXCL) {
             struct inode *ex = at_namei(dirfd, path);
-            if (ex) { iput(ex); end_op(); return -EEXIST; }
+            if (ex) { iput(ex); return -EEXIST; }
         }
         int cerr = 0;
         if ((ip = open_existing(dirfd, path, omode)) != 0) {
             ilock(ip);
-            if (ip->type == T_DIR) { iunlockput(ip); end_op(); return -EISDIR; }
-            if ((cerr = open_perm(ip, omode)) < 0) { iunlockput(ip); end_op(); return cerr; }
+            if (ip->type == T_DIR) { iunlockput(ip); return -EISDIR; }
+            if ((cerr = open_perm(ip, omode)) < 0) { iunlockput(ip); return cerr; }
         } else if (!(ip = createat_x(dirfd, path, T_FILE, 0, 0, &cerr,
                                          linux_arg_mode(3)))) {
-            end_op();
             return cerr ? -cerr : -ENOENT;
         }
     } else {
         int err;
-        if (!(ip = open_lookup(dirfd, path, omode, &err))) { end_op(); return -err; }
+        if (!(ip = open_lookup(dirfd, path, omode, &err))) { return -err; }
         ilock(ip);
-        if ((err = open_perm(ip, omode)) < 0) { iunlockput(ip); end_op(); return err; }
+        if ((err = open_perm(ip, omode)) < 0) { iunlockput(ip); return err; }
         // Directories may only be opened for reading, but callers (e.g.
         // opendir()) legitimately OR in flags like O_DIRECTORY/O_CLOEXEC/
         // O_NONBLOCK alongside O_RDONLY — only the access-mode bits matter.
-        if (ip->type == T_DIR && (omode & O_ACCMODE) != O_RDONLY) { iunlockput(ip); end_op(); return -EISDIR; }
+        if (ip->type == T_DIR && (omode & O_ACCMODE) != O_RDONLY) { iunlockput(ip); return -EISDIR; }
     }
     // O_TRUNC and O_APPEND used to be dropped on this path while sys_open
     // honoured both, so the same shell redirection behaved differently
@@ -860,15 +862,15 @@ addr_t sys_openat(void)
     // master rather than the ptmx node. See kernel/dev/pty.c.
     if (ip->type == T_DEV && ip->major == PTMX_MAJOR) {
         struct inode *m = ptmx_open(ip);
-        if (!m) { iunlockput(ip); end_op(); return -ENOSPC; }
+        if (!m) { iunlockput(ip); return -ENOSPC; }
         ip = m;
     }
     if (!(f = filealloc()) || (fd = fdalloc(f)) < 0) {
         if (f) fileclose(f);
-        iunlockput(ip); end_op(); return -EMFILE;
+        iunlockput(ip); return -EMFILE;
     }
     uint64 start = (omode & O_APPEND) ? ip->size : 0;
-    iunlock(ip); end_op();
+    iunlock(ip);
     f->type = FD_INODE; f->ip = ip; f->off = start;
     file_setpath(f, dirfd, path);
     f->readable = !(omode & O_WRONLY);
@@ -939,16 +941,13 @@ do_stat(int dirfd, char *path, char *st, int follow)
     struct inode *ip;
 
     int err = ENOENT;
-    begin_op();
     if (!(ip = follow ? at_nameif(dirfd, path, &err) : at_namei(dirfd, path))) {
-        end_op();
         return -err;
     }
     ilock(ip);
     if (myproc()->syscall_map) stati_linux(ip, (struct linux_stat*)st);
     else stati(ip, (struct stat*)st);
     iunlockput(ip);
-    end_op();
     return 0;
 }
 
@@ -996,11 +995,10 @@ addr_t sys_access(void)
     if (argstr(0, &path) < 0) return -1;
     argint(1, &amode);
     int err;
-    begin_op();
     struct inode *ip = at_nameif(AT_FDCWD, path, &err);
-    if (!ip) { end_op(); return -err; }
+    if (!ip) { return -err; }
     err = access_check(ip, amode, 1);
-    iput(ip); end_op();
+    iput(ip);
     return err;
 }
 
@@ -1008,17 +1006,16 @@ addr_t sys_chdir(void)
 {
     char *path;
     struct inode *ip;
-    begin_op();
-    if (argstr(0, &path) < 0) { end_op(); return -EFAULT; }
+    if (argstr(0, &path) < 0) { return -EFAULT; }
     int err;
-    if (!(ip = at_nameif(AT_FDCWD, path, &err))) { end_op(); return -err; }
+    if (!(ip = at_nameif(AT_FDCWD, path, &err))) { return -err; }
     ilock(ip);
     // ENOTDIR, not a bare -1. `cd` into a file must fail, and it did, but the
     // shell reported "Operation not permitted" -- which reads like a
     // permissions problem and sends you looking in entirely the wrong place.
-    if (ip->type != T_DIR) { iunlockput(ip); end_op(); return -ENOTDIR; }
-    if ((err = inode_permission(ip, 1, 0)) < 0) { iunlockput(ip); end_op(); return err; }
-    iunlock(ip); iput(myproc()->cwd); end_op();
+    if (ip->type != T_DIR) { iunlockput(ip); return -ENOTDIR; }
+    if ((err = inode_permission(ip, 1, 0)) < 0) { iunlockput(ip); return err; }
+    iunlock(ip); iput(myproc()->cwd);
     myproc()->cwd = ip;
     if (path[0] == '/') {
         memmove(myproc()->cwd_path, path, strnlen(path, 255));
@@ -1068,19 +1065,16 @@ addr_t sys_mkdir(void)
     char *path;
     struct inode *ip;
     if (argstr(0, &path) < 0) return -EFAULT;
-    begin_op();
     if ((ip = namei(path)) != 0) {   // already there: mkdir -p relies on this
         iput(ip);
-        end_op();
         return -EEXIST;
     }
     int cerr = 0;
     if (!(ip = createat_x(AT_FDCWD, path, T_DIR, 0, 0, &cerr,
                           linux_arg_mode(1)))) {
-        end_op();
         return cerr ? -cerr : -ENOENT;
     }
-    iunlockput(ip); end_op();
+    iunlockput(ip);
     return 0;
 }
 
@@ -1113,16 +1107,15 @@ do_mknod(int dirfd, char *path, uint32 mode, uint64 dev)
     int minor = (int)((dev & 0xff) | ((dev >> 12) & ~0xffull));
     if (type == T_FILE) major = minor = 0;
     if (type == T_DEV && !capable()) return -EPERM;
-    begin_op();
     // createat_x() opens an existing file when asked for one, as open(O_CREAT)
     // wants. mknod() must not.
     struct inode *ex = at_namei(dirfd, path);
-    if (ex) { iput(ex); end_op(); return -EEXIST; }
+    if (ex) { iput(ex); return -EEXIST; }
     int cerr = 0;
     struct inode *ip = createat_x(dirfd, path, type, (short)major,
                                   (short)minor, &cerr, (int)(mode & 07777));
-    if (!ip) { end_op(); return cerr ? -cerr : -EEXIST; }
-    iunlockput(ip); end_op();
+    if (!ip) { return cerr ? -cerr : -EEXIST; }
+    iunlockput(ip);
     return 0;
 }
 
@@ -1142,9 +1135,8 @@ addr_t sys_mknod(void)
         argaddr(2, &dev);
         return do_mknod(AT_FDCWD, path, (uint32)major, dev);
     }
-    begin_op();
-    if (!(ip = create(path, T_DEV, major, minor))) { end_op(); return -1; }
-    iunlockput(ip); end_op();
+    if (!(ip = create(path, T_DEV, major, minor))) { return -1; }
+    iunlockput(ip);
     return 0;
 }
 
@@ -1173,11 +1165,10 @@ addr_t sys_link(void)
     struct inode *dp, *ip;
     int err = EPERM;
     if (argstr(0, &old) < 0 || argstr(1, &new) < 0) return -EFAULT;
-    begin_op();
-    if (!(ip = namei(old))) { end_op(); return -ENOENT; }
+    if (!(ip = namei(old))) { return -ENOENT; }
     ilock(ip);
     // The one place EPERM is right: POSIX names it for a directory.
-    if (ip->type == T_DIR) { iunlockput(ip); end_op(); return -EPERM; }
+    if (ip->type == T_DIR) { iunlockput(ip); return -EPERM; }
     ip->nlink++; iupdate(ip); iunlock(ip);
     if (!(dp = nameiparent(new, name))) { err = ENOENT; goto bad_link; }
     ilock(dp);
@@ -1187,10 +1178,10 @@ addr_t sys_link(void)
     if (dirlink(dp, name, ip->inum) < 0) { iunlockput(dp); err = EEXIST; goto bad_link; }
     inotify_event(dp->dev, dp->inum, IN_CREATE, name, 0);
     inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
-    iunlockput(dp); iput(ip); end_op();
+    iunlockput(dp); iput(ip);
     return 0;
 bad_link:
-    ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip); end_op();
+    ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip);
     return -err;
 }
 
@@ -1230,7 +1221,7 @@ inotify_unlinked(struct inode *dp, struct inode *ip, char *name)
 // its own node back out without going through the syscall entry, and so there
 // is one implementation of what unlink means rather than two.
 //
-// The caller brackets this with begin_op()/end_op(), the same as sys_unlink.
+// Called from a syscall, the same as sys_unlink.
 int
 unlink_path(char *path)
 {
@@ -1263,9 +1254,7 @@ addr_t sys_unlink(void)
     char *path;
     int r;
     if (argstr(0, &path) < 0) return -EFAULT;
-    begin_op();
     r = unlink_path(path);
-    end_op();
     return r;
 }
 
@@ -1304,9 +1293,9 @@ addr_t sys_ftruncate(void)
         return f->writable ? memfd_truncate(f->memfd_seg, (uint64)length)
                            : -EBADF;
     if (f->type != FD_INODE || !f->writable) return -EINVAL;
-    begin_op(); ilock(f->ip);
+    ilock(f->ip);
     itrunc_to(f->ip, (uint64)length);
-    iunlock(f->ip); end_op();
+    iunlock(f->ip);
     inotify_file(f, IN_MODIFY);
     return 0;
 }
@@ -1319,13 +1308,12 @@ addr_t sys_truncate(void)
     if (argstr(0, &path) < 0 || argaddr(1, &length) < 0) return -1;
     if ((int64)length < 0) return -EINVAL;
     int err;
-    begin_op();
-    if (!(ip = at_nameif(AT_FDCWD, path, &err))) { end_op(); return -err; }
+    if (!(ip = at_nameif(AT_FDCWD, path, &err))) { return -err; }
     ilock(ip);
-    if ((err = inode_permission(ip, 2, 0)) < 0) { iunlockput(ip); end_op(); return err; }
+    if ((err = inode_permission(ip, 2, 0)) < 0) { iunlockput(ip); return err; }
     itrunc_to(ip, (uint64)length);
     inotify_event(ip->dev, ip->inum, IN_MODIFY, 0, 0);
-    iunlockput(ip); end_op();
+    iunlockput(ip);
     return 0;
 }
 
@@ -1365,12 +1353,11 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
     char oldname[VFS_NAME_MAX + 1], newname[VFS_NAME_MAX + 1];
     uint off, dstoff;
     int err = EPERM;
-    begin_op();
-    if (!(ip = at_namei(olddirfd, oldpath))) { end_op(); return -ENOENT; }
+    if (!(ip = at_namei(olddirfd, oldpath))) { return -ENOENT; }
     ilock(ip);
     // Renaming a directory needs the ".." fixup and the loop check that are
     // not written here. EISDIR names what is missing; EPERM did not.
-    if (ip->type == T_DIR) { iunlockput(ip); end_op(); return -EISDIR; }
+    if (ip->type == T_DIR) { iunlockput(ip); return -EISDIR; }
     ip->nlink++; iupdate(ip); iunlock(ip);
     dp_old = at_nameiparent(olddirfd, oldpath, oldname);
     dp_new = at_nameiparent(newdirfd, newpath, newname);
@@ -1407,7 +1394,7 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
         if (ip_dst->inum == ip->inum) {
             iput(ip_dst); iunlockput(dp_new); iput(dp_old);
             ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip);
-            end_op(); return 0;
+            return 0;
         }
         ilock(ip_dst);
         // Replacing a directory would need it to be empty and would need the
@@ -1433,7 +1420,7 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
     ilock(dp_old);
     if (!(ip_src = dirlookup(dp_old, oldname, &off))) {
         iunlockput(dp_old); ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip);
-        end_op(); return -ENOENT;
+        return -ENOENT;
     }
     iput(ip_src);
     // Through the filesystem, not through writei(). See the note above.
@@ -1448,9 +1435,9 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
     }
     iunlockput(dp_old);
     ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip);
-    end_op(); return 0;
+    return 0;
 bad_rename:
-    ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip); end_op(); return -err;
+    ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip); return -err;
 }
 
 addr_t sys_rename(void)
@@ -1481,28 +1468,23 @@ do_symlink(int newdirfd, char *target, char *linkpath)
     if (*target == 0)
         return -ENOENT;                 // an empty target resolves to nothing
 
-    begin_op();
     // Distinguishing the two ways createat() returns 0 -- the name is taken,
     // or the path to it does not exist -- has to be done before the create,
     // because createat() does not say which.
     if ((ip = at_namei(newdirfd, linkpath)) != 0) {
         iput(ip);
-        end_op();
         return -EEXIST;
     }
     int cerr = 0;
     if (!(ip = createat_x(newdirfd, linkpath, T_SYMLINK, 0, 0, &cerr, -1))) {
-        end_op();
         return cerr ? -cerr : -ENOENT;
     }
     len = strlen(target);
     if (writei(ip, 0, (uint64)target, 0, len) != len) {
         iunlockput(ip);
-        end_op();
         return -EIO;
     }
     iunlockput(ip);
-    end_op();
     return 0;
 }
 
@@ -1564,77 +1546,6 @@ sys_getdents64(void)
     int written = getdents(ip, out, count, &f->off);
     iunlock(ip);
     return written < 0 ? -EIO : written;
-}
-
-// -----------------------------------------------------------------------
-// Custom SchOSFS ops
-// -----------------------------------------------------------------------
-
-addr_t sys_delete(void)
-{
-    struct inode *ip, *dp, *ip2;
-    char name[VFS_NAME_MAX + 1], *path;
-    uint off;
-    if (argstr(0, &path) < 0) return -1;
-    begin_op();
-    if (!(ip = namei(path))) { end_op(); return -ENOENT; }
-    ilock(ip);
-    if (ip->showmode == 1) {
-        ip->showmode = 0; iupdate(ip); iunlockput(ip); end_op();
-        cprintf("moved to recycle bin\n");
-        return 0;
-    }
-    iunlockput(ip);
-    if (!(dp = nameiparent(path, name))) { end_op(); return -1; }
-    ilock(dp);
-    if (namecmp(name, ".") == 0 || namecmp(name, "..") == 0) { iunlockput(dp); end_op(); return -1; }
-    if (!(ip2 = dirlookup(dp, name, &off))) { iunlockput(dp); end_op(); return -1; }
-    ilock(ip2);
-    if (ip2->nlink < 1) panic("delete: nlink < 1");
-    if (ip2->type == T_DIR && dirempty(ip2) != 1) { iunlockput(ip2); iunlockput(dp); end_op(); return -1; }
-    if (dirunlink(dp, name, off) < 0) { iunlockput(ip2); iunlockput(dp); end_op(); return -1; }
-    if (ip2->type == T_DIR) { dp->nlink--; iupdate(dp); }
-    iunlockput(dp); ip2->nlink--; iupdate(ip2); iunlockput(ip2);
-    end_op(); cprintf("deleted forever\n");
-    return 0;
-}
-
-addr_t sys_show(void)
-{
-    char *path;
-    struct inode *ip;
-    if (argstr(0, &path) < 0) return -1;
-    begin_op();
-    if (!(ip = namei(path))) { end_op(); return -ENOENT; }
-    ilock(ip); ip->showmode = 1; iupdate(ip); iunlockput(ip);
-    end_op(); return 0;
-}
-
-addr_t sys_showstat(void)
-{
-    char *path;
-    struct stat *st;
-    struct inode *ip;
-    if (argstr(0, &path) < 0 || argptr(1, (void*)&st, sizeof(*st)) < 0) return -1;
-    if (!(ip = namei(path))) return -ENOENT;
-    ilock(ip); stati(ip, st); iunlockput(ip);
-    cprintf("\nfile type: ");
-    switch (st->type) {
-    case T_FILE:   cprintf("T_FILE\n");   break;
-    case T_DIR:    cprintf("T_DIR\n");    break;
-    case T_EXTENT: cprintf("T_EXTENT\n"); break;
-    case T_DEV:    cprintf("T_DEVICE\n"); break;
-    default:       cprintf("UNKNOWN\n");  break;
-    }
-    cprintf("disk device: %d\ninode: %d\nlinks: %d\nsize(B): %d\n",
-            st->dev, st->ino, st->nlink, st->size);
-    if (st->type == T_EXTENT) {
-        for (int ad = 0; st->addrs[ad] && ad < NDIRECT+1; ad++) {
-            cprintf("extent ptr: 0x%x len: %d\n",
-                    (st->addrs[ad] & ~0xff) >> 8, st->addrs[ad] & 0xff);
-        }
-    }
-    return 0;
 }
 
 // -----------------------------------------------------------------------
@@ -2036,7 +1947,7 @@ addr_t sys_ioctl(void)
 // (at_namei/at_nameiparent/at_dir are defined above, next to create()/
 // createat() — every *at() syscall below uses them for dirfd resolution.)
 
-// chmod / fchmod / chown / fchown / lchown — stubs (no permission model yet).
+// chmod / fchmod / chown / fchown / lchown.
 // The new bits go in the inode and through iupdate to the filesystem. One
 // that keeps none (FAT) holds them only while the inode is cached, which is
 // as much as it can; there is no failure to report.
@@ -2070,11 +1981,9 @@ addr_t sys_chmod(void)
     struct inode *ip;
     if (argstr(0, &path) < 0) return -EFAULT;
     argint(1, &mode);
-    begin_op();
-    if (!(ip = at_nameif(AT_FDCWD, path, &err))) { end_op(); return -err; }
+    if (!(ip = at_nameif(AT_FDCWD, path, &err))) { return -err; }
     r = chmod_inode(ip, mode);
     iput(ip);
-    end_op();
     return r;
 }
 
@@ -2085,9 +1994,7 @@ addr_t sys_fchmod(void)
     if (argfd(0, 0, &f) < 0) return -EBADF;
     argint(1, &mode);
     if (f->type != FD_INODE || !f->ip) return 0;
-    begin_op();
     r = chmod_inode(f->ip, mode);
-    end_op();
     return r;
 }
 // chown(2): -1 leaves an id alone. Root may do anything. Anyone else may only
@@ -2134,12 +2041,10 @@ do_chown(int dirfd, char *path, int uid, int gid, int nofollow)
 {
     struct inode *ip;
     int err, r;
-    begin_op();
     ip = nofollow ? at_namei(dirfd, path) : at_nameif(dirfd, path, &err);
-    if (!ip) { end_op(); return nofollow ? -ENOENT : -err; }
+    if (!ip) { return nofollow ? -ENOENT : -err; }
     r = chown_inode(ip, uid, gid);
     iput(ip);
-    end_op();
     return r;
 }
 
@@ -2168,9 +2073,7 @@ addr_t sys_fchown(void)
     if (argfd(0, 0, &f) < 0) return -EBADF;
     argint(1, &uid); argint(2, &gid);
     if (f->type != FD_INODE || !f->ip) return 0;
-    begin_op();
     r = chown_inode(f->ip, uid, gid);
-    end_op();
     return r;
 }
 
@@ -2183,7 +2086,6 @@ addr_t sys_rmdir(void)
     return sys_unlink();
 }
 
-// fsync / fdatasync / sync — stubs (log-based FS commits on every op).
 // sync / fsync / fdatasync.
 //
 // These returned 0 without doing anything, which was defensible while every
@@ -2220,41 +2122,109 @@ addr_t sys_fsync(void)
 // guarantee than was asked for would be the wrong way round; this is stronger.
 addr_t sys_fdatasync(void){ return sys_fsync(); }
 
-// pread: read from fd at given offset without changing file position.
+// One read or write at an absolute offset, to or from user memory, leaving the
+// file position alone. pread, pwrite and the vector forms all come here.
+//
+// pread used to cast the offset to a uint, so anything past 4 GB was read from
+// offset modulo 4 GB -- the wrong bytes, and no error -- and it never checked
+// that the descriptor was open for reading, so a write-only descriptor could
+// be read with pread when read() refused it.
+static int
+rw_at(struct file *f, uint64 uaddr, int n, uint64 off, int writing)
+{
+    int r;
+
+    if (n < 0)
+        return -EINVAL;
+    if (writing ? !f->writable : !f->readable)
+        return -EBADF;
+    if (f->type == FD_MEMFD)
+        return memfd_rw(f->memfd_seg, 1, uaddr, off, n, writing);
+    if (f->type != FD_INODE)
+        return -ESPIPE;                 // a pipe or a socket has no offset
+    if (f->ip->type == T_DIR)
+        return -EISDIR;
+    if (f->ip->type == T_DEV)
+        return -ESPIPE;
+    if (n == 0)
+        return 0;
+    ilock(f->ip);
+    if ((f->ip->rwmode & (writing ? 1 : 2)) == 0) {
+        iunlock(f->ip);
+        return writing ? -EBADF : -EACCES;
+    }
+    r = writing ? writei(f->ip, 1, uaddr, off, (uint)n)
+                : readi(f->ip, 1, uaddr, off, (uint)n);
+    iunlock(f->ip);
+    if (writing && r > 0)
+        inotify_file(f, IN_MODIFY);
+    return r;
+}
+
 addr_t sys_pread(void)
 {
     struct file *f;
     int n;
-    char *p;
-    uint64 offset;
-    if (argfd(0, 0, &f) < 0 || argint(2, &n) < 0 ||
-        argptr(1, &p, n) < 0 || argaddr(3, &offset) < 0) return -1;
-    if (f->type != FD_INODE) return -1;
-    ilock(f->ip);
-    int r = readi(f->ip, 0, (uint64)p, (uint)offset, n);
-    iunlock(f->ip);
-    return r;
+    uint64 p, offset;
+    if (argfd(0, 0, &f) < 0) return -EBADF;
+    if (argint(2, &n) < 0 || argaddr(1, &p) < 0 || argaddr(3, &offset) < 0) return -EFAULT;
+    if ((int64)offset < 0) return -EINVAL;
+    return rw_at(f, p, n, offset, 0);
 }
 
-// pwrite: write to fd at given offset without changing file position.
 addr_t sys_pwrite(void)
 {
     struct file *f;
     int n;
-    char *p;
-    uint64 offset;
-    if (argfd(0, 0, &f) < 0 || argint(2, &n) < 0 ||
-        argptr(1, &p, n) < 0 || argaddr(3, &offset) < 0) return -1;
-    if (f->type != FD_INODE || !f->writable) return -1;
-    begin_op(); ilock(f->ip);
-    int r = writei(f->ip, 0, (uint64)p, (uint)offset, n);
-    iunlock(f->ip); end_op();
-    return r;
+    uint64 p, offset;
+    if (argfd(0, 0, &f) < 0) return -EBADF;
+    if (argint(2, &n) < 0 || argaddr(1, &p) < 0 || argaddr(3, &offset) < 0) return -EFAULT;
+    if ((int64)offset < 0) return -EINVAL;
+    return rw_at(f, p, n, offset, 1);
 }
 
-// utime / utimes / utimensat — timestamps not tracked; stubs.
-addr_t sys_utime(void)     { return 0; }
-addr_t sys_utimes(void)    { return 0; }
+// preadv/pwritev(fd, iov, iovcnt, pos_l, pos_h) and the -v2 forms, which add
+// flags. On x86-64 pos_l carries the whole offset.
+//
+// These were readv and writev under other numbers, which read and wrote at
+// the file position and ignored the offset entirely: a program that asked for
+// the bytes at 4096 got whatever came next. The -v2 forms take -1 to mean "at
+// the file position", which is readv and writev exactly.
+static addr_t
+rwv_at(int writing, int has_flags)
+{
+    struct file *f;
+    addr_t iov_addr, off;
+    int iovcnt, flags = 0, total = 0;
+
+    if (argfd(0, 0, &f) < 0) return -EBADF;
+    argaddr(1, &iov_addr); argint(2, &iovcnt); argaddr(3, &off);
+    if (has_flags) {
+        argint(5, &flags);
+        if ((int64)off == -1)
+            return writing ? sys_writev() : sys_readv();
+    }
+    if ((int64)off < 0) return -EINVAL;
+    if (iovcnt <= 0 || iovcnt > UIO_MAXIOV) return -EINVAL;
+    // RWF_HIPRI, DSYNC, SYNC, NOWAIT, APPEND: hints, or promises every write
+    // here already keeps. Anything newer is refused rather than ignored.
+    if (flags & ~0x1f) return -EOPNOTSUPP;
+    for (int i = 0; i < iovcnt; i++) {
+        struct iovec iov;
+        if (copy_from_user(&iov, iov_addr + i * sizeof(iov), sizeof(iov)) < 0)
+            return -EFAULT;
+        if (!iov.iov_len) continue;
+        int r = rw_at(f, (uint64)iov.iov_base, (int)iov.iov_len, off + (uint64)total, writing);
+        if (r < 0) return total > 0 ? total : r;
+        total += r;
+        if (r < (int)iov.iov_len) break;    // end of file, or a full disk
+    }
+    return total;
+}
+
+addr_t sys_preadv(void)  { return rwv_at(0, 0); }
+addr_t sys_pwritev(void) { return rwv_at(1, 0); }
+
 // utimensat / futimens.
 //
 // This was a stub returning 0, which was worse than not having it: toybox's
@@ -2262,6 +2232,39 @@ addr_t sys_utimes(void)    { return 0; }
 // ENOENT, so `touch newfile` succeeded and made nothing, on every filesystem.
 #define UTIME_NOW  ((1L << 30) - 1)
 #define UTIME_OMIT ((1L << 30) - 2)
+// Set an inode's access and modification times, and consume the reference.
+// `ts` is the two times, either of which may be UTIME_NOW or UTIME_OMIT, or
+// null for "both now". utimensat, utimes and utime all end here.
+static addr_t
+times_apply(struct inode *ip, struct timespec *ts)
+{
+    uint64 now = 0, us = 0;
+    wallclock(&now, &us);
+    ilock(ip);
+    if (fs_readonly(ip->dev)) { iunlockput(ip); return -EROFS; }
+    // Setting the times to "now" takes write access or ownership; setting them
+    // to anything else takes ownership.
+    if (myproc()->euid != 0 && myproc()->euid != ip->uid) {
+        int explicit_t = 0;
+        for (int i = 0; ts && i < 2; i++)
+            if (ts[i].tv_nsec != UTIME_OMIT && ts[i].tv_nsec != UTIME_NOW)
+                explicit_t = 1;
+        int pr = explicit_t ? -EPERM : inode_permission(ip, 2, 0);
+        if (pr < 0) { iunlockput(ip); return pr; }
+    }
+    for (int i = 0; i < 2; i++) {
+        long sec = ts ? ts[i].tv_sec : (long)now;
+        if (ts && ts[i].tv_nsec == UTIME_OMIT) continue;
+        if (ts && ts[i].tv_nsec == UTIME_NOW)  sec = (long)now;
+        if (i == 0) ip->atime = (uint)sec;
+        else        ip->mtime = (uint)sec;
+    }
+    ip->ctime = (uint)now;
+    iupdate(ip);
+    inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
+    iunlockput(ip);
+    return 0;
+}
 addr_t sys_utimensat(void)
 {
     int dirfd = 0, flags = 0;
@@ -2285,52 +2288,98 @@ addr_t sys_utimensat(void)
         char *path;
         if (argstr(1, &path) < 0) return -EFAULT;
         int err = ENOENT;
-        begin_op();
         ip = (flags & AT_SYMLINK_NOFOLLOW) ? at_namei(dirfd, path)
                                            : at_nameif(dirfd, path, &err);
-        end_op();
         if (!ip) return -err;
     }
 
-    uint64 now = 0, us = 0;
-    wallclock(&now, &us);
-    begin_op();
-    ilock(ip);
-    if (fs_readonly(ip->dev)) { iunlockput(ip); end_op(); return -EROFS; }
-    // Setting the times to "now" takes write access or ownership; setting them
-    // to anything else takes ownership.
-    if (myproc()->euid != 0 && myproc()->euid != ip->uid) {
-        int explicit_t = 0;
-        for (int i = 0; utimes && i < 2; i++)
-            if (ts[i].tv_nsec != UTIME_OMIT && ts[i].tv_nsec != UTIME_NOW)
-                explicit_t = 1;
-        int pr = explicit_t ? -EPERM : inode_permission(ip, 2, 0);
-        if (pr < 0) { iunlockput(ip); end_op(); return pr; }
+    return times_apply(ip, utimes ? ts : 0);
+}
+
+// utimes(path, struct timeval[2]) and utime(path, struct utimbuf *). They
+// returned 0 and changed nothing, so `cp -p`, tar and make restoring a time
+// through them were told it had worked. Both follow symlinks; a null time
+// argument means now.
+addr_t sys_utimes(void)
+{
+    char *path;
+    addr_t utv;
+    struct timeval tv[2];
+    struct timespec ts[2];
+    struct inode *ip;
+    int err = ENOENT;
+
+    if (argstr(0, &path) < 0) return -EFAULT;
+    argaddr(1, &utv);
+    if (utv && copy_from_user(tv, utv, sizeof(tv)) < 0) return -EFAULT;
+    for (int i = 0; utv && i < 2; i++) {
+        if (tv[i].tv_usec < 0 || tv[i].tv_usec >= 1000000) return -EINVAL;
+        ts[i].tv_sec  = tv[i].tv_sec;
+        ts[i].tv_nsec = tv[i].tv_usec * 1000;
     }
-    for (int i = 0; i < 2; i++) {
-        long sec = utimes ? ts[i].tv_sec : (long)now;
-        if (utimes && ts[i].tv_nsec == UTIME_OMIT) continue;
-        if (utimes && ts[i].tv_nsec == UTIME_NOW)  sec = (long)now;
-        if (i == 0) ip->atime = (uint)sec;
-        else        ip->mtime = (uint)sec;
+    if (!(ip = at_nameif(AT_FDCWD, path, &err))) return -err;
+    return times_apply(ip, utv ? ts : 0);
+}
+
+addr_t sys_utime(void)
+{
+    char *path;
+    addr_t ub;
+    long t[2];                          // struct utimbuf: actime, modtime
+    struct timespec ts[2];
+    struct inode *ip;
+    int err = ENOENT;
+
+    if (argstr(0, &path) < 0) return -EFAULT;
+    argaddr(1, &ub);
+    if (ub && copy_from_user(t, ub, sizeof(t)) < 0) return -EFAULT;
+    for (int i = 0; ub && i < 2; i++) {
+        ts[i].tv_sec  = t[i];
+        ts[i].tv_nsec = 0;
     }
-    ip->ctime = (uint)now;
-    iupdate(ip);
-    inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
-    iunlockput(ip);
-    end_op();
-    return 0;
+    if (!(ip = at_nameif(AT_FDCWD, path, &err))) return -err;
+    return times_apply(ip, ub ? ts : 0);
 }
 
 // sendfile: not implemented.
 addr_t sys_sendfile(void) { return -ENOSYS; }
 
-// preadv2 / pwritev2: scatter/gather at offset — redirect to readv/writev.
-addr_t sys_preadv2(void) { return sys_readv(); }
-addr_t sys_pwritev2(void){ return sys_writev(); }
+addr_t sys_preadv2(void) { return rwv_at(0, 1); }
+addr_t sys_pwritev2(void){ return rwv_at(1, 1); }
 
-// fallocate: preallocate space — we don't track this; stub success.
-addr_t sys_fallocate(void) { return 0; }
+// fallocate(fd, mode, offset, len).
+//
+// This returned 0 and did nothing, and mode 0 promises that afterwards the file
+// is at least offset+len long: musl's posix_fallocate is this call, and a
+// program that reserves space and then mmaps or reads up to the end it asked
+// for found the file the size it was before. Growing it is what can be done
+// here; whether the blocks are reserved is the filesystem's business, and
+// SchFS allocates on write. KEEP_SIZE asks only for the reservation, so it
+// changes nothing. Punching and collapsing holes are refused, not pretended.
+addr_t sys_fallocate(void)
+{
+    struct file *f;
+    int mode;
+    addr_t off, len;
+
+    if (argfd(0, 0, &f) < 0) return -EBADF;
+    argint(1, &mode); argaddr(2, &off); argaddr(3, &len);
+    if ((int64)off < 0 || (int64)len <= 0 || off + len < off) return -EINVAL;
+    if (!f->writable) return -EBADF;
+    if (f->type == FD_PIPE || f->type == FD_SOCKET) return -ESPIPE;
+    if (f->type != FD_INODE || f->ip->type == T_DIR || f->ip->type == T_DEV) return -ENODEV;
+    if (mode & ~FALLOC_FL_KEEP_SIZE) return -EOPNOTSUPP;
+    if (mode & FALLOC_FL_KEEP_SIZE) return 0;
+    ilock(f->ip);
+    if (fs_readonly(f->ip->dev)) { iunlock(f->ip); return -EROFS; }
+    if (off + len > f->ip->size)
+        itrunc_to(f->ip, off + len);
+    int grew = f->ip->size >= off + len;
+    iunlock(f->ip);
+    if (!grew) return -ENOSPC;
+    inotify_file(f, IN_MODIFY);
+    return 0;
+}
 
 // statfs / fstatfs.
 //
@@ -2380,7 +2429,7 @@ static void fill_statfs(struct statfs *sf, uint dev) {
     // size that matches the one the buffer cache actually uses.
     sf->f_bsize   = BSIZE;
     sf->f_frsize  = BSIZE;
-    sf->f_namelen = DIRSIZ;
+    sf->f_namelen = VFS_NAME_MAX;   // was v1's DIRSIZ, 30, on every filesystem
 }
 
 addr_t sys_statfs(void)
@@ -2394,12 +2443,10 @@ addr_t sys_statfs(void)
     // Resolve the path: which filesystem it lands on is the whole question,
     // and mount crossing happens during resolution.
     int err;
-    begin_op();
     struct inode *ip = at_nameif(AT_FDCWD, path, &err);
-    if (!ip) { end_op(); return -err; }
+    if (!ip) { return -err; }
     uint dev = ip->dev;
     iput(ip);
-    end_op();
 
     fill_statfs(sf, dev);
     return 0;
@@ -2428,15 +2475,13 @@ addr_t sys_chroot(void)
 
     if (argstr(0, &path) < 0) return -EFAULT;
     if (!capable()) return -EPERM;
-    begin_op();
-    if ((ip = namei(path)) == 0) { end_op(); return -ENOENT; }
+    if ((ip = namei(path)) == 0) { return -ENOENT; }
     ilock(ip);
-    if (ip->type != T_DIR) { iunlockput(ip); end_op(); return -ENOTDIR; }
+    if (ip->type != T_DIR) { iunlockput(ip); return -ENOTDIR; }
     iunlock(ip);
     if (myproc()->root)
         iput(myproc()->root);
     myproc()->root = ip;
-    end_op();
     return 0;
 }
 
@@ -2451,19 +2496,16 @@ addr_t sys_mkdirat(void)
     struct inode *ip;
     argint(0, &dirfd);
     if (argstr(1, &path) < 0) return -EFAULT;
-    begin_op();
     if ((ip = at_namei(dirfd, path)) != 0) {   // see sys_mkdir
         iput(ip);
-        end_op();
         return -EEXIST;
     }
     int cerr = 0;
     if (!(ip = createat_x(dirfd, path, T_DIR, 0, 0, &cerr,
                           linux_arg_mode(2)))) {
-        end_op();
         return cerr ? -cerr : -ENOENT;
     }
-    iunlockput(ip); end_op();
+    iunlockput(ip);
     return 0;
 }
 
@@ -2493,8 +2535,7 @@ addr_t sys_unlinkat(void)
     argint(0, &dirfd);
     if (argstr(1, &path) < 0) return -EFAULT;
     argint(2, &flags);
-    begin_op();
-    if (!(dp = at_nameiparent(dirfd, path, name))) { end_op(); return -ENOENT; }
+    if (!(dp = at_nameiparent(dirfd, path, name))) { return -ENOENT; }
     ilock(dp);
     if (namecmp(name, ".") == 0 || namecmp(name, "..") == 0) { err = EINVAL; goto bad; }
     if (!(ip = dirlookup(dp, name, &off))) { err = ENOENT; goto bad; }
@@ -2507,13 +2548,11 @@ addr_t sys_unlinkat(void)
     if (ip->type == T_DIR) { dp->nlink--; iupdate(dp); }
     inotify_unlinked(dp, ip, name);
     iunlockput(dp); ip->nlink--; iupdate(ip); iunlockput(ip);
-    end_op();
     return 0;
 badip:
     iunlockput(ip);
 bad:
     iunlockput(dp);
-    end_op();
     return -err;
 }
 
@@ -2538,10 +2577,9 @@ addr_t sys_linkat(void)
     argint(0, &olddirfd); argstr(1, &old);
     argint(2, &newdirfd); argstr(3, &new);
     argint(4, &(int){0}); // flags
-    begin_op();
-    if (!(ip = at_namei(olddirfd, old))) { end_op(); return -1; }
+    if (!(ip = at_namei(olddirfd, old))) { return -1; }
     ilock(ip);
-    if (ip->type == T_DIR) { iunlockput(ip); end_op(); return -1; }
+    if (ip->type == T_DIR) { iunlockput(ip); return -1; }
     ip->nlink++; iupdate(ip); iunlock(ip);
     if (!(dp = at_nameiparent(newdirfd, new, name))) goto bad_linkat;
     ilock(dp);
@@ -2551,10 +2589,10 @@ addr_t sys_linkat(void)
     }
     inotify_event(dp->dev, dp->inum, IN_CREATE, name, 0);
     inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
-    iunlockput(dp); iput(ip); end_op();
+    iunlockput(dp); iput(ip);
     return 0;
 bad_linkat:
-    ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip); end_op();
+    ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip);
     return -1;
 }
 
@@ -2599,11 +2637,9 @@ addr_t sys_fchmodat(void)
     argint(0, &dirfd);
     if (argstr(1, &path) < 0) return -EFAULT;
     argint(2, &mode);
-    begin_op();
-    if (!(ip = at_nameif(dirfd, path, &err))) { end_op(); return -err; }
+    if (!(ip = at_nameif(dirfd, path, &err))) { return -err; }
     r = chmod_inode(ip, mode);
     iput(ip);
-    end_op();
     return r;
 }
 addr_t sys_fchownat(void)
@@ -2625,11 +2661,10 @@ addr_t sys_faccessat(void)
     int amode = 0;
     argint(2, &amode);
     int err;
-    begin_op();
     struct inode *ip = at_nameif(dirfd, path, &err);
-    if (!ip) { end_op(); return -err; }
+    if (!ip) { return -err; }
     err = access_check(ip, amode, 1);
-    iput(ip); end_op();
+    iput(ip);
     return err;
 }
 
@@ -2655,13 +2690,11 @@ addr_t sys_faccessat2(void)
             return -EBADF;
         return 0;
     }
-    begin_op();
     ip = (flags & AT_SYMLINK_NOFOLLOW) ? at_namei(dirfd, path)
                                        : at_nameif(dirfd, path, &err);
-    if (!ip) { end_op(); return -err; }
+    if (!ip) { return -err; }
     err = access_check(ip, mode, !(flags & AT_EACCESS));
     iput(ip);
-    end_op();
     return err;
 }
 
@@ -2706,13 +2739,11 @@ addr_t sys_fstatat(void)
 static int
 source_bdev(char *source)
 {
-    begin_op();
     struct inode *sp = namei(source);
-    if (!sp) { end_op(); return -ENOENT; }
+    if (!sp) { return -ENOENT; }
     ilock(sp);
     int r = (sp->type == T_DEV && sp->major == 8) ? sp->minor : -ENOTBLK;
     iunlockput(sp);
-    end_op();
     return r;
 }
 
@@ -2729,15 +2760,13 @@ mount_fat(char *source, char *target)
     if (bdev < 0)
         return bdev;
 
-    begin_op();
     struct inode *dp = namei(target);
-    if (!dp) { end_op(); return -ENOENT; }
+    if (!dp) { return -ENOENT; }
     ilock(dp);
-    if (dp->type != T_DIR) { iunlockput(dp); end_op(); return -ENOTDIR; }
+    if (dp->type != T_DIR) { iunlockput(dp); return -ENOTDIR; }
     uint   dev  = dp->dev;
     uint64 inum = dp->inum;
     iunlockput(dp);
-    end_op();
 
     int fsdev = fat_kmount((uint)bdev, flags & 1);
     if (fsdev < 0)
@@ -2834,19 +2863,17 @@ addr_t sys_mount(void)
     // that is what /etc/fstab and every existing script pass.
     uint fsdev_src = SCHFS_DEV;
     if (!snapmount && source && source[0] && strncmp(source, "schfs", 6) != 0) {
-        begin_op();
         struct inode *sp = namei(source);
-        if (!sp) { end_op(); return -ENOENT; }
+        if (!sp) { return -ENOENT; }
         ilock(sp);
         // A raw disk is a character device in the devsw table (major 8, see
         // kernel/dev/cdev.c) whose minor is the IDE device number.
         if (sp->type != T_DEV || sp->major != 8) {
-            iunlockput(sp); end_op();
+            iunlockput(sp);
             return -ENOTBLK;
         }
         uint bdev = (uint)sp->minor;
         iunlockput(sp);
-        end_op();
 
         int r = schfs_kmount_dev(bdev);
         if (r < 0) {
@@ -2864,15 +2891,13 @@ addr_t sys_mount(void)
         return -ENODEV;
     }
 
-    begin_op();
     struct inode *dp = namei(target);
-    if (!dp) { end_op(); return -ENOENT; }
+    if (!dp) { return -ENOENT; }
     ilock(dp);
-    if (dp->type != T_DIR) { iunlockput(dp); end_op(); return -ENOTDIR; }
+    if (dp->type != T_DIR) { iunlockput(dp); return -ENOTDIR; }
     uint   dev  = dp->dev;
     uint64 inum = dp->inum;
     iunlockput(dp);
-    end_op();
 
     // Mounting a filesystem onto a directory that is already on *it* would let
     // an unmount strand the covered directory behind its own mount: umount
@@ -2902,16 +2927,14 @@ addr_t sys_umount2(void)
     if (!capable())
         return -EPERM;
 
-    begin_op();
     struct inode *dp = namei(target);
-    if (!dp) { end_op(); return -ENOENT; }
+    if (!dp) { return -ENOENT; }
     // Resolving the path already crossed the mount, so this is the mounted
     // filesystem's root rather than the directory it covers. The table knows
     // which mount point that root belongs to.
     uint   dev  = dp->dev;
     uint64 inum = dp->inum;
     iput(dp);
-    end_op();
 
     // Something still open or a working directory inside it -- the root
     // included, which nothing holds once the namei above has let go: the
@@ -2953,11 +2976,9 @@ addr_t sys_umount2(void)
 static int
 xattr_inode(char *path, struct inode **ip)
 {
-    begin_op();
     struct inode *p = namei(path);
-    if (!p) { end_op(); return -ENOENT; }
-    if (!SCHFS_IS_VOL_DEV(p->dev)) { iput(p); end_op(); return -EOPNOTSUPP; }
-    end_op();
+    if (!p) { return -ENOENT; }
+    if (!SCHFS_IS_VOL_DEV(p->dev)) { iput(p); return -EOPNOTSUPP; }
     *ip = p;
     return 0;
 }

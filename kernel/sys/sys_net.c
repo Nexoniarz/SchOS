@@ -303,28 +303,22 @@ SYSCALL_DEFINE(bind)
         uint   dev;
         uint64 ino;
 
-        begin_op();
         if ((ip = namei(path)) != 0) {
             iput(ip);
-            end_op();
             return -EADDRINUSE;
         }
         if ((ip = create_sock(path)) == 0) {
-            end_op();
             return -ENOENT;           // the directory does not exist
         }
         dev = ip->dev;
         ino = ip->inum;
         iunlockput(ip);
-        end_op();
 
         r = sockbind(s, path, dev, ino);
         if (r < 0) {
             // Take the node back out, so a failed bind leaves nothing behind
             // for the next one to trip over.
-            begin_op();
             unlink_path(path);
-            end_op();
         }
         return r;
     }
@@ -780,6 +774,25 @@ SYSCALL_DEFINE(setsockopt)
     argaddr(3, &uval);
     argint(4, &ulen);
 
+    // SO_RCVTIMEO/SO_SNDTIMEO (20, 21, and the _NEW 66, 67, which have the
+    // same 16-byte layout on x86-64): a struct timeval, turned into ticks and
+    // rounded up, since a timeout of one microsecond must not mean "for ever".
+    if (level == 1 && (name == 20 || name == 21 || name == 66 || name == 67)) {
+        struct timeval tv;
+        if (!uval || ulen < (int)sizeof(tv))
+            return -EINVAL;
+        if (copy_from_user(&tv, uval, sizeof(tv)) < 0)
+            return -EFAULT;
+        if (tv.tv_sec < 0 || tv.tv_usec < 0 || tv.tv_usec >= 1000000)
+            return -EDOM;
+        uint64 t = (uint64)tv.tv_sec * HZ +
+                   ((uint64)tv.tv_usec + USEC_PER_TICK - 1) / USEC_PER_TICK;
+        if (t > 0x7fffffff)
+            t = 0x7fffffff;
+        sockopt_set_timeo(s, name == 20 || name == 66, (uint)t);
+        return 0;
+    }
+
     if ((r = opt_in(uval, ulen, &val)) < 0)
         return r;
     return sockopt_set(s, level, name, val);
@@ -812,6 +825,20 @@ SYSCALL_DEFINE(getsockopt)
         if (copy_to_user(uval, &cr, sizeof(cr)) < 0)
             return -EFAULT;
         want = sizeof(cr);
+        return put_user(want, ulenp) < 0 ? -EFAULT : 0;
+    }
+
+    if (level == 1 && (name == 20 || name == 21 || name == 66 || name == 67)) {
+        uint t = sockopt_get_timeo(s, name == 20 || name == 66);
+        struct timeval tv = { t / HZ, (t % HZ) * USEC_PER_TICK };
+        int want;
+        if (!uval || !ulenp || get_user(want, ulenp) < 0)
+            return -EFAULT;
+        if (want < (int)sizeof(tv))
+            return -EINVAL;
+        if (copy_to_user(uval, &tv, sizeof(tv)) < 0)
+            return -EFAULT;
+        want = sizeof(tv);
         return put_user(want, ulenp) < 0 ? -EFAULT : 0;
     }
 

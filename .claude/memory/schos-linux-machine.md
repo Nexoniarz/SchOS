@@ -10,6 +10,13 @@ metadata:
 Nexoniarz works from **two machines** and moved the project to the second on
 2026-08-09.
 
+**Update 2026-11-16:** the laptop runs **NixOS** now (26.05), not Fedora, and the
+tree is at `/home/nexoniarz/Dokumenty/SchOS` (Polish locale; memory key
+`-home-nexoniarz-Dokumenty-SchOS`, under `~/.claude-2` because
+`CLAUDE_CONFIG_DIR` is set). Build inside `nix-shell` (shell.nix). After a NixOS
+update, host tools in `build/tools/` stop starting ("required file not found")
+because their glibc left the store: delete them and `make` relinks them.
+
 | | Windows desktop | Fedora laptop |
 |---|---|---|
 | path | `D:\DEV\SchOS` | `/home/nexoniarz/Documents/SchOS` |

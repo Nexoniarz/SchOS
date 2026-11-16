@@ -170,7 +170,6 @@ int           vt_cycle(int dir);          // -1 previous, +1 next, in-use only
 void vt_feed(struct vt *v, int c);        // one output byte, through the parser
 void vt_putc(struct vt *v, int glyph);    // one glyph, already mapped
 void vt_cursor_set(struct vt *v, int col, int row);
-void vt_cursor_get(struct vt *v, int *col, int *row);
 void vt_erase_display(struct vt *v, int mode);
 void vt_erase_line(struct vt *v, int mode);
 void vt_clear(struct vt *v);

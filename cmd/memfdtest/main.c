@@ -142,9 +142,22 @@ main(void)
     check("the mapping is writable and reads back",
           p[0] == 'A' && p[SIZE - 1] == 'Z');
 
-    // MAP_PRIVATE is refused rather than silently copied.
-    check("MAP_PRIVATE on a memfd is refused",
-          mmap_failed(mmap(0, SIZE, PROT_READ, MAP_PRIVATE, fd, 0)));
+    // A private *writable* mapping would need a copy-on-write that is not
+    // made, so it is refused rather than silently shared. A private read-only
+    // one is the same pages without write access -- until somebody writes, a
+    // private mapping sees the object's stores on Linux too -- and GLib's
+    // GMappedFile reads every memfd glycin hands over that way (sys_mem.c).
+    // This check expected both to be refused, and went stale when the
+    // read-only case was allowed for NetSurf.
+    check("a private writable mapping of a memfd is refused",
+          mmap_failed(mmap(0, SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0)));
+    {
+        char *r = mmap(0, SIZE, PROT_READ, MAP_PRIVATE, fd, 0);
+        check("a private read-only mapping sees the object's bytes",
+              !mmap_failed(r) && r[0] == 'A' && r[SIZE - 1] == 'Z');
+        if (!mmap_failed(r))
+            munmap(r, SIZE);
+    }
 
     // --- the assertion this test exists for ------------------------------
     //

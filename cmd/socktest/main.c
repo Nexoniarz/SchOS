@@ -181,7 +181,16 @@ test_errors(void)
     check(socket(99, SOCK_STREAM, 0) < 0, "an unknown address family is refused");
     check(socket(AF_INET, SOCK_STREAM, 99) < 0,
           "AF_INET with a nonsense protocol is refused");
-    check(socket(AF_UNIX, SOCK_DGRAM, 0) < 0, "SOCK_DGRAM is refused, not faked");
+    // This said SOCK_DGRAM was refused, and went stale when AF_UNIX gained
+    // datagram and seqpacket sockets for udev (docs/architecture/udev.md).
+    // A type that does not exist is the refusal that stays true.
+    check(socket(AF_UNIX, 99, 0) < 0, "an unknown socket type is refused");
+    {
+        int dg = socket(AF_UNIX, SOCK_DGRAM, 0);
+        check(dg >= 0, "AF_UNIX SOCK_DGRAM is a real socket");
+        if (dg >= 0)
+            close(dg);
+    }
 
     // read/write on a plain file descriptor must not be mistaken for a socket,
     // and socket calls on one must be refused.

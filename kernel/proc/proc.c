@@ -336,6 +336,7 @@ mm_put(struct mm *m)
     return;
   mm_release_shared(m);
   mapname_free(m);
+  prot_free(m);
   if (m->pgdir)
     freevm(m->pgdir);
   m->pgdir = 0;
@@ -462,7 +463,14 @@ sighand_put(struct sighand *s)
   if (s == 0)
     return;
   acquire(&objlock);
-  s->ref--;
+  if (--s->ref < 0) {
+    // One more put than gets. The table would be handed to the next process
+    // while somebody still uses it, and the two would share signal handlers.
+    char where[72];
+    ksym_fmt(where, sizeof(where), (uint64)__builtin_return_address(0));
+    kinfo("sighand_put: reference count below zero, from %s\n", where);
+    s->ref = 0;
+  }
   release(&objlock);
 }
 
@@ -523,6 +531,7 @@ found:
   p->in_signal = 0;
   p->sigsusp_oldmask = 0;
   p->sigsusp_active = 0;
+  p->altstack_sp = p->altstack_size = 0;
 
   // Same reasoning as the signal fields above: a recycled slot must not
   // inherit a dead process's identity or exit status.
@@ -632,10 +641,15 @@ growproc(int64 n)
   mm_lock(m);
   sz = m->sz;
   if(n > 0){
+    addr_t old = PGROUNDUP(sz);
     if((sz = allocuvm(myproc()->pgdir, sz, sz + n)) == 0){
       mm_unlock(m);
       return -1;
     }
+    // The heap is data. A first-party program on the native ABI keeps its
+    // old executable memory, as its stack does (exec.c).
+    if(myproc()->syscall_map && sz > old)
+      vm_set_nx(myproc()->pgdir, old, sz - old, 1);
   } else if(n < 0){
     if((sz = deallocuvm(myproc()->pgdir, sz, sz + n)) == 0){
       mm_unlock(m);
@@ -723,6 +737,14 @@ fork(void)
       shm_ref(np->mm->vma[i].shmid);
   }
   np->mm->mmap_next = myproc()->mm->mmap_next;
+  // What mprotect() made of the parent's memory, the child's is too: the PTEs
+  // were copied with their permissions (copy_keep_u in vm.c), and pages not
+  // there yet need the same answer from vm_fault().
+  if (prot_copy(np->mm, pm) < 0) {
+    mm_unlock(pm);
+    fork_undo(np);
+    return -1;
+  }
   mapname_copy(np->mm, pm);
   mm_unlock(pm);
 
@@ -739,6 +761,8 @@ fork(void)
   memmove(np->sighand->flags, myproc()->sighand->flags, sizeof(np->sighand->flags));
   memmove(np->sighand->restorer, myproc()->sighand->restorer, sizeof(np->sighand->restorer));
   np->signal_mask = myproc()->signal_mask;
+  np->altstack_sp = myproc()->altstack_sp;      // fork keeps it; a thread does not
+  np->altstack_size = myproc()->altstack_size;
 
   np->tf->rax = 0;
 
@@ -879,8 +903,8 @@ proc_reincarnate(int status)
   myproc()->killed = 0;
 
   // No lock is held here and none may be taken: this is the first line of
-  // exit(), before the file table is walked and before ptable.lock. exec()
-  // does its own begin_op/end_op and is safe from process context.
+  // exit(), before the file table is walked and before ptable.lock. exec() is
+  // safe from process context.
   if (exec("/bin/schinit", argv, 0) < 0)
     return -1;
   return 0;
@@ -1016,12 +1040,10 @@ thread_exit(void)
   vfork_release(p);
   files_put(p->files);
   p->files = 0;
-  begin_op();
   if (p->cwd)
     iput(p->cwd);
   if (p->root)
     iput(p->root);
-  end_op();
   p->cwd = 0;
   p->root = 0;
 
@@ -1330,9 +1352,8 @@ futex_op(addr_t uaddr, int op, int val, addr_t utime, addr_t uaddr2, int val3)
       if (copy_from_user(&ts, utime, sizeof(ts)) < 0)
         return -EFAULT;
       uint64 sec, usec;
-      wallclock(&sec, &usec);
-      if (!(op & 256))
-        sec -= boot_epoch;           // CLOCK_MONOTONIC unless asked otherwise
+      // FUTEX_CLOCK_REALTIME (256) says which clock the deadline is on.
+      clock_read((op & 256) ? 0 : 1, &sec, &usec);
       long ds = ts.tv_sec - (long)sec, dn = ts.tv_nsec - (long)(usec * 1000);
       if (dn < 0) { dn += 1000000000; ds--; }
       if (ds < 0)
@@ -1426,11 +1447,9 @@ exit(int status)
   // Record locks belong to the process, not to any one descriptor.
   lock_exit(myproc()->pid);
 
-  begin_op();
   iput(myproc()->cwd);
   if (myproc()->root)
     iput(myproc()->root);
-  end_op();
   myproc()->cwd = 0;
   myproc()->root = 0;
 
@@ -2301,6 +2320,64 @@ sleep(void *chan, struct spinlock *lk)
   }
 }
 
+// How many processes are in sleep_until() with a deadline. The timer looks at
+// the process table only when this is not zero, so the common case -- nobody
+// waiting with a timeout -- costs one load per tick.
+static int ndeadline;
+
+// A tick count `dt` from now, as sleep_until() wants it: never 0, which means
+// "no deadline".
+uint
+deadline_after(uint dt)
+{
+  uint d = ticks + dt;
+  return d ? d : 1;
+}
+
+// Has a deadline from deadline_after() passed?
+int
+deadline_passed(uint deadline)
+{
+  return deadline && (int)(ticks - deadline) >= 0;
+}
+
+// sleep(), and woken by the timer once `deadline` passes as well as by a
+// wakeup() on chan, whichever is first. The caller loops and re-checks, as
+// with sleep(), and asks deadline_passed() which it was. 0 is no deadline.
+//
+// Waiting on &ticks instead -- which is how futex timeouts work -- would also
+// give up the immediate wakeup: a socket read with SO_RCVTIMEO would notice its
+// data only at the next tick, 10 ms later, on every read.
+void
+sleep_until(void *chan, struct spinlock *lk, uint deadline)
+{
+  if (deadline == 0) {
+    sleep(chan, lk);
+    return;
+  }
+  __sync_fetch_and_add(&ndeadline, 1);
+  myproc()->wake_at = deadline;
+  sleep(chan, lk);
+  myproc()->wake_at = 0;
+  __sync_fetch_and_sub(&ndeadline, 1);
+}
+
+// From the timer interrupt, once ticks has moved: wake whoever's deadline has
+// passed. Taken with tickslock held, which is the order wakeup(&ticks) uses.
+void
+wake_deadlines(void)
+{
+  if (ndeadline == 0)
+    return;
+  acquire(&ptable.lock);
+  for (struct proc *p = ptable.proc; p < &ptable.proc[NPROC]; p++)
+    if (p->state == SLEEPING && p->wake_at && (int)(ticks - p->wake_at) >= 0) {
+      p->state = RUNNABLE;
+      sched_enqueue(p);
+    }
+  release(&ptable.lock);
+}
+
 static void
 wakeup1(void *chan)
 {
@@ -2974,6 +3051,15 @@ proc_snapshot(int idx, struct procinfo *out)
     out->vruntime = p->vruntime;
     out->nvcsw    = p->nvcsw;
     out->nivcsw   = p->nivcsw;
+    // Bit n here is signal n; Linux's masks have signal n at bit n-1.
+    out->sigpnd = p->pending_signals >> 1;
+    out->sigblk = p->signal_mask >> 1;
+    out->sigign = out->sigcgt = 0;
+    if (p->sighand)
+      for (int sig = 1; sig < 32; sig++) {
+        if (p->sighand->handler[sig] == 1)      out->sigign |= 1ULL << (sig - 1);
+        else if (p->sighand->handler[sig] > 1)  out->sigcgt |= 1ULL << (sig - 1);
+      }
     safestrcpy(out->name, p->name, sizeof(out->name));
     safestrcpy(out->exe, p->exe, sizeof(out->exe));
     out->kthread = p->kfn != 0;

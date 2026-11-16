@@ -51,8 +51,6 @@ what is present ([boot.md](../architecture/boot.md)).
 - **Touchpad gestures** — two-finger scroll, palm rejection — on top of I2C-HID's mouse mode.
 - **An IOMMU** (VT-d / AMD-Vi), which turns "a driver in a process is isolated against bugs" into "against malice" —
   the largest honest caveat on [ldls.md](../architecture/ldls.md).
-- **udev's job** — a uevent socket and `/sys/devices` — so X and others are told about devices instead of being
-  given a list.
 
 ## 5. The desktop, and the road to Wayland
 
@@ -64,7 +62,8 @@ from the system, in the order they are useful:
 
 1. **udev — done** ([udev.md](../architecture/udev.md)). eudev runs from `schinit`, the uevent netlink socket and the
    `/sys/devices` tree exist, PCI and USB devices are in it with `add`/`remove` events from USB hot-plug, devtmpfs takes udev's
-   links, and Xorg finds its keyboard and mouse through it. **Left:** USB interfaces, PCI bridges as parents, `hwdb`.
+   links, and Xorg finds its keyboard and mouse through it; USB interfaces and PCI bridges are in the tree. **Left:** `hwdb`,
+   usbfs (`/dev/bus/usb`), block devices — [udev.md](../architecture/udev.md#what-is-not-there).
 2. **libinput and libseat — done.** `libinput list-devices` sees the keyboard and the pointer as an ordinary user, Xorg now
    drives both through `xf86-input-libinput`, and `seatd` runs from `schinit`: a non-root program opens `seat0` through
    `libseat`, is handed `/dev/input/event0` over the socket, and reads it. Getting there found a real kernel bug (sockets
@@ -150,8 +149,11 @@ or names a snapshot.
 Not phases, and each one improves everything above it:
 
 - **A page cache**, which is what a general writable `MAP_SHARED` of a file needs. `memfd` is the narrow answer and has been enough.
-- **A working `mprotect`, and NX.** `mprotect` is accepted and ignored and every mapping is executable; RELRO, guard pages
-  and a W^X JIT all want the real thing.
+- **User memory through copy functions only**, so `CR0.WP` can be set again and a syscall that writes into read-only
+  user memory returns `EFAULT` instead of succeeding ([kernel.md](../architecture/kernel.md)). Linux recovers from such a
+  fault with an exception table, which works because only its `copy_to_user` family touches user memory; here about
+  66 call sites check a pointer with `access_ok()` and then any code writes through it, so there is nothing to unwind
+  to. Converting them is the work; the table is the easy part after it.
 - **Per-CPU run queues** and work stealing, with a load balancer that is not worse than the lock it replaces.
 - **A garbage collector for descriptors in flight.** An `AF_UNIX` socket passed over itself and never received leaks the pair;
   bounded at thirty-two, and nothing in the tree does it.
@@ -169,10 +171,30 @@ Not phases, and each one improves everything above it:
 
 Left where it stood; none of it is hidden by the code.
 
-- **`startx` as root fails.** The image now has only root, and in QEMU `startx`
-  ends with `xinit: unable to connect to X server: Bad file descriptor` and
-  writes `/var/log/Xorg.0.log` (not `~/.local/share/xorg/`). It worked as the
-  old `schos` user. The cause has not been looked at; start with that log.
+- **`startx` as root: works in QEMU (checked 2026-11-16).** Xorg, xinit and Window Maker come up on the
+  framebuffer and stay up; `/tmp/.X11-unix/X0` exists. The first run prints `xauth: file ... does not exist`
+  and `(EE) Failed to open authorization file "/root/.serverauth.N"`, both harmless first-run noise and
+  probably what read as a failure. Two real gaps showed in the log: **`shmctl` was not implemented** (it is now), so Window
+  Maker's image library (`wrlib`) cannot use MIT-SHM and falls back, and there is no `swrast_dri.so`, so
+  there is no GLX. Not yet re-tried on the laptop.
+- **After a long session, the login shell's children start with nearly every signal blocked**
+  (found 2026-11-16, not yet fixed; intermittent -- one run in two after the fault-delivery work,
+  every run before it -- so a race). Symptom: `startx` brings Xorg up and `xinit` never starts
+  the client -- it waits in `sigsuspend` for a SIGUSR1 it has blocked -- and in the same state
+  `timeout 2 sleep 6` returns 0 and `trap` handlers never run. `grep SigBlk /proc/<pid>/status`
+  on a child of the interactive zsh shows `7ffffffc77fefffd` (all but SIGINT, SIGCHLD and
+  SIGWINCH); a fresh boot shows 0. Reproduced every time by running, in one zsh: `abitest`,
+  `memfdtest`, `shmtest`, `sigtest`, `socktest`, `nettest`, `zsh -c :`, `fastfetch --version`,
+  `apk --version`, `dynhello`, `evtest`, then `httpd -p 8088 &`, a `wget` of it and `kill %1`,
+  then `startx`. No subset of those has reproduced it. Ruled out: `sighand` reference counts
+  (`sighand_put` now logs a negative count and none appears), slot reuse of `in_signal` and the
+  `sigsuspend` fields (allocproc clears them), and a fresh `zsh -c` in the same state (its
+  children restore their masks correctly). What is left: the interactive zsh saves a mask it
+  read at a moment it held its `sigsuspend` mask outside `sigsuspend`, and hands that to each
+  child to restore. Three real bugs on this path were fixed on the way and did not cure it:
+  `sigsuspend` counted `SIG_IGN` as a handler and kept its mask, a mask left by `sigsuspend`
+  was restored only by a handler's return, and `sigprocmask` wrote the old mask before reading
+  the new one and returned 0 when it could not read it.
 - **Window Maker on the laptop hung** (no cursor movement, no exit, no VT
   switch) while Xorg was using `xf86-input-libinput`. That package is out of the
   image again; whether Xorg's own evdev driver is enough on that machine is not
@@ -189,7 +211,7 @@ Left where it stood; none of it is hidden by the code.
 - **Kernel-side splash**: the loader's splash is in the new style; what vgpud
   draws once the kernel is up is still the old mark.
 - **USB**: no `/dev/bus/usb` (usbfs), so libusb tools such as plain `lsusb` do
-  not work (`lsusb -t` does); `uname -r` says `0.1.0`, which libusb refuses; hub
+  not work (`lsusb -t` does); hub
   port counts and string descriptors are missing.
 - **Terminals**: all twelve ask for a login. There is no longer a login-free
   root shell to fall back on if `login` itself breaks.

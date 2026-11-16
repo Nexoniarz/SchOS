@@ -129,16 +129,62 @@ sys_clock_gettime(void)
     argint(0, &clkid);
     if (argptr(1, (char**)&tp, sizeof(*tp)) < 0)
         return -1;
-    // CLOCK_MONOTONIC (1) counts from boot; everything else is treated as a
-    // realtime clock and counts from the epoch. Returning boot-relative values
-    // for CLOCK_REALTIME is what made timestamps land in 1970.
+    // The realtime clocks count from the epoch and the rest from boot; see
+    // clock_read(). Returning boot-relative values for CLOCK_REALTIME is what
+    // once made timestamps land in 1970. Linux's clockids stop at 11.
+    if (clkid < 0 || clkid > 11)
+        return -EINVAL;
     uint64 sec, usec;
-    wallclock(&sec, &usec);
-    if (clkid == 1)
-        sec -= boot_epoch;
+    clock_read(clkid, &sec, &usec);
     tp->tv_sec  = (long)sec;
     tp->tv_nsec = (long)(usec * 1000);
     return 0;
+}
+
+// Setting the clock: `date -s`, an NTP client, `hwclock -s`. These did not
+// exist, so the clock was whatever the RTC said at boot, forever. Root only,
+// as everywhere. The RTC is not written; the next boot reads it again.
+static int
+settime(long sec, long usec)
+{
+    if (!capable())
+        return -EPERM;
+    if (sec < 0 || usec < 0 || usec >= 1000000)
+        return -EINVAL;
+    wallclock_set((uint64)sec, (uint64)usec);
+    return 0;
+}
+
+addr_t
+sys_settimeofday(void)
+{
+    addr_t tvp;
+    struct timeval tv;
+
+    argaddr(0, &tvp);
+    if (tvp == 0)
+        return capable() ? 0 : -EPERM;  // only a timezone, which the kernel ignores
+    if (copy_from_user(&tv, tvp, sizeof tv) < 0)
+        return -EFAULT;
+    return settime(tv.tv_sec, tv.tv_usec);
+}
+
+addr_t
+sys_clock_settime(void)
+{
+    int clkid;
+    addr_t tsp;
+    struct timespec ts;
+
+    argint(0, &clkid);
+    argaddr(1, &tsp);
+    if (clkid != 0)                     // only CLOCK_REALTIME can be set
+        return -EINVAL;
+    if (copy_from_user(&ts, tsp, sizeof ts) < 0)
+        return -EFAULT;
+    if (ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000)
+        return -EINVAL;
+    return settime(ts.tv_sec, ts.tv_nsec / 1000);
 }
 
 // ITIMER_REAL only. ITIMER_VIRTUAL and ITIMER_PROF count CPU time, which
@@ -229,9 +275,7 @@ sys_clock_nanosleep(void)
         return -EFAULT;
     if (flags & 1) {
         uint64 sec, usec;
-        wallclock(&sec, &usec);
-        if (clkid == 1)
-            sec -= boot_epoch;
+        clock_read(clkid, &sec, &usec);
         long dsec = ts.tv_sec - (long)sec;
         long dns  = ts.tv_nsec - (long)(usec * 1000);
         if (dns < 0) { dns += 1000000000; dsec--; }

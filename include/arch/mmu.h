@@ -125,6 +125,11 @@ struct desclong {
 #define PTE_A           0x020   // Accessed
 #define PTE_D           0x040   // Dirty
 #define PTE_PS          0x080   // Page Size (Huge Page)
+// No execute. Bit 63, so it is not in PTE_FLAGS() and not in an int: set it
+// with vm_set_nx() or vm_protect_range(), and only while nx_enabled -- with
+// EFER.NXE clear it is a reserved bit and the page faults on every access.
+#define PTE_NX          (1ULL << 63)
+#define EFER_NXE        (1ULL << 11)
 
 #define PTE_ADDR(pte) ((addr_t)(pte) & 0x000FFFFFFFFFF000ull)
 #define PTE_FLAGS(pte)  ((addr_t)(pte) &  0xFFF)

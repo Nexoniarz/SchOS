@@ -35,6 +35,7 @@
 #define EROFS       30   // Read-only file system
 #define EMLINK      31   // Too many links
 #define EPIPE       32   // Broken pipe
+#define EDOM        33   // Argument out of domain (a timeout setsockopt cannot hold)
 #define ERANGE      34   // Math result not representable
 #define ENAMETOOLONG 36  // File name too long
 #define ENOLCK      37   // No record locks available
@@ -57,6 +58,7 @@
 #define EADDRNOTAVAIL   99   // Cannot assign requested address
 #define ECONNRESET     104   // Connection reset by peer
 #define EISCONN        106   // Transport endpoint is already connected
+#define EINPROGRESS    115   // Operation now in progress (a connect that timed out)
 #define ENODATA         61   // No data available -- no such attribute
 #define ENOBUFS        105   // No buffer space available
 #define ENOTSUP         95   // Operation not supported

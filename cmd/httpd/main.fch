@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// httpd -- serve a directory over HTTP. The first SchOS program written in
+// Finch rather than C (docs/architecture/finch.md).
+//
+//     httpd                     /srv on port 80, anywhere
+//     httpd -r /tmp -p 8080     somewhere else, some other port
+//     httpd -a 127.0.0.1        loopback only
+//
+// GET and HEAD, static files, `index.html` for a directory and a listing when
+// there is none. It is deliberately a *file server* and not a web server:
+// there is no CGI, no scripting, no configuration file, no virtual hosts, no
+// keep-alive and no TLS. Every one of those is a decision somebody should make
+// on purpose, and none of them is needed to answer the question this exists to
+// answer -- whether this machine can put a file on the network.
+//
+// Why this one was moved first: it is the program in cmd/ that reads input
+// from strangers. The C version did its parsing in fixed buffers with
+// hand-counted indexes; here every index is checked and every string knows its
+// length, so a request that is too long, too short or full of NULs is a
+// refusal or, at worst, one child process stopping with a runtime error --
+// never a write past the end of a buffer.
+//
+// **The path check is the only security-relevant code here**, and it is done
+// by rejecting rather than by normalising. See resolve() below.
+
+import "unistd.h"
+import "fcntl.h"
+import "sys/socket.h"
+import "netinet/in.h"
+import "sys/wait.h"
+import "sys/time.h"
+import fs
+
+const DEFAULT_PORT = 80
+const DEFAULT_ROOT = "/srv"
+const MAX_REQUEST_LINE = 1024
+const MAX_HEADERS = 16384
+const IDLE_SECONDS = 30
+
+// --- what a file is called, and what that means -----------------------------
+
+// Unknown types are octet-stream rather than text/plain. A browser handed the
+// wrong text type renders a binary as mojibake; handed octet-stream it offers
+// to save it, which is the behaviour you want for the file you did not think
+// of when writing this table.
+fn type_of(str path) -> str {
+    types := [
+        ".html": "text/html", ".htm": "text/html", ".css": "text/css",
+        ".js": "text/javascript", ".json": "application/json",
+        ".txt": "text/plain", ".md": "text/plain", ".c": "text/plain", ".h": "text/plain",
+        ".fch": "text/plain",
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".gif": "image/gif", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+        ".pdf": "application/pdf", ".gz": "application/gzip", ".tar": "application/x-tar",
+    ]
+    lower := path.lower()
+    for ext, t in types {
+        if lower.ends_with(ext) {
+            return t
+        }
+    }
+    return "application/octet-stream"
+}
+
+// --- the path ----------------------------------------------------------------
+
+fn hexval(char c) -> int {
+    if c >= '0' && c <= '9' {
+        return int(c) - int('0')
+    }
+    if c >= 'a' && c <= 'f' {
+        return int(c) - int('a') + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return int(c) - int('A') + 10
+    }
+    return -1
+}
+
+enum Resolved { Ok, Malformed, Escapes }
+
+// Turn a request target into a path under `root`, or refuse.
+//
+// **Refusing rather than normalising** is the whole design. The tempting
+// version resolves `..` and collapses slashes and then checks the result, and
+// it is wrong in a way that is hard to see: every such normaliser has to agree
+// exactly with the kernel's, and when it does not, the difference is a file
+// outside the root. So no component may be `..`, full stop -- there is nothing
+// to get subtly wrong, and no legitimate request contains one.
+//
+// Percent-decoding happens first, because `%2e%2e` is `..` and a check that
+// runs before decoding does not see it. The query string and fragment are cut
+// off: nothing here reads one, and carrying it into a filename would look for
+// a file named after it.
+fn resolve(str root, str target, mut str out) -> Resolved {
+    str dec
+    i := 0
+    while i < target.len && target[i] != '?' && target[i] != '#' {
+        c := target[i]
+        if c == '%' {
+            if i + 2 >= target.len {
+                return Resolved.Malformed
+            }
+            h := hexval(target[i + 1])
+            l := hexval(target[i + 2])
+            if h < 0 || l < 0 {
+                return Resolved.Malformed
+            }
+            dec = dec + str(char(h * 16 + l))
+            i += 3
+        } else {
+            dec = dec + str(c)
+            i += 1
+        }
+    }
+    if dec.len == 0 || dec[0] != '/' {
+        return Resolved.Malformed
+    }
+    // A NUL truncates the path for the kernel but not for any check here.
+    // Nothing legitimate contains one.
+    if dec.contains("\0") {
+        return Resolved.Malformed
+    }
+    for part in dec.split("/") {
+        if part == ".." {
+            return Resolved.Escapes
+        }
+    }
+    p := root + dec
+    // Trailing slash off, so that the directory test and the listing agree
+    // about the name.
+    while p.len > 1 && p.ends_with("/") {
+        p = p.sub(0, p.len - 1)
+    }
+    out = p
+    return Resolved.Ok
+}
+
+// What goes into HTML must not be read as HTML: a file called
+// `<script>.txt` is a file, and its name in a listing is text.
+fn escape_html(str s) -> str {
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+// --- responses ---------------------------------------------------------------
+
+fn send(int fd, str s) -> bool {
+    at := 0
+    while at < s.len {
+        n := write(i32(fd), ptr(int(s.ptr) + at), u64(s.len - at))
+        if n <= 0 {
+            return false                // the client went away; not an error
+        }
+        at += int(n)
+    }
+    return true
+}
+
+fn head(int fd, str status, str ctype, int len) {
+    h := "HTTP/1.0 " + status + "\r\nServer: SchOS httpd\r\nConnection: close\r\nContent-Type: " + ctype
+    if len >= 0 {
+        h = h + "\r\nContent-Length: " + str(len)
+    }
+    send(fd, h + "\r\n\r\n")
+}
+
+fn fail(int fd, str status, str msg) {
+    b := "<!doctype html><title>" + status + "</title><h1>" + status + "</h1><p>" + msg + "\n"
+    head(fd, status, "text/html", b.len)
+    send(fd, b)
+}
+
+fn send_file(int fd, str path, bool body) {
+    inp := open(path, O_RDONLY)
+    if inp < 0 {
+        fail(fd, "404 Not Found", "No such file.")
+        return
+    }
+    defer close(inp)
+    size := lseek(inp, 0, SEEK_END)
+    if size < 0 || lseek(inp, 0, SEEK_SET) < 0 {
+        fail(fd, "500 Internal Server Error", "Cannot measure the file.")
+        return
+    }
+    head(fd, "200 OK", type_of(path), int(size))
+    if !body {
+        return
+    }
+    []u8 buf
+    buf.resize(65536)
+    while true {
+        n := read(inp, buf.ptr, u64(buf.len))
+        if n <= 0 {
+            break
+        }
+        if write(i32(fd), buf.ptr, u64(n)) != n {
+            break
+        }
+    }
+}
+
+// A directory with no index.html. No Content-Length, which is why every
+// response here is HTTP/1.0 with Connection: close.
+fn send_listing(int fd, str path, str target, bool body) {
+    names := fs.list(path) or {
+        fail(fd, "404 Not Found", "No such directory.")
+        return
+    }
+    head(fd, "200 OK", "text/html", -1)
+    if !body {
+        return
+    }
+    t := escape_html(target)
+    page := "<!doctype html><meta charset=utf-8><title>" + t + "</title><h1>" + t + "</h1><ul>\n"
+    for nm in names {
+        if nm == "." || nm == ".." {
+            continue
+        }
+        shown := escape_html(nm)
+        if fs.is_dir(path + "/" + nm) {
+            shown = shown + "/"
+        }
+        page = page + "<li><a href=\"" + shown + "\">" + shown + "</a>\n"
+    }
+    send(fd, page + "</ul>\n")
+}
+
+// --- one request -------------------------------------------------------------
+
+// One line of the request, without its line ending; null at end of input.
+fn read_line(int fd, int limit) -> str? {
+    str line
+    []u8 one
+    one.resize(1)
+    while line.len < limit {
+        if read(i32(fd), one.ptr, 1) <= 0 {
+            return null
+        }
+        c := char(one[0])
+        if c == '\n' {
+            break
+        }
+        line = line + str(c)
+    }
+    return line.trim()
+}
+
+// Headers are read and thrown away rather than parsed: nothing here varies on
+// one, and a parser for something nobody consults is a parser that can only be
+// wrong.
+//
+// **But they must be read.** Closing a TCP socket that still holds unread
+// input sends a reset instead of a FIN, and a reset discards whatever of the
+// response is still queued -- lwIP does this exactly as Linux does. Linux
+// usually has the response on the wire before the reset, so a server that
+// skips the headers seems to work there; on SchOS the whole of a small page was
+// lost, and the tail of a large one. (The C httpd this replaced read only the
+// request line, and had the same bug.) Bounded, so a client that sends
+// headers forever is answered rather than waited for.
+fn drain_headers(int fd) {
+    total := 0
+    while total < MAX_HEADERS {
+        line := read_line(fd, MAX_REQUEST_LINE) or { return }
+        if line.len == 0 {
+            return
+        }
+        total += line.len + 2
+    }
+}
+
+fn serve(str root, int fd) {
+    req := read_line(fd, MAX_REQUEST_LINE) or { return }
+
+    words := req.split(" ")
+    if words.len < 2 || (words[0] != "GET" && words[0] != "HEAD") {
+        fail(fd, "501 Not Implemented", "GET and HEAD only.")
+        return
+    }
+    // "GET /path" with no version is HTTP/0.9, which has no headers to wait for.
+    if words.len >= 3 {
+        drain_headers(fd)
+    }
+    body := words[0] == "GET"
+    target := words[1]
+
+    str path
+    match resolve(root, target, mut path) {
+        Malformed -> {
+            fail(fd, "400 Bad Request", "That is not a path this serves.")
+            return
+        }
+        Escapes -> {
+            fail(fd, "403 Forbidden", "The path leaves the document root.")
+            return
+        }
+        Ok -> { }
+    }
+
+    verb := if body { "GET " } else { "HEAD" }
+    print("httpd: " + verb + " " + path)
+
+    if !fs.exists(path) {
+        fail(fd, "404 Not Found", "No such file.")
+        return
+    }
+    if fs.is_dir(path) {
+        idx := path + "/index.html"
+        if fs.exists(idx) && !fs.is_dir(idx) {
+            send_file(fd, idx, body)
+        } else {
+            send_listing(fd, path, target, body)
+        }
+        return
+    }
+    send_file(fd, path, body)
+}
+
+// --- the command line --------------------------------------------------------
+
+fn parse_ip(str s) -> u32? {
+    parts := s.split(".")
+    if parts.len != 4 {
+        return null
+    }
+    u32 v = 0
+    for i, p in parts {
+        if p.len == 0 || p.len > 3 {
+            return null
+        }
+        for c in p {
+            if c < '0' || c > '9' {
+                return null
+            }
+        }
+        b := int(p) or { return null }
+        if b > 255 {
+            return null
+        }
+        v = v | (u32(b) << u32(8 * i))      // network order: the first byte lowest
+    }
+    return v
+}
+
+fn usage() -> int {
+    print("usage: httpd [-r root] [-p port] [-a address]")
+    print("  serves " + DEFAULT_ROOT + " on port 80, from anywhere, by default.")
+    return 1
+}
+
+fn main([]str args) -> int {
+    root := DEFAULT_ROOT
+    port := DEFAULT_PORT
+    u32 address = 0                         // 0.0.0.0
+
+    i := 1
+    while i < args.len {
+        a := args[i]
+        if i + 1 >= args.len {
+            return usage()
+        }
+        v := args[i + 1]
+        if a == "-p" {
+            port = int(v) or 0
+        } else if a == "-r" {
+            root = v
+            while root.len > 1 && root.ends_with("/") {
+                root = root.sub(0, root.len - 1)
+            }
+        } else if a == "-a" {
+            address = parse_ip(v) or {
+                print("httpd: -a wants an address")
+                return 1
+            }
+        } else {
+            return usage()
+        }
+        i += 2
+    }
+    if port <= 0 || port > 65535 {
+        print("httpd: that is not a port")
+        return 1
+    }
+    if !fs.is_dir(root) {
+        print("httpd: no such directory: " + root)
+        return 1
+    }
+
+    lfd := socket(AF_INET, SOCK_STREAM, 0)
+    if lfd < 0 {
+        print("httpd: no socket")
+        return 1
+    }
+    one := i32(1)
+    setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, ptr(addr(one)), 4)
+
+    sockaddr_in sa
+    sa.sin_family = u16(AF_INET)
+    sa.sin_port = htons(u16(port))
+    sa.sin_addr.s_addr = address
+    if bind(lfd, ptr(addr(sa)), 16) < 0 {
+        reserved := if port < 1024 { " (ports below 1024 may be reserved)" } else { "" }
+        print("httpd: cannot bind port " + str(port) + reserved)
+        return 1
+    }
+    if listen(lfd, 8) < 0 {
+        print("httpd: cannot listen")
+        return 1
+    }
+    print("httpd: serving " + root + " on port " + str(port))
+
+    // A child per connection, so that one client that stops reading cannot
+    // stop the server -- and so that a request that trips one of Finch's
+    // runtime checks takes one child down, not the server. The parent reaps
+    // without blocking: a zombie per request would fill the process table,
+    // and blocking to reap would undo the fork.
+    while true {
+        fd := accept(lfd, null, null)
+        if fd < 0 {
+            continue
+        }
+        pid := fork()
+        if pid == 0 {
+            close(lfd)
+            // A client that connects and then says nothing gives up its child
+            // after IDLE_SECONDS: a read that waits that long fails, and the
+            // child ends. Sending is bounded the same way, for a client that
+            // stops reading. Before SO_RCVTIMEO existed on SchOS, such a
+            // client held a process for as long as it kept the connection.
+            timeval idle
+            idle.tv_sec = IDLE_SECONDS
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr(addr(idle)), 16)
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr(addr(idle)), 16)
+            serve(root, int(fd))
+            close(fd)
+            exit(0)
+        }
+        close(fd)
+        if pid < 0 {
+            print("httpd: cannot fork; dropped a connection")
+        }
+        while waitpid(-1, null, WNOHANG) > 0 {
+        }
+    }
+}
+
+test "the path check refuses what leaves the root" {
+    str p
+    assert(resolve("/srv", "/", mut p) == Resolved.Ok && p == "/srv")
+    assert(resolve("/srv", "/a/b.txt?x=1", mut p) == Resolved.Ok && p == "/srv/a/b.txt")
+    assert(resolve("/srv", "/dir/", mut p) == Resolved.Ok && p == "/srv/dir")
+    assert(resolve("/srv", "/../etc/passwd", mut p) == Resolved.Escapes)
+    assert(resolve("/srv", "/a/..", mut p) == Resolved.Escapes)
+    assert(resolve("/srv", "/%2e%2e/etc", mut p) == Resolved.Escapes)
+    assert(resolve("/srv", "/%2E%2E", mut p) == Resolved.Escapes)
+    assert(resolve("/srv", "/a%00b", mut p) == Resolved.Malformed)
+    assert(resolve("/srv", "/a%2", mut p) == Resolved.Malformed)
+    assert(resolve("/srv", "/a%zz", mut p) == Resolved.Malformed)
+    assert(resolve("/srv", "noslash", mut p) == Resolved.Malformed)
+    assert(resolve("/srv", "", mut p) == Resolved.Malformed)
+    assert(resolve("/srv", "/..a/b..", mut p) == Resolved.Ok)
+}
+
+test "addresses" {
+    assert((parse_ip("127.0.0.1") or 0) == u32(0x0100007f))
+    assert(parse_ip("256.0.0.1") == null)
+    assert(parse_ip("1.2.3") == null)
+    assert(parse_ip("1.2.3.4.5") == null)
+    assert(parse_ip("1..3.4") == null)
+}
+
+test "types" {
+    assert(type_of("/srv/index.HTML") == "text/html")
+    assert(type_of("/srv/x.bin") == "application/octet-stream")
+}

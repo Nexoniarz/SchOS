@@ -20,7 +20,8 @@ rewritten as a description in [../architecture/](../architecture/). See
 | **[1.0.md](1.0.md)** | **The finish line.** What 1.0 is, the acceptance test and where each clause stands, the register, and everything explicitly deferred. |
 | **[roadmap.md](roadmap.md)** | Everything else that is scoped and agreed: storage and the installer, graphics, networking, the hardware that makes a laptop a laptop, SchFS beyond SchOS, the kernel's own gaps. |
 | **[gpu.md](gpu.md)** | Linux's own `amdgpu` through LDLS, and the `/dev/dri` a process has to serve. Measured, with the work it needs written down. |
-| **[finch.md](finch.md)** | **Later.** The author's own LLVM language for SchOS's applications and tools in place of C. The language is finished and self-hosting in its own repository; the plan here is a target, bindings generated from `include/uapi/`, and the compiler in the image. |
+| **[finch.md](finch.md)** | What is left of Finch in SchOS. Programs in it build and run now ([../architecture/finch.md](../architecture/finch.md), `cmd/httpd`); left are the compiler on SchOS, bindings from `include/uapi/`, and moving more programs. |
+| **[bundles.md](bundles.md)** | **Next, by the owner's choice.** Applications as `.app` bundles (NeXTSTEP/macOS/GNUstep), and `/System`, `/Applications`, `/Library`, `/Users` beside a complete FHS. Proposed, with the decisions it needs. |
 | **[schapi.md](schapi.md)** | The long-term API layering and the compatibility promise. Direction agreed, nothing built. |
 
 ## What used to be here, and is built
@@ -38,8 +39,9 @@ Plans leave this directory when they are done. These did, and what replaced them
 | `xorg.md` — the desktop | [desktop.md](../architecture/desktop.md) |
 | The interactive crash screen (`roadmap.md` §4) | GMMOS, in [graphics.md](../architecture/graphics.md) |
 
-And one that was **decided against**: `wayland.md`. Wayland needs DRM/KMS, libinput, udev and libseat, and DRM/KMS
-alone is a kernel graphics subsystem. The desktop is X. The reasoning moved to [desktop.md](../architecture/desktop.md).
+And one that was **decided against, then reopened**: `wayland.md`. Wayland needs DRM/KMS, libinput, udev and libseat, and
+DRM/KMS alone is a kernel graphics subsystem, so the desktop became X. udev, libinput and libseat have since been built, and
+the road to a compositor is [roadmap.md](roadmap.md) §5; DRM is still the missing piece. The reasoning moved to [desktop.md](../architecture/desktop.md).
 `SchWM`, `SchDE` and the compositor `Schcom` are gone from the tree: SchOS uses other people's window manager and desktop — Window Maker
 now; XLibre, Xorg or a Wayland compositor later — and puts its work into what they need underneath (udev, DRM).
 
@@ -54,7 +56,7 @@ What is left before anything new starts:
    remove the key.
 2. **The owner's list** ([roadmap.md](roadmap.md)): the Wayland groundwork (udev first, §5), making LDLS good enough that the GPU
    driver can run ([gpu.md](gpu.md)), a boot manager worth looking at (§5b), then the installer, then Finch inside SchOS
-   ([finch.md](finch.md)).
+   ([finch.md](finch.md)), which has started.
 
 ## What this plan does not address
 

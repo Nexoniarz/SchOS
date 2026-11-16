@@ -566,7 +566,15 @@ GET and HEAD, static files out of a directory, `index.html` for a directory and
 a generated listing when there is none. A child per connection, so one client
 that stops reading cannot stop the server. No CGI, no keep-alive, no TLS, no
 configuration file — it is a *file server*, and each of those is a decision
-somebody should make on purpose.
+somebody should make on purpose. It is written in Finch, not C ([finch.md](finch.md)).
+
+**It reads the request's headers, even though it ignores them.** Closing a TCP
+socket that still holds unread input sends a reset instead of a FIN, and the reset
+discards whatever of the response lwIP has not yet sent. Linux behaves the same
+but usually has the response on the wire first, which is how the C version, which
+read only the request line, got away with it there. On SchOS a small page arrived
+with an empty body. Anything that serves TCP here must drain its input before
+`close()`.
 
 **The path check is the only security-relevant code in it**, and it refuses
 rather than normalises. The tempting version resolves `..`, collapses slashes
@@ -630,8 +638,8 @@ information was there and the code did not ask.
 - **lwIP's own DNS client is unused.** Resolution happens entirely in the process
   (musl); nothing in the kernel can resolve a name.
 - **`httpd` serves HTTP/1.0** with `Connection: close`, one request per connection,
-  and has no timeouts: a client that connects and says nothing ties up a child
-  process until it goes away, and `SO_RCVTIMEO` does not exist here.
+  and gives each connection 30 seconds of silence (`SO_RCVTIMEO`/`SO_SNDTIMEO`)
+  before its child gives up.
 - **A queued-but-never-accepted connection is closed without clearing its
   callbacks.** `inet_close()` clears the argument and closes, which is enough
   because the pcb is freed, but it is a narrower guarantee than the main path
@@ -647,8 +655,12 @@ information was there and the code did not ask.
   again.
 - **`setsockopt` applies what it understands** (`SO_REUSEADDR`, `SO_KEEPALIVE`,
   `SO_BROADCAST`, `TCP_NODELAY` reach lwIP's pcb; `SO_SNDBUF`/`SO_RCVBUF` report the
-  real size; `SO_PASSCRED` on Unix sockets) and refuses the rest with `ENOPROTOOPT`.
-  Notably absent: `SO_RCVTIMEO`/`SO_SNDTIMEO`.
+  real size; `SO_PASSCRED` on Unix sockets; `SO_RCVTIMEO`/`SO_SNDTIMEO`, which end a
+  blocking wait with `EAGAIN` -- `EINPROGRESS` for `connect` -- through `sleep_until()`, so
+  data that arrives first still wakes the reader at once) and refuses the rest with
+  `ENOPROTOOPT`. `SO_REUSEADDR` binds over `TIME_WAIT`: it was accepted and did nothing
+  until lwIP was built with `SO_REUSE`, so a restarted server could not bind its port for
+  two minutes.
 - **`SOCK_DGRAM` and `SOCK_SEQPACKET` over AF_UNIX** keep message boundaries (each message carries a
   16-byte header in the same ring) but have no unconnected form: `socketpair` and listeners work,
   `sendto` a path does not.

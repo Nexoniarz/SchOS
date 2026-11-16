@@ -93,10 +93,10 @@ streq(const char *a, const char *b)
 // --- allocation -------------------------------------------------------------
 //
 // mmap and nothing else. lib/ has no malloc, and this needs both large
-// buffers (a kernel's BTF is several megabytes) and memory it can execute --
-// which on SchOS is every mapping, because the kernel never sets EFER.NXE.
-// That is convenient here and is a gap rather than a feature; see the note in
-// docs/architecture/ldls.md.
+// buffers (a kernel's BTF is several megabytes) and memory it can execute: a
+// module's sections and the call stubs are laid out in what this returns, so it
+// asks for PROT_EXEC. It used to get that for free, because every mapping was
+// executable until the kernel set EFER.NXE.
 //
 // The module lands in the low 2 GB automatically: a process's mmap area starts
 // at 0x40000000 and bumps upward, which is exactly the window R_X86_64_32S
@@ -104,8 +104,8 @@ streq(const char *a, const char *b)
 static void *
 getmem(unsigned long long n)
 {
-    void *p = mmap(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
-                   -1, 0);
+    void *p = mmap(0, n, PROT_READ | PROT_WRITE | PROT_EXEC,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == 0 || (long)p == -1)
         return 0;
     return p;

@@ -112,9 +112,7 @@ clock_ns(int clock)
   uint64 sec, usec;
   // The same clock clock_gettime() reads, so an absolute time a program
   // computed from it means the same instant here.
-  wallclock(&sec, &usec);
-  if (clock != CLOCK_REALTIME)
-    sec -= boot_epoch;
+  clock_read(clock, &sec, &usec);
   return sec * 1000000000ULL + usec * 1000ULL;
 }
 
@@ -944,12 +942,10 @@ inotify_file(struct file *f, uint32 mask)
   inotify_event(f->ip->dev, f->ip->inum, mask, 0, 0);
   if (!f->path)
     return;
-  begin_op();
   if ((dp = nameiparent(f->path, name)) != 0) {
     inotify_event(dp->dev, dp->inum, mask, name, 0);
     iput(dp);
   }
-  end_op();
 }
 
 static int

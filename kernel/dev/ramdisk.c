@@ -119,9 +119,9 @@ ramdiskinit(void)
     panic("ramdiskinit: embedded image is empty");
 
   // A truncated image is worth catching here rather than as a confusing
-  // "invalid file system" panic later: the superblock lives in block 1.
+  // mount failure later: two blocks is less than any filesystem needs.
   if(rd_blocks < 2)
-    panic("ramdiskinit: embedded image smaller than a superblock");
+    panic("ramdiskinit: embedded image is truncated");
 
   if(!rd_scff)
     kinfo("ramdisk: %u blocks (%u KB) at %p\n",

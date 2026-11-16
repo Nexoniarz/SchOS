@@ -118,8 +118,8 @@ Getting there found two kernel bugs, both in descriptor passing:
 ## What is not there
 
 - `/dev/bus/usb` nodes (usbfs). `lsusb -t` works because it reads sysfs; plain
-  `lsusb` goes through libusb, which also refuses to start while `uname -r`
-  says `0.1.0` (it wants Linux 2.6.32 or newer) and wants usbfs to open devices.
+  `lsusb` goes through libusb, which wants usbfs to open devices. (It also
+  refused to start while `uname -r` said `0.1.0`; it is `4.19.0-schift-0.1.0` now.)
 - A hub's port count (`maxchild` reads 0), and string descriptors
   (`manufacturer`, `product`, `serial`).
 - A USB keyboard works because every keyboard is `event0`; udev knows the

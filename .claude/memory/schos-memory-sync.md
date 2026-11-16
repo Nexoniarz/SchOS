@@ -1,6 +1,6 @@
 ---
 name: schos-memory-sync
-description: Project memory lives in the repo at .claude/memory/ and is moved in and out with tools/memory-sync.sh
+description: Project memory lives in the repo at .claude/memory/ and is moved in and out with tools/posix/memory-sync.sh
 metadata: 
   node_type: memory
   type: project
@@ -11,13 +11,14 @@ metadata:
 **The memory is committed to the repo, at `.claude/memory/`.** Move it with:
 
 ```sh
-tools/memory-sync.sh status   # show both sides, change nothing
-tools/memory-sync.sh export   # this machine  -> .claude/memory/   (then commit)
-tools/memory-sync.sh import   # .claude/memory/ -> this machine    (after clone/pull)
+tools/posix/memory-sync.sh status   # show both sides, change nothing
+tools/posix/memory-sync.sh export   # this machine  -> .claude/memory/   (then commit)
+tools/posix/memory-sync.sh import   # .claude/memory/ -> this machine    (after clone/pull)
 ```
 
 **Why it has to be in the repo.** Claude Code stores memory outside the tree at
-`<home>/.claude/projects/<key>/memory/`, where `<key>` is the project's absolute
+`<home>/.claude/projects/<key>/memory/` (or `$CLAUDE_CONFIG_DIR/projects/...`
+when that is set, as it is on the NixOS laptop: `~/.claude-2`), where `<key>` is the project's absolute
 path with every separator *and the drive colon* turned into a dash:
 
 - `D:\DEV\SchOS` → `D--DEV-SchOS`

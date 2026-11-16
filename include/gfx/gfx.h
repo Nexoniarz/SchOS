@@ -36,7 +36,6 @@ void gfx_attach_scanout(const struct fb_info *);
 
 // The scanout as attached, for the few callers that need the memory itself --
 // /dev/fb0 maps it, and fork copies the mapping. Returns 0 if none.
-const struct fb_info *gfx_scanout(void);
 
 int             gfx_ready(void);
 void            gfx_dims(int *w, int *h);
@@ -56,9 +55,7 @@ int             gfx_damage_take(int *y0, int *y1);
 void gfx_draw_pixel(int x, int y, uint32 color);
 void gfx_clear(uint32 color);
 void gfx_fill_rect(int x, int y, int w, int h, uint32 color);
-void gfx_fill_circle(int cx, int cy, int r, uint32 color);
 void gfx_draw_logo(int x, int y, uint32 color, uint32 bg);
-void gfx_logo_centered(int cy, uint32 color, uint32 bg);
 
 // The built-in 8x16 font: glyphs at a position, and text that leaves the
 // cursor alone. The crash screen lays itself out rather than printing, which
@@ -71,7 +68,6 @@ int  gfx_char_h(void);
 // The text console: a cursor, scrolling, and the erase operations an ANSI
 // escape parser needs. See kernel/core/console.c.
 void gfx_putc(int c, uint32 color);
-void gfx_puts(int x, int y, char *s, uint32 color);
 void gfx_set_bg(uint32 color);
 void gfx_screen_reset(void);
 
@@ -100,6 +96,3 @@ void gfx_cell_size(int *w, int *h);
 void gfx_fill(int x, int y, int w, int h, uint32 color);
 void gfx_scroll_up(uint32 bg);
 void gfx_cursor_get(int *col, int *row);
-void gfx_cursor_set(int col, int row);
-void gfx_erase_display(int mode);
-void gfx_erase_line(int mode);

@@ -187,7 +187,7 @@ static void
 gen_version(struct sbuf *sb)
 {
   // The kernel's name, not the system's -- same as "Linux version 6.x" here.
-  sb_puts(sb, "SchIFT version 0.1.0 (schift) #1 SMP x86_64\n");
+  sb_puts(sb, "SchIFT version 4.19.0-schift-" SCHIFT_VERSION " (schift) #1 SMP x86_64\n");
 }
 
 static void

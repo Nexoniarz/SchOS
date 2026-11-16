@@ -271,12 +271,6 @@ do_all(struct sbuf *out)
   }
 }
 
-int
-dbg_command(const char *line, struct sbuf *out)
-{
-  return dbg_command_ro(line, out, 0);
-}
-
 // `ro` refuses any view that declared itself as changing state.
 //
 // The refusal is driven by the registration rather than by a list here, which

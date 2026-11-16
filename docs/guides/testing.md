@@ -87,6 +87,7 @@ can; the rest are run by hand or by a script:
 |---|---|
 | `socktest`, `nettest`, `netecho` | Unix and INET sockets, `SCM_RIGHTS` and credentials, `setsockopt`'s refusals |
 | `shmtest`, `memfdtest` | System V shared memory; `memfd` mapped by two processes, and one sent over a socket |
+| `abitest` | Linux calls through musl as programs reach them: `preadv`/`pwritev` at their offsets, `fallocate`, `shmctl`, `clock_settime` and the boot-time clocks, `uname`/`sethostname`, and `mprotect` — each forbidden access in a forked child that must die of `SIGSEGV`, a thread overrunning its stack into the guard page among them. Run as root. |
 | `pcitest` | `/dev/pci`: claim, map, DMA, interrupts, release |
 | `evtest`, `locktest`, `sigtest` | the event descriptors; `flock` and record locks; signals |
 | `dynhello` | dynamic linking: TLS, the heap, a forked child that still has its libraries |

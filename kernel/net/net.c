@@ -135,12 +135,6 @@ static int net_bound;
 static int net_ready;
 
 int
-net_is_up(void)
-{
-    return net_bound;
-}
-
-int
 net_is_ready(void)
 {
     return net_ready;
