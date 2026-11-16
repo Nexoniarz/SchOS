@@ -400,7 +400,7 @@ ac97_probe(struct pci_dev *d)
   outl(a->nabm + PO_BDBAR, a->bdl_phys);
 
   if (d->irq != 0xFF && d->irq < 24)
-    irq_register(d->irq, ac97_intr, a, "ac97", 1);
+    irq_register(d->irq, ac97_intr, a, "ac97", d->irq_mode);   // as ACPI routed it
 
   kinfo("ac97: nam %x nabm %x, %d KB ring, irq %d\n",
         a->nam, a->nabm, (NDESC * DESC_BYTES) / 1024, d->irq);

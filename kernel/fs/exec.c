@@ -649,6 +649,7 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
     if (myproc()->sighand->handler[i] != 1)
       myproc()->sighand->handler[i] = 0;
   memset(myproc()->sighand->restorer, 0, sizeof(myproc()->sighand->restorer));
+  memset(myproc()->sighand->mask, 0, sizeof(myproc()->sighand->mask));
   myproc()->fs_base          = 0;
   myproc()->pending_signals  = 0;
   myproc()->in_signal        = 0;

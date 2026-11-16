@@ -612,6 +612,7 @@ void            sleep_until(void*, struct spinlock*, uint deadline);
 uint            deadline_after(uint dt);
 int             deadline_passed(uint deadline);
 void            wake_deadlines(void);
+void            stime_charge(struct proc *p);
 int             wait(void);
 int             waitpid(int, int*, int, uint64*, uint64*);
 void            wakeup(void*);

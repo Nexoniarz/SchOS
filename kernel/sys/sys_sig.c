@@ -9,6 +9,7 @@
 
 #define SA_ONSTACK 0x08000000   // Linux's: run the handler on the sigaltstack()
 #define SA_SIGINFO 0x00000004   // the handler takes (sig, siginfo_t *, ucontext_t *)
+#define SA_NODEFER 0x40000000   // do not block the signal itself while its handler runs
 
 // Linux x86-64's siginfo_t (128 bytes) and the part of ucontext_t a handler
 // reads: uc_stack at 16, the general registers at 40 in REG_* order, the
@@ -133,6 +134,8 @@ sys_sigwait(void)
 #define SA_HANDLER_OFF 0
 #define SA_FLAGS_OFF(p)    ((p)->syscall_map ? 8 : 136)
 #define SA_RESTORER_OFF(p) ((p)->syscall_map ? 16 : 144)
+// sa_mask: 8 bytes at 24 in Linux's k_sigaction; at 8 in the native struct.
+#define SA_MASK_OFF(p)     ((p)->syscall_map ? 24 : 8)
 
 // rt_sigaction: store the handler + restorer so deliver_signals() (called
 // from syscall()'s tail, kernel/sys/syscall.c) can actually jump to user
@@ -159,6 +162,8 @@ sys_rt_sigaction(void)
     if (oldactp) {
         put_user(p->sighand->handler[sig], oldactp + SA_HANDLER_OFF);
         put_user(p->sighand->restorer[sig], oldactp + SA_RESTORER_OFF(p));
+        uint64 om = sigset_to_user(p->sighand->mask[sig]);
+        put_user(om, oldactp + SA_MASK_OFF(p));
         if (p->syscall_map) {
             put_user(p->sighand->flags[sig], oldactp + SA_FLAGS_OFF(p));
         } else {
@@ -167,9 +172,10 @@ sys_rt_sigaction(void)
         }
     }
     if (actp) {
-        uint64 h, r, fl = 0;
+        uint64 h, r, um = 0, fl = 0;
         if (copy_from_user(&h, actp + SA_HANDLER_OFF, sizeof(h)) < 0 ||
             copy_from_user(&r, actp + SA_RESTORER_OFF(p), sizeof(r)) < 0 ||
+            copy_from_user(&um, actp + SA_MASK_OFF(p), sizeof(um)) < 0 ||
             copy_from_user(&fl, actp + SA_FLAGS_OFF(p),
                            p->syscall_map ? 8 : 4) < 0)
             return -EFAULT;
@@ -179,6 +185,9 @@ sys_rt_sigaction(void)
         p->sighand->handler[sig] = h;
         p->sighand->restorer[sig] = r;
         p->sighand->flags[sig] = fl;
+        // The handler's sa_mask, blocked while it runs. SIGKILL and SIGSTOP
+        // cannot be blocked, by this or anything else.
+        p->sighand->mask[sig] = sigset_from_user(um) & ~((1ULL << SIGKILL) | (1ULL << SIGSTOP));
     }
     return 0;
 }
@@ -198,9 +207,13 @@ sys_rt_sigreturn(void)
     myproc()->in_signal = 0;
     // If this handler interrupted a sigsuspend(), put its pre-suspend
     // signal mask back now that the handler has finished.
+    // The mask from before the handler ran: sigsuspend's saved one when the
+    // handler interrupted a sigsuspend, otherwise the one delivery saved.
     if (myproc()->sigsusp_active) {
         myproc()->signal_mask = myproc()->sigsusp_oldmask;
         myproc()->sigsusp_active = 0;
+    } else {
+        myproc()->signal_mask = myproc()->handler_oldmask;
     }
     // syscall() does `tf->rax = <our return value>` right after this
     // returns — hand back the already-restored rax so that assignment is
@@ -359,6 +372,17 @@ deliver_signals(struct trapframe *tf)
         // there. Put back by rt_sigreturn.
         fxsave(myproc()->sigfpu);
         myproc()->in_signal = 1;
+        // While the handler runs: its sa_mask, and the signal itself unless it
+        // asked for SA_NODEFER, are blocked on top of what already was. This
+        // was never done -- the mask a handler ran under was just the
+        // interrupted code's, or sigsuspend's temporary one -- and a program
+        // that relies on its sa_mask (zsh blocks every signal in its
+        // handlers) saw a mask Linux would never show it.
+        me->handler_oldmask = me->signal_mask;
+        me->signal_mask |= me->sighand->mask[sig];
+        if (!(me->sighand->flags[sig] & SA_NODEFER))
+            me->signal_mask |= 1ULL << sig;
+        me->signal_mask &= ~((1ULL << SIGKILL) | (1ULL << SIGSTOP));
 
         tf->rsp = sp;
         tf->rdi = (uint64)sig;

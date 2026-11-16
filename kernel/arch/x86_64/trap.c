@@ -108,21 +108,18 @@ trap(struct trapframe *tf)
     // CPU 0 -- the global clock advances once, but the *work* happened on
     // whichever processor was running that process.
     //
-    // The split is by the interrupted privilege level, because that is the
-    // only thing the tick knows about what it interrupted. It is sampling, not
-    // measurement, which is what Linux does too and why these are ticks rather
-    // than microseconds.
+    // User time is sampled: the tick charges whoever it interrupted in user
+    // mode, which is what Linux does too and why these are ticks.
     //
-    // **stime is therefore almost always zero here, and that is structural.**
-    // MSR_SFMASK includes FL_IF (see syscallinit), so SYSCALL clears interrupts
-    // and nothing re-enables them for the duration -- a timer tick cannot land
-    // while a process is executing a syscall. The only ticks that ever reach
-    // the `else` are ones that arrive in a nested trap. Charging real system
-    // time needs TSC deltas closed and reopened around every sched(), which is
-    // scheduler accounting rather than sampling, and is not written.
+    // A process inside a syscall is not sampled for system time: that is
+    // measured, from the TSC (stime_charge() in proc.c), because interrupts
+    // are off for the whole of a syscall and the tick never landed in one --
+    // which is why stime, getrusage's ru_stime and top's sy were always 0.
+    // A tick still lands in kernel mode outside one (a page fault being
+    // handled, a kernel thread), and those are charged here as before.
     if(myproc()){
-      if((tf->cs & 3) == DPL_USER) myproc()->utime++;
-      else                         myproc()->stime++;
+      if((tf->cs & 3) == DPL_USER)   myproc()->utime++;
+      else if(!myproc()->sys_t0)     myproc()->stime++;
     }
     // Debug registers are per-CPU, and there is no general IPI here, so this
     // is how a watchpoint armed on one processor reaches the others: each

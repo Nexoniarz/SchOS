@@ -381,6 +381,16 @@ faulting address), and every general register at the time. Changing
 `uc_mcontext` in a handler changes nothing: `rt_sigreturn` restores the frame the
 kernel kept, not the one on the user's stack.
 
+**A handler runs under its `sa_mask`.** On entry the signal itself (unless
+`SA_NODEFER`) and the handler's `sa_mask` are added to the mask, and
+`rt_sigreturn` puts back the mask from before -- or `sigsuspend`'s saved one when
+the handler interrupted a `sigsuspend`. Neither was done: a handler ran under
+whatever mask it interrupted, which for a shell waiting in `sigsuspend` was the
+temporary one. zsh blocks every signal in its handlers and relies on that; under
+the old behaviour it intermittently saved its `sigsuspend` mask as its own and
+gave it to every child, which left `xinit` waiting for ever for a SIGUSR1 it had
+blocked, `timeout(1)` unable to fire, and traps that never ran.
+
 **`SA_ONSTACK` and `sigaltstack()`**: a handler that asked for it runs on the
 thread's alternate stack when there is one and the thread is not already on it,
 which is the only way to handle the fault of an overflowed stack.
@@ -443,13 +453,14 @@ allocation over 8 MB mapped straight into a neighbouring live mapping.
 
 ## What it does not do
 
-- **`ru_stime` is effectively always zero.** CPU time is sampled at the timer
-  tick and split on the interrupted privilege level, but `MSR_SFMASK` includes
-  `FL_IF`, so `SYSCALL` clears interrupts and no tick can land while a process
-  is inside a syscall. User time is real and discriminates properly — a busy
-  loop reports 97%, `sleep 2` reports 0% — but kernel time needs TSC deltas
-  closed and reopened around every `sched()`, which is scheduler accounting
-  rather than sampling, and is not written.
+- **User time is sampled, system time is measured.** The timer tick charges user
+  time to whatever it interrupted in user mode. It cannot do the same for system
+  time -- `MSR_SFMASK` includes `FL_IF`, so no tick lands inside a syscall, which is
+  why `ru_stime` was always 0 -- so a syscall's time is measured from the TSC:
+  stamped on entry, charged on exit, paused in `sched()` while the process is
+  switched out, so a syscall that blocks charges only what it ran
+  (`stime_charge()`). Kernel threads and kernel work outside a syscall, such as a
+  page fault, are still sampled.
 - **`struct socket` is too big for a slab**, and every subsystem's fixed-size
   table (`NPROC`, `NSOCK`, `NDEVICE`, `NSHM`) is still a compile-time constant.
   Slabs exist for the objects that fit in a page.

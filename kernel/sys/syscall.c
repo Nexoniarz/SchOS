@@ -131,8 +131,10 @@ static addr_t (*syscalls[NSYSCALLS])(void) = {
 void
 syscall(struct trapframe *tf)
 {
+    myproc()->sys_t0 = rdtsc();     // system time from here; see stime_charge()
     if (myproc()->strace) {
         strace_call(tf);
+        stime_charge(myproc());
         return;
     }
     kstack_check_canary("syscall entry");
@@ -149,6 +151,8 @@ syscall(struct trapframe *tf)
     } else {
         tf->rax = -ENOSYS;
     }
+
+    stime_charge(myproc());
 
     if (myproc()->killed)
         exit(W_EXITCODE(0, myproc()->killsig ? myproc()->killsig : SIGKILL));

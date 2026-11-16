@@ -52,8 +52,8 @@ now; XLibre, Xorg or a Wayland compositor later — and puts its work into what 
 Set by [1.0.md](1.0.md), which is the authority. **1.0 is reached** (a live system; persistence is not part of it).
 What is left before anything new starts:
 
-1. **Empty the register**: decide the unused in-kernel LDLS window (delete it, or use it), and build socket activation or
-   remove the key.
+1. **Empty the register**: decide the unused in-kernel LDLS window (delete it, or use it). Socket activation's
+   half-built key was removed; building it is roadmap.md §5c.
 2. **The owner's list** ([roadmap.md](roadmap.md)): the Wayland groundwork (udev first, §5), making LDLS good enough that the GPU
    driver can run ([gpu.md](gpu.md)), a boot manager worth looking at (§5b), then the installer, then Finch inside SchOS
    ([finch.md](finch.md)), which has started.

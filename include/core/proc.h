@@ -86,6 +86,7 @@ struct sighand {
   uint64 handler[32];          // 0 SIG_DFL, 1 SIG_IGN, else an address
   uint64 restorer[32];
   uint64 flags[32];            // sa_flags; SA_RESTART is the one read
+  uint64 mask[32];             // sa_mask, kernel bit order: blocked while the handler runs
 };
 
 // Per-CPU state
@@ -294,6 +295,12 @@ struct proc {
   // rather than in exit(). A child still running has not contributed yet.
   uint64 utime, stime;
   uint64 cutime, cstime;
+  // System time is measured, not sampled: interrupts are off for a whole
+  // syscall, so the tick never landed in one and stime stayed 0. sys_t0 is the
+  // TSC when the running syscall last started being charged (0 outside one);
+  // stime_cyc is what has been charged and not yet made a whole tick.
+  uint64 sys_t0, stime_cyc;
+  int    sys_paused;          // switched out in the middle of a syscall
 
   uint64 signal_mask;
   uint64 pending_signals;
@@ -325,6 +332,8 @@ struct proc {
   // The CPU fault being turned into a signal, for the handler's siginfo:
   // which signal, the address (cr2 for a page fault) and the error code.
   int fault_sig;
+  // The mask to put back when the running handler returns (rt_sigreturn).
+  uint64 handler_oldmask;
   uint64 fault_addr, fault_err;
   int sigsusp_active;
 

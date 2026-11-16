@@ -15,10 +15,6 @@ key = value; # starts a comment, keys are case-insensitive.
   StandardOut        > paths to open as fd 0, 1, 2
   StandardError     /
 
-  [Socket <name>]
-  Path              a unix socket schinit will hold on the job's behalf and
-                    start the job on first connect
-
 A KeepAlive job that exits with status 78 (sysexits.h's EX_CONFIG) is not
 restarted, and schinit says which job stopped and that it stopped on purpose.
 This is for a program that has looked at the machine and found nothing here it
@@ -27,9 +23,10 @@ report the same thing every ThrottleInterval for the rest of the uptime. A job
 that was killed or crashed carries a signal in its status, never matches, and
 comes back exactly as KeepAlive promises.
 
-Socket sections are parsed but not yet acted on -- that is milestone 2, and
-demand launching is the whole reason this is shaped after launchd rather than
-sysvinit. The key exists now so manifests do not have to change later.
+Socket activation -- schinit holding a job's socket and starting the job on
+the first connection, which is what launchd is shaped around -- is not built.
+A [Socket] section is reported and skipped. The design is in
+docs/plan/roadmap.md.
 
 Unknown keys and unknown sections are ignored rather than fatal: a manifest
 written for a newer schinit must not stop this one booting the machine.

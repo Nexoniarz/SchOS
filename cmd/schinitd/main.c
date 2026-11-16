@@ -214,11 +214,6 @@ struct job {
     int  throttle;          // seconds between respawns
     int  own_tty;           // claim the console as controlling terminal
 
-    // A socket the job wants schinit to hold. Parsed now, honoured in
-    // milestone 2 -- recorded here so the manifest format does not have to
-    // change when it is.
-    char sock_path[MAXPATH];
-
     int  pid;               // 0 when not running
     unsigned int cookie;    // PID 1's handle for this job while it runs
     int  last_start;        // uptime() ticks, for throttling
@@ -233,7 +228,6 @@ job_defaults(struct job *j)
 {
     j->label[0] = j->program[0] = '\0';
     j->stdin_path[0] = j->stdout_path[0] = j->stderr_path[0] = '\0';
-    j->sock_path[0] = '\0';
     j->argstore[0] = '\0';
     j->argv[0] = 0;
     j->run_at_load = 0;
@@ -282,9 +276,10 @@ split_args(struct job *j, const char *value)
 // ---------------------------------------------------------------------------
 // Manifest parsing
 //
-// Sectioned key = value. Comments start with #. A [Socket name] section marks
-// everything after it as belonging to that socket, which is why Path is read
-// into sock_path rather than treated as a job key.
+// key = value. Comments start with #. A [section] is skipped, keys and all:
+// [Socket] was parsed for socket activation that was never built (see
+// docs/plan/roadmap.md), and an unknown section from a newer schinit must not
+// have its keys read as the job's.
 // ---------------------------------------------------------------------------
 
 // One "KEY=VALUE" onto the job's environment. Repeatable, so a manifest reads
@@ -341,7 +336,7 @@ load_job(const char *path)
     struct job *j = &jobs[njobs];
     job_defaults(j);
 
-    int in_socket = 0;
+    int in_section = 0;
     char *p = buf;
     while (*p) {
         char *line = p;
@@ -356,10 +351,14 @@ load_job(const char *path)
         if (!*line) continue;
 
         if (line[0] == '[') {
-            // [Socket name] -- the only section kind for now. Anything else is
-            // ignored rather than fatal: an unknown section from a newer
-            // schinit should not stop this one booting the machine.
-            in_socket = (line[1] == 'S' || line[1] == 's');
+            // Ignored rather than fatal: a section this schinit does not know
+            // must not stop it booting the machine. [Socket] is said out loud,
+            // because a job that asked for it is waiting on a socket nobody
+            // will create.
+            in_section = 1;
+            if (line[1] == 'S' || line[1] == 's') {
+                out("schinitd: [Socket] is not supported; the job starts without it\n");
+            }
             continue;
         }
 
@@ -370,10 +369,8 @@ load_job(const char *path)
         char *key = trim(line);
         char *val = trim(eq + 1);
 
-        if (in_socket) {
-            if (sieq(key, "Path")) scopy(j->sock_path, val, MAXPATH);
+        if (in_section)
             continue;
-        }
 
         if      (sieq(key, "Label"))          scopy(j->label, val, MAXLABEL);
         else if (sieq(key, "Program"))        scopy(j->program, val, MAXPATH);

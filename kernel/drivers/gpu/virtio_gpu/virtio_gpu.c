@@ -534,10 +534,14 @@ vgpu_probe(struct pci_dev *d)
     return -1;
   }
 
-  // Level-triggered and active low, like every other PCI INTx line -- see
-  // vgpu_intr for what happens when this registration is missing.
+  // In the mode ACPI's _PRT gave the line (d->irq_mode), not an assumed one --
+  // see vgpu_intr for what happens when this registration is missing. This
+  // said "level, active low, like every PCI INTx line", and QEMU's i440fx
+  // routes its links level and active *high*: a device that shared the line
+  // and registered through pci_irq_attach was refused as a conflicting mode,
+  // its interrupts went unanswered, and IRQ 11 stormed until it was masked.
   if (g->isr)
-    irq_register(d->irq, vgpu_intr, g, "virtio-gpu", 1);
+    irq_register(d->irq, vgpu_intr, g, "virtio-gpu", d->irq_mode);
   else
     cprintf("virtio-gpu: no ISR capability; leaving irq %d unclaimed\n", d->irq);
 

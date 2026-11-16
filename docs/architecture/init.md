@@ -234,7 +234,7 @@ and this is not a language).
 | `ThrottleInterval` | Seconds between respawns (default 1) |
 | `ControllingTerminal` | Claim the console |
 | `StandardIn` / `StandardOut` / `StandardError` | Paths to open as fd 0, 1, 2 |
-| `[Socket <name>]` → `Path` | Parsed, recorded, not yet honoured |
+| `[Socket <name>]` | Reported and skipped: socket activation is not built |
 
 **Unknown keys and unknown sections are ignored rather than fatal.** A manifest
 written for a newer schinit must not stop this one booting the machine.
@@ -309,9 +309,9 @@ console anyway.
 
 ## What it does not do
 
-- **Socket activation is not implemented.** The manifest key is parsed and the
-  path remembered; nothing holds the socket, so demand launching — the entire
-  reason for copying launchd — does not happen yet.
+- **Socket activation is not built.** A `[Socket]` section is reported and its keys
+  skipped. It was parsed and remembered for a milestone that never came, and nothing
+  used it; the design is in [../plan/roadmap.md](../plan/roadmap.md) §5c.
 - **No `schinitctl`.** Jobs cannot be started, stopped or reloaded at runtime.
   They can now be *inspected*, through `/proc/schinit`, which is half of it.
 - **No dependency ordering of any kind**, deliberately — demand launching is

@@ -33,6 +33,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/shm.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
@@ -503,6 +504,67 @@ test_fault_handlers(void)
           "a SIGSEGV handler gets si_addr, fixes the page, and the write runs again");
 }
 
+// sa_mask: while a handler runs, its sa_mask and the signal itself are blocked
+// on top of the mask it interrupted; when it returns, that mask is back. The
+// kernel used to apply neither, and zsh -- which blocks every signal in its
+// handlers -- saw masks Linux never shows, and handed one to its children.
+static volatile unsigned long mask_in_handler;
+static void
+on_usr2(int s)
+{
+    (void)s;
+    sigset_t cur;
+    sigprocmask(SIG_SETMASK, 0, &cur);
+    mask_in_handler = (sigismember(&cur, SIGUSR2) ? 1 : 0) |
+                      (sigismember(&cur, SIGHUP)  ? 2 : 0) |
+                      (sigismember(&cur, SIGQUIT) ? 4 : 0);
+}
+
+static void
+test_sa_mask(void)
+{
+    struct sigaction sa;
+    sigset_t before, after;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_usr2;
+    sigemptyset(&sa.sa_mask);
+    sigaddset(&sa.sa_mask, SIGHUP);
+    sigaction(SIGUSR2, &sa, 0);
+    sigprocmask(SIG_SETMASK, 0, &before);
+    raise(SIGUSR2);
+    sigprocmask(SIG_SETMASK, 0, &after);
+    check(mask_in_handler == 3,
+          "in a handler, the signal and its sa_mask are blocked, and nothing else");
+    check(!sigismember(&after, SIGUSR2) && !sigismember(&after, SIGHUP) &&
+          sigismember(&after, SIGQUIT) == sigismember(&before, SIGQUIT),
+          "after it, the mask is what it was before");
+}
+
+// System time: measured now, and it was always 0.
+static double
+stime_s(void)
+{
+    struct rusage ru;
+    getrusage(RUSAGE_SELF, &ru);
+    return ru.ru_stime.tv_sec + ru.ru_stime.tv_usec / 1e6;
+}
+
+static void
+test_stime(void)
+{
+    static char buf[65536];
+    int fd = open("/dev/zero", O_RDONLY);
+    double s0 = stime_s(), t0 = secs(CLOCK_MONOTONIC);
+    while (secs(CLOCK_MONOTONIC) - t0 < 0.5)
+        read(fd, buf, sizeof buf);          // kernel work: copying zeros out
+    close(fd);
+    double busy = stime_s() - s0;
+    check(busy > 0.05, "a loop of syscalls shows up as system time");
+    double s1 = stime_s();
+    usleep(500000);
+    check(stime_s() - s1 < 0.05, "sleeping in a syscall is not system time");
+}
+
 int
 main(void)
 {
@@ -515,6 +577,8 @@ main(void)
     test_timeouts();
     test_misc();
     test_fault_handlers();
+    test_sa_mask();
+    test_stime();
     if (failed) {
         printf("abitest: FAILED\n");
         return 1;

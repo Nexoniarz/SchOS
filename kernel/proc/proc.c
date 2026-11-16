@@ -515,6 +515,8 @@ found:
   p->pending_signals = 0;
   p->alarm_at = p->alarm_every = 0;   // a child's timers start disarmed
   p->utime = p->stime = p->cutime = p->cstime = 0;
+  p->sys_t0 = p->stime_cyc = 0;
+  p->sys_paused = 0;
   p->strace = 0;
   p->stopsig = p->stop_report = p->cont_report = 0;
   p->umask = 022;
@@ -760,6 +762,7 @@ fork(void)
   memmove(np->sighand->handler, myproc()->sighand->handler, sizeof(np->sighand->handler));
   memmove(np->sighand->flags, myproc()->sighand->flags, sizeof(np->sighand->flags));
   memmove(np->sighand->restorer, myproc()->sighand->restorer, sizeof(np->sighand->restorer));
+  memmove(np->sighand->mask, myproc()->sighand->mask, sizeof(np->sighand->mask));
   np->signal_mask = myproc()->signal_mask;
   np->altstack_sp = myproc()->altstack_sp;      // fork keeps it; a thread does not
   np->altstack_size = myproc()->altstack_size;
@@ -1009,6 +1012,7 @@ proc_exec_threads(void)
     if (s) {
       memmove(s->handler, p->sighand->handler, sizeof(s->handler));
       memmove(s->flags, p->sighand->flags, sizeof(s->flags));
+      memmove(s->mask, p->sighand->mask, sizeof(s->mask));
       sighand_put(p->sighand);
       p->sighand = s;
     }
@@ -1175,6 +1179,7 @@ clone_proc(uint64 flags, uint64 stack, uint64 ptid, uint64 ctid, uint64 tls)
     memmove(np->sighand->handler, cur->sighand->handler, sizeof(np->sighand->handler));
     memmove(np->sighand->flags, cur->sighand->flags, sizeof(np->sighand->flags));
     memmove(np->sighand->restorer, cur->sighand->restorer, sizeof(np->sighand->restorer));
+    memmove(np->sighand->mask, cur->sighand->mask, sizeof(np->sighand->mask));
   }
 
   fxsave(np->fpu);
@@ -2100,10 +2105,36 @@ sched(void)
   // way out means the vruntime the scheduler then compares is already
   // up to date rather than a tick stale.
   sched_charge(myproc());
+  // A syscall that blocks is not using the CPU while it waits: its system
+  // time stops here and starts again when it runs.
+  if (myproc()->sys_t0) {
+    stime_charge(myproc());
+    myproc()->sys_paused = 1;
+  }
   fxsave(myproc()->fpu);
 
   swtch(&myproc()->context, mycpu()->scheduler);
   mycpu()->intena = intena;
+  if (myproc()->sys_paused) {
+    myproc()->sys_paused = 0;
+    myproc()->sys_t0 = rdtsc();
+  }
+}
+
+// Charge the system time since sys_t0 to p, in whole ticks; the remainder is
+// kept, so short syscalls add up instead of each rounding to nothing.
+void
+stime_charge(struct proc *p)
+{
+  if (p->sys_t0 && tsc_hz) {
+    uint64 per = tsc_hz / HZ;
+    p->stime_cyc += rdtsc() - p->sys_t0;
+    if (per) {
+      p->stime += p->stime_cyc / per;
+      p->stime_cyc %= per;
+    }
+  }
+  p->sys_t0 = 0;
 }
 
 void

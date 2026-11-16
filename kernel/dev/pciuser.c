@@ -824,7 +824,7 @@ do_irq(uint64 argp)
   irqdev.masked = 0;
 
   // Level-triggered and active low, like every PCI INTx line.
-  irq_register(d->irq, pciuser_irq_handler, 0, "userspace", 1);
+  irq_register(d->irq, pciuser_irq_handler, 0, "userspace", d->irq_mode);   // as ACPI routed it
 
   // Arm it. The line may have been left masked by whatever held this device
   // before -- see pciuser_release_all -- and a driver that has to write()

@@ -370,8 +370,13 @@ device is wired to an IOAPIC input that only `_PRT` describes, and reading
 `kernel/acpi/`): `pci_init()` asks it for every device's pin between scanning
 the bus and binding drivers, following link devices' `_CRS` and swizzling
 through PCI-to-PCI bridges that have no `_PRT` of their own. The trigger mode
-comes from there too -- q35's links are level/active-high, which
+comes from there too -- q35's and i440fx's links are level/active-high, which
 `irq_register()` could not express until it took a mode rather than a flag.
+**A driver registers in `d->irq_mode`, never an assumed mode.** virtio-gpu, AC'97
+and the userspace-driver path passed "level, active low" as a literal, so on
+i440fx whichever device shared their line second -- the e1000 -- was refused as a
+conflicting mode, its interrupts went unanswered, and IRQ 11 ran at 76,000 a
+second until the line was masked and polled.
 
 MSI still comes first: it needs no routing at all, and a machine whose AML
 does not load still has it. INTx is also backed by the poller in

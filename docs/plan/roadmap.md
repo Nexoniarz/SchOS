@@ -126,6 +126,26 @@ Open questions, all wanting a decision before code:
 
 Its GUI is the boot manager's (5b) — the installation environment starts in it — or an X client.
 
+## 5c. Socket activation
+
+launchd's reason for existing, and the half of `schinit` that was never built: a job names a socket, `schinit` creates
+it at boot, and the job starts on the first connection, receiving the listening socket. Nothing waits for services
+to come up, and a service nobody uses never starts.
+
+What it takes, in SchOS's shape:
+
+- `schinitd` creates and binds the socket from the job's `[Socket name]` section (`Path`, and later `Port` for TCP)
+  and adds it to the `poll` it already runs on PID 1's control socket.
+- On the first readable event it asks PID 1 to start the job, sending the listening descriptor over the control
+  socket with `SCM_RIGHTS`, which works today; PID 1 places it at fd 3 in the child.
+- The job learns of it the way systemd's convention says, which programs already support: `LISTEN_FDS=1`,
+  `LISTEN_PID=<pid>`, and `LISTEN_FDNAMES=<name>`. launchd's `launch_activate_socket()` is the native-API form,
+  for SchAPI.
+- While the job runs, `schinitd` stops watching the socket; when it exits, it watches again.
+
+The first user would be a SchOS service of its own -- the bundle registry from [bundles.md](bundles.md) is a
+natural one.
+
 ## 6. SchFS beyond SchOS
 
 In the order they should happen.
@@ -157,7 +177,6 @@ Not phases, and each one improves everything above it:
 - **Per-CPU run queues** and work stealing, with a load balancer that is not worse than the lock it replaces.
 - **A garbage collector for descriptors in flight.** An `AF_UNIX` socket passed over itself and never received leaks the pair;
   bounded at thirty-two, and nothing in the tree does it.
-- **Kernel-time accounting**, so `ru_stime` is not zero.
 - **A contiguous multi-page allocator**, so `struct proc` and `struct socket` can come from somewhere other than fixed tables.
 
 ---
@@ -177,24 +196,6 @@ Left where it stood; none of it is hidden by the code.
   probably what read as a failure. Two real gaps showed in the log: **`shmctl` was not implemented** (it is now), so Window
   Maker's image library (`wrlib`) cannot use MIT-SHM and falls back, and there is no `swrast_dri.so`, so
   there is no GLX. Not yet re-tried on the laptop.
-- **After a long session, the login shell's children start with nearly every signal blocked**
-  (found 2026-11-16, not yet fixed; intermittent -- one run in two after the fault-delivery work,
-  every run before it -- so a race). Symptom: `startx` brings Xorg up and `xinit` never starts
-  the client -- it waits in `sigsuspend` for a SIGUSR1 it has blocked -- and in the same state
-  `timeout 2 sleep 6` returns 0 and `trap` handlers never run. `grep SigBlk /proc/<pid>/status`
-  on a child of the interactive zsh shows `7ffffffc77fefffd` (all but SIGINT, SIGCHLD and
-  SIGWINCH); a fresh boot shows 0. Reproduced every time by running, in one zsh: `abitest`,
-  `memfdtest`, `shmtest`, `sigtest`, `socktest`, `nettest`, `zsh -c :`, `fastfetch --version`,
-  `apk --version`, `dynhello`, `evtest`, then `httpd -p 8088 &`, a `wget` of it and `kill %1`,
-  then `startx`. No subset of those has reproduced it. Ruled out: `sighand` reference counts
-  (`sighand_put` now logs a negative count and none appears), slot reuse of `in_signal` and the
-  `sigsuspend` fields (allocproc clears them), and a fresh `zsh -c` in the same state (its
-  children restore their masks correctly). What is left: the interactive zsh saves a mask it
-  read at a moment it held its `sigsuspend` mask outside `sigsuspend`, and hands that to each
-  child to restore. Three real bugs on this path were fixed on the way and did not cure it:
-  `sigsuspend` counted `SIG_IGN` as a handler and kept its mask, a mask left by `sigsuspend`
-  was restored only by a handler's return, and `sigprocmask` wrote the old mask before reading
-  the new one and returned 0 when it could not read it.
 - **Window Maker on the laptop hung** (no cursor movement, no exit, no VT
   switch) while Xorg was using `xf86-input-libinput`. That package is out of the
   image again; whether Xorg's own evdev driver is enough on that machine is not
@@ -208,8 +209,10 @@ Left where it stood; none of it is hidden by the code.
   exists, but no click or movement has been seen from a real device (QEMU's USB
   mouse never reached the loader). A laptop touchpad is usually not exposed to
   UEFI at all.
-- **Kernel-side splash**: the loader's splash is in the new style; what vgpud
-  draws once the kernel is up is still the old mark.
+- **Kernel-side splash**: `vgpud` now draws the mark the loader's way (scaled,
+  box-filtered, brushed metal). It is only on screen for a moment, before the
+  console mirror covers it, or on a display with no console to mirror, and has
+  not been photographed; the code is the loader's.
 - **USB**: no `/dev/bus/usb` (usbfs), so libusb tools such as plain `lsusb` do
   not work (`lsusb -t` does); hub
   port counts and string descriptors are missing.
