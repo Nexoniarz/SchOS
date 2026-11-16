@@ -19,3 +19,9 @@ based on believing git requires a hosted account.
 without being asked. Local-only git is fine and was accepted once clarified
 that `git init` needs no account and uploads nothing — but do not assume that
 extends to any remote. Ask before anything leaves the machine.
+
+**Update 2026-11-16:** the owner asked for a commit *and a push to pandor.pl* ("Commit or and push it to
+pandor.pl"). Pushing to pandor when asked is wanted; still never push unasked. Pandor is a Gitea server:
+`git push pandor main` needs the owner's login, which git asks for through KDE's ksshaskpass dialog -- Claude
+cannot and must not supply it, so the push hangs from Claude's shell. Commit locally and ask the owner to run
+`! git push pandor main` themselves.
