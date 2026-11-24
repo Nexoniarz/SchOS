@@ -19,12 +19,13 @@
 #include <string.h>
 #include <setjmp.h>     /* the crash in section 10 is a longjmp out of a write */
 
-#include "../kernel/fs/schfs/btree.c"
-#include "../kernel/fs/schfs/space.c"
-#include "../kernel/fs/schfs/vol.c"
-#include "../kernel/fs/schfs/obj.c"
-#include "../kernel/fs/schfs/objw.c"
-#include "../kernel/fs/schfs/attr.c"
+#include "../lib/schfs/btree.c"
+#include "../lib/schfs/space.c"
+#include "../lib/schfs/vol.c"
+#include "../lib/schfs/obj.c"
+#include "../lib/schfs/objw.c"
+#include "../lib/schfs/attr.c"
+#include "../lib/schfs/maint.c"
 
 /* ------------------------------------------------------------------ */
 /* Memory-backed device                                                */
@@ -65,12 +66,24 @@ static long    md_fail_after = -1;
 static int     md_crash_armed;
 static jmp_buf md_crash_jmp;
 static long    md_writes;
+static int     md_flushes_until_error = -1;
+static int     md_reject_writes;
+static int     md_fail_alloc_once;
+
+static int
+md_flush(void *ctx)
+{
+    (void)ctx;
+    if (md_flushes_until_error >= 0 && md_flushes_until_error-- == 0)
+        return -1;
+    return 0;
+}
 
 static int
 md_write(void *ctx, uint64_t b, const void *buf)
 {
     (void)ctx;
-    if (b >= NBLOCKS) return -1;
+    if (b >= NBLOCKS || md_reject_writes) return -1;
     md_writes++;
     if (md_crash_armed && md_fail_after >= 0 && md_fail_after-- == 0)
         longjmp(md_crash_jmp, 1);
@@ -78,7 +91,16 @@ md_write(void *ctx, uint64_t b, const void *buf)
     return 0;
 }
 
-static uint64_t md_alloc(void *ctx)             { (void)ctx; return schfs_vol_alloc(&VOL); }
+static uint64_t
+md_alloc(void *ctx)
+{
+    (void)ctx;
+    if (md_fail_alloc_once) {
+        md_fail_alloc_once = 0;
+        return 0;
+    }
+    return schfs_vol_alloc(&VOL);
+}
 static uint64_t md_run(void *ctx, uint64_t n)   { (void)ctx; return schfs_vol_alloc_run(&VOL, n); }
 static void     md_free(void *ctx, uint64_t b, uint64_t g)  { (void)ctx; schfs_vol_free(&VOL, b, g); }
 static long md_pages_taken, md_pages_given;
@@ -245,8 +267,9 @@ static uint64_t
 mkfile(uint64_t dir, const char *name)
 {
     uint64_t ino = 0;
+    struct schfs_timespec t = { 1000, 0, 0 };
     int r = schfs_create(&VOL, dir, name, (unsigned)strlen(name),
-                         SCHFS_T_FILE, 0644, 0, 0, 1000, &ino);
+                         SCHFS_MODE(SCHFS_T_FILE, 0644), 0, 0, &t, &ino);
     if (r != 0) {
         printf("  FAIL: create %s -> %d\n", name, r);
         failures++;
@@ -259,14 +282,31 @@ static uint64_t
 mkdirent(uint64_t dir, const char *name)
 {
     uint64_t ino = 0;
+    struct schfs_timespec t = { 1000, 0, 0 };
     int r = schfs_create(&VOL, dir, name, (unsigned)strlen(name),
-                         SCHFS_T_DIR, 0755, 0, 0, 1000, &ino);
+                         SCHFS_MODE(SCHFS_T_DIR, 0755), 0, 0, &t, &ino);
     if (r != 0) {
         printf("  FAIL: mkdir %s -> %d\n", name, r);
         failures++;
         return 0;
     }
     return ino;
+}
+
+struct order { int n; char got[5][8]; uint64_t idx[5]; };
+
+int
+collect(uint64_t ino, uint16_t ty, const char *nm, unsigned nl, uint64_t index,
+        void *arg)
+{
+    struct order *o = arg;
+    (void)ino; (void)ty;
+    if (o->n >= 5 || nl >= 8)
+        return 1;
+    memcpy(o->got[o->n], nm, nl);
+    o->got[o->n][nl] = 0;
+    o->idx[o->n++] = index;
+    return 0;
 }
 
 int
@@ -290,8 +330,7 @@ main(void)
     {
         struct schfs_inode root;
         memset(&root, 0, sizeof(root));
-        root.type = SCHFS_T_DIR;
-        root.mode = 0755;
+        root.mode = SCHFS_MODE(SCHFS_T_DIR, 0755);
         root.nlink = 2;
         if (schfs_inode_put(&VOL, ROOT, &root) != 0) {
             fprintf(stderr, "FAIL: root inode\n");
@@ -614,6 +653,8 @@ main(void)
         schfs_cursor_init(&c, &VOL.tree, CURBLK);
         struct schfs_snap sn;
         ok(schfs_snap_get(&VOL, &c, 1, &sn) == 0, "the snapshot record reads back");
+        ok(bit_test(&VOL.space.inuse, sn.root),
+           "publishing the snapshot keeps its root allocated");
 
         // Change the live tree: overwrite the file completely.
         const char after[] = "AFTER-THE-SNAPSHOT!";
@@ -642,21 +683,11 @@ main(void)
         if (memcmp(buf, before, sizeof before) != 0)
             printf("        (snapshot read back \"%s\")\n", buf);
 
-        // And the blocks it holds must not be considered free, or they get
-        // handed out and the snapshot rots silently.
-        // Exact agreement is not the invariant once a snapshot exists, and the
-        // number is the only thing that drifts. Allocation works from the
-        // in-use bitmap, which the derivation filled by walking the snapshot
-        // too, so a snapshot's blocks are never handed out. The running
-        // counter is not corrected for them, so it and the derivation disagree
-        // until the next mount. Cosmetic, and reported rather than asserted
-        // away.
+        // The live allocator must account for the same retained blocks as
+        // a fresh scan of both roots.
         uint64_t claimed = remount();
-        if (claimed != VOL.free_blocks)
-            printf("        (note: counter %llu, derived %llu -- the counter "
-                   "drifts while a snapshot exists)\n",
-                   (unsigned long long)claimed,
-                   (unsigned long long)VOL.free_blocks);
+        ok(claimed == VOL.free_blocks,
+           "snapshot free-space accounting agrees with a remount");
 
         // Deleting the file from the live tree must not disturb the snapshot.
         schfs_dir_del(&VOL, VOL.root_objectid, "snapfile", 8);
@@ -723,6 +754,118 @@ main(void)
         claimed = remount();
         ok(VOL.free_blocks >= claimed,
            "space the snapshot held is reclaimed at the next mount");
+    }
+
+    /* ---- 8c. snapshots by name, taken and dropped live; scrub ---- */
+    {
+        static char big[256 * 1024];
+        static char NB[SCHFS_BLKSIZE], DB[SCHFS_BLKSIZE];
+        uint64_t id = 0;
+        int r;
+
+        uint64_t f = mkfile(ROOT, "live-snap");
+        memset(big, 'a', sizeof big);
+        schfs_file_write(&VOL, f, 0, big, sizeof big, DATABLK);
+        if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+
+        r = schfs_snap_take(&VOL, "daily", 5, &id);
+        ok(r == 0 && id != 0, "a snapshot is taken by name on a mounted volume");
+        if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+        ok(schfs_snap_take(&VOL, "daily", 5, NULL) == -8,
+           "a second snapshot with the same name is refused");
+        ok(schfs_snap_take(&VOL, "a/b", 3, NULL) == -7 &&
+           schfs_snap_take(&VOL, "", 0, NULL) == -7 &&
+           schfs_snap_take(&VOL, "..", 2, NULL) == -7,
+           "names that are empty, dots or hold a slash are refused");
+        {
+            struct schfs_cursor c;
+            schfs_cursor_init(&c, &VOL.tree, CURBLK);
+            uint64_t got = 0;
+            ok(schfs_snap_lookup(&VOL, &c, "daily", 5, &got, NULL) == 0 && got == id,
+               "and found again by its name");
+        }
+
+        // The live file changes and goes; the snapshot keeps the old data.
+        memset(big, 'b', sizeof big);
+        schfs_file_write(&VOL, f, 0, big, sizeof big, DATABLK);
+        if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+        schfs_dir_del(&VOL, ROOT, "live-snap", 9);
+        schfs_object_free(&VOL, f);
+        if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+
+        // A clean volume scrubs clean, in more than one step, over both trees.
+        struct schfs_ioc_scrub sc;
+        memset(&sc, 0, sizeof sc);
+        int steps = 0;
+        while ((r = schfs_scrub_step(&VOL, &sc, 64, NB, DB)) == 1)
+            steps++;
+        ok(r == 0 && sc.bad_nodes == 0 && sc.bad_data == 0,
+           "a sound volume scrubs clean");
+        ok(sc.trees == 2 && steps >= 1 && sc.data_blocks >= 64,
+           "the scrub walks the live tree and the snapshot, in steps");
+        if (sc.trees != 2 || steps < 1 || sc.data_blocks < 64)
+            printf("        (%llu trees, %d steps, %llu data blocks)\n",
+                   (unsigned long long)sc.trees, steps,
+                   (unsigned long long)sc.data_blocks);
+
+        // One flipped byte in a file's data is found, and named.
+        uint64_t v = mkfile(ROOT, "victim");
+        schfs_file_write(&VOL, v, 0, big, 8192, DATABLK);
+        if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+        struct schfs_key ek;
+        struct schfs_extent ex;
+        unsigned elen = sizeof ex;
+        schfs_mkkey(&ek, v, SCHFS_KEY_EXTENT, 0);
+        r = schfs_btree_lookup(&VOL.tree, &VOL.ctx, &ek, &ex, &elen);
+        ok(r == 0, "the victim's first extent is found");
+        uint64_t bad = ex.disk_block + 1;
+        DISK[bad * SCHFS_BLKSIZE + 100] ^= 0x40;
+        memset(&sc, 0, sizeof sc);
+        while ((r = schfs_scrub_step(&VOL, &sc, 1000, NB, DB)) == 1)
+            ;
+        ok(r == 0 && sc.bad_data == 1 && sc.nbad == 1 && sc.bad[0].block == bad,
+           "a flipped data byte is found by the scrub");
+        ok(sc.bad[0].ino == v && sc.bad[0].offset == SCHFS_BLKSIZE,
+           "and traced to the file and offset that hold it");
+        DISK[bad * SCHFS_BLKSIZE + 100] ^= 0x40;
+
+        // A damaged node of the snapshot's tree is found, and the rest walked.
+        struct schfs_cursor c;
+        struct schfs_snap sn;
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        schfs_snap_get(&VOL, &c, id, &sn);
+        DISK[sn.root * SCHFS_BLKSIZE + 2000] ^= 1;
+        memset(&sc, 0, sizeof sc);
+        while ((r = schfs_scrub_step(&VOL, &sc, 1000, NB, DB)) == 1)
+            ;
+        ok(r == 0 && sc.bad_nodes == 1 && sc.nbad == 1 &&
+           sc.bad[0].block == sn.root && sc.bad[0].snap_id == id,
+           "a damaged snapshot node is found, and said to be the snapshot's");
+        ok(sc.data_blocks > 0 && sc.trees == 2,
+           "and the live tree is still scrubbed whole");
+        DISK[sn.root * SCHFS_BLKSIZE + 2000] ^= 1;
+
+        // Dropping the snapshot gives its space back now, not at a remount.
+        schfs_dir_del(&VOL, ROOT, "victim", 6);
+        schfs_object_free(&VOL, v);
+        if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+        uint64_t held = VOL.space.free_blocks;
+        ok(schfs_snap_remove(&VOL, "daily", 5) == 0, "the snapshot is removed by name");
+        ok(schfs_snap_remove(&VOL, "daily", 5) == -1, "and removing it twice says absent");
+        if (schfs_vol_commit(&VOL) != 0) { printf("  FAIL: commit\n"); failures++; }
+        ok(schfs_vol_rederive(&VOL) == 0, "the free map is derived again live");
+        ok(VOL.space.free_blocks >= held + sizeof big / SCHFS_BLKSIZE,
+           "and what only the snapshot held is free at once");
+        if (VOL.space.free_blocks < held + sizeof big / SCHFS_BLKSIZE)
+            printf("        (%llu free before, %llu after)\n",
+                   (unsigned long long)held,
+                   (unsigned long long)VOL.space.free_blocks);
+        uint64_t claimed = remount();
+        ok(claimed == VOL.free_blocks,
+           "and agrees exactly with what a mount derives");
+        if (claimed != VOL.free_blocks)
+            printf("        (live %llu, mount %llu)\n", (unsigned long long)claimed,
+                   (unsigned long long)VOL.free_blocks);
     }
 
     /* ---- 9. the map and its counter still agree ---- */
@@ -834,7 +977,7 @@ main(void)
         uint64_t f3 = mkfile(d, "notes.txt");
 
         ok(schfs_attr_set(&VOL, f1, "tag", 3, "holiday", 7,
-                          SCHFS_ATTR_STRING) == 0, "set an attribute");
+                          SCHFS_ATTR_STRING, NULL) == 0, "set an attribute");
 
         char buf[64];
         unsigned vl = 0;
@@ -853,8 +996,8 @@ main(void)
            "and it survives a remount");
 
         // Two attributes on one object, and one replaced.
-        schfs_attr_set(&VOL, f1, "rating", 6, "5", 1, SCHFS_ATTR_INT);
-        schfs_attr_set(&VOL, f1, "tag", 3, "work", 4, SCHFS_ATTR_STRING);
+        schfs_attr_set(&VOL, f1, "rating", 6, "5", 1, SCHFS_ATTR_INT, NULL);
+        schfs_attr_set(&VOL, f1, "tag", 3, "work", 4, SCHFS_ATTR_STRING, NULL);
         remount();
         ok(schfs_attr_get(&VOL, f1, "tag", 3, buf, sizeof(buf), &vl, &ty) == 1 &&
            vl == 4 && memcmp(buf, "work", 4) == 0,
@@ -877,9 +1020,9 @@ main(void)
         ok(schfs_index_create(&VOL, "tag", 3) == 0, "declare an index on `tag`");
 
         // Written *after* the index exists, which is the only thing it covers.
-        schfs_attr_set(&VOL, f1, "tag", 3, "holiday", 7, SCHFS_ATTR_STRING);
-        schfs_attr_set(&VOL, f2, "tag", 3, "holiday", 7, SCHFS_ATTR_STRING);
-        schfs_attr_set(&VOL, f3, "tag", 3, "work", 4, SCHFS_ATTR_STRING);
+        schfs_attr_set(&VOL, f1, "tag", 3, "holiday", 7, SCHFS_ATTR_STRING, NULL);
+        schfs_attr_set(&VOL, f2, "tag", 3, "holiday", 7, SCHFS_ATTR_STRING, NULL);
+        schfs_attr_set(&VOL, f3, "tag", 3, "work", 4, SCHFS_ATTR_STRING, NULL);
         remount();
 
         int n = schfs_query_equal(&VOL, "tag", 3, "holiday", 7, hits, 8);
@@ -898,7 +1041,7 @@ main(void)
 
         // Changing a value must take the object *out* of the old set. An index
         // that only ever gains entries answers confidently and wrongly.
-        schfs_attr_set(&VOL, f2, "tag", 3, "work", 4, SCHFS_ATTR_STRING);
+        schfs_attr_set(&VOL, f2, "tag", 3, "work", 4, SCHFS_ATTR_STRING, NULL);
         remount();
         n = schfs_query_equal(&VOL, "tag", 3, "holiday", 7, hits, 8);
         ok(n == 1 && hits[0] == f1,
@@ -913,6 +1056,181 @@ main(void)
         ok(n == 0, "removing the attribute removes it from the index too");
 
         ok(schfs_btree_check(&VOL.tree) == 0, "the tree is sound after all that");
+    }
+
+    /* ---- 9b. format 2: what Linux needs ---- */
+    printf("\n  format 2: readdir positions, large xattrs, times\n");
+    {
+        uint64_t d = mkdirent(ROOT, "v2");
+
+        // Readdir walks creation order, and an entry's index survives other
+        // entries coming and going: what getdents's d_off promises.
+        static const char *names[] = { "zeta", "alpha", "mid", "omega", "beta" };
+        for (int i = 0; i < 5; i++)
+            mkfile(d, names[i]);
+        struct order o;
+        memset(&o, 0, sizeof o);
+        struct schfs_cursor c;
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        schfs_dir_iterate_from(&VOL, &c, d, 0, collect, &o);
+        int inorder = o.n == 5;
+        for (int i = 0; inorder && i < 5; i++)
+            inorder = strcmp(o.got[i], names[i]) == 0;
+        ok(inorder, "readdir returns entries in the order they were created");
+        uint64_t omega_idx = o.idx[3];
+
+        schfs_unlink(&VOL, d, "alpha", 5);
+        mkfile(d, "late");
+        remount();
+        memset(&o, 0, sizeof o);
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        schfs_dir_iterate_from(&VOL, &c, d, 0, collect, &o);
+        int kept = 0;
+        for (int i = 0; i < o.n; i++)
+            if (strcmp(o.got[i], "omega") == 0 && o.idx[i] == omega_idx)
+                kept = 1;
+        ok(kept && o.n == 5 && strcmp(o.got[4], "late") == 0,
+           "an entry keeps its index across deletes, creates and a remount");
+
+        memset(&o, 0, sizeof o);
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        schfs_dir_iterate_from(&VOL, &c, d, omega_idx + 1, collect, &o);
+        ok(o.n == 2 && strcmp(o.got[0], "beta") == 0,
+           "resuming from an index continues exactly after it");
+
+        // Names hash under the volume's key: the same name hashes
+        // differently on a volume with another seed.
+        uint8_t save[16];
+        memcpy(save, VOL.hash_seed, 16);
+        uint64_t h1 = schfs_namehash(&VOL, "passwd", 6);
+        VOL.hash_seed[0] ^= 1;
+        uint64_t h2 = schfs_namehash(&VOL, "passwd", 6);
+        memcpy(VOL.hash_seed, save, 16);
+        ok(h1 != h2, "the name hash is keyed by the volume's seed");
+
+        // A value too large for the record becomes an object of its own.
+        uint64_t f = mkfile(d, "tagged");
+        remount();
+        uint64_t first_obj = VOL.next_objectid;
+        static char big[SCHFS_ATTR_VALUE_MAX], back[SCHFS_ATTR_VALUE_MAX];
+        for (unsigned i = 0; i < sizeof big; i++)
+            big[i] = (char)(i * 7 + (i >> 9));
+        ok(schfs_attr_set(&VOL, f, "user.big", 8, big, sizeof big,
+                          SCHFS_ATTR_RAW, DATABLK) == 0,
+           "a 64 KiB extended attribute is accepted");
+        ok(schfs_attr_set(&VOL, f, "user.small", 10, "tiny", 4,
+                          SCHFS_ATTR_RAW, NULL) == 0,
+           "a small one beside it stays inline");
+        remount();
+        unsigned vl = 0;
+        ok(schfs_attr_get(&VOL, f, "user.big", 8, back, sizeof back, &vl, 0) == 1 &&
+           vl == sizeof big && memcmp(back, big, sizeof big) == 0,
+           "and reads back byte for byte after a remount");
+        char part[100];
+        ok(schfs_attr_read(&VOL, f, "user.big", 8, 40000, part, 100) == 100 &&
+           memcmp(part, big + 40000, 100) == 0,
+           "a slice of it can be read from an offset");
+        ok(schfs_attr_get(&VOL, f, "user.big", 8, back, 10, &vl, 0) == -3 &&
+           vl == sizeof big, "a short buffer is refused, with the length reported");
+
+        // Replacing it frees the old value object; so does removing it.
+        big[0] ^= 0x55;
+        schfs_attr_set(&VOL, f, "user.big", 8, big, sizeof big,
+                       SCHFS_ATTR_RAW, DATABLK);
+        schfs_attr_set(&VOL, f, "user.big", 8, big, 1000, SCHFS_ATTR_RAW, DATABLK);
+        schfs_attr_del(&VOL, f, "user.small", 10);
+        remount();
+        ok(schfs_attr_get(&VOL, f, "user.big", 8, back, sizeof back, &vl, 0) == 1 &&
+           vl == 1000 && memcmp(back, big, 1000) == 0,
+           "shrinking a value back under the inline limit keeps it whole");
+        schfs_attr_del(&VOL, f, "user.big", 8);
+        remount();
+        // Free space is derived from the tree at mount, so a block can only
+        // leak by a record that still names it. Every value object made above
+        // must therefore be gone -- inode, extents and all. (Counting free
+        // blocks would not do: leaves split by the value's checksum records
+        // are not merged back, and that is shape, not a leak.)
+        int stray = 0;
+        for (uint64_t o = first_obj; o < VOL.next_objectid; o++) {
+            struct schfs_inode xi;
+            schfs_cursor_init(&c, &VOL.tree, CURBLK);
+            if (o != f && schfs_inode_get(&VOL, &c, o, &xi) == 0) {
+                stray++;
+                printf("        stray object %llu flags %#x nlink %u size %llu\n",
+                       (unsigned long long)o, xi.flags, xi.nlink,
+                       (unsigned long long)xi.size);
+            }
+            struct schfs_key ek;
+            schfs_mkkey(&ek, o, SCHFS_KEY_EXTENT, 0);
+            schfs_cursor_init(&c, &VOL.tree, CURBLK);
+            if (o != f && schfs_cursor_seek(&c, &ek) == 0) {
+                const struct schfs_key *k = schfs_cursor_key(&c);
+                if (k && k->objectid == o && k->type == SCHFS_KEY_EXTENT)
+                    stray++;
+            }
+        }
+        ok(stray == 0, "replacing and removing large values leaves no value object behind");
+        uint64_t second_obj = VOL.next_objectid;
+
+        // Deleting a file deletes its attributes and its index entries. v1
+        // left both behind for good.
+        schfs_index_create(&VOL, "user.kind", 9);
+        schfs_attr_set(&VOL, f, "user.kind", 9, "doomed", 6, SCHFS_ATTR_STRING, NULL);
+        schfs_attr_set(&VOL, f, "user.big", 8, big, sizeof big, SCHFS_ATTR_RAW, DATABLK);
+        remount();
+        uint64_t hits[4];
+        ok(schfs_query_equal(&VOL, "user.kind", 9, "doomed", 6, hits, 4) == 1,
+           "an indexed attribute is found by value");
+        schfs_unlink(&VOL, d, "tagged", 6);
+        remount();
+        ok(schfs_query_equal(&VOL, "user.kind", 9, "doomed", 6, hits, 4) == 0,
+           "deleting the file takes it out of the index");
+        struct schfs_key ak;
+        schfs_mkkey(&ak, f, SCHFS_KEY_ATTR, 0);
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        int left = 0;
+        if (schfs_cursor_seek(&c, &ak) == 0) {
+            const struct schfs_key *k = schfs_cursor_key(&c);
+            left = k && k->objectid == f && k->type == SCHFS_KEY_ATTR;
+        }
+        ok(!left, "and leaves none of its attribute records behind");
+        int gone = 1;
+        for (uint64_t o = second_obj; o < VOL.next_objectid; o++) {
+            struct schfs_inode xi;
+            schfs_cursor_init(&c, &VOL.tree, CURBLK);
+            if (schfs_inode_get(&VOL, &c, o, &xi) == 0)
+                gone = 0;
+        }
+        ok(gone, "and its large value's object goes with it");
+
+        // Times carry nanoseconds and a birth time.
+        struct schfs_timespec t = { -86400, 123456789, 0 };
+        uint64_t g = 0;
+        ok(schfs_create(&VOL, d, "timed", 5, SCHFS_MODE(SCHFS_T_FILE, 0600),
+                        0, 0, &t, &g) == 0, "create with a timestamp before 1970");
+        remount();
+        struct schfs_inode in;
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        ok(schfs_inode_get(&VOL, &c, g, &in) == 0 &&
+           in.mtime.sec == -86400 && in.mtime.nsec == 123456789 &&
+           in.btime.sec == -86400 && schfs_itype(&in) == SCHFS_T_FILE &&
+           (in.mode & 07777) == 0600,
+           "nanoseconds, the birth time and the mode's type all survive");
+
+        // Device numbers are Linux-wide.
+        uint64_t dv = 0;
+        ok(schfs_create(&VOL, d, "blk", 3, SCHFS_MODE(SCHFS_T_BLK, 0660),
+                        259, 1048575, &t, &dv) == 0, "a block device with a 20-bit minor");
+        remount();
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        uint16_t ty = 0;
+        uint64_t got = 0;
+        ok(schfs_inode_get(&VOL, &c, dv, &in) == 0 && in.rdev_major == 259 &&
+           in.rdev_minor == 1048575 && schfs_itype(&in) == SCHFS_T_BLK &&
+           schfs_dir_lookup(&VOL, &c, d, "blk", 3, &got, &ty) == 0 &&
+           got == dv && ty == SCHFS_T_BLK,
+           "its numbers and its type come back, in the entry as well");
+        ok(schfs_btree_check(&VOL.tree) == 0, "the tree is sound");
     }
 
     /* ---- 10. crash recovery ---- */
@@ -1155,6 +1473,166 @@ main(void)
         mkbdev(&bd3);
         schfs_vol_open(&VOL, &bd3, &CTX, md_palloc, md_pfree);
         free(saved);
+    }
+
+    /* ---- 11. a flush can fail after the commit record reaches disk ---- */
+    {
+        static struct schfs_vol durable;
+        struct schfs_bdev bd;
+        mkbdev(&bd);
+        VOL.dev.bflush = md_flush;
+
+        uint64_t ino = mkfile(ROOT, "flush-test");
+        const char before[] = "published bytes";
+        const char after[] = "next transaction";
+        ok(schfs_file_write(&VOL, ino, 0, before, sizeof before, DATABLK) ==
+           (long)sizeof before, "wrote the transaction before testing flush failures");
+        uint64_t committed_gen = VOL.generation;
+        int committed_slot = VOL.uber_slot;
+        uint64_t attempted_gen = VOL.tree.generation;
+        uint64_t pending = VOL.space.pending;
+        long writes = md_writes;
+
+        md_flushes_until_error = 0;
+        ok(schfs_vol_commit(&VOL) == -2 && md_writes == writes &&
+           VOL.tree.generation == attempted_gen,
+           "a failed first flush leaves the open group unpublished");
+
+        md_flushes_until_error = 1;
+        ok(schfs_vol_commit(&VOL) == -2 && md_writes == writes + 1 &&
+           VOL.generation == committed_gen && VOL.uber_slot == committed_slot &&
+           VOL.space.pending == pending,
+           "a failed final flush keeps the confirmed commit and its deferred frees");
+        ok(schfs_file_write(&VOL, ino, 0, after, sizeof after, DATABLK) ==
+           (long)sizeof after, "later writes can continue with copy-on-write");
+
+        char buf[sizeof before];
+        struct schfs_cursor c;
+        int r = schfs_vol_open(&durable, &bd, &CTX, md_palloc, md_pfree);
+        schfs_cursor_init(&c, &durable.tree, CURBLK);
+        ok(r == 0 && durable.generation == attempted_gen &&
+           schfs_file_read(&durable, &c, ino, 0, buf, sizeof buf, DATABLK) ==
+           (long)sizeof buf && memcmp(buf, before, sizeof buf) == 0,
+           "the possibly durable root still reads its original data");
+        schfs_space_release(&durable.space);
+
+        ok(schfs_vol_commit(&VOL) == 0 && VOL.generation > attempted_gen &&
+           VOL.uber_slot == (committed_slot + 1) % SCHFS_UBER_COUNT &&
+           VOL.space.pending == 0,
+           "a durable retry publishes the new group and releases deferred frees");
+        (void)remount();
+        char updated[sizeof after];
+        ok(readall(ino, updated, sizeof updated) == (long)sizeof updated &&
+           memcmp(updated, after, sizeof updated) == 0,
+           "the retried group survives a remount");
+    }
+
+    /* ---- 12. a failed metadata update cannot be published ---- */
+    {
+        uint64_t ino = lookup("/flush-test");
+        struct schfs_inode in;
+        struct schfs_cursor c;
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        if (schfs_inode_get(&VOL, &c, ino, &in) != 0)
+            return 1;
+        uint64_t committed = VOL.generation;
+        in.size++;
+        md_reject_writes = 1;
+        int r = schfs_inode_put(&VOL, ino, &in);
+        md_reject_writes = 0;
+        long writes = md_writes;
+        ok(r == -2 && schfs_vol_commit(&VOL) == -2 && md_writes == writes &&
+           VOL.generation == committed,
+           "a failed metadata write blocks even a later successful device from publishing");
+
+        struct schfs_bdev bd;
+        mkbdev(&bd);
+        r = schfs_vol_open(&VOL, &bd, &CTX, md_palloc, md_pfree);
+        ok(r == 0 && VOL.generation == committed && size_of(ino) == in.size - 1,
+           "reopening after a metadata write error keeps the last durable inode");
+
+        char saved, restored;
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        if (schfs_file_read(&VOL, &c, ino, 0, &saved, 1, DATABLK) != 1 ||
+            schfs_file_write(&VOL, ino, 0, "x", 1, DATABLK) != 1)
+            return 1;
+        md_reject_writes = 1;
+        long written = schfs_file_write(&VOL, ino, 0, "y", 1, DATABLK);
+        md_reject_writes = 0;
+        ok(written == -2 && schfs_vol_commit(&VOL) == -2,
+           "a failed in-place data write prevents publication of the open group");
+        r = schfs_vol_open(&VOL, &bd, &CTX, md_palloc, md_pfree);
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        ok(r == 0 && VOL.generation == committed &&
+           schfs_file_read(&VOL, &c, ino, 0, &restored, 1, DATABLK) == 1 && restored == saved,
+           "reopening after a data write error preserves the last durable bytes");
+
+        struct schfs_extent e;
+        uint64_t start;
+        if (extent_find(&VOL, ino, 0, &start, &e) != 1)
+            return 1;
+        unsigned char *damaged = DISK + e.disk_block * SCHFS_BLKSIZE + 1;
+        *damaged ^= 1;
+        written = schfs_file_write(&VOL, ino, 0, "x", 1, DATABLK);
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        ok(written == -2 && schfs_file_read(&VOL, &c, ino, 0, &restored, 1, DATABLK) == -2,
+           "a partial overwrite refuses to copy and checksum damaged source bytes");
+        *damaged ^= 1;
+    }
+
+    /* ---- 13. failure to drop a shared reference cannot free the run ---- */
+    {
+        uint64_t src = mkfile(ROOT, "ref-test-src");
+        uint64_t dst = mkfile(ROOT, "ref-test-dst");
+        char byte = 'r';
+        if (!src || !dst || schfs_file_write(&VOL, src, 0, &byte, 1, DATABLK) != 1 ||
+            schfs_file_reflink(&VOL, src, dst) != 0 || schfs_vol_commit(&VOL) != 0)
+            return 1;
+        struct schfs_extent e;
+        uint64_t start;
+        if (extent_find(&VOL, src, 0, &start, &e) != 1)
+            return 1;
+        uint64_t pending = VOL.space.pending;
+        md_fail_alloc_once = 1;
+        int r = extent_release(&VOL, &e, e.disk_block, e.nblocks);
+        struct schfs_extref ref;
+        ok(r == -3 && VOL.space.pending == pending &&
+           extref_find(&VOL, e.disk_block, &start, &ref) == 1 && ref.refs == 2,
+           "ENOSPC updating a shared reference keeps both owners and the data blocks");
+        ok(schfs_unlink(&VOL, ROOT, "ref-test-src", 12) == 0 &&
+           schfs_vol_commit(&VOL) == 0 && readall(dst, &byte, 1) == 1 && byte == 'r',
+           "a later unlink drops one reference and the remaining clone reads correctly");
+    }
+
+    /* ---- 14. recovering across a volume size change ---- */
+    {
+        int slot = VOL.uber_slot;
+        int next = (slot + 1) % SCHFS_UBER_COUNT;
+        struct schfs_uberblock *old = (struct schfs_uberblock *)(DISK +
+            ((uint64_t)slot + SCHFS_UBER_START) * SCHFS_BLKSIZE);
+        struct schfs_uberblock *bad = (struct schfs_uberblock *)(DISK +
+            ((uint64_t)next + SCHFS_UBER_START) * SCHFS_BLKSIZE);
+        *bad = *old;
+        bad->generation++;
+        bad->root_crc ^= 1;
+        bad->crc = uber_crc(bad);
+        old->total_blocks = SCHFS_SPACE_BITS_PER_PAGE + 1;
+        old->crc = uber_crc(old);
+
+        struct schfs_bdev bd;
+        mkbdev(&bd);
+        int r = schfs_vol_open(&VOL, &bd, &CTX, md_palloc, md_pfree);
+        int sized = r == 0 && VOL.uber_slot == slot && VOL.recovered == 1 &&
+                    VOL.space.npages == 2;
+        ok(sized, "recovery sizes the allocation map for the larger fallback volume");
+        if (sized) {
+            uint64_t last = VOL.total_blocks - 1;
+            schfs_space_mark(&VOL.space, SCHFS_FIRST_BLOCK, last - 1 - SCHFS_FIRST_BLOCK);
+            VOL.space.hint = last;
+            ok(VOL.space.free_blocks == 2 && schfs_vol_alloc_run(&VOL, 2) == last - 1 &&
+               VOL.space.free_blocks == 0,
+               "allocation finds a free run across the search hint and bitmap page boundary");
+        }
     }
 
     // The last volume opened is still holding its map. Nothing else will take

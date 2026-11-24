@@ -123,4 +123,14 @@
 // the kernel's for every value a syscall returns.
 #define LWIP_PROVIDE_ERRNO          1
 
+// The routing table (kernel/net/route.c): which interface, then which
+// gateway. lwIP asks after its own connected-subnet check and before falling
+// back to the default interface; NULL from either hook means "lwIP's answer".
+struct netif;
+struct ip4_addr;
+struct netif *schos_route_netif(const struct ip4_addr *dest);
+const struct ip4_addr *schos_route_gw(struct netif *netif, const struct ip4_addr *dest);
+#define LWIP_HOOK_IP4_ROUTE_SRC(src, dest)   schos_route_netif(dest)
+#define LWIP_HOOK_ETHARP_GET_GW(netif, dest) schos_route_gw((netif), (dest))
+
 #endif

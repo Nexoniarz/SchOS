@@ -296,8 +296,8 @@ struct linux_flock {
 int
 lock_fcntl(struct file *f, int cmd, addr_t arg)
 {
-  struct linux_flock *fl = user_ptr(arg, sizeof *fl);
-  if (!fl)
+  struct linux_flock flv, *fl = &flv;
+  if (copy_from_user(fl, arg, sizeof *fl) < 0)
     return -EFAULT;
   if (f->type != FD_INODE || !f->ip)
     return -EBADF;
@@ -344,7 +344,7 @@ lock_fcntl(struct file *f, int cmd, addr_t arg)
       fl->l_type = L_UN;
     }
     release(&lk.lock);
-    return 0;
+    return copy_to_user(arg, fl, sizeof *fl);
   }
   return set_lock(f->ip, kind, f, pid, fl->l_type, (uint64)s, e,
                   cmd == F_SETLKW || cmd == F_OFD_SETLKW);

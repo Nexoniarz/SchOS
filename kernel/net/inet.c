@@ -784,7 +784,9 @@ inet_connect(void *h, uint32 addr, uint16 port)
   lwip_sys_unlock();
   if (e != ERR_OK) {
     is->connecting = 0;
-    return -ECONNREFUSED;
+    // No route is not a refusal: nobody was asked. ip(8) and wget say
+    // "Network is unreachable" for this, and a script can tell them apart.
+    return e == ERR_RTE ? -ENETUNREACH : -ECONNREFUSED;
   }
 
   // Linux times connect() out on SO_SNDTIMEO, with EINPROGRESS: the attempt

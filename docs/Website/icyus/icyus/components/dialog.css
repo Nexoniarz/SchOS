@@ -1,0 +1,155 @@
+/* ==========================================================================
+   Icyus — Dialog
+   --------------------------------------------------------------------------
+   Built on the native <dialog> element, so focus trapping, the top layer,
+   Escape-to-close and inertness come from the platform rather than from
+   script.
+
+     <dialog class="nv-dialog"> … </dialog>      opened with .showModal()
+     .nv-dialog--sheet                           enters from the block end
+     .nv-dialog--wide | --compact                width
+     .nv-dialog__header / __body / __footer / __close
+
+   Deep Ice separates the dialog from the page at elevation 4 over a dim scrim. It enters by rising and settling, and leaves the way it came — the
+   motion is what tells the user the surface was always there, above the page.
+   ========================================================================== */
+
+.nv-dialog {
+  --_width: 30rem;
+  --_padding: var(--nv-space-6);
+
+  inline-size: min(var(--_width), calc(100vw - var(--nv-space-8)));
+  max-block-size: min(42rem, calc(100svh - var(--nv-space-12)));
+  padding: 0;
+
+  background-color: var(--_ice-bg);
+  background-image: var(--nv-sheen-surface);
+  backdrop-filter: var(--_ice-filter);
+  -webkit-backdrop-filter: var(--_ice-filter);
+  color: var(--nv-color-text-primary);
+  border: var(--nv-border-width) solid var(--_ice-border);
+  border-radius: var(--nv-radius-xl);
+  box-shadow: var(--_ice-shadow);
+
+  overflow: hidden;
+
+  --_overlay-compression: 0.036;
+  --_overlay-shift: var(--nv-travel-md);
+  --_overlay-enter: var(--nv-duration-slow);
+  transform-origin: var(--nv-origin, center);
+}
+
+.nv-dialog::backdrop {
+  background-color: var(--nv-color-scrim);
+  opacity: 0;
+  transition:
+    opacity var(--nv-duration-fast) var(--nv-ease-standard),
+    display var(--nv-duration-overlay-exit) allow-discrete,
+    overlay var(--nv-duration-overlay-exit) allow-discrete;
+}
+
+.nv-dialog[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .nv-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* showModal() does not stop the page behind from scrolling. */
+html:has(.nv-dialog:modal) {
+  overflow: hidden;
+}
+
+/* --- Widths -------------------------------------------------------------------- */
+
+.nv-dialog--compact { --_width: 24rem; }
+.nv-dialog--wide { --_width: 44rem; }
+
+/* --- Sheet ----------------------------------------------------------------------
+   Anchored to the block end and full width. On small screens this is usually
+   the right form for anything with more than two actions. */
+
+.nv-dialog--sheet {
+  --_width: 34rem;
+
+  /* Flush to the viewport edges — a sheet with side gaps and square bottom
+     corners reads as a mistake rather than as a sheet. */
+  inline-size: min(var(--_width), 100vw);
+  max-block-size: min(46rem, calc(100svh - var(--nv-space-10)));
+  margin-block-end: 0;
+  margin-block-start: auto;
+  border-start-start-radius: var(--nv-radius-xl);
+  border-start-end-radius: var(--nv-radius-xl);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  --_overlay-compression: 0.023;
+  --_overlay-shift: var(--nv-travel-lg);
+  transform-origin: center bottom;
+}
+
+/* --- Parts ------------------------------------------------------------------------ */
+
+.nv-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--nv-space-4);
+  padding: var(--_padding);
+  padding-block-end: var(--nv-space-3);
+}
+
+.nv-dialog__title {
+  font: var(--nv-font-heading);
+  font-size: var(--nv-font-size-xl);
+  letter-spacing: var(--nv-letter-spacing-tight);
+  margin: 0;
+}
+
+.nv-dialog__description {
+  font: var(--nv-font-body);
+  color: var(--nv-color-text-secondary);
+  margin-block-start: var(--nv-space-2);
+}
+
+.nv-dialog__body {
+  padding: var(--_padding);
+  padding-block: var(--nv-space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--nv-color-text-secondary);
+}
+
+.nv-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--nv-space-2);
+  padding: var(--_padding);
+  padding-block-start: var(--nv-space-4);
+}
+
+/* A footer over scrollable content needs its own ground: the inset tint and
+   hairline tell the user there is more above it. */
+.nv-dialog__footer--divided {
+  background-color: var(--nv-color-background-subtle);
+  border-block-start: var(--nv-border-width) solid var(--nv-color-border-subtle);
+}
+
+.nv-dialog__close {
+  flex: none;
+  margin: calc(var(--nv-space-1) * -1);
+}
+
+/* A dialog laid out as a column keeps its header and footer fixed while only
+   the body scrolls. */
+.nv-dialog:has(.nv-dialog__body) {
+  display: flex;
+  flex-direction: column;
+}
+
+.nv-dialog:not([open]) {
+  display: none;
+}

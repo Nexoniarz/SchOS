@@ -39,6 +39,7 @@
 
 #include "lwip/netif.h"
 #include "lwip/ip4_addr.h"
+#include "net/route.h"
 
 // Writing into a fixed buffer, with every append bounds-checked against the
 // same `cap`. A netlink dump is the kind of code where a length field and a
@@ -214,6 +215,96 @@ dump_addrs(struct nlbuf *b, uint32 seq)
 // malformed request is answered with an empty dump rather than an error,
 // because the caller's next move is a read either way and an error message it
 // does not expect is worse than nothing to read.
+// RTM_GETROUTE: one RTM_NEWROUTE per route, the same list /proc/net/route
+// prints (kernel/net/route.c), so `ip route` and `route -n` agree.
+static void
+dump_routes(struct nlbuf *b, uint32 seq)
+{
+  struct route_view v;
+  for (int n = 0; route_nth(n, &v) == 0; n++) {
+    struct nlmsghdr *h = nl_msg(b, RTM_NEWROUTE, seq, sizeof(struct rtmsg));
+    if (!h) return;
+    struct rtmsg *rm = (struct rtmsg *)((char *)h + sizeof(*h));
+    rm->rtm_family   = AF_INET;
+    rm->rtm_dst_len  = prefix_of(v.mask);
+    rm->rtm_table    = RT_TABLE_MAIN;
+    rm->rtm_protocol = v.proto == ROUTE_KERNEL ? RTPROT_KERNEL
+                     : v.proto == ROUTE_DHCP ? RTPROT_DHCP : RTPROT_STATIC;
+    rm->rtm_scope    = v.gw ? RT_SCOPE_UNIVERSE : RT_SCOPE_LINK;
+    rm->rtm_type     = RTN_UNICAST;
+    uint32 table = RT_TABLE_MAIN;
+    nl_attr(b, RTA_TABLE, &table, 4);
+    if (v.mask)
+      nl_attr(b, RTA_DST, &v.dst, 4);
+    if (v.gw)
+      nl_attr(b, RTA_GATEWAY, &v.gw, 4);
+    if (v.metric) {
+      uint32 m = (uint32)v.metric;
+      nl_attr(b, RTA_PRIORITY, &m, 4);
+    }
+    if (v.ifi >= 0) {
+      int oif = NL_DEV_BASE + v.ifi;
+      nl_attr(b, RTA_OIF, &oif, 4);
+    }
+    h->nlmsg_len = b->len - (uint)((char *)h - b->p);
+  }
+}
+
+// RTM_NEWROUTE / RTM_DELROUTE: what `ip route add|del` sends. Returns 0 or a
+// negative errno, which goes back as the NLMSG_ERROR acknowledgement.
+static int
+change_route(const struct nlmsghdr *h, uint reqlen)
+{
+  if (h->nlmsg_len > reqlen || h->nlmsg_len < sizeof(*h) + sizeof(struct rtmsg))
+    return -EINVAL;
+  const struct rtmsg *rm = (const struct rtmsg *)((const char *)h + sizeof(*h));
+  if (rm->rtm_family != AF_INET || rm->rtm_dst_len > 32)
+    return -EAFNOSUPPORT;
+
+  uint32 dst = 0, gw = 0, metric = 0;
+  int ifi = -1;
+  uint off = sizeof(*h) + NLMSG_ALIGN(sizeof(struct rtmsg));
+  while (off + sizeof(struct rtattr) <= h->nlmsg_len) {
+    const struct rtattr *a = (const struct rtattr *)((const char *)h + off);
+    if (a->rta_len < sizeof(*a) || off + a->rta_len > h->nlmsg_len)
+      return -EINVAL;
+    const void *val = (const char *)a + sizeof(*a);
+    uint vlen = a->rta_len - sizeof(*a);
+    if (vlen >= 4) {
+      if (a->rta_type == RTA_DST)      memmove(&dst, val, 4);
+      if (a->rta_type == RTA_GATEWAY)  memmove(&gw, val, 4);
+      if (a->rta_type == RTA_PRIORITY) memmove(&metric, val, 4);
+      if (a->rta_type == RTA_OIF) {
+        int oif;
+        memmove(&oif, val, 4);
+        ifi = oif - NL_DEV_BASE;
+        if (ifi < 0 || ifi >= netdev_count())
+          return -ENODEV;
+      }
+    }
+    off += RTA_ALIGN(a->rta_len);
+  }
+  uint32 mask = rm->rtm_dst_len ? htonl_u32(0xffffffffu << (32 - rm->rtm_dst_len)) : 0;
+  if (h->nlmsg_type == RTM_NEWROUTE)
+    return route_add(dst & mask, mask, gw, ifi, (int)metric);
+  return route_del(dst & mask, mask, gw, ifi);
+}
+
+// The acknowledgement: NLMSG_ERROR carrying the errno (0 for success) and the
+// request's header, which is what `ip` waits for after a change.
+static void
+nl_ack(struct nlbuf *b, const struct nlmsghdr *req, int err)
+{
+  struct nlmsghdr *h = nl_take(b, sizeof(*h) + sizeof(int) + sizeof(*req));
+  if (!h)
+    return;
+  h->nlmsg_len  = sizeof(*h) + sizeof(int) + sizeof(*req);
+  h->nlmsg_type = NLMSG_ERROR;
+  h->nlmsg_seq  = req->nlmsg_seq;
+  memmove((char *)h + sizeof(*h), &err, sizeof(int));
+  memmove((char *)h + sizeof(*h) + sizeof(int), req, sizeof(*req));
+}
+
 int
 netlink_request(const char *req, uint reqlen, char *out, uint outcap)
 {
@@ -226,8 +317,16 @@ netlink_request(const char *req, uint reqlen, char *out, uint outcap)
   uint32 seq = h->nlmsg_seq;
 
   switch (h->nlmsg_type) {
+  case RTM_NEWROUTE:
+  case RTM_DELROUTE: {
+    int err = change_route(h, reqlen);
+    if (err || (h->nlmsg_flags & NLM_F_ACK))
+      nl_ack(&b, h, err);
+    return (int)b.len;
+  }
   case RTM_GETLINK: dump_links(&b, seq); break;
   case RTM_GETADDR: dump_addrs(&b, seq); break;
+  case RTM_GETROUTE: dump_routes(&b, seq); break;
   default:                                      /* nothing to say about it */
     break;
   }

@@ -1,6 +1,6 @@
 ---
 name: schunix-roadmap-and-projects
-description: "The agreed roadmap through USB, GPU, fonts, network and the GUI; Schcom/SchWM/SchDE and the installer live in projects/, outside the OS tree"
+description: "Historical 2026-08 roadmap notes: projects/ outside the OS build, .sip installer scope, Doom as a test, font licences"
 metadata: 
   node_type: memory
   type: project
@@ -8,25 +8,12 @@ metadata:
   modified: 2026-08-09T20:20:11.342Z
 ---
 
-**Superseded in part (2026-11-16):** Schcom, SchWM and SchDE were deleted from the tree; the desktop is
-Xorg + Window Maker and the road to Wayland is Alpine's compositors (docs/plan/roadmap.md §5). The
-authority on order is docs/plan/1.0.md and docs/plan/README.md, not this memory.
+**Mostly historical (2026-08).** The owner removed SchAPI, Schcom, SchWM and SchDE for good -- see
+[[no-schapi-no-own-desktop]]. Open work lives only in docs/plan/roadmap.md.
 
-**Set out 2026-08-04.** Recorded in `docs/plan/roadmap.md`; the naming and the
-split are Nexoniarz's.
+**Set out 2026-08-04.** The order then: USB → GPU → OTF/TTF → network + sockets → GUI → installer.
 
-Order asked for: USB → GPU → OTF/TTF → network + sockets → GUI → installer.
-Kept, with one dependency fix: shared driver infrastructure came first
-([[schunix-driver-infrastructure]]), because it was the first step of USB
-rather than a detour from it.
-
-**The GUI stack, all three named by Nexoniarz and all in `projects/`:**
-
-- **Schcom** — Schunix Compositor. Owns the display and input; composites
-  client buffers. Policy is *not* its job.
-- **SchWM** — window manager, a privileged Schcom client.
-- **SchDE** — desktop environment: panel, launcher, settings.
-- **schinst** — installer, installation environment, and `.sip` tooling.
+- **schinst** -- installer, installation environment, and `.sip` tooling, in `projects/`.
 
 `projects/` is at the repo root and is **not part of the kernel build** —
 things that run *on* Schunix, not things that *are* Schunix. They link against
@@ -34,33 +21,11 @@ the sysroot libc and never against kernel headers. The reason is that each is
 larger than the kernel will be for a long time, and grown in-tree the
 boundary would blur until "does Schunix boot" stopped having a clear answer.
 
-**The two hard blockers before Schcom can start**, both kernel work:
-
-1. **Unix domain sockets.** `socket()` is still a `NO_LINUX` stub. Needed for
-   the client protocol and for `SCM_RIGHTS` — a pipe cannot carry a buffer
-   handle. Build these *before* TCP/IP; they are simpler and they are what
-   the socket layer's shape should be designed around.
-2. **Raw input events** — an evdev-style `/dev/input`. Input only arrives
-   cooked through the tty line discipline, line-buffered to one foreground
-   process, which is not usable by a compositor.
-
-shm and framebuffer mmap are already done ([[schunix-shm-and-mmap]]).
-
 **`.sip`** = Schunix Installation Package, modelled on WIM: file-based rather
 than block-based, so one file holds a whole tree, applies to any partition
 size, and dedups across images. Most of it exists — `tools/mkschfs.c` and
 `tools/mkfs.c` already do content dedup with an `(st_dev, st_ino)` fast path.
 `mksip` should share that code.
-
-## Order changed 2026-08-09: Schcom and SchAPI come before the installer
-
-Nexoniarz: the GUI stack is what is actually needed, the installer can wait.
-**Schcom v0 is done** — see [[schcom-v0]]. SchAPI/`libschunix` is still not
-started, and is the other half of what was asked for.
-
-`projects/` has build glue now: `make projects` builds against the sysroot libc
-and stages into `sysroot/bin`. It is not a dependency of the OS build and
-`make` never descends there.
 
 ## The installer, scoped 2026-08-09 (deferred, not cancelled)
 

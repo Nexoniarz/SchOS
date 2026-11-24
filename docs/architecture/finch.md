@@ -2,7 +2,8 @@
 
 SchOS's own programs can be written in **Finch**, the author's language
 (<https://github.com/Nexoniarz/Finch>), instead of C. The kernel stays C.
-`cmd/httpd` is the first program moved, and it runs on SchOS.
+`httpd`, `open` and `lsregister` are Finch programs shipped in the live image.
+The latter two use the shared bundle and property-list code in `lib/finch/`.
 
 ---
 
@@ -67,7 +68,7 @@ Two details in that line matter:
    modules, and changing one rebuilds the program.
 2. `git rm cmd/foo/main.c`. One implementation, never two. A C fallback kept
    "just in case" is a second copy that rots.
-3. Add `foo` to `FINCH_CMDS` in the Makefile. It stays in `CMDS`, which is the
+3. Add `foo` to `FINCH_CMDS` in `config/userland.mk`. It stays in `CMDS`, which is the
    list of what is installed.
 4. Put the logic's tests in `test` blocks, and check the program on SchOS by
    driving it ([testing](../guides/testing.md)), not only on the host.
@@ -101,7 +102,7 @@ language.
 ## What is not done
 
 - The compiler does not run *on* SchOS. It needs clang and libclang, which
-  Alpine packages, and a seed built for musl. See [the plan](../plan/finch.md).
+  Alpine packages, and a seed built for musl. See [the roadmap](../plan/roadmap.md#4b-applications).
 - There are no generated bindings for SchOS's own interfaces (`/dev/pci`,
   `/dev/netdev`, schinit's protocol). A Finch program sees what musl and
   `include/uapi/` show the C importer, and nothing SchOS-specific has been needed yet.

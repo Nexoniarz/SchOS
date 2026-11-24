@@ -24,10 +24,15 @@
 // Nonzero if [uaddr, uaddr+size) is entirely mapped, user-accessible
 // memory in the current process. size == 0 is always ok.
 int access_ok(addr_t uaddr, uint64 size);
+// access_ok, and the program's mapping allows writing every page of it.
+int access_ok_write(addr_t uaddr, uint64 size);
 
 // Validate the whole range and return it as a directly usable pointer
 // (the raw user VA). 0 on bad/NULL address.
-void *user_ptr(addr_t uaddr, uint64 size);
+// Make every page of a user buffer present, before a lock is taken that would
+// stop it being made later: pages of a file mapping are read from the disk the
+// first time they are touched, which cannot happen under a spinlock.
+void user_prefault(addr_t uaddr, uint64 size);
 
 // Copy between kernel and user memory, page by page.
 // Return 0 on success, -EFAULT on any unmapped page.

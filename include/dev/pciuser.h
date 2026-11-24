@@ -107,12 +107,12 @@ struct pciuser_dma {
 //         write(fd, &n, sizeof n);     // re-arm
 //     }
 //
-// **The write is not optional.** A PCI interrupt line is level-triggered: it
+// An INTx line needs the write to re-arm. The line is level-triggered: it
 // stays asserted until the driver clears the cause *at the device*, and the
 // kernel cannot do that because clearing it is device-specific -- it is a
-// different register on every chip. So the kernel masks the line when the
+// different register on every chip. The kernel masks the line when the
 // interrupt arrives and leaves it masked until the write says the device has
-// been dealt with.
+// been dealt with. With MSI, the write succeeds without re-arming a line.
 //
 // Without that, EOI is signalled on a line that is still asserted and the
 // interrupt re-fires immediately, for ever. That is not hypothetical: it

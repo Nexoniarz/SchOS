@@ -366,10 +366,22 @@ now_ns(void)
 
 unsigned long long kpi_ktime_get(void) { return now_ns(); }
 
+// The module's HZ, which ldlsd is told (--hz): 1000 for NixOS's kernels, 250
+// for Debian's. Every "jiffies" in the KPI counts at this rate -- the name
+// kpi_jiffies_ms is from when that was always milliseconds.
+unsigned int kpi_hz = 1000;
+
 unsigned long
 kpi_jiffies_ms(void)
 {
-  return (unsigned long)(now_ns() / 1000000ULL);
+  return (unsigned long)(now_ns() / (1000000000ULL / kpi_hz));
+}
+
+// Jiffies to real milliseconds, for the places a jiffy count becomes a sleep.
+long
+kpi_jiffies_to_ms(long j)
+{
+  return j * 1000 / (long)kpi_hz;
 }
 
 static void
@@ -717,14 +729,7 @@ static char kpi_wq_dummy[64];
 void *kpi_system_wq = kpi_wq_dummy;     // the *variable* is the symbol
 
 void *kpi_alloc_workqueue(const char *f, unsigned int flags, int max, ...)
-{ (void)f; (void)flags; (void)max; return kpi_wq_dummy; }
-
-int
-kpi_mod_delayed_work_on(int cpu, void *q, void *dwork, unsigned long delay)
-{
-  kpi_queue_delayed_work_on(cpu, q, dwork, delay);
-  return 0;
-}
+{ (void)f; (void)flags; (void)max; return zalloc(8); }
 
 int kpi_disable_work_sync(void *w) { kpi_cancel_work_sync(w); return 0; }
 
@@ -935,7 +940,9 @@ const struct kpi_sym kpi_base_table[] = {
   // work
   { "mod_delayed_work_on",     (void *)kpi_mod_delayed_work_on },
   { "alloc_workqueue_noprof",  (void *)kpi_alloc_workqueue },
-  { "destroy_workqueue",       (void *)kpi_nop },
+  { "destroy_workqueue",       (void *)kpi_flush_workqueue },
+  { "flush_workqueue",         (void *)kpi_flush_workqueue },
+  { "__flush_workqueue",       (void *)kpi_flush_workqueue },
   { "disable_work_sync",       (void *)kpi_disable_work_sync },
   { "disable_work",            (void *)kpi_disable_work_sync },
   { "enable_work",             (void *)kpi_true },
@@ -957,9 +964,7 @@ const struct kpi_sym kpi_base_table[] = {
   // must not be zero
   { "__list_add_valid_or_report",       (void *)kpi_true },
   { "__list_del_entry_valid_or_report", (void *)kpi_true },
-  { "mutex_is_locked",         (void *)kpi_true },
   { "eth_platform_get_mac_address", (void *)kpi_enodev },
-  { "ida_alloc_range",         (void *)kpi_ida_alloc },
   { "crc32_le",                (void *)kpi_crc32_le },
   { "get_random_bytes",        (void *)kpi_get_random_bytes },
   { "__skb_pad",               (void *)kpi_skb_pad },

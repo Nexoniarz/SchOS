@@ -156,6 +156,13 @@ without a kernel to be wrong in.
 pages, reference counted, mapped through a VMA with `no_free` set so that
 `freevm()` does not hand another process's pages to `kfree`.
 
+There are `NSHM` (32) segments of up to 32 MB each, enough for a 3840x2160
+surface at 32 bits. The cap was 2 MB, sized for 800x600, and a 960x560 window
+(2.15 MB) was refused with `EINVAL` -- so every MIT-SHM client, Window Maker's
+image library and IcyusKit (then NiveusKit) among them, quietly fell back to sending each frame
+through the X socket. The page table each segment carries (64 KB) is what the
+bigger cap costs; pages are allocated only for what is asked.
+
 `memfd_create(2)` is the same machinery reached by **descriptor** instead of by
 key. That difference is the whole point and the reason it exists on Linux at
 all: two processes share memory by passing the fd over a socket, so neither has
@@ -180,10 +187,9 @@ version of something this kernel cannot do:
   mapper. Here a freed page would simply stay mapped to memory somebody else
   now owns.
 
-Writable `MAP_SHARED` of a **real file** is still refused. That needs a page
-cache, it is a separate project, and nothing that runs today asks for it — an
-anonymous object has no such contract to break, which is exactly why `memfd` is
-the narrow answer.
+Regular files also support writable `MAP_SHARED`. They use the
+[file-backed page cache](#the-page-cache) and write changes back to the
+filesystem, while a memfd keeps its own anonymous backing pages.
 
 ### Demand paging
 
@@ -201,8 +207,114 @@ same page. `fork` and `munmap` skip the holes, so a page nobody touched is one
 they never see, and a child that touches it reads zeroes — what it would have
 read in the parent.
 
-File-backed mappings are **not** lazy: `mmap` of a file still reads the range in
-at map time.
+File-backed mappings are lazy too, through the page cache below.
+
+### The kernel writing into user memory
+
+**Only the copy routines touch user memory.** A system call reads its
+arguments in with `copy_from_user` and writes its results out with
+`copy_to_user`; nothing checks a pointer and then stores through it. The
+structures an ioctl fills, `stat`, `uname`, `statfs`, clocks, rlimits, wait's
+rusage, the terminal and console ioctls -- all are built in the kernel and copied
+out. Bulk data goes the same way at a lower level: `fileread`/`filewrite` take a
+user address, which a regular file, a memfd and an event descriptor pass down to
+code that copies with the user routines (`readi`/`writei` with `user = 1`);
+pipes, sockets and devices, which work in kernel memory, go through a page
+(`bounce_read`/`bounce_write` in `kernel/fs/file.c`). A bounced read continues
+page by page while the source has more ready, so `/dev/zero` fills a 1 MiB read
+as Linux's does and nothing blocks that would not have.
+
+**A write into memory the program mapped read-only is `EFAULT`**, as on Linux.
+`copyout` asks `user_may_write()` -- the process's own protection ranges -- for
+each page before writing into the running process, and the few places that
+still store directly (socket receive, into buffers the socket layer fills) check
+the whole range first with `access_ok_write()`. A page that is read-only for the
+kernel's own reasons -- shared with the page cache, or copy-on-write -- belongs to
+a writable range, and the copy routines give the process a private copy first
+(`uva2ka_w`, `cache_page_private`), so a store never reaches another process's
+view of a file.
+
+**CR0.WP is set**, so a kernel store obeys a page's write bit. Should a direct
+store into a present read-only page still happen -- a path that was missed --
+`kernel_write_fixup()` lets it through into a private copy rather than taking
+the machine down. It is a safety net now, not how system calls work.
+
+`shmtest` checks both halves: `read()` into a read-only file mapping and
+`fstat()` into read-only anonymous memory are `EFAULT` and write nothing, and the
+same calls into writable memory succeed.
+
+### Calls that walk a range
+
+A call given a range -- `munmap`, `mprotect`, `madvise` -- looks only at the
+pages that are there: `walkpte_skip()` steps over a missing page table in one
+go. `madvise(MADV_DONTNEED)` used to visit every page of its range and ask
+which record it belonged to, and WebKit gives back its reservations gigabytes
+at a time: a million pages times hundreds of records, with interrupts off for
+the whole syscall, and the machine stood still for minutes. And `wait()` drops
+a dead child's address space only after releasing the process table's lock:
+dropping it puts the files its mappings held, and the last reference to a file
+deleted while mapped frees it on the disk, which sleeps.
+
+### Mapping records
+
+Each address space keeps a record per mapping (`struct vma`): 256 in `struct mm`
+itself, and pages of 73 more allocated as a process needs them, up to 2592
+(`vma_slot()`, freed with the address space). A shared library costs three or
+four records -- its span, its data segment at another offset, its `.bss` --
+so 256 was a ceiling of about 70 libraries: Epiphany, with 176, could not map
+them, and its loader said "Out of memory" on a machine with gigabytes free.
+Loops stop at the last page taken (`vma_end`), so the larger ceiling costs a
+small program nothing.
+
+### The page cache
+
+`kernel/fs/pagecache.c`. One copy of each page of a mapped file, shared by the
+processes that map it. Before it, fifty programs linked against libc held fifty
+copies of libc's code, and a writable `MAP_SHARED` mapping of a file was refused,
+because there was no single copy that stores could land in.
+
+- **What a fault maps.** A `MAP_SHARED` mapping gets the file's page itself. A
+  private mapping that is never written gets the shared copy. A private
+  writable one gets a copy of its own, made from the cached page rather than
+  from the disk. `mprotect` that makes a private mapping writable swaps its
+  cached pages for copies first (`vm_protect_range`), so no process can write
+  into another's.
+- **One copy for the whole machine.** Every process that maps a page of a
+  file shares it, whoever it runs as. That is safe because the kernel never
+  writes into a shared page on one process's behalf -- see "The kernel writing
+  into user memory" below.
+- **Lifetime.** Each page counts its mappings. Every path that frees user
+  pages (`user_page_free`, `freevm`) asks `pagecache_unmap_pa()` first, so a
+  process letting go of a cached page drops the count instead of freeing it;
+  `fork` shares cached pages instead of copying them. Pages nobody maps are kept
+  for the next mapper. Clean, unmapped pages are evicted oldest first when the
+  table (16384 pages, 64 MB) fills or the page allocator runs out of free
+  pages. Truncating or deleting a file removes affected pages from lookup.
+  Pages still mapped are freed with their last mapping. If every slot is
+  mapped or dirty, a fault on a potentially writable shared mapping fails.
+  Private mappings and shared mappings of read-only descriptors can read
+  directly from the filesystem.
+- **Coherence with read and write.** `read()` copies a cached prefix directly,
+  including recent stores from a shared mapping. The filesystem serves any
+  remainder after writeback of overlapping mapped pages. A regular write
+  flushes overlapping pages first and then refreshes the bytes it changed in
+  the cache. The inode lock serializes cache fill, regular I/O, writeback, and
+  truncation. A per-file index limits writeback to pages of the affected file.
+- **Writing back.** A writable shared mapping's pages reach the file on
+  `msync`, on `munmap`, and when the process exits or execs: unmapped first,
+  which marks them, then written, never past the end of the file. Exit and exec
+  do it in the process's own context (`mm_flush_shared`), because `wait()`
+  used to tear down the address space under the process-table lock. A page
+  that is unmapped some other way stays marked,
+  and the next operation requiring filesystem writeback writes it. A failed
+  writeback leaves the page dirty so it can be retried.
+
+`shmtest` checks it from both sides: a second process's mapping sees the first's
+stores at once and the first sees its; `write()` shows through a mapping; after
+`munmap`, `read()` returns what the mapping stored; a private mapping's stores
+stay private; and a read-only descriptor cannot be mapped writable and shared.
+`/proc/meminfo` shows `Cached` and `Mapped`; a Window Maker session with Files
+and three Terminals holds about 38 MB of cached pages, 26 MB of them mapped.
 
 ### TLB shootdowns
 
@@ -464,9 +576,19 @@ allocation over 8 MB mapped straight into a neighbouring live mapping.
 - **`struct socket` is too big for a slab**, and every subsystem's fixed-size
   table (`NPROC`, `NSOCK`, `NDEVICE`, `NSHM`) is still a compile-time constant.
   Slabs exist for the objects that fit in a page.
-- **No page cache.** `mmap` of a file *reads the range in* at map time, and
-  writable `MAP_SHARED` of a file is refused outright rather than faked. Demand
-  paging covers anonymous memory only.
+- **File mappings are demand-paged, through the page cache** (above). An
+  `mmap` of a file is recorded, not read: each page is read
+  from the file the first time it is touched (`vm_fault`, the inode and offset
+  in the mapping's `struct vma`). Records of one file at contiguous offsets
+  merge, so musl's way of loading a library -- the whole span, then each
+  segment over it with `MAP_FIXED` -- costs one or two records and only the
+  pages actually used. It was read in full at map time, twice for every
+  library: loading GLX read 380 MB of Mesa and LLVM and took 30 seconds, and
+  `xinit` gave up on the server; it takes under one now. A page is read only
+  where sleeping is allowed -- never under a spinlock, never while holding the
+  file's own lock -- so `fileread`/`filewrite` fault their user buffers in
+  before taking any (`user_prefault`), and the kernel touching a user page that
+  is not there yet is handled as the program's own fault would be.
 - **Root is `euid == 0` and nothing finer.** No capabilities; file access, `kill`, `exec`
   and the privileged calls are enforced as [users.md](users.md) says.
 - **`mprotect` and `mmap`'s `prot` are enforced: read, write and execute.** Every range that
@@ -483,12 +605,6 @@ allocation over 8 MB mapped straight into a neighbouring live mapping.
   `vm_unmap_range` move on a 2 MB, 1 GB or 512 GB step at a time where a page table does not
   exist (`walkpte_skip`), so `mmap` and `munmap` of a large lazy reservation cost what is in
   it, not its length.
-- **`CR0.WP` is clear.** Syscalls write to user memory through the user's address once
-  `access_ok()` has checked it; with WP set, a syscall told to write into a read-only page
-  faulted in kernel mode, and that is a panic. So such a write succeeds where Linux returns
-  `EFAULT` (a `PROT_NONE` page is still `EFAULT`). Linux keeps WP and recovers through an
-  exception table, which is the real fix. No kernel mapping is read-only, so WP protected
-  nothing on the kernel's side.
 - **`poll`, `select` and `epoll` wait a tick at a time** (10 ms at `HZ=100`) unless something
   that can make a descriptor ready calls `poll_kick()` — which the pipe, socket and event paths
   do. busybox's `wget` polls before every read and downloaded at 85 KB/s, a segment per tick,

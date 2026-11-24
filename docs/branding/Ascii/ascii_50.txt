@@ -1,17 +1,16 @@
-                     rrrrrrrrrrrrrrrrrrrrrrrrrrJJ
-                   rrrrrrrrrrrrrrrrrrrrrrrrrrJJJ
-                 rrrrrrrrrrrrrrrrrrrrrrrrrrYJJ
-               rrrrrrrrrrrrrrrrrrrrrrrrrrXJJ
-               zzzzzzzzzzzzzzzzzzzzzzzzzzJC
-                 JYYYYYYYYYYYYYYYYYYYYYYYYYJ
-                YYYYYYYYYYYYYYYYYYYYYYYYYJmm
-              YYYYYYYYYYYYYYYYYYYYYYYYYYmmm
-            YYYYYYYYYYYYYYYYYYYYYYYYYYmmm
-          00000000000000000000000000Zmm
-          00000000000000000000000000Zp
-            wmmmmmmmmmmmmmmmmmmmmmmmmmph
-          wmmmmmmmmmmmmmmmmmmmmmmmmmwkkh
-         mmmmmmmmmmmmmmmmmmmmmmmmmmkkh
-       mmmmmmmmmmmmmmmmmmmmmmmmmmkkh
-      ddddddddddddddddddddddddddkk
-      bbbbbbbbbbbbbbbbbbbbbbbbbb
+     ++###################+
+  +##########################+
+ ###########++++++++###########
++########+             +#######+
+########     +++++++     #######
+########    ##########++########
+########     ++#################
+#########+         ++###########
+############++         +########
+##################++    +#######
+######+++###########+    #######
+#####+     ++######+    +#######
++#####+                +#######+
+ ########++         ++#########
+  +##########################+
+    ++####################++

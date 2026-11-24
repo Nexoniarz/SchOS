@@ -1,52 +1,14 @@
-BUILD   = build
-SYSROOT = sysroot
+# Build entry points. Settings and source lists live under config/.
+.DEFAULT_GOAL := all
 
-# -----------------------------------------------------------------------
-# Parallelism
-#
-# Nothing here is order-dependent beyond what the rules already declare, so
-# there is no reason to compile one file at a time. Override with `make -j1`
-# when you want readable output from a failing build.
-# -----------------------------------------------------------------------
-# nproc is coreutils, so it exists on Linux and under Git Bash but not on
-# macOS or the BSDs, where the same number comes from sysctl. Falling through
-# to 4 is a working build either way, just a slower one.
-NPROC     := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-MAKEFLAGS += -j$(NPROC)
+include config/paths.mk
+include config/toolchain.mk
+include config/kernel.mk
+include config/userland.mk
+include config/qemu.mk
+include config/images.mk
+include config/ldls.mk
 
-# Kernel object files — organized by subsystem
-KERN_ARCH = $(addprefix $(BUILD)/kernel/arch/x86_64/, \
-              acpi.o e820.o entry.o trapasm.o swtch.o \
-              trap.o vm.o lapic.o ioapic.o mp.o watch.o ioperm.o)
-
-KERN_CORE = $(addprefix $(BUILD)/kernel/core/, \
-              main.o kalloc.o dma.o spinlock.o sleeplock.o string.o console.o \
-              panic.o uaccess.o qr.o time.o ksym.o klog.o sbuf.o kmem.o)
-
-KERN_DEV  = $(addprefix $(BUILD)/kernel/dev/, \
-              bio.o blkdev.o cdev.o device.o disk.o fb.o ide.o input.o irq.o kbd.o keymap.o mouse.o \
-              pci.o pciuser.o text.o ttf.o uart.o gfx.o vt.o ramdisk.o procfs.o \
-              dbg.o netuser.o audio.o dmi.o pty.o kdev.o)
-
-# Drivers for hardware that has to be *found* rather than assumed. Anything
-# discovered by walking a bus belongs here; the fixed-address legacy devices
-# (console, keyboard, PIT, the IDE ports) stay in dev/.
-#
-# drivers/<class>/<driver>/ -- one directory per driver, so a driver that grows
-# a register header, a second source file or a firmware blob has somewhere to
-# put it. Classes match include/dev/device.h's DEVCLASS_*. Everything flat was
-# already eight files with four called usb_something, and each driver added made
-# the directory harder to read. The compile rule uses `mkdir -p $(dir $@)`, so
-# the depth costs nothing.
-# Which of them are compiled in is config/drivers.conf: y or n per driver, y by
-# default, overridable on the command line (make DRV_E1000=n). Only the drivers
-# that nothing else calls can be left out; the rest are always linked.
--include config/drivers.conf
-DRV_LIST = VGA_PCI VIRTIO_GPU E1000 RTL8139 R8169 AC97 AHCI NVME
-DRV_DEFAULT_R8169 = n
-$(foreach d,$(DRV_LIST),$(eval DRV_$(d) ?= $(if $(DRV_DEFAULT_$(d)),$(DRV_DEFAULT_$(d)),y)))
-$(foreach d,$(DRV_LIST),$(if $(filter y n,$(DRV_$(d))),,$(error config/drivers.conf: DRV_$(d) must be y or n, not '$(DRV_$(d))')))
-DRV_DEFS = $(foreach d,$(DRV_LIST),$(if $(filter y,$(DRV_$(d))),-DCONFIG_DRV_$(d)=1))
 # Rewritten only when the choice changes, so registry.o is rebuilt then and not otherwise.
 DRV_STAMP = $(BUILD)/kernel/drivers/.config
 $(DRV_STAMP): FORCE
@@ -54,409 +16,6 @@ $(DRV_STAMP): FORCE
 	@echo '$(DRV_DEFS)' | cmp -s - $@ || echo '$(DRV_DEFS)' > $@
 $(BUILD)/kernel/drivers/registry.o: $(DRV_STAMP)
 $(BUILD)/kernel/drivers/registry.o: CFLAGS += $(DRV_DEFS)
-
-KERN_DRIVERS  = $(BUILD)/kernel/drivers/registry.o
-KERN_DRIVERS += $(BUILD)/kernel/drivers/gpu/vga/vga_fb.o
-KERN_DRIVERS += $(if $(filter y,$(DRV_VGA_PCI)),$(BUILD)/kernel/drivers/gpu/vga/vga_pci.o)
-KERN_DRIVERS += $(if $(filter y,$(DRV_VIRTIO_GPU)),$(BUILD)/kernel/drivers/gpu/virtio_gpu/virtio_gpu.o)
-KERN_DRIVERS += $(if $(filter y,$(DRV_E1000)),$(BUILD)/kernel/drivers/net/e1000/e1000.o)
-KERN_DRIVERS += $(if $(filter y,$(DRV_R8169)),$(BUILD)/kernel/drivers/net/r8169/r8169.o)
-KERN_DRIVERS += $(if $(filter y,$(DRV_RTL8139)),$(BUILD)/kernel/drivers/net/rtl8139/rtl8139.o)
-KERN_DRIVERS += $(if $(filter y,$(DRV_AC97)),$(BUILD)/kernel/drivers/audio/ac97.o)
-KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/xhci/xhci.o
-KERN_DRIVERS += $(if $(filter y,$(DRV_AHCI)),$(BUILD)/kernel/drivers/storage/ahci/ahci.o)
-KERN_DRIVERS += $(if $(filter y,$(DRV_NVME)),$(BUILD)/kernel/drivers/storage/nvme/nvme.o)
-KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/core/usb.o
-KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/hid/usb_hid.o
-KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/storage/usb_storage.o
-KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/hub/usb_hub.o
-
-KERN_FS   = $(addprefix $(BUILD)/kernel/fs/, \
-              exec.o file.o inode.o pipe.o procfs.o devfs.o sysfs.o lock.o)
-
-# SchFS. Every one of these is the very same source the host tools compile, so
-# the kernel and mkschfs cannot disagree about the on-disk format: there is one
-# implementation, found and fixed on the host where a test takes a second.
-KERN_FS  += $(addprefix $(BUILD)/kernel/fs/schfs/, \
-              btree.o space.o vol.o obj.o objw.o attr.o kmount.o vfs.o)
-
-# FAT12/16/32 with long names, for the disks every other system can read.
-KERN_FS  += $(BUILD)/kernel/fs/fat/fat.o
-
-# Sockets. Unix domain only for now; an IP stack becomes more files here
-# rather than a reshaping of what is already written.
-KERN_NET  = $(addprefix $(BUILD)/kernel/net/, \
-              unix.o net.o inet.o netlink.o)
-
-# lwIP: the TCP/IP stack, BSD-3-clause, unpacked by ports/lwip into
-# build/ports/lwip/src. It is compiled straight into the kernel rather than
-# built as a library, because there is nothing to link it into otherwise -- and
-# because the alternative, a second build system inside ports/, would need the
-# kernel's exact flags anyway.
-#
-# The file list is explicit rather than a wildcard. lwIP ships IPv6, 6LoWPAN,
-# PPP, SLIP, DNS-SD and a dozen apps in the same tree, and building what is not
-# configured produces either dead code or a link error naming a port function
-# that was never meant to exist here.
-LWIPDIR   = $(BUILD)/ports/lwip/src/src
-KERN_NET += $(addprefix $(BUILD)/lwip/core/, \
-              init.o def.o mem.o memp.o netif.o pbuf.o raw.o stats.o sys.o \
-              tcp.o tcp_in.o tcp_out.o timeouts.o udp.o ip.o inet_chksum.o \
-              dns.o)
-KERN_NET += $(addprefix $(BUILD)/lwip/core/ipv4/, \
-              acd.o dhcp.o etharp.o icmp.o ip4.o ip4_addr.o ip4_frag.o)
-KERN_NET += $(addprefix $(BUILD)/lwip/netif/, ethernet.o)
-KERN_NET += $(addprefix $(BUILD)/kernel/net/lwip/, sys_arch.o netif_eth.o)
-
-# uACPI: the AML interpreter, MIT, unpacked by ports/uacpi into
-# build/ports/uacpi/src and compiled into the kernel like lwIP. kernel/acpi/
-# is the host side of it -- memory, locks, I/O, the SCI -- and what the kernel
-# uses it for: PCI interrupt routing, the power button and S5.
-UACPIDIR  = $(BUILD)/ports/uacpi/src
-KERN_ACPI = $(addprefix $(BUILD)/uacpi/, \
-              default_handlers.o event.o interpreter.o io.o mutex.o \
-              namespace.o notify.o opcodes.o opregion.o osi.o registers.o \
-              resources.o shareable.o sleep.o stdlib.o tables.o types.o \
-              uacpi.o utilities.o)
-KERN_ACPI += $(addprefix $(BUILD)/kernel/acpi/, host.o aml.o i2c_hid.o)
-
-# zstd's decoder, for SCFF -- the compressed live root (include/fs/scff.h).
-# Unpacked by ports/zstd into build/ports/zstd/src and compiled into the kernel
-# like uACPI; kernel/scff/ is the host side of it.
-ZSTDDIR   = $(BUILD)/ports/zstd/src/lib
-KERN_ZSTD = $(addprefix $(BUILD)/zstd/, \
-              common/entropy_common.o common/error_private.o \
-              common/fse_decompress.o common/zstd_common.o common/xxhash.o \
-              common/debug.o decompress/huf_decompress.o \
-              decompress/zstd_ddict.o decompress/zstd_decompress.o \
-              decompress/zstd_decompress_block.o)
-KERN_ZSTD += $(BUILD)/kernel/scff/scff.o
-
-# GMMOS, what runs after a panic, and its micro drivers. See include/gmmos/gmmos.h.
-KERN_GMMOS = $(addprefix $(BUILD)/kernel/gmmos/, gmmos.o hidkeys.o ps2.o i2c.o xhci.o)
-
-KERN_PROC = $(addprefix $(BUILD)/kernel/proc/, \
-              proc.o mapname.o)
-
-KERN_SYS  = $(addprefix $(BUILD)/kernel/sys/, \
-              syscall.o sys_proc.o sys_fs.o sys_mem.o sys_net.o \
-              sys_time.o sys_sig.o sys_compat.o sys_poll.o sys_event.o linux_abi.o)
-
-# vectors.o lives alongside trapasm in the arch dir
-KERN_ARCH += $(BUILD)/kernel/arch/x86_64/vectors.o
-
-KERNOBJS = $(KERN_ARCH) $(KERN_CORE) $(KERN_DEV) $(KERN_DRIVERS) \
-           $(KERN_FS) $(KERN_NET) $(KERN_ACPI) $(KERN_ZSTD) $(KERN_GMMOS) \
-           $(KERN_PROC) $(KERN_SYS)
-# entry.o must be first in link order; remove it from KERNOBJS for the rule
-KERN_NOENTRY = $(filter-out $(BUILD)/kernel/arch/x86_64/entry.o, $(KERNOBJS))
-
-# -----------------------------------------------------------------------
-# First-party userland
-#
-#   lib/   startup glue + syscall stubs every cmd/ program links against
-#   cmd/   one directory per program: cmd/<name>/main.c -> sysroot/bin/<name>
-#
-# To add a program: mkdir cmd/foo, write cmd/foo/main.c, add "foo" to CMDS.
-# Third-party software does NOT go here — see ports/.
-# -----------------------------------------------------------------------
-ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest xready locktest su passwd abitest
-CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
-
-# -----------------------------------------------------------------------
-# Toolchain
-# -----------------------------------------------------------------------
-UNAME_S := $(shell uname -s)
-UNAME_P := $(shell uname -p)
-
-# Host platform.
-#
-#   WINHOST   Windows, under Git Bash or MSYS2
-#   MACHOST   macOS
-#   BSDHOST   FreeBSD / OpenBSD / NetBSD / DragonFly
-#   (else)    Linux
-#
-# All four are supported hosts: this is developed from both Windows and Linux,
-# and nothing here should care which.
-#
-# Building natively on Windows rather than in WSL, because WSL2 is a real Linux
-# kernel in a Hyper-V VM and so hard-requires virtualisation; turning that on
-# puts the Hyper-V hypervisor underneath the whole machine and demotes VMware
-# to running nested on top of it, which is a real and permanent cost to pay for
-# a build environment.
-ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(UNAME_S)))
-  WINHOST := 1
-endif
-ifeq ($(UNAME_S),Darwin)
-  MACHOST := 1
-endif
-ifneq (,$(filter FreeBSD OpenBSD NetBSD DragonFly,$(UNAME_S)))
-  BSDHOST := 1
-endif
-
-SMP ?= 2
-QEMU    = qemu-system-x86_64
-
-# Hardware virtualisation, when the host has it.
-#
-# Not a micro-optimisation. Without KVM, QEMU emulates every instruction, and
-# measured on this tree that is where most of "the system feels slow" came from:
-# `ls /bin` took 120 ms emulated against 20 ms with KVM, on identical code. Every
-# guess about the kernel being at fault has to be made against the KVM number,
-# or it is really a measurement of TCG.
-#
-# Probed rather than assumed, because /dev/kvm is absent on a machine without
-# the extension, inside another VM, or when the user is not in the kvm group --
-# and a hard -enable-kvm turns each of those into a QEMU that refuses to start.
-# `-cpu host` only makes sense with KVM: it is the physical CPU, which an
-# emulator cannot present.
-ifneq ($(wildcard /dev/kvm),)
-  QEMU_ACCEL = -enable-kvm -cpu host
-else
-  QEMU_ACCEL = -cpu qemu64,+rdtscp
-endif
-
-# Display for every QEMU target.
-#
-# virtio-gpu is what the display class binds, and what a compositor should be
-# developed against: presenting is explicit, so the host never shows a
-# half-drawn frame.
-#
-# stdvga stays alongside it and is not optional. The bootloader draws the splash
-# through VBE in 16-bit real mode and there is no virtio path that early, so a
-# machine with only virtio-gpu boots blind until the kernel is up. Both devices:
-# virtio-gpu wins the display class, stdvga carries the splash and text console.
-# Two display devices means **two QEMU displays**, and a window can only show
-# one at a time -- GTK puts them under View, SDL cycles with Ctrl-Alt-2. Which
-# matters more than it sounds once vgpud runs, because the two then show
-# completely different things:
-#
-#   stdvga      the boot splash, then the text console and your shell
-#   virtio-gpu  the mark, and then the same console, mirrored there by vgpud
-#
-# So the two windows show the same thing once vgpud is up, which is the point:
-# a head showing the running system is a head you can tell is working. Before
-# vgpud starts, the virtio-gpu display is black -- nothing is wrong when that
-# happens, you are looking at a device nobody has drawn on yet. `make
-# qemu-console` below boots with one display and no GPU to hand over, which is
-# the quickest way to tell that apart from an actual failure.
-QEMU_DISPLAY = -vga std -device virtio-gpu-pci
-
-# One display, carrying the console. No virtio-gpu, so vgpud finds nothing to
-# claim and exits, and the single window is the thing you wanted to look at.
-QEMU_DISPLAY_1 = -vga std
-
-# Sound, on every QEMU target.
-#
-# `wav` rather than a host audio backend: a build machine may have no
-# soundcard, no PulseAudio and no session bus, and a QEMU that fails to open
-# one of those prints a warning per voice and carries on -- which is noise in
-# every boot log for a feature most runs are not testing. Writing to a file
-# works everywhere and is the only backend that can be *checked*: the audio
-# test plays a tone and measures the zero crossings of what came out.
-#
-# To actually hear it: make qemu QEMU_AUDIO='-audiodev pa,id=snd0 -device AC97,audiodev=snd0'
-QEMU_AUDIO ?= -audiodev wav,id=snd0,path=$(BUILD)/qemu-audio.wav -device AC97,audiodev=snd0
-
-# A network card, on every QEMU target.
-#
-# Spelled out rather than left to QEMU's default NIC. The default exists and is
-# an e1000 on this machine type today, which is exactly the sort of thing that
-# is true until a QEMU release changes it -- and then the network silently stops
-# being tested rather than failing loudly. Naming the device also means `make
-# qemu` and `bootcheck -Net` are running the same hardware.
-#
-# User-mode networking: the guest gets 10.0.2.15 by DHCP, the host is 10.0.2.2,
-# and no privileges are needed. A bridge or a tap would need root and would put
-# the guest on the real network, which is not what a development boot wants.
-#
-# To point the driver at different hardware once there is a second one, override
-# it: make qemu QEMU_NET='-netdev user,id=net0 -device rtl8139,netdev=net0'
-# The guest's network, and a way in from the host.
-#
-# `-netdev user` is QEMU's NAT: the guest can reach the outside world and
-# nothing outside can reach the guest, which is the safe default and exactly
-# wrong when the thing you are testing is a server. SchOS has an httpd now, and
-# a web server nobody can open is hard to believe in.
-#
-# hostfwd punches three holes, on the ports something is actually likely to be
-# listening on. They bind 127.0.0.1 on purpose: the guest becomes reachable
-# from *this* machine and not from the network this machine is on, which is a
-# development convenience rather than a server somebody forgot about.
-#
-#   http://localhost:8080  -> guest port 80    (httpd's default)
-#   http://localhost:8000  -> guest port 8000
-#   http://localhost:8081  -> guest port 8080
-#
-# Port 80 on the host is not used: binding it needs root, and `make qemu`
-# should not. Override the whole variable for anything else --
-#   make qemu QEMU_NET='-netdev user,id=net0,hostfwd=tcp::9000-:9000 ...'
-QEMU_HOSTFWD = hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:8000-:8000,hostfwd=tcp:127.0.0.1:8081-:8080
-QEMU_NET = -netdev user,id=net0,$(QEMU_HOSTFWD) -device e1000,netdev=net0
-
-# An absolute pointing device, on an xHCI controller.
-#
-# A PS/2 mouse is relative, so inside a VM the guest cursor and the host's
-# accumulate independently and drift apart -- they are simply never in the same
-# place. usb-tablet reports where the pointer *is*, so the two coincide.
-#
-# EMPTY BY DEFAULT, and that is not an oversight. The driver binds the tablet
-# and identifies it correctly, but no reports have yet been observed arriving
-# on its interrupt endpoint -- so switching the default pointer to it would
-# replace a cursor that drifts with one that does not move. Opt in while
-# working on it:
-#
-#   make qemu QEMU_INPUT='-device qemu-xhci,id=xhci -device usb-tablet,bus=xhci.0'
-#
-# See kernel/drivers/usb/hid/usb_hid.c, tablet_report().
-QEMU_INPUT ?=
-
-# -----------------------------------------------------------------------
-# Cross-compilation: clang everywhere it can be had
-#
-# The kernel, the bootloader and the ports all need a compiler targeting
-# something other than the host -- bare-metal ELF, 16/32-bit code below one
-# megabyte, and Linux/musl userland respectively. The traditional answer is a
-# cross binutils+gcc per host, which is a day of work per platform that then
-# rots, and on macOS means brewing x86_64-elf-* before anything builds at all.
-#
-# clang needs none of it: it is a cross-compiler by construction, so one
-# ordinary LLVM install produces every target from every host. That was already
-# how the Windows build worked; using it on all four hosts collapses what used
-# to be two divergent toolchain branches -- one of which had drifted into
-# passing GNU-ld-only flags to what is nowadays lld on FreeBSD and macOS -- into
-# a single path that gets exercised on every platform instead of one.
-#
-# GNU is kept as a fallback for hosts without clang, but it is the exception.
-# -----------------------------------------------------------------------
-HAVE_CLANG := $(shell command -v clang 2>/dev/null)
-HAVE_LLD   := $(shell command -v ld.lld 2>/dev/null)
-
-ifeq ($(origin USE_GNU), undefined)
-  ifneq (,$(HAVE_CLANG))
-    ifneq (,$(HAVE_LLD))
-      USE_CLANG := 1
-    endif
-  endif
-endif
-
-ifdef USE_CLANG
-  # An explicit --target is what makes clang emit ELF rather than whatever the
-  # host defaults to -- COFF on Windows, Mach-O on macOS. Without it every
-  # object is silently the wrong format and the first thing to complain is the
-  # linker.
-  CC      = clang --target=x86_64-elf
-  LD      = ld.lld
-  OBJCOPY = llvm-objcopy
-  OBJDUMP = llvm-objdump
-  NM      = llvm-nm
-  # ld.lld has no --no-warn-rwx-segments: it does not emit that warning, so
-  # there is nothing to suppress and the flag is a hard error.
-  LDFLAGS = -m elf_x86_64 -nostdlib
-  # The bootloader, the AP trampoline, initcode and the cmd/ programs are all
-  # linked at addresses below one megabyte. GNU ld places a section wherever
-  # -Ttext says; lld first checks it against a default image base of 0x400000
-  # and refuses, because for a hosted program that would be a bug. Saying the
-  # base is zero is how you tell it this is not a hosted program.
-  LD_LOWBASE = --image-base=0
-  # ports/ build *Linux userland* against musl -- a third target, distinct from
-  # both the kernel (bare-metal ELF) and the host tools (native).
-  #
-  # -nostdlib with the crt files named explicitly, because clang otherwise
-  # reaches for gcc's crtbeginT.o and libgcc, which need not exist on any
-  # particular host.
-  MUSLPREFIX = $(abspath $(BUILD))/ports/musl/prefix
-  PORTCC  = clang --target=x86_64-unknown-linux-musl -fuse-ld=lld
-  PORTCRT = -nostdlib $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o
-  PORTEND = $(MUSLPREFIX)/lib/crtn.o
-else
-  # GNU fallback. Needs a cross toolchain anywhere the host's own gcc does not
-  # already emit x86_64 ELF -- notably macOS, where TOOLPREFIX has to name a
-  # brewed x86_64-elf-gcc.
-  ifdef MACHOST
-    TOOLPREFIX ?= x86_64-elf-
-  else ifeq ($(UNAME_P),aarch64)
-    TOOLPREFIX ?= x86_64-linux-gnu-
-  else
-    TOOLPREFIX ?=
-  endif
-  CC      = $(TOOLPREFIX)gcc
-  LD      = $(TOOLPREFIX)ld
-  OBJCOPY = $(TOOLPREFIX)objcopy
-  OBJDUMP = $(TOOLPREFIX)objdump
-  NM      = $(TOOLPREFIX)nm
-  LDFLAGS = -m elf_x86_64 -nostdlib --no-warn-rwx-segments
-  LD_LOWBASE =
-  PORTCC  = $(TOOLPREFIX)gcc
-  PORTCRT =
-  PORTEND =
-endif
-
-# -----------------------------------------------------------------------
-# Host tools: mkfs, mkschfs, the SchFS suites, qrtest. Ordinary programs for
-# the machine doing the building, so they use its native compiler.
-# -----------------------------------------------------------------------
-HOSTCC ?= cc
-
-ifdef WINHOST
-  # mingw-w64's gcc, not clang: clang defaults to an MSVC target here, and
-  # the host tools include <unistd.h> and <dirent.h>, which the Windows SDK
-  # does not have.
-  HOSTCC   = gcc
-  # mingw-w64's gcc warns about things glibc's does not (notably %lld/%zu in
-  # printf against msvcrt). Those warnings are about the host build only and
-  # say nothing about the image, so they must not stop it.
-  HOSTWARN = -Wall
-  # MinGW gcc appends .exe when the -o name has no extension, so a rule whose
-  # target lacks it is never considered built -- a tool was recompiled on every
-  # single invocation of make, forever, because of this.
-  EXE      = .exe
-  # `python3` is not on PATH from the python.org installer; `python` is.
-  PYTHON   = python
-else
-  HOSTWARN = -Werror -Wall
-  EXE      =
-  PYTHON   = python3
-endif
-
-# Host tools are generated output and live under build/, per docs/layout.md.
-# $(EXE) matters: MinGW appends it, and a rule whose target lacks it never
-# looks satisfied.
-MKSCHFS    = $(BUILD)/tools/mkschfs$(EXE)
-MKSCFF     = $(BUILD)/tools/mkscff$(EXE)
-SCHFS_TEST = $(BUILD)/tools/schfs_test$(EXE)
-SCHFS_OBJT = $(BUILD)/tools/schfs_objtest$(EXE)
-SCHFS_FSCK = $(BUILD)/tools/schfs_fsck$(EXE)
-
-OPT    ?= -O0
-# -ftls-model=local-exec: the kernel is *the* executable, never a shared
-# object, so its __thread variables (cpu, proc) are always at a fixed negative
-# offset from the thread pointer. Saying so lets the compiler emit a direct
-# `movq %rcx, %fs:-0x10` and never materialise the thread pointer as a value.
-#
-# GCC picked local-exec on its own for this code; clang did not, and generated
-# `movq %fs:0x0, %rax; addq $-0x10, %rax; ...` instead -- which reads the TCB
-# self-pointer at %fs:0, a word this kernel does not maintain and something
-# else has apparently always been scribbling on. Harmless for fifteen years
-# because nothing ever read it; instant triple fault the moment a compiler did.
-XFLAGS  = -m64 -DX64 -mcmodel=large -mtls-direct-seg-refs -mno-red-zone
-XFLAGS += -ftls-model=local-exec
-
-# Probed once, with :=, not on every expansion of CFLAGS. CFLAGS is a
-# recursively-expanded variable, so a $(shell) appended to it re-ran the probe
-# on every single compile -- one extra gcc process per object file, for an
-# answer that cannot change during a build.
-NO_SSP := $(shell $(CC) -fno-stack-protector -E -x c /dev/null >/dev/null 2>&1 && echo -fno-stack-protector)
-
-# -MP with -MD: emit a phony target for every header, so that *moving* or
-# deleting one does not wedge the build. Without it the stale .d still names the
-# old path and make stops with "No rule to make target 'include/e1000.h'" --
-# which happened the day that header moved next to its driver, and the only
-# cure was knowing to delete the .d by hand.
-CFLAGS  = -fno-pic -static -fno-builtin -fno-strict-aliasing -Wall -MD -MP -ggdb -fno-omit-frame-pointer
-CFLAGS += -ffreestanding -fno-common -nostdlib -I./include $(XFLAGS) $(OPT)
-CFLAGS += $(NO_SSP) $(CFLAGS_EXTRA)
 
 # The kernel keeps its hands off the FPU and SSE registers: they belong to
 # whichever process is running, and are saved only when it is switched out
@@ -482,48 +41,6 @@ LWIP_QUIET  = -Wno-unused-parameter -Wno-sign-compare -Wno-unused-but-set-variab
 
 # sys/ also needs to find table.inc via a relative include
 CFLAGS_SYS = $(CFLAGS) -I./kernel/sys
-
-
-
-# -----------------------------------------------------------------------
-# Ramdisk root (opt-in):  make RAMROOT=1
-#
-# Links a complete SCHFS image into the kernel and boots from it instead of
-# the IDE disk, so the physical disk can be reformatted from a running system.
-# Off by default because the image is linked into the kernel binary, and stage2
-# loads that by PIO one sector at a time -- a kernel with a userland inside it
-# takes visibly longer to boot than a 350 KB one.
-#
-# Sized to fit, not fixed. The image is what the root uses plus RAMDISK_SLACK
-# blocks and an eighth, measured by building it once large; the kernel then
-# grows the volume into half of the free memory at boot (kernel/dev/ramdisk.c),
-# which is where `apk add` on the live system writes. It was a fixed 96 MB,
-# 60 of it zeros carried in the kernel and twice over on the ISO, and room for
-# 60 MB of packages whatever the machine had.
-# -----------------------------------------------------------------------
-RAMDISK_SLACK ?= 1024
-
-# RAMDISK_NINODES used to live here, sizing mkfs's preallocated inode table.
-# The ramdisk is a SchFS image now (see $(BUILD)/fs-ram.img) and SchFS allocates
-# object ids as it goes, so there is no table to size and nothing to tune.
-
-# Kept out of the ramdisk root.
-#
-# Empty right now, and the machinery is kept anyway, because this is a licensing
-# rule before it is a size one: the ramdisk image is linked *into the kernel
-# binary*, so anything staged in sysroot/ when it is built becomes part of a
-# distributable artifact. Anything that arrives in sysroot/ under a licence that
-# cannot be combined with GPL-2.0-or-later, or that simply is not ours to
-# redistribute, belongs on this list rather than in someone's memory.
-#
-# This is not hypothetical: a 33 MB test payload once landed here and overflowed
-# the 6 MB image, and mkfs's "increase FSSIZE" message then pointed at a constant
-# that had nothing to do with it.
-# usb.ids and pci.ids used to be on it, as 2 MB of a 6 MB image. They are
-# Alpine's hwdata packages now: apk owns them, and a root missing files its
-# database lists would be one apk had to repair.
-RAMDISK_EXCLUDE =
-RAMDISK_EXCLUDE_ARGS = $(foreach p,$(RAMDISK_EXCLUDE),--exclude $(p))
 
 ifdef RAMROOT
 CFLAGS  += -DRAMDISK_ROOT
@@ -553,22 +70,21 @@ endif
 # If another file ever starts to use ROOTDEV or RAMDISK_ROOT, add it here.
 RAMROOT_STATE := $(if $(RAMROOT),on,off)
 RAMROOT_STAMP := $(BUILD)/ramroot.state
+ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out ldls ldls-check ldls-stage-gpu,$(MAKECMDGOALS)),all)),)
 $(shell mkdir -p $(BUILD); \
         if [ "$$(cat $(RAMROOT_STAMP) 2>/dev/null)" != "$(RAMROOT_STATE)" ]; then \
             rm -f $(BUILD)/kernel/proc/proc.o $(BUILD)/kernel/dev/ramdisk.o; \
             printf '%s' '$(RAMROOT_STATE)' > $(RAMROOT_STAMP); \
         fi)
+endif
 
 # -----------------------------------------------------------------------
 # The root filesystem is an Alpine root that apk manages, with SchOS installed
 # into it as the package schos-base -- see docs/architecture/packages.md and "The
 # apk-managed root" below. Both images are made from it: schfs.img, which
 # `make qemu` boots, and the ramdisk inside the kernel, which `make iso`
-# boots. sysroot/ is what schos-base is packaged from, not a root of its own.
+# boots. schos-base is packaged from $(SYSROOT).
 # -----------------------------------------------------------------------
-AROOT_DIR   = $(BUILD)/aroot
-ROOT_TREE   = $(AROOT_DIR)/root
-ROOT_STAMP  = $(AROOT_DIR)/stamp
 
 # -----------------------------------------------------------------------
 # Top-level targets
@@ -580,11 +96,7 @@ ROOT_STAMP  = $(AROOT_DIR)/stamp
 # gone, nothing in this tree boots without firmware, and `make clean` wipes
 # build/ including the copy fetched from the host. Leaving it out meant a clean
 # followed by a build produced a tree where every run script threw.
-all: esp $(BUILD)/schfs.img $(BUILD)/usbstick.img
-# ...and the firmware, added to `all` further down. It cannot be listed here:
-# make expands a rule's prerequisites when it reads the line, and $(OVMF_CODE)
-# is defined below this point, so naming it here appends nothing at all and
-# does so silently.
+all: esp $(BUILD)/schfs.img $(BUILD)/usbstick.img ovmf
 
 # schos.img is gone with the BIOS loader that gave it its shape. It was a raw
 # disk with the boot sector at LBA 0, stage2 next and the kernel at a fixed
@@ -596,39 +108,6 @@ all: esp $(BUILD)/schfs.img $(BUILD)/usbstick.img
 # with a real FAT partition is the installer's job.
 
 kernel: $(BUILD)/kernel/kernel
-
-# -----------------------------------------------------------------------
-# UEFI loader
-#
-# A PE/COFF executable, not ELF, so it needs a different target and a
-# different linker driver -- but the same clang install. That is the whole
-# reason the toolchain is clang: one compiler reaches every target here.
-#
-# -mno-red-zone is not optional. UEFI firmware may take an interrupt at any
-# point, and the red zone is memory below RSP that a handler is entitled to
-# clobber; leaving it enabled corrupts locals at random.
-# -fshort-wchar makes L"..." UTF-16, which is the only string type UEFI has.
-# -----------------------------------------------------------------------
-# Debug builds.
-#
-#   make DEBUG=1
-#
-# What it turns on is the *boot menu's* remote-debugging entry, and nothing
-# else -- see SCHBOOT_DEBUG_FLAG in include/arch/schboot.h. A release build has no
-# way to switch a network debugger on, because the code that would set the flag
-# is not compiled into it. That is the point: a menu item that is present and
-# refuses is an invitation to find out how to make it not refuse.
-#
-# It is deliberately not a kernel-wide -DDEBUG. Nothing in the kernel changes
-# behaviour on it, so a debug kernel and a release kernel are the same kernel,
-# and a bug that only reproduces on one of them cannot be this flag's fault.
-ifeq ($(DEBUG),1)
-UEFI_DEBUG_FLAGS = -DSCHOS_DEBUG
-else
-UEFI_DEBUG_FLAGS =
-endif
-
-UEFI_CFLAGS = $(UEFI_DEBUG_FLAGS) --target=x86_64-unknown-windows -ffreestanding -fshort-wchar               -mno-red-zone -fno-stack-protector -Wall -Wextra -O1               -I./include
 
 # The three headers at the end are the ones boot/common/ui.c actually includes,
 # and leaving them out meant a new logo did not rebuild the loader: the splash
@@ -650,9 +129,9 @@ UEFI_CFLAGS = $(UEFI_DEBUG_FLAGS) --target=x86_64-unknown-windows -ffreestanding
 # looking at the wrong thing.
 #
 # Hence the check and the message. It is worth the four lines.
-$(BUILD)/uefi/BOOTX64.EFI: boot/uefi/main.c boot/uefi/efi.h include/arch/schboot.h \
+$(BUILD)/uefi/BOOTX64.EFI: boot/uefi/main.c boot/uefi/resume.inc include/arch/hibimage.h boot/uefi/efi.h include/arch/schboot.h \
                            boot/common/ui.c boot/common/ui.h \
-                           include/gfx/logo.h include/gfx/theme.h include/gfx/font.h include/gfx/nvfont.h
+                           include/gfx/logo.h include/gfx/mark.h include/gfx/theme.h include/gfx/font.h include/gfx/nvfont.h
 	@mkdir -p $(BUILD)/uefi
 	@command -v clang >/dev/null 2>&1 || { \
 	  echo ""; \
@@ -699,42 +178,6 @@ $(BUILD)/esp/EFI/BOOT/BOOTX64.EFI: $(BUILD)/uefi/BOOTX64.EFI $(BUILD)/kernel/ker
 
 esp: $(BUILD)/esp/EFI/BOOT/BOOTX64.EFI
 
-# Boot the UEFI path under OVMF. The firmware ships with QEMU; the varstore
-# is copied because it must be writable.
-#
-# i440fx, not q35: the kernel's IDE driver speaks to the legacy ports at
-# 0x1f0, and q35 has no legacy IDE at all -- only AHCI. The root volume would
-# simply not be there.
-OVMF_CODE = $(BUILD)/OVMF_CODE.fd
-OVMF_VARS = $(BUILD)/OVMF_VARS.fd
-# OVMF, wherever this host keeps it.
-#
-# There is no common location: QEMU's own Windows build puts it beside the
-# binary as edk2-x86_64-code.fd, Fedora ships edk2-ovmf into
-# /usr/share/edk2/ovmf/OVMF_CODE.fd, Debian and Arch each differ again. Search
-# rather than assume, and say something useful when nothing is found -- an
-# unhelpful "cp: no such file" is a poor way to learn that a package is
-# missing.
-#
-# `$(dir ...)` of the binary is its *bin* directory, so the share directory is
-# one level above it -- `$(dir)/share` asked for `/usr/bin/share`, which exists
-# nowhere. On the distributions below that went unnoticed, because the absolute
-# paths after it matched anyway; on one that keeps nothing in /usr it meant the
-# firmware was never found on a machine that had it, and the only way to build
-# was to copy the file in by hand.
-QEMU_BIN    = $(shell command -v $(QEMU) 2>/dev/null)
-QEMU_PREFIX = $(patsubst %/bin/,%,$(dir $(QEMU_BIN)))
-QEMU_SHARE  = $(QEMU_PREFIX)/share
-OVMF_CODE_CANDIDATES =     $(QEMU_SHARE)/qemu/edk2-x86_64-code.fd     $(QEMU_SHARE)/edk2-x86_64-code.fd     /usr/share/edk2/ovmf/OVMF_CODE.fd     /usr/share/OVMF/OVMF_CODE.fd     /usr/share/ovmf/x64/OVMF_CODE.fd     /usr/share/qemu/edk2-x86_64-code.fd
-OVMF_VARS_CANDIDATES =     $(QEMU_SHARE)/qemu/edk2-i386-vars.fd     $(QEMU_SHARE)/edk2-i386-vars.fd     /usr/share/edk2/ovmf/OVMF_VARS.fd     /usr/share/OVMF/OVMF_VARS.fd     /usr/share/ovmf/x64/OVMF_VARS.fd     /usr/share/qemu/edk2-i386-vars.fd
-
-# Tested through the shell rather than with $(wildcard). On Windows, make is a
-# native binary using Win32 file calls while `command -v` hands back an MSYS
-# path like /c/Users/..., which $(wildcard) cannot see -- it silently returns
-# nothing and the firmware looks missing on a machine that has it.
-OVMF_CODE_SRC = $(shell for f in $(OVMF_CODE_CANDIDATES); do                   [ -f "$$f" ] && { echo "$$f"; break; }; done)
-OVMF_VARS_SRC = $(shell for f in $(OVMF_VARS_CANDIDATES); do                   [ -f "$$f" ] && { echo "$$f"; break; }; done)
-
 $(OVMF_CODE):
 	@mkdir -p $(BUILD)
 	@test -n "$(OVMF_CODE_SRC)" || { 	  echo "no OVMF firmware found. Install it:"; 	  echo "  Fedora  sudo dnf install edk2-ovmf"; 	  echo "  Debian  sudo apt install ovmf"; 	  echo "  Arch    sudo pacman -S edk2-ovmf"; 	  exit 1; }
@@ -748,9 +191,6 @@ $(OVMF_VARS):
 	chmod u+w $@
 
 ovmf: $(OVMF_CODE) $(OVMF_VARS)
-
-# The other half of `all`, now that OVMF_CODE and OVMF_VARS have values.
-all: $(OVMF_CODE) $(OVMF_VARS)
 
 qemu-uefi: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 	$(QEMU) -machine pc-i440fx-9.2 	    -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) 	    -drive if=pflash,format=raw,unit=1,file=$(OVMF_VARS) 	    -drive file=fat:rw:$(BUILD)/esp,index=0,media=disk,format=raw 	    -drive file=$(BUILD)/schfs.img,format=raw,index=1,media=disk 	    -m 1G -smp 1 $(QEMU_ACCEL) -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_INPUT) $(QEMU_NET) $(QEMU_AUDIO)
@@ -766,7 +206,7 @@ ramroot:
 cmd: $(CMDBINS)
 
 ports:
-	$(MAKE) -C ports
+	$(MAKE) -C ports SYSROOT="$(abspath $(SYSROOT))"
 
 # projects/ -- things that run *on* SchOS rather than things that *are* SchOS.
 #
@@ -778,7 +218,6 @@ ports:
 #
 # Staged into $(SYSROOT) so the next image build picks them up; run
 # `make projects && make` to get them onto a disk.
-PROJECTS ?=
 
 projects:
 	@test -d $(MUSLPREFIX)/include || { \
@@ -804,12 +243,39 @@ projects:
 # -----------------------------------------------------------------------
 iso:
 	@$(MAKE) --no-print-directory ldls-r8169-if-present
+	$(MAKE) --no-print-directory $(DISK_KERNEL)
 	$(MAKE) RAMROOT=1 schos.iso
 
 # One El Torito entry, pointing at a FAT image holding the loader and kernel.
 # The root is in the kernel, as its ramdisk; the disc carries no other copy.
 schos.iso: $(BUILD)/kernel/kernel $(BUILD)/uefi/BOOTX64.EFI tools/posix/mkiso.sh $(ROOT_STAMP)
 	sh tools/posix/mkiso.sh $@
+
+# A live USB image with a single EFI system partition, for firmware that
+# does not enumerate the hybrid ISO when it is written to a USB disk.
+usb:
+	@$(MAKE) --no-print-directory ldls-r8169-if-present
+	$(MAKE) --no-print-directory $(DISK_KERNEL)
+	$(MAKE) RAMROOT=1 $(BUILD)/schos-usb.img
+
+# The kernel an installed system boots: the ordinary one, which finds its root
+# on a disk. The installation image carries it in /usr/lib/schinst, because the
+# image's own kernel has the live root inside it and would boot that instead.
+# Built in a separate make, before the RAMROOT one: one invocation builds one
+# kind of kernel object.
+ifdef RAMROOT
+$(DISK_KERNEL):
+	@test -f $@ || { echo "$@ is missing: make iso (or make usb) builds it before the live kernel" >&2; exit 1; }
+else
+$(DISK_KERNEL): $(BUILD)/kernel/kernel
+	@mkdir -p $(dir $@)
+	@cmp -s $< $@ || cp $< $@
+endif
+
+ifdef RAMROOT
+$(BUILD)/schos-usb.img: $(BUILD)/uefi/BOOTX64.EFI $(BUILD)/kernel/kernel tools/posix/mkusb.sh
+	sh tools/posix/mkusb.sh $(BUILD)/uefi/BOOTX64.EFI $(BUILD)/kernel/kernel $@
+endif
 
 # A partitioned disk -- GPT, an ESP and a SchFS partition -- which is what a
 # real machine boots from: dd it to a USB stick or a disk. See
@@ -820,10 +286,15 @@ $(BUILD)/disk.img: esp $(BUILD)/schfs.img tools/posix/mkdisk.sh
 
 # Boot the ISO the way a machine booting off a disc would: no hard disk at
 # all, so a kernel that still secretly depends on one fails here rather than
-# in someone's optical drive.
-qemu-iso: schos.iso
+# in someone's optical drive. OVMF's legacy IDE path reads the large live
+# kernel very slowly, so attach the optical drive to an AHCI controller.
+qemu-iso: $(QEMU_ISO) $(OVMF_CODE) $(OVMF_VARS)
 	$(QEMU) -serial mon:stdio $(QEMU_DISPLAY) $(QEMU_ACCEL) $(QEMU_NET) \
-	    -cdrom schos.iso -boot d \
+	    -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) \
+	    -drive if=pflash,format=raw,unit=1,snapshot=on,file=$(OVMF_VARS) \
+	    -device ich9-ahci,id=isoahci \
+	    -drive if=none,format=raw,media=cdrom,id=isocd,file="$(QEMU_ISO)" \
+	    -device ide-cd,drive=isocd,bus=isoahci.0,bootindex=1 \
 	    -m 1G -smp $(SMP) -machine pc-i440fx-9.2
 
 # -----------------------------------------------------------------------
@@ -846,7 +317,7 @@ KERN_LINK = $(BUILD)/kernel/arch/x86_64/entry.o $(KERN_NOENTRY) \
 
 $(BUILD)/kernel/kernel.pass1: $(KERNOBJS) $(BUILD)/kernel/initcode_obj $(BUILD)/kernel/entryother_obj $(BUILD)/kernel/consfont_obj $(RAMDISK_OBJ) kernel/kernel.ld
 	@mkdir -p $(BUILD)/kernel
-	$(LD) $(LDFLAGS) -T kernel/kernel.ld -o $@ $(KERN_LINK)
+	$(LD) $(LDFLAGS) --build-id=sha1 -T kernel/kernel.ld -o $@ $(KERN_LINK)
 
 $(BUILD)/kernel/ksym.c: $(BUILD)/kernel/kernel.pass1 tools/ksyms.pl
 	$(NM) -n $< | perl tools/ksyms.pl > $@
@@ -855,7 +326,7 @@ $(BUILD)/kernel/ksym.o: $(BUILD)/kernel/ksym.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/kernel/kernel: $(BUILD)/kernel/kernel.pass1 $(BUILD)/kernel/ksym.o
-	$(LD) $(LDFLAGS) -T kernel/kernel.ld -o $@ $(KERN_LINK) $(BUILD)/kernel/ksym.o
+	$(LD) $(LDFLAGS) --build-id=sha1 -T kernel/kernel.ld -o $@ $(KERN_LINK) $(BUILD)/kernel/ksym.o
 	@$(NM) -n $(BUILD)/kernel/kernel.pass1 | perl tools/ksyms.pl --list > $(BUILD)/kernel/ksym.pass1.txt
 	@$(NM) -n $@ | perl tools/ksyms.pl --list > $(BUILD)/kernel/ksym.pass2.txt
 	@cmp -s $(BUILD)/kernel/ksym.pass1.txt $(BUILD)/kernel/ksym.pass2.txt || \
@@ -875,23 +346,26 @@ $(BUILD)/kernel/kernel: $(BUILD)/kernel/kernel.pass1 $(BUILD)/kernel/ksym.o
 # volume on the root device" and made `make iso` and `make ramroot` unbootable.
 # RAMDISK_NINODES is gone with it: SchFS has no preallocated inode table, which
 # is what that knob existed to size.
-$(BUILD)/fs-ram.img: $(MKSCHFS) $(ROOT_STAMP)
+# Rebuilt when ISO_SIP changes, which make cannot otherwise see.
+$(ISO_SIP_STAMP): FORCE
+	@mkdir -p $(BUILD)
+	@[ "$$(cat $@ 2>/dev/null)" = "$(ISO_SIP)" ] || printf '%s' '$(ISO_SIP)' > $@
+
+$(BUILD)/fs-ram.img: $(MKSCHFS) $(ROOT_STAMP) $(RAMDISK_SIP) $(ISO_SIP_STAMP)
 	@mkdir -p $(BUILD)
 	@rm -f $@
 	@used=$$($(MKSCHFS) $@ --size 262144 --label schos --owners $(AROOT_DIR)/owners \
-	    $(RAMDISK_EXCLUDE_ARGS) --sysroot $(ROOT_TREE) | \
+	    $(RAMDISK_EXCLUDE_ARGS) --sysroot $(ROOT_TREE) $(RAMDISK_ADD) | \
 	    sed -n 's/^ *\([0-9][0-9]*\) of [0-9][0-9]* blocks used.*/\1/p'); \
 	test -n "$$used" || { echo "fs-ram.img: mkschfs did not say how much it used" >&2; exit 1; }; \
 	rm -f $@; \
 	$(MKSCHFS) $@ --size $$((used + used / 8 + $(RAMDISK_SLACK))) --label schos \
-	    --owners $(AROOT_DIR)/owners $(RAMDISK_EXCLUDE_ARGS) --sysroot $(ROOT_TREE)
+	    --owners $(AROOT_DIR)/owners $(RAMDISK_EXCLUDE_ARGS) --sysroot $(ROOT_TREE) $(RAMDISK_ADD)
 
 # The image goes into the kernel as SCFF (include/fs/scff.h): 128 KB chunks,
 # each its own zstd frame, unpacked by the kernel the first time a block in it
 # is read. -19 is slow to write and costs nothing to read -- zstd decodes at
 # the same speed whatever level made the frame -- and mkscff uses every core.
-SCFF_LEVEL ?= 19
-SCFF_CHUNK ?= 128
 $(BUILD)/fs-ram.scff: $(BUILD)/fs-ram.img $(MKSCFF)
 	$(MKSCFF) $< $@ --level $(SCFF_LEVEL) --chunk $(SCFF_CHUNK)
 
@@ -1010,7 +484,13 @@ $(BUILD)/kernel/fs/%.o: kernel/fs/%.c
 
 $(BUILD)/kernel/fs/schfs/%.o: kernel/fs/schfs/%.c
 	@mkdir -p $(BUILD)/kernel/fs/schfs
-	$(CC) $(CFLAGS) -I./kernel/fs/schfs -c $< -o $@
+	$(CC) $(CFLAGS) -I./lib/schfs -c $< -o $@
+
+# The SchFS format library, compiled into the kernel with the kernel's flags.
+# More specific than $(BUILD)/lib/%.o below, which builds userland glue.
+$(BUILD)/lib/schfs/%.o: lib/schfs/%.c
+	@mkdir -p $(BUILD)/lib/schfs
+	$(CC) $(CFLAGS) -I./lib/schfs -c $< -o $@
 
 # kernel/net gets lwIP's headers: net.c and inet.c are the two files that talk
 # to the stack directly, and unix.c is unaffected by the extra include path.
@@ -1128,7 +608,7 @@ $(BUILD)/lib/%.o: lib/%.S
 # -mstackrealign makes every function re-align its own stack on entry.
 LDLS_ALIGN = -mstackrealign
 LDLS_GUEST = $(addprefix $(BUILD)/ldls/guest/, ko.o btf.o stub.o) \
-             $(addprefix $(BUILD)/ldls/guest/kpi/, kpi.o pci.o io.o net.o skb.o string.o work.o thunk.o base.o)
+             $(addprefix $(BUILD)/ldls/guest/kpi/, kpi.o pci.o io.o net.o skb.o string.o work.o sched.o worker.o thunk.o base.o virtio.o lib.o fence.o)
 
 $(BUILD)/ldls/guest/%.o: ldls/%.c ldls/ko.h ldls/btf.h ldls/stub.h
 	@mkdir -p $(BUILD)/ldls/guest
@@ -1136,9 +616,13 @@ $(BUILD)/ldls/guest/%.o: ldls/%.c ldls/ko.h ldls/btf.h ldls/stub.h
 
 # The KPI -- the Linux symbols, implemented. Guest-only: it reaches /dev/pci
 # and /dev/netdev, which exist on SchOS and nowhere else.
-$(BUILD)/ldls/guest/kpi/%.o: ldls/kpi/%.c ldls/kpi/kpi.h ldls/kpi/link_modes.inc
+$(BUILD)/ldls/guest/kpi/%.o: ldls/kpi/%.c ldls/kpi/kpi.h ldls/kpi/link_modes.inc ldls/btf.h
 	@mkdir -p $(BUILD)/ldls/guest/kpi
 	$(CC) $(CFLAGS) $(LDLS_ALIGN) -I./ldls -c $< -o $@
+
+$(BUILD)/ldls/guest/kpi/worker.o: ldls/kpi/worker.S
+	@mkdir -p $(BUILD)/ldls/guest/kpi
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/cmd/ldlsd: cmd/ldlsd/main.c $(ULIB) $(LDLS_GUEST)
 	@mkdir -p $(BUILD)/cmd
@@ -1152,41 +636,9 @@ $(BUILD)/cmd/ldlsd: cmd/ldlsd/main.c $(ULIB) $(LDLS_GUEST)
 # Not -static, against libc.so rather than libc.a, with musl's loader named as
 # the interpreter, and with a shared library of its own beside it -- see
 # cmd/dynhello/main.c.
-DYNCC    = $(PORTCC) -O2 -D__SCHOS__ -I$(MUSLPREFIX)/include -fno-stack-protector
-DYNLD    = -Wl,-dynamic-linker,/lib/ld-musl-x86_64.so.1 -Wl,-rpath,/lib
 
 $(MUSLPREFIX)/lib/libc.so:
-	$(MAKE) -C ports musl CC=gcc
-
-# -----------------------------------------------------------------------
-# Finch programs: cmd/<name>/main.fch -> sysroot/bin/<name>
-#
-# Finch is the author's own language (docs/architecture/finch.md). A program
-# in it is an ordinary static musl program: the compiler emits LLVM IR, clang
-# compiles it with Finch's runtime, and the link is against the same musl the
-# C programs above use -- so nothing on SchOS knows or cares which language a
-# program was written in.
-#
-# To move a program to Finch: write cmd/foo/main.fch, delete cmd/foo/main.c,
-# and add "foo" to FINCH_CMDS (it stays in CMDS). Other .fch files in
-# cmd/foo/ are its modules and are dependencies too.
-#
-# The compiler is not vendored. FINCH_SRC is a checkout of the Finch
-# repository; `make finch` bootstraps it there from its committed seed (three
-# stages, the last two checked byte-identical). Set FINCH to use a finch that
-# is already built somewhere else.
-#
-# FINCH_TARGET is musl, not glibc: `--target linux` would link the host's
-# libc and the program would not start on SchOS. -nostdlibinc rather than
-# -nostdinc keeps clang's own headers (cpuid.h, stdarg.h) and drops the
-# host's, so Finch's C importer reads musl's <netinet/in.h>, not glibc's.
-# -----------------------------------------------------------------------
-FINCH_CMDS   = httpd
-FINCH_SRC   ?= $(abspath ../Projects/Finch_IDE/Finch-main)
-FINCH       ?= $(FINCH_SRC)/build/finch
-FINCH_TARGET = x86_64-unknown-linux-musl
-FINCH_CC     = clang --target=$(FINCH_TARGET) -fuse-ld=lld --sysroot=$(MUSLPREFIX) \
-               -nostdlibinc -isystem $(MUSLPREFIX)/include -static
+	$(MAKE) -C ports musl CC=gcc SYSROOT="$(abspath $(SYSROOT))"
 
 $(FINCH):
 	@test -x $(FINCH_SRC)/bootstrap/build.sh || { \
@@ -1200,9 +652,30 @@ finch: $(FINCH)
 	@$(FINCH) version
 
 .SECONDEXPANSION:
-$(addprefix $(BUILD)/cmd/, $(FINCH_CMDS)): $(BUILD)/cmd/%: $$(wildcard cmd/$$*/*.fch) $(FINCH) $(MUSLPREFIX)/lib/libc.so
+$(addprefix $(BUILD)/cmd/, $(FINCH_CMDS)): $(BUILD)/cmd/%: $$(wildcard cmd/$$*/*.fch) $(FINCH_LIB) $(FINCH) $(MUSLPREFIX)/lib/libc.so
 	@mkdir -p $(BUILD)/cmd
-	FINCH_CC='$(FINCH_CC)' FINCH_COLOR=never $(FINCH) build cmd/$*/main.fch -o $@ --target $(FINCH_TARGET)
+	FINCH_PATH=$(FINCH_PATH) FINCH_CC='$(FINCH_CC)' FINCH_COLOR=never $(FINCH) build cmd/$*/main.fch -o $@ --target $(FINCH_TARGET)
+	$(OBJCOPY) -S $@
+
+$(BUILD)/cmd/schinst: $(SIP_SRC)
+$(addprefix $(BUILD)/cmd/, $(MUSL_CMDS)): $(BUILD)/cmd/%: cmd/%/main.c include/uapi/schfs.h $(MUSLPREFIX)/lib/libc.so
+	@mkdir -p $(BUILD)/cmd
+	$(FINCH_CC) -O2 -Wall -iquote include -o $@ $<
+	$(OBJCOPY) -S $@
+
+# mkschfs for SchOS itself: the installer runs it to make the installed
+# system's volume (cmd/schinst). The same source as the build's host tool.
+$(BUILD)/cmd/mkschfs: tools/mkschfs.c $(SCHFS_SRC) $(SIP_SRC) $(MUSLPREFIX)/lib/libc.so | $(ZSTDDIR)
+	@mkdir -p $(BUILD)/cmd
+	$(FINCH_CC) -O2 -Wall -Wno-unused-function -iquote include $(ZSTD_FLAGS) -o $@ tools/mkschfs.c $(ZSTD_DEC_SRC)
+	$(OBJCOPY) -S $@
+
+# sip on SchOS: info, list, verify, extract -- and create, which captures a
+# running system into a package.
+$(BUILD)/cmd/sip: tools/sip.c $(SIP_SRC) $(MUSLPREFIX)/lib/libc.so | $(ZSTDDIR)
+	@mkdir -p $(BUILD)/cmd
+	$(FINCH_CC) -O2 -Wall -iquote include $(ZSTD_FLAGS) -DZSTD_MULTITHREAD -pthread -o $@ \
+	    tools/sip.c lib/sip/sip.c lib/sip/sha256.c $(ZSTD_ALL_SRC)
 	$(OBJCOPY) -S $@
 
 # Each Finch program's  test "..." { }  blocks, run on the build machine. They
@@ -1211,7 +684,7 @@ $(addprefix $(BUILD)/cmd/, $(FINCH_CMDS)): $(BUILD)/cmd/%: $$(wildcard cmd/$$*/*
 finch-test: $(FINCH)
 	@for p in $(FINCH_CMDS); do \
 	  echo "==> cmd/$$p"; \
-	  FINCH_COLOR=never $(FINCH) test cmd/$$p/main.fch || exit 1; \
+	  FINCH_PATH=$(FINCH_PATH) FINCH_COLOR=never $(FINCH) test cmd/$$p/main.fch || exit 1; \
 	done
 
 # <linux/*.h>, for programs that spell ioctls the way Linux does. See
@@ -1321,7 +794,7 @@ $(SYSROOT)/bin:
 # The B-tree underpins every record type in SchFS, so it is developed and
 # tested here -- against a reference model, with simulated crashes -- before
 # it is linked into the kernel. Run it after any change to
-# kernel/fs/schfs/btree.c.
+# lib/schfs/btree.c.
 # -----------------------------------------------------------------------
 schfs-test: $(SCHFS_TEST)
 	$(SCHFS_TEST)
@@ -1333,11 +806,12 @@ SAN := $(shell echo 'int main(void){return 0;}' > /tmp/.santest.c 2>/dev/null &&
          gcc -fsanitize=address,undefined -o /tmp/.santest /tmp/.santest.c \
          >/dev/null 2>&1 && echo -fsanitize=address,undefined)
 
-SCHFS_SRC = kernel/fs/schfs/btree.c kernel/fs/schfs/btree.h \
-            kernel/fs/schfs/space.c kernel/fs/schfs/vol.c \
-            kernel/fs/schfs/obj.c kernel/fs/schfs/objw.c \
-            kernel/fs/schfs/attr.c \
-            kernel/fs/schfs/schfs_int.h include/fs/schfs.h
+SCHFS_SRC = lib/schfs/btree.c lib/schfs/btree.h \
+            lib/schfs/space.c lib/schfs/vol.c \
+            lib/schfs/obj.c lib/schfs/objw.c \
+            lib/schfs/attr.c lib/schfs/maint.c \
+            include/uapi/schfs.h \
+            lib/schfs/schfs_int.h include/fs/schfs.h
 
 # -iquote, not -I: include/ has its own errno.h, stat.h, fcntl.h and types.h,
 # and -I would put them ahead of the system ones for a host program that needs
@@ -1377,12 +851,46 @@ kmem-test: $(KMEMTEST)
 # The image writer and checker. Both #include the real filesystem sources, so
 # there is exactly one implementation of the on-disk format: a host tool and the
 # kernel cannot drift apart because there is nothing to drift from.
-$(MKSCHFS): tools/mkschfs.c $(SCHFS_SRC)
+# --sip (a .sip package as the source) needs zstd's decoder, from the same
+# release as everything else's. Not on a Windows host, where mkschfs is built
+# without --sip (see the top of tools/mkschfs.c).
+SIP_SRC = include/schos/sip.h lib/sip/sip.h lib/sip/sip.c lib/sip/sha256.c
+ZSTD_DEC_SRC = $(ZSTDDIR)/common/*.c $(ZSTDDIR)/decompress/*.c
+ZSTD_ALL_SRC = $(ZSTD_DEC_SRC) $(ZSTDDIR)/compress/*.c
+ZSTD_FLAGS   = -I$(ZSTDDIR) -DZSTD_DISABLE_ASM -DZSTD_LEGACY_SUPPORT=0
+$(MKSCHFS): tools/mkschfs.c $(SCHFS_SRC) $(SIP_SRC) | $(if $(WINHOST),,$(ZSTDDIR))
 	@mkdir -p $(BUILD)/tools
 	@mkdir -p $(BUILD)
-	$(HOSTCC) $(HOSTCFLAGS) -o $@ tools/mkschfs.c
+	$(HOSTCC) $(HOSTCFLAGS) $(if $(WINHOST),,$(ZSTD_FLAGS)) -o $@ tools/mkschfs.c $(if $(WINHOST),,$(ZSTD_DEC_SRC))
 
-$(SCHFS_FSCK): tools/schfs_fsck.c $(SCHFS_SRC)
+# sip: make and read .sip installation packages (docs/architecture/sip.md).
+# zstd with its own worker threads, so one large file does not hold up the rest.
+SIP_TOOL = $(BUILD)/tools/sip$(EXE)
+$(SIP_TOOL): tools/sip.c $(SIP_SRC) | $(ZSTDDIR)
+	@mkdir -p $(BUILD)/tools
+	$(HOSTCC) -O2 -Wall -pthread -iquote ./include $(ZSTD_FLAGS) -DZSTD_MULTITHREAD \
+	    -o $@ tools/sip.c lib/sip/sip.c lib/sip/sha256.c $(ZSTD_ALL_SRC)
+
+sip-tool: $(SIP_TOOL)
+
+# .sip round trip: package, verify, extract, apply with mkschfs, damage.
+sip-check: $(SIP_TOOL) $(MKSCHFS) $(SCHFS_FSCK)
+	sh tools/posix/sip_test.sh $(SIP_TOOL) $(MKSCHFS) $(SCHFS_FSCK)
+
+# The installation package: the root the live system runs, as files, for
+# the installer to apply (cmd/schinst). The live image carries it -- see
+# fs-ram.img -- and installs from it rather than from the running system.
+$(BUILD)/schos.sip: $(SIP_TOOL) $(ROOT_STAMP)
+	$(SIP_TOOL) create $@.new --image SchOS $(ROOT_TREE) --owners $(AROOT_DIR)/owners \
+	    --version "$(SCHOS_PKGVER)" --description "SchOS, as the live system starts" \
+	    $(foreach p,$(RAMDISK_EXCLUDE),--exclude $(p))
+	mv -f $@.new $@
+
+sip: $(BUILD)/schos.sip
+
+.PHONY: sip sip-tool sip-check
+
+$(SCHFS_FSCK): tools/schfs_fsck.c tools/schfs_repair.c $(SCHFS_SRC)
 	@mkdir -p $(BUILD)/tools
 	@mkdir -p $(BUILD)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ tools/schfs_fsck.c
@@ -1408,8 +916,28 @@ schfs-fsck: $(SCHFS_FSCK)
 schfs-image-test: $(MKSCHFS) $(SCHFS_FSCK)
 	@sh tools/posix/schfs_roundtrip.sh $(MKSCHFS) $(SCHFS_FSCK)
 
-# Every SchFS suite. Run this after touching anything under kernel/fs/schfs.
-schfs-check: schfs-test schfs-objtest schfs-image-test
+# Damage an image in one precise way at a time, repair it, check it.
+SCHFS_DAMAGE = $(BUILD)/tools/schfs_damage
+$(SCHFS_DAMAGE): tools/schfs_damage.c $(SCHFS_SRC)
+	@mkdir -p $(BUILD)/tools
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ tools/schfs_damage.c
+
+schfs-repair-test: $(MKSCHFS) $(SCHFS_FSCK) $(SCHFS_DAMAGE)
+	@sh tools/posix/schfs_repair_test.sh $(MKSCHFS) $(SCHFS_FSCK) $(SCHFS_DAMAGE)
+
+# Damaged images fed to the mount and everything after it, under the
+# sanitizers. FUZZ_ITER=5000 for a longer run; a failure prints the seed.
+SCHFS_FUZZ = $(BUILD)/tools/schfs_fuzz
+FUZZ_ITER ?= 400
+$(SCHFS_FUZZ): tools/schfs_fuzz.c $(SCHFS_SRC)
+	@mkdir -p $(BUILD)/tools
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ tools/schfs_fuzz.c
+
+schfs-fuzz: $(SCHFS_FUZZ) $(MKSCHFS) $(SCHFS_FSCK)
+	@sh tools/posix/schfs_fuzz.sh $(MKSCHFS) $(SCHFS_FSCK) $(SCHFS_FUZZ) $(FUZZ_ITER)
+
+# Every SchFS suite. Run this after touching anything under lib/schfs or kernel/fs/schfs.
+schfs-check: schfs-test schfs-objtest schfs-image-test schfs-repair-test sip-check
 
 # Crash the kernel on purpose and photograph the result.
 #
@@ -1471,6 +999,14 @@ $(LDLS_TYPES): ldls/host/types.c ldls/btf.c ldls/btf.h
 
 ldls: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES)
 
+# Stage the matching DRM modules and BTF for a GPU bring-up test. This target
+# writes to the build tree so an experimental driver never starts at boot.
+
+.PHONY: ldls-stage-gpu
+ldls-stage-gpu:
+	sh tools/posix/ldls-stage-gpu.sh "$(BUILD)/ldls/gpu" "$(LDLS_LINUX_ROOT)" \
+	    "$(LDLS_LINUX_RELEASE)" "$(LDLS_LINUX_BTF)" "$(LDLS_GPU)"
+
 # Put a module and its kernel's BTF into the *local* sysroot, for testing ldlsd
 # in QEMU.
 #
@@ -1490,16 +1026,13 @@ ldls-stage:
 	@echo "staged into $(SYSROOT)/lib/modules -- this image is now yours alone"
 
 # Linux's r8169 and what it needs, from the kernel this machine runs, for
-# etc/schinit/ldls-r8169.job. The module set is r8169's dependency closure less
+# the ldls-r8169 boot job. The module set is r8169's dependency closure less
 # what LDLS answers itself (led-class, of_mdio, fwnode_mdio, fixed_phy), in load
-# order; the firmware is the RTL8168/8111 PHY patches. These are the modules and
+# order; the firmware is the RTL8168/8111 and RTL8125 PHY patches -- the laptop's
+# NIC is an RTL8125B (10ec:8125, XID 641), which loads rtl8125b-2.fw, and
+# staging only rtl8168* left it without. These are the modules and
 # firmware SchOS ships in its ISO (docs/licensing.md §6, NOTICE): run this before
 # `make iso` for an image that has the laptop's network.
-LDLS_KDIR ?= /run/current-system/kernel-modules/lib/modules/$(shell uname -r)/kernel
-LDLS_FWDIR ?= /run/current-system/firmware
-LDLS_R8169 = drivers/net/phy/mdio-bus drivers/net/phy/libphy \
-             drivers/net/phy/mdio_devres drivers/net/phy/realtek/realtek \
-             drivers/net/ethernet/realtek/r8169
 # Every file is replaced only if its contents differ. sysroot.stamp records the
 # mtime of each staged file, `make iso` runs this every time, and rewriting the
 # same bytes moved every mtime -- which rebuilt the root image and compressed it
@@ -1515,12 +1048,13 @@ ldls-r8169:
 	    list=$$list$${list:+,}/lib/modules/$$n; done; \
 	  if ! cmp -s /sys/kernel/btf/vmlinux $(SYSROOT)/lib/modules/btf; then \
 	      cp /sys/kernel/btf/vmlinux $(SYSROOT)/lib/modules/btf; fi; \
-	  printf '#!/bin/sh\nmkdir -p /var/log\nexec /bin/ldlsd %s /lib/modules/btf > /var/log/ldls-r8169.log 2>&1\n' \
+	  printf '#!/bin/sh\nmkdir -p /var/log /run\necho $$$$ > /run/ldls-r8169.pid\nexec /bin/ldlsd %s /lib/modules/btf > /var/log/ldls-r8169.log 2>&1\n' \
 	      "$$list" > $(SYSROOT)/lib/modules/ldls-r8169.sh.new; \
 	  if cmp -s $(SYSROOT)/lib/modules/ldls-r8169.sh.new $(SYSROOT)/lib/modules/ldls-r8169.sh; then \
 	      rm -f $(SYSROOT)/lib/modules/ldls-r8169.sh.new; \
 	  else mv -f $(SYSROOT)/lib/modules/ldls-r8169.sh.new $(SYSROOT)/lib/modules/ldls-r8169.sh; fi
-	@for f in $(LDLS_FWDIR)/rtl_nic/rtl8168*.fw*; do \
+	@for f in $(LDLS_FWDIR)/rtl_nic/rtl8168*.fw* $(LDLS_FWDIR)/rtl_nic/rtl8125*.fw*; do \
+	    [ -e "$$f" ] || continue; \
 	    n=$$(basename $$f); case $$n in \
 	    *.zst) out=$${n%.zst}; zstd -qdc $$f > $(SYSROOT)/lib/firmware/rtl_nic/$$out.new;; \
 	    *.xz)  out=$${n%.xz};  xz -dc $$f   > $(SYSROOT)/lib/firmware/rtl_nic/$$out.new;; \
@@ -1544,10 +1078,78 @@ ldls-unstage:
 
 # Load our own object and check the loader got it right. No network, no QEMU,
 # no module from anywhere.
+# Linux's virtio-gpu stack under LDLS, in QEMU: the ISO, a FAT disk with ldlsd
+# and the module set, a virtio-gpu beside the console's display. Draws colour
+# bars through the driver's fbdev and screendumps the virtio-gpu to
+# $(BUILD)/ldls-gpu/virtio-gpu.ppm. Needs `make iso` and a staged set
+# (`make ldls-stage-gpu LDLS_GPU=virtio_gpu ...`, with LDLS_GPU_SET naming it).
+LDLS_GPU_SET ?= $(firstword $(wildcard $(BUILD)/ldls/gpu/*-virtio_gpu))
+ldls-gpu-run: $(BUILD)/cmd/ldlsd
+	@test -f schos.iso || { echo "ldls-gpu-run: make iso first" >&2; exit 1; }
+	@test -n "$(LDLS_GPU_SET)" || { echo "ldls-gpu-run: no staged virtio_gpu set" >&2; exit 1; }
+	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
+	    $(BUILD)/cmd/ldlsd "$(LDLS_GPU_SET)" $(BUILD)/ldls-gpu
+
+.PHONY: ldls-gpu-run
+
+# A Linux driver under LDLS across a hibernation, in QEMU: this machine's
+# 8139too.ko on QEMU's RTL8139, its own .freeze and .restore called by the
+# system-sleep hook (tools/python/ldls_pm_check.py). Needs `make iso`, the
+# module and the BTF of the running kernel; LDLS_HZ is that kernel's HZ.
+LDLS_HZ ?= $(shell zcat /proc/config.gz 2>/dev/null | sed -n 's/^CONFIG_HZ=//p')
+ldls-pm-check: $(BUILD)/cmd/ldlsd
+	@test -f schos.iso || { echo "ldls-pm-check: make iso first" >&2; exit 1; }
+	@mkdir -p $(BUILD)/ldls-pm
+	@f=$$(ls $(LDLS_KDIR)/drivers/net/ethernet/realtek/8139too.ko* | head -1); \
+	  case $$f in *.xz) xz -dc $$f;; *.zst) zstd -qdc $$f;; *) cat $$f;; esac > $(BUILD)/ldls-pm/8139too.ko
+	@install -m 644 /sys/kernel/btf/vmlinux $(BUILD)/ldls-pm/btf
+	$(PYTHON) tools/python/ldls_pm_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
+	    $(BUILD)/cmd/ldlsd $(BUILD)/ldls-pm/8139too.ko $(BUILD)/ldls-pm/btf $(or $(LDLS_HZ),250) $(BUILD)/ldls-pm
+.PHONY: ldls-pm-check
+
+# The KMS device and Wayland, in QEMU: modetest on /dev/dri/card0, then sway
+# with foot, typed into through QEMU's keyboard. Screendumps land in
+# $(BUILD)/kms-check/*.ppm. Needs `make iso`. docs/architecture/drm.md.
+kms-check:
+	@test -f schos.iso || { echo "kms-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/kms_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/kms-check
+
+.PHONY: kms-check
+
+# The system end to end: every self-testing program, pipes, ptys, /dev/shm,
+# the DRM node (tools/python/smoke_check.py).
+smoke-check:
+	@test -f schos.iso || { echo "smoke-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/smoke_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/smoke-check
+
+# Sleep, the wake alarm, the power button through powerd, and suspend-then-
+# hibernate (tools/python/power_check.py, docs/architecture/power.md).
+power-check:
+	@test -f schos.iso || { echo "power-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/power_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/power-check
+
+# Hibernation: swap on an NVMe disk, the machine off, a cold start, the
+# session back (tools/python/hibernate_check.py, docs/architecture/power.md).
+hibernate-check:
+	@test -f schos.iso || { echo "hibernate-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/hibernate_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/hibernate-check
+
+.PHONY: smoke-check power-check hibernate-check
+
+# The LZ4 block codec hibernation's image is compressed with
+# (include/core/lz4.h), on the build machine: round trips of every kind of
+# page, and corrupted or truncated blocks refused without overrunning.
+$(BUILD)/lz4-test: tools/lz4_test.c include/core/lz4.h
+	@mkdir -p $(BUILD)
+	$(HOSTCC) $(HOSTCFLAGS) -O2 -o $@ tools/lz4_test.c
+lz4-check: $(BUILD)/lz4-test
+	$(BUILD)/lz4-test
+.PHONY: lz4-check
+
 ldls-check: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES) $(LDLS_REFMOD)
 	$(PYTHON) tools/python/ldls_check.py $(LDLS_INSPECT) $(LDLS_REFMOD) $(LDLS_RUN)
 
-# Stage everything a running system needs into sysroot/, then image it.
+# Stage everything a running system needs into $(SYSROOT), then image it.
 #
 # ports/ is built via its own Makefile rather than per-port from here, because
 # that is where the inter-port ordering lives (mksh and toybox both link
@@ -1557,98 +1159,60 @@ ldls-check: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES) $(LDLS_REFMOD)
 # On Windows the ports are NOT rebuilt. musl, mksh and toybox are Linux
 # userland built by configure scripts and kconfig, and getting those to run
 # under Git Bash against a clang cross-target is a separate project from
-# building the OS. Their outputs are already staged in sysroot/ and change
+# building the OS. Their outputs are already staged in $(SYSROOT) and change
 # perhaps twice a year, so the cost of not rebuilding them here is close to
 # zero -- and it is stated out loud rather than silently skipped, because a
 # port that quietly does not rebuild is exactly the kind of thing that wastes
 # an afternoon later.
-# schinit's job manifests. Kept under etc/ in the repo and installed here,
-# because sysroot/ is generated and gitignored -- anything only ever written
-# straight into it is lost on a fresh clone, which is already true of
-# /etc/passwd and /etc/motd and should not become true of the boot
-# configuration as well.
-SCHINIT_JOBS = $(wildcard etc/schinit/*.job) etc/schinit/README
-ETC_ZSH      = $(wildcard etc/zsh/*)
-ETC_FILES    = $(wildcard etc/*)
-ETC_PLAIN    = $(filter-out etc/schinit etc/zsh,$(ETC_FILES))
+# Build-only headers from Alpine (ports/alpine/dev.lock), unpacked with the
+# runtime libraries they describe into build/xdev: what Files compiles and links
+# against. Nothing here goes into the image -- libX11 there is world.lock's.
+$(XDEV_STAMP): ports/alpine/dev.lock ports/alpine/world.lock
+	@mkdir -p dist/alpine-dev $(XDEV)
+	@grep -v '^#' ports/alpine/dev.lock | while read -r f sum repo; do \
+	    [ -f dist/alpine-dev/$$f ] || curl -fsSL -o dist/alpine-dev/$$f \
+	        https://dl-cdn.alpinelinux.org/alpine/v3.24/$$repo/x86_64/$$f || exit 1; \
+	    sh tools/posix/sha256check.sh "$$sum" dist/alpine-dev/$$f >/dev/null || exit 1; \
+	    tar -xzf dist/alpine-dev/$$f -C $(XDEV) usr 2>/dev/null; true; \
+	done
+	@for f in $$(grep -E '^(libx11|libxcb|libxau|libxdmcp|libxext)-[0-9]' ports/alpine/world.lock | cut -d' ' -f1); do \
+	    tar -xzf dist/alpine/$$f -C $(XDEV) usr 2>/dev/null; true; \
+	done
+	@test -f $(XDEV)/usr/include/X11/Xlib.h && test -e $(XDEV)/usr/lib/libX11.so
+	touch $@
 
-# The mark as characters, for anything that draws a logo into a terminal --
-# fastfetch takes it with --file-raw. Installed from docs/branding rather than
-# copied into sysroot by hand, so there is one source and `make` keeps them in
-# step; see docs/branding/README.md.
-#
-# The 50-column one, because that is what fits beside an info block on an
-# 80-column console. The wider renderings are in the same directory for
-# anything with more room.
-LOGO_ASCII = docs/branding/Ascii/ascii_50.txt
+# IcyusKit (lib/IcyusKit): the system's look as one shared library, so the
+# applications that draw through it follow the design when it changes
+# (docs/plan/nextstep.md §4). A framework in macOS's shape: the library is
+# IcyusKit.framework/IcyusKit, its soname "IcyusKit", found through the rpath
+# its users carry. Xlib, the Latin font and stb_image's PNG decoder are inside.
+$(IKIT_LIB): lib/IcyusKit/IcyusKit.c lib/IcyusKit/IcyusKit.h include/gfx/uifont.h ports/stb/stb_image.h $(XDEV_STAMP) $(MUSLPREFIX)/lib/libc.so
+	@mkdir -p $(IKIT) $(BUILD)/lib
+	$(DYNCC) -Iinclude -Iports/stb -isystem $(XDEV)/usr/include -fPIC -c lib/IcyusKit/IcyusKit.c -o $(BUILD)/lib/IcyusKit.o
+	$(DYNCC) -shared -nostdlib -Wl,-soname,IcyusKit -o $@ $(BUILD)/lib/IcyusKit.o \
+	    -L$(XDEV)/usr/lib -lXext -lX11 -Wl,--allow-shlib-undefined -L$(MUSLPREFIX)/lib -lc
+	$(OBJCOPY) -S $@
 
-# What httpd serves, if nobody has said otherwise. One page, whose job is to
-# prove the path works end to end -- a directory listing of an empty /srv
-# proves the same thing far less clearly.
-SRV_FILES = $(wildcard srv/*)
+# The applications that come with SchOS: app/<Name>, one folder per bundle.
+include app/app.mk
 
-# cp -p, not cp: sysroot.stamp lists every staged file with its mtime, and the
-# Alpine root, the root image and its zstd -19 compression are all rebuilt when
-# it changes. A plain cp gave every copy a new mtime, so every `make iso`
-# rebuilt all of them -- over a minute of CPU for no change at all.
-etc-install: $(SCHINIT_JOBS) $(ETC_PLAIN) $(ETC_ZSH) $(LOGO_ASCII) $(SRV_FILES)
-	@mkdir -p $(SYSROOT)/etc/schinit $(SYSROOT)/etc/zsh $(SYSROOT)/usr/share/schos $(SYSROOT)/srv
-	@cp -p $(ETC_PLAIN) $(SYSROOT)/etc/
-	@cp -p $(SCHINIT_JOBS) $(SYSROOT)/etc/schinit/
-	@cp -p $(ETC_ZSH) $(SYSROOT)/etc/zsh/
-	@cp -p $(LOGO_ASCII) $(SYSROOT)/usr/share/schos/logo.txt
-	@cp -p $(SRV_FILES) $(SYSROOT)/srv/
-	@# The device-name databases, where lspci and lsusb look for them: the
-	@# hwdata package's directory. They were at /usr/share/usb.ids, which no
-	@# tool searches, so lsusb printed numbers only.
-	@mkdir -p $(SYSROOT)/usr/share/hwdata
-	@rm -f $(SYSROOT)/usr/share/usb.ids
-	@for f in usb.ids pci.ids; do [ -f dist/$$f ] && cp -p dist/$$f $(SYSROOT)/usr/share/hwdata/; done; true
-	@# The licences travel with the image: SchOS's, xv6's, and NOTICE, which carries the
-	@# third-party ones -- including Linux's r8169 modules, whose source offer it records.
-	@mkdir -p $(SYSROOT)/usr/share/licenses/schos
-	@cp -p LICENSE LICENSE.MIT NOTICE $(SYSROOT)/usr/share/licenses/schos/
-	@echo "installed $(words $(ETC_PLAIN)) /etc file(s), $(words $(ETC_ZSH)) zsh file(s) and $(words $(SCHINIT_JOBS)) schinit manifest(s)"
+# BundleDemo.app: the C bundle API (include/schos/bundle.h) and a bundle's
+# private library in Contents/Frameworks, found through $ORIGIN. A test, so it
+# goes to /usr/lib/schos/tests rather than into a domain.
+$(BUNDLEDEMO)/MacOS/BundleDemo: cmd/bundledemo/main.c cmd/bundledemo/greet.c cmd/bundledemo/Info.plist include/schos/bundle.h $(MUSLPREFIX)/lib/libc.so
+	@mkdir -p $(BUNDLEDEMO)/MacOS $(BUNDLEDEMO)/Frameworks $(BUNDLEDEMO)/Resources
+	$(DYNCC) -fPIC -c cmd/bundledemo/greet.c -o $(BUILD)/cmd/bundledemo-greet.o
+	$(DYNCC) -shared -nostdlib -Wl,-soname,libgreet.so -o $(BUNDLEDEMO)/Frameworks/libgreet.so \
+	    $(BUILD)/cmd/bundledemo-greet.o -L$(MUSLPREFIX)/lib -lc
+	$(DYNCC) -Iinclude -fno-pic -c cmd/bundledemo/main.c -o $(BUILD)/cmd/bundledemo.o
+	$(DYNCC) -no-pie -nostdlib -Wl,-dynamic-linker,/lib/ld-musl-x86_64.so.1 \
+	    -Wl,-rpath,'$$ORIGIN/../Frameworks' -o $@ \
+	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $(BUILD)/cmd/bundledemo.o \
+	    -L$(BUNDLEDEMO)/Frameworks -lgreet -L$(MUSLPREFIX)/lib -lc $(PORTEND)
+	cp cmd/bundledemo/Info.plist $(BUNDLEDEMO)/Info.plist
+	echo "a resource" > $(BUNDLEDEMO)/Resources/hello.txt
 
-# The mount points. Created here rather than by init, because a mkdir on a
-# fresh SchFS is a whole transaction -- a copy-on-write rewrite of the path to
-# the root and an uberblock behind a cache flush -- and four of them were most
-# of what remained of a 2.6 second first boot. Making them at image-build time
-# costs nothing at all.
-#
-# Not committed as empty directories with a .gitkeep, because /sys and /run are
-# not mounted over and the marker file would be visible in them.
-SYSROOT_DIRS = dev proc sys run tmp root
-
-# After lwIP is unpacked: `make -C ports` below unpacks it too, and the two
-# unzips running at once under -j trip over each other.
-sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS)) $(SYSROOT)/lib/libdynhello.so etc-install | $(LWIPDIR)
-	@mkdir -p $(addprefix $(SYSROOT)/, $(SYSROOT_DIRS))
-ifdef WINHOST
-	@echo "ports: skipped (Windows host) -- musl/mksh/toybox are used as already staged in $(SYSROOT)"
-	@test -f $(SYSROOT)/bin/sh || { echo "ports: $(SYSROOT)/bin/sh is missing and cannot be built here; build ports on a Linux host once" >&2; exit 1; }
-else
-	$(MAKE) -C ports CC=gcc
-endif
-
-# A stamp whose timestamp advances only when the staged tree actually changes.
-#
-# make cannot depend on "the contents of a directory", and sysroot/ is filled
-# by two different builds (cmd/ from here, ports/ recursively), so the images
-# below used to depend on the phony sysroot-install -- which meant every image
-# was rebuilt on every invocation, whether or not a single byte had moved.
-# That cost 100 seconds of a 108-second no-op build.
-#
-# Path, size and mtime rather than content hashes: reading every staged file
-# would undo the point, and a build system that lies about a file whose mtime
-# and size both stayed the same has bigger problems. The cmp-then-move keeps
-# the stamp's mtime unchanged when the summary is unchanged, which is the
-# whole trick -- writing it unconditionally would just move the problem.
-$(BUILD)/sysroot.stamp: sysroot-install
-	@mkdir -p $(BUILD)
-	@find $(SYSROOT) -type f -printf '%p %s %T@\n' | sort > $@.new
-	@cmp -s $@.new $@ || mv -f $@.new $@
-	@rm -f $@.new
+include packaging/install.mk
 
 # A small block device for the USB test to read.
 #
@@ -1687,16 +1251,6 @@ usbstick: $(USBSTICK)
 # it gets worse -- because stage2 loads the kernel by PIO one sector at a time,
 # and under KVM every one of those port accesses is a VM exit, where under TCG
 # it is cheap.
-# The firmware and the disks, in one place. Every run target below boots the
-# same way, because there is only one way to boot now: OVMF, the staged ESP as
-# the first disk, the SchFS volume as the second. Keeping the argument list in
-# a variable is not tidiness -- four copies of a pflash pair is how one of them
-# ends up with a writable firmware image and nobody notices.
-OVMF_DRIVES = -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) \
-              -drive if=pflash,format=raw,unit=1,file=$(OVMF_VARS) \
-              -drive file=fat:rw:$(BUILD)/esp,index=0,media=disk,format=raw \
-              -drive file=$(BUILD)/schfs.img,format=raw,index=1,media=disk
-
 # Kept as an explicit spelling, but `make qemu` now picks KVM up on its own
 # whenever /dev/kvm exists -- see QEMU_ACCEL. This target differs only in
 # insisting on it, which is what you want when the point is to find out why the
@@ -1717,7 +1271,6 @@ OVMF_DRIVES = -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) \
 #
 # .gdbinit in the repo root does the connecting, so `gdb` alone is enough if
 # gdb is allowed to load it -- see the file for the one line that needs.
-GDBPORT ?= 26000
 
 qemu-gdb: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 	@echo "waiting for gdb on port $(GDBPORT) -- attach, then 'continue'"
@@ -1750,7 +1303,6 @@ qemu-console: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 #
 # 262144 blocks, 1 GB, since the root became one apk installs into: Xorg alone
 # is 270 MB. Sparse, so the empty part costs nothing on the host.
-SCHFS_BLOCKS ?= 262144
 
 $(BUILD)/schfs.img: $(MKSCHFS) $(ROOT_STAMP)
 	@mkdir -p $(BUILD)
@@ -1768,10 +1320,6 @@ $(BUILD)/schfs.img: $(MKSCHFS) $(ROOT_STAMP)
 #                       the one step that looks for newer packages
 #
 # The build itself is offline once dist/ has the files world.lock names.
-AROOT_KEYS     = $(BUILD)/apk-keys
-APK_STATIC     = $(BUILD)/ports/alpine/apk.static
-ALPINE_MINI    = dist/alpine-minirootfs-3.24.3-x86_64.tar.gz
-SCHOS_PKGVER  ?= 0.1_git$(shell git log -1 --format=%cd --date=format:%Y%m%d%H%M 2>/dev/null || echo 0)-r0
 
 alpine-port:
 	$(MAKE) -C ports/alpine install
@@ -1813,21 +1361,24 @@ qemu-schfs: esp $(BUILD)/schfs.img $(OVMF_CODE) $(OVMF_VARS)
 # derives from art that changes about never, and making it a build dependency
 # would put Python on the critical path of every clean build for no benefit.
 # Run this by hand after changing the art.
-# The mark, not the wordmark. "SchOS Text Logo.png" is the text form and would
-# be illegible scaled to LOGO_PX; the small logo this used to name is gone,
-# replaced by the full logo, which is the same mark slightly redrawn.
-LOGO_SRC = docs/branding/shift-mask.png
-LOGO_PX  = 128
+# The mark (Block S), not the wordmark: its flat silhouette,
+# docs/branding/schos-mark-mask.svg, rendered
+# to PNG, see docs/branding/README.md.
 
 logo:
 	$(PYTHON) tools/python/mklogo.py "$(LOGO_SRC)" include/gfx/logo.h $(LOGO_PX)
 
 # include/gfx/nvfont.h: the boot manager's typeface (Instrument Sans, from
-# docs/Website/niveus/fonts), rasterised once and committed, same arrangement as
+# docs/Website/icyus/fonts), rasterised once and committed, same arrangement as
 # logo.h. Needs Pillow, so it is run by hand: nix-shell -p 'python3.withPackages
 # (p: [p.pillow])' --run "make nvfont"
 nvfont:
-	$(PYTHON) tools/python/mknvfont.py docs/Website/niveus/fonts/static include/gfx/nvfont.h
+	$(PYTHON) tools/python/mknvfont.py docs/Website/icyus/fonts/static include/gfx/nvfont.h
+
+# include/gfx/uifont.h: the same face at Files.app's sizes, Latin as well as
+# ASCII. Same arrangement, same Pillow: make uifont.
+uifont:
+	$(PYTHON) tools/python/mknvfont.py docs/Website/icyus/fonts/static include/gfx/uifont.h files
 
 # The USB vendor/product name database, from linux-usb.org.
 #
@@ -1887,12 +1438,21 @@ qrtest: $(QRTEST)
 #
 #   pip install --target build/pylibs opencv-python-headless numpy segno
 #   PYTHONPATH=build/pylibs make qrcheck
+# The installer, end to end: boot the ISO with a blank disk, install with
+# `schinst --auto`, then boot the disk alone and log in as the account it made.
+# About two minutes with KVM. Needs `make iso` first (docs/guides/installing.md).
+install-check: $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "install-check: no schos.iso -- make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/install_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)
+
+.PHONY: install-check
+
 qrcheck: $(QRTEST)
 	$(PYTHON) tools/python/qrcheck.py
 
-.PHONY: disk all kernel ramroot cmd ports projects finch finch-test sysroot-install qemu qemu-console qemu-kvm \
+.PHONY: disk all kernel ramroot cmd ports projects finch finch-test sysroot-install apps-install qemu qemu-console qemu-kvm \
         schfs-test schfs-objtest schfs-image-test schfs-check kmem-test mkschfs \
-        schfs-fsck crashshot qemu-schfs iso qemu-iso clean distclean \
+        schfs-fsck crashshot qemu-schfs iso usb qemu-iso clean distclean \
         logo nvfont qrtest qrcheck crashqr usb-ids pci-ids hwdata ovmf esp uefi
 .PRECIOUS: $(BUILD)/%.o
 

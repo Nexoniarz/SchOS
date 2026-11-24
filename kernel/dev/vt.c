@@ -33,14 +33,16 @@ static struct vtcell vt_storage[NVT][VT_MAXCOLS * VT_MAXROWS];
 static struct vt     vts[NVT];
 static int           vt_ready;
 
-// The sixteen ANSI colours, then the two theme defaults. Moved here from
-// console.c, where they were the only palette because there was only one
-// terminal to paint.
+// The sixteen ANSI colours, then the two theme defaults: "Icyus Dark", the
+// terminal theme of the design system (include/gfx/theme.h). Each is readable
+// on the console's ground; black is Icyus's surface rather than #000, so a
+// program that paints a panel in it gets a panel and not a hole; cyan is the
+// ice accent. xterm (Terminal.app) and foot are given the same sixteen.
 static const uint32 palette[VT_NCOLOUR] = {
-  0x000000, 0xAA0000, 0x00AA00, 0xAA5500,   // black red green yellow(brown)
-  0x0000AA, 0xAA00AA, 0x00AAAA, 0xAAAAAA,   // blue magenta cyan white
-  0x555555, 0xFF5555, 0x55FF55, 0xFFFF55,   // bright versions
-  0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF,
+  0x132C37, 0xE5606E, 0x4CC38A, 0xE8B65A,   // black red green yellow
+  0x5A9FD4, 0xB48EDB, 0x81C1E0, 0xC2D8E3,   // blue magenta cyan white
+  0x4E6B79, 0xF2848F, 0x6FDDA6, 0xF3CD7E,   // bright versions
+  0x86BDF0, 0xCDAFF0, 0xAEE8FF, 0xEFF7FB,
   SCH_FG,                                    // VT_FG_DEFAULT
   SCH_BG,                                    // VT_BG_DEFAULT
 };
@@ -1117,16 +1119,16 @@ vt_index(struct vt *v)
 // Not if the terminal on screen is in VT_PROCESS: a program has said it will
 // handle switching itself, and the whole point of saying so is that the chord
 // belongs to it now. This is the documented Unix answer to "my application
-// wants that key", and it is the one a display server will use -- Schcom, on
-// the terminal it owns, so that Ctrl+Alt+Shift+F2 reaches its own compositor
-// bindings instead of yanking the screen out from under it.
+// wants that key", and it is the one a display server uses on the terminal
+// it owns, so that Ctrl+Alt+Shift+F2 reaches its own bindings instead of
+// yanking the screen out from under it.
 //
 // What this does *not* do yet: deliver relsig/acqsig and wait for VT_RELDISP.
 // Linux signals the owning process on every switch request and blocks until it
 // answers, which is how a display server gets to release the GPU first. There
 // is nothing here that needs to release anything, so the kernel simply stops
-// switching rather than negotiating. When Schcom needs the handshake, this is
-// where it goes, and struct vt_mode already carries the fields for it.
+// switching rather than negotiating. When a display server needs the handshake
+// (a DRM device to release), this is where it goes, and struct vt_mode already carries the fields for it.
 int
 vt_kernel_switches(void)
 {

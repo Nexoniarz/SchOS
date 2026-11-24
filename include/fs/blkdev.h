@@ -26,11 +26,17 @@
 
 // What a driver supplies. `rw` moves `count` of the device's own sectors at
 // `lba` to or from `buf`, a kernel address; it is never asked for more than
-// BSIZE bytes at once. Returns 0, or -1 if the device refused.
+// `maxxfer` bytes at once -- BSIZE when that is 0. Returns 0, or -1 if the
+// device refused.
 struct blkdev_ops {
   int (*rw)(void *priv, uint64 lba, uint32 count, void *buf, int write);
   int (*flush)(void *priv);           // 0 when there is nothing to flush
+  uint32 maxxfer;                     // bytes per rw call, at most BLKDEV_MAXXFER
 };
+
+// The most blkdev_xfer() moves in one call. A driver that takes less is
+// handed it in pieces.
+#define BLKDEV_MAXXFER (64 * 1024)
 
 // Register a whole disk. Its partition table, if it has one, is read here and
 // every partition registered after it. Returns the disk's device number, or
@@ -47,8 +53,15 @@ void binval(uint dev);                   // kernel/dev/bio.c
 struct buf *bgetblk(uint dev, uint64 blockno);   // bread() without the read
 
 int  blkdev_present(uint dev);
+// A device that refuses writes: write(2) on it is EROFS, and SchFS mounts it
+// read-only. /dev/liveimg is one (kernel/dev/ramdisk.c).
+void blkdev_set_readonly(int dev);
+int  blkdev_readonly(uint dev);
 void blkdev_rw(struct buf *b);
 int  blkdev_flush(uint dev);
+// Read a disk's partition table again (BLKRRPART). 0, -EBUSY if a partition
+// is mounted, -ENOTBLK if `dev` is not a whole disk.
+int  blkdev_rescan(uint dev);
 
 // For the root probe: the registered devices in order, partitions after the
 // disk they are on. Returns the device number of the i'th, or -1 past the end.
@@ -68,9 +81,11 @@ int  blkdev_info(char *buf, int cap);    // /proc/partitions
 // cache block hanging over the end of one is a write into the next.
 //
 // `lba` counts the device's own sectors from the start of the partition, and
-// the transfer is at most BSIZE bytes. Returns 0, or -1 for a transfer out of
+// the transfer is at most BLKDEV_MAXXFER bytes. Returns 0, or -1 for a transfer out of
 // range or one the device refused -- it does not panic, because a USB stick
 // can leave in the middle of one.
 int  blkdev_xfer(uint dev, uint64 lba, uint32 count, void *buf, int write);
 // Size in sectors and sector size; 0 if there is no such device.
 uint64 blkdev_sectors(uint dev, uint32 *secsize);
+void blkdev_barrier_raise(void);         // hibernation: see kernel/dev/blkdev.c
+void blkdev_barrier_lower(void);

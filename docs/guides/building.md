@@ -8,8 +8,9 @@ change that only works on one of them is a bug.
 ```sh
 make          # kernel + UEFI loader + root filesystem
 make qemu     # build and boot it
-make iso      # a bootable ISO (the live system) for VMware or real hardware
-./write.sh sdX   # write that ISO to a USB stick (Linux; it checks what it is writing over)
+make iso      # a bootable live ISO for virtual machines or compatible firmware
+make usb      # a raw FAT32 live image for UEFI removable-media boot
+./write.sh sdX build/schos-usb.img   # write the image to a USB disk on Linux
 ```
 
 The first build downloads what it needs (musl, toybox, Alpine's packages -- a few
@@ -24,15 +25,17 @@ Which drivers go into the kernel is `config/drivers.conf` (all of the optional o
 
 | Need | Why | Windows | Linux | macOS | BSD |
 |---|---|---|---|---|---|
-| `clang`, `ld.lld`, `llvm-objcopy`, `llvm-objdump` | cross-compiles the kernel, the 16/32-bit boot code, and musl userland | LLVM installer | `clang lld llvm` | `brew install llvm` | `pkg install llvm` |
+| `clang`, `ld.lld`, `llvm-objcopy`, `llvm-objdump` | cross-compiles the kernel, the UEFI loader and musl userland | LLVM installer | `clang lld llvm` | `brew install llvm` | `pkg install llvm` |
 | `make` | — | Git Bash | `make` | Xcode CLT | `gmake` |
 | `perl` | generates the interrupt vector table | Git Bash | usually present | present | `pkg install perl5` |
 | `python3` | boot logo, crash-screen QR, the numbers in the README | python.org (`python`) | `python3` | `brew install python` | `pkg install python3` |
 | `qemu-system-x86_64` | running and testing | `scoop install qemu` | `qemu-system-x86` | `brew install qemu` | `pkg install qemu` |
 | `curl`, `tar` | fetching ports | Git Bash | present | present | present |
 | `xorriso` **or** `mkisofs` | `make iso` only | `scoop install cdrtools` | `xorriso` | `brew install xorriso` | `pkg install xorriso` |
+| `sfdisk`, mtools | `make usb` | use a Linux host | distro packages providing `sfdisk` and mtools | use a Linux host | use a Linux host |
 
-On NixOS, `nix-shell` supplies every row above — see below.
+On NixOS, `nix-shell` supplies the development tools and mtools. Use the
+host's `sfdisk` for `make usb`.
 
 ## NixOS
 
@@ -59,8 +62,7 @@ which the Windows SDK does not have.
 ## Why clang rather than a cross-gcc
 
 clang is a cross-compiler by construction, so one ordinary LLVM install targets
-everything this tree needs — bare-metal ELF, code linked below one megabyte, and
-Linux/musl userland — from any host. A cross binutils+gcc would be a day of
+bare-metal ELF, UEFI PE/COFF and Linux/musl userland from one installation. A cross binutils+gcc would be a day of
 setup per platform that then rots, and on macOS it means brewing
 `x86_64-elf-gcc` before anything builds at all.
 
@@ -71,6 +73,11 @@ toolchain instead:
 make USE_GNU=1                    # needs a cross toolchain that emits x86_64 ELF
 make USE_GNU=1 TOOLPREFIX=x86_64-elf-
 ```
+
+The first build uses the Finch compiler for `httpd`, `open` and
+`lsregister`. Set `FINCH_SRC=/path/to/Finch` to use a Finch checkout, or
+`FINCH=/path/to/finch` to use an existing compiler. See
+[building Finch programs](../architecture/finch.md#building).
 
 ## Testing
 
@@ -91,11 +98,12 @@ produce.
 
 ## Ports
 
-`musl`, `toybox`, `mksh`, lwIP, uACPI, zstd, ncurses and the rest of `ports/` are built from source
-into `sysroot/`; Alpine's packages are unpacked into the root from `dist/alpine/`. **This does not work
-on a Windows host** -- `make` prints `ports: skipped` and uses whatever is already staged in
-`sysroot/`. Building them needs a Linux host (or any other Unix); do it once and the staged result
-serves the Windows builds.
+Unix hosts build ports from source and stage their runtime files in
+`packaging/staging/`. The image build also installs Alpine's packages from
+`dist/alpine/`. Windows builds reuse ports already staged by a Unix build.
+
+For an older checkout with prebuilt ports or locally staged modules, move
+`sysroot/` to `packaging/staging/` to carry those files into the new layout.
 
 ## Where the tools live
 

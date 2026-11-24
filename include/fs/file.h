@@ -15,6 +15,10 @@ struct file {
   // dup() shares it and F_SETFL on either fd changes it for both, exactly as
   // POSIX says.
   char nonblock;
+  // O_APPEND: every write goes to the end of the file as it is at that moment,
+  // not to this descriptor's offset. Two processes appending to one log each
+  // had their own offset and wrote over each other's lines.
+  char append;
   struct pipe *pipe;
   struct inode *ip;
   struct socket *sock;
@@ -100,6 +104,12 @@ struct fs_ops {
   // One name per file: link() fails with EPERM. Rename still works -- it is
   // a second name for as long as it takes to remove the first.
   int  no_hardlinks;
+  // A directory's ".." is answered from the directory's own record of its
+  // parent, which dirlink sets -- so moving a directory to another parent is
+  // a dirlink and a dirunlink like any rename. A filesystem that stores ".."
+  // as an entry (FAT) leaves this 0, and a directory moved across parents
+  // there gets EXDEV: mv then copies it, which is correct if slower.
+  int  dir_parent_in_inode;
 };
 
 // In-memory inode.
@@ -108,6 +118,13 @@ struct fs_ops {
 // object ids and file sizes are both uint64 on disk, and a 32-bit copy here
 // would silently truncate them into a different file. The v1 filesystem uses a
 // small fraction of the range and is unaffected.
+// A time as Linux's VFS keeps one. Every filesystem fills these, at whatever
+// precision it has; stat and statx hand them out unchanged.
+struct timespec64 {
+  int64 tv_sec;
+  long  tv_nsec;
+};
+
 struct inode {
   uint dev;
   uint64 inum;
@@ -119,8 +136,18 @@ struct inode {
   struct inode *anext;        // fs.c: every inode there is, never reordered
 
   short type;
-  short major;
-  short minor;
+  // Device numbers, wide enough for Linux's 12-bit major and 20-bit minor.
+  // They were shorts, and a Linux mknod with a minor past 32767 was cut down.
+  uint major;
+  uint minor;
+  // A T_DEV node that is a block device. The VFS has one device type, and the
+  // driver behind a number does not care; stat does, and so does a
+  // filesystem that keeps the two apart, as SchFS and every Linux one do.
+  uchar blockdev;
+  // I_ACL_*: the inode carries a POSIX ACL (kernel/fs/acl.c). A flag rather
+  // than a lookup, so a permission check on an inode without one costs
+  // nothing.
+  uchar acl;
   // int, not short. SchFS stores a uint32 link count and this truncated it, so
   // a file that passed 32767 names came back with a negative one -- and iput
   // frees an object whose count reaches zero. Signed rather than unsigned on
@@ -139,11 +166,32 @@ struct inode {
   uint uid, gid;
   uint supermode;
   uint showmode;
-  uint atime;
-  uint mtime;
-  uint ctime;
+  // Linux's four times. They were 32-bit seconds, which ends in 2038 and
+  // cannot tell two writes in the same second apart -- which is all make has
+  // to go on. btime is the creation time statx reports, 0 where a
+  // filesystem does not keep one.
+  struct timespec64 atime;
+  struct timespec64 mtime;
+  struct timespec64 ctime;
+  struct timespec64 btime;
+  // FS_*_FL inode flags (immutable, append-only, noatime...), as chattr sets
+  // them through FS_IOC_SETFLAGS. 0 on a filesystem that keeps none.
+  uint iflags;
   uint addrs[NDIRECT+3];
 };
+
+#define I_ACL_ACCESS  1
+#define I_ACL_DEFAULT 2
+
+// What itouch() stamps with the current time.
+#define IT_ATIME 1
+#define IT_MTIME 2
+#define IT_CTIME 4
+
+// FS_*_FL values the VFS itself acts on.
+#define FS_IMMUTABLE_FL 0x00000010
+#define FS_APPEND_FL    0x00000020
+#define FS_NOATIME_FL   0x00000080
 #define I_VALID 0x2
 
 // Device numbers for filesystems that are not a raw disk. Real disks are 0..3,

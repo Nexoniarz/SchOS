@@ -2,10 +2,10 @@
 
 The desktop is X11, on the framebuffer: Alpine's `xorg-server` with the `fbdev` video
 driver and the `evdev` input driver, Window Maker as the window manager, and `xterm`.
-`startx` runs `wmaker`. Nothing here is written by SchOS except the kernel interfaces it
-stands on and four small files in `tools/posix/mkaroot.sh`.
+`startx` launches the session. SchOS adds the kernel interfaces, session configuration,
+and [its own desktop applications and toolkit](bundles.md).
 
-**Xorg is the desktop for now, not for ever.** SchOS will not write its own compositor (the one it had, Schcom, was deleted).
+**Xorg is the desktop for now, not for ever.** SchOS does not write its own compositor, window manager or desktop.
 What comes next is whichever of XLibre (the Xorg fork), Xorg or a Wayland compositor from Alpine suits the machine; the groundwork
 Wayland needs — udev, `/sys/devices`, libinput, a DRM device — is in [../plan/roadmap.md](../plan/roadmap.md) §5.
 
@@ -38,42 +38,69 @@ terminal of its own, and puts everything back. The calls were written against wh
 programs are documented to do; each step past it found one that was not, which is what running
 the real program is for.
 
-## The four files
+## The files
 
-- **`/root/.xserverrc`** starts `X` on the VT `startx` was started from (startx works that
-  out only when `uname -s` says Linux, and SchOS's says SchIFT). It used to add **`-dumbSched`**,
+- **`/root/.xserverrc`** starts `X` on **tty7**, which has no login on it for this: Xorg
+  switches the screen there when it starts and back to where `startx` was typed when it
+  exits, so `startx` takes you to the desktop from a VT, an xterm's pty or the serial line
+  alike. It used to start X on the VT `startx` was started from, which was nowhere when that
+  was not a VT -- every other terminal has a login, so Xorg found none free. It used to add **`-dumbSched`**,
   Xorg's switch for reading input on the main loop, because Xorg normally reads input on a
   thread of its own and, when SchOS had no threads, the server crashed the first time a client
   disconnected, in `pthread_join` on a thread that was never made. Threads exist now and the switch
   is gone: under QEMU, X starts with Window Maker, `xclock` and `xeyes` connect and disconnect, an
   `xterm` runs and exits, and the server stays up.
-- **`/root/.xinitrc`** is `exec wmaker`. Without it xinit falls back to twm and an xterm, which
-  are not in the image.
-- **`/etc/X11/xorg.conf.d/10-schos.conf`** holds what the defaults do not give: Ctrl+Alt+Backspace
-  enabled, the keyboard options, and the framebuffer driver. Input devices are *found*, not
-  named: Xorg asks libudev, which reads what `udevd` wrote to `/run/udev` ([udev.md](udev.md)).
+- **`/root/.xinitrc`** prepares the session and starts Window Maker under
+  `dbus-run-session` when available.
+- **`/etc/X11/xorg.conf.d/10-schos.conf`** enables Ctrl+Alt+Backspace, sets up the framebuffer,
+  and opens the two persistent input nodes directly. USB hotplug adds keyboards and mice to
+  those same nodes in the kernel.
+- **`~/Library/WindowMaker/Defaults/WindowMaker`** (root's and `/etc/skel`'s; `WMAKER_USER_ROOT`, set in `.xinitrc` and `/etc/zsh/zshenv`, moves Window Maker's settings out of `~/GNUstep`) is Window Maker in
+  Icyus, in the boot manager's and IcyusKit's palette: the Graphite wallpaper, slate title
+  bars and menu titles lit from above (the focused window a step brighter), Instrument Sans,
+  the menu selection in the ice accent with dark text, and smart placement, so new windows
+  go where they overlap least. Only the keys that differ from Window Maker's own
+  defaults; it merges the rest.
 - **`/etc/asound.conf`** is for sound, not X ([audio.md](audio.md)).
+- **XDG.** `/etc/profile.d/xdg.sh` (sourced by `/etc/profile`, and by
+  `/etc/zsh/zshenv` for zsh) sets the base directories:
+  - `XDG_CONFIG_HOME` is `~/.config`, `XDG_DATA_HOME` is `~/.local/share`,
+    `XDG_STATE_HOME` is `~/.local/state` and `XDG_CACHE_HOME` is `~/.cache`;
+  - `XDG_CONFIG_DIRS` is `/etc/xdg/schos:/etc/xdg`;
+  - `XDG_DATA_DIRS` is `/usr/local/share:/usr/share`;
+  - `XDG_RUNTIME_DIR` is `/run/user/UID`. The `xdg-runtime` boot job makes it
+    for each account, owned by that account with mode 0700. If it can't be
+    used, the script falls back to a private directory in `/tmp`.
+
+  On the first login it writes `~/.config/user-dirs.dirs` from
+  `/etc/xdg/user-dirs.defaults`, in xdg-user-dirs' format, and creates the
+  folders that file names (Desktop, Documents, Downloads, Music, Pictures,
+  Videos, Templates, Public). Files shows them as its places.
 
 ## Using it
 
 Twelve virtual terminals, switched with Ctrl+Alt+F1–F12 — on the console and under X
-alike, because X owns the keyboard while it runs and switches only with that chord. `startx` on
-a terminal runs the desktop there; Ctrl+Alt+Backspace ends the session and gives the terminal
-back. Window Maker, `xterm`, `xeyes`, `xclock`, `xcalc`, DejaVu fonts; SDL 2 games
+alike, because X owns the keyboard while it runs and switches only with that chord. `startx`
+switches to the desktop on tty7 (Ctrl+Alt+F7); Ctrl+Alt+Backspace ends the session and puts
+you back on the terminal you typed it on, with its text still there. Window Maker, `xterm`, `xeyes`, `xclock`, `xcalc`, DejaVu fonts; SDL 2 games
 (`lbreakouthd`) and NetSurf, a GTK 3 browser, run in it.
 
 Touchpads that sit on an I2C bus (most laptops) are driven by `kernel/acpi/i2c_hid.c`, found
 through ACPI, and reach X as a mouse: pointer, click and tap.
 
+Mesa provides OpenGL through llvmpipe and Vulkan through Lavapipe. In an X
+session, `glxinfo -B` shows the OpenGL renderer and `vkcube` tests Vulkan
+presentation. On the terminal, `vulkaninfo --summary` lists the Vulkan device.
+These renderers run on the CPU. Native acceleration depends on
+[the GPU driver and DRM work](../plan/gpu.md).
+
 ## What it does not do
 
-- **No acceleration.** Software rendering to the framebuffer: no DRM, no glamor, no DRI, no
-  OpenGL beyond what software gives. GPU drivers are a plan ([../plan/gpu.md](../plan/gpu.md)).
-- **udev covers the kernel's own devices only.** Input, terminals, memory devices, the
-  framebuffer and disks are announced; PCI and USB devices are in `/sys/bus/*/devices` but are
-  not yet in the `/sys/devices` tree or on the uevent socket ([udev.md](udev.md)).
+- **Device discovery.** eudev sees PCI, USB and USB hot-plug. The shipped Xorg
+  setup opens two persistent evdev devices directly, with keyboard and pointer
+  events routed to them by the kernel. See [udev](udev.md).
 - **Touchpads are mice**: no two-finger scroll, no gestures, no palm rejection.
 - **No resolution change from inside X.** The mode is the console's; `schmode` changes the
   `vgpud` head only, and the loader's menu is where a real panel's mode is chosen.
-- **Runs as an ordinary user** where there is one: `startx` works by group permission alone
-  ([users.md](users.md)); the image has only root; X itself is still a single seat with no logind or seatd.
+- **Single seat.** `startx` can use ordinary-user device permissions.
+  `seatd` runs for libseat clients. See [users](users.md) and [udev](udev.md).

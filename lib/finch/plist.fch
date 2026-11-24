@@ -1,0 +1,773 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// plist -- property lists, in the three forms an application bundle can carry
+// one (docs/architecture/bundles.md):
+//
+//   XML          what macOS writes, and what SchOS's own bundles use
+//   OpenStep     GNUstep's and Window Maker's text form: { a = b; c = (1, 2); }
+//   binary       bplist00, what a bundle built on a Mac usually ships
+//
+// All three come back as the same tree, a json.Json: a dictionary is an
+// Object, an array a List, a string a Text, a number a Number, a boolean a
+// Bool. A date stays its text (XML, OpenStep) or its seconds since 2001
+// (binary); data is its bytes as hex. Nothing here needs more than that.
+//
+// Input is somebody else's file, so every malformed one is an error value --
+// never an index out of range that stops the program.
+
+import json
+import fs
+
+fn read(str path) -> json.Json! {
+    data := fs.read_bytes(path) or { return error("cannot read " + path) }
+    return try parse(data)
+}
+
+fn parse([]u8 data) -> json.Json! {
+    if data.len >= 8 && str(data.slice(0, 8)) == "bplist00" {
+        return try parse_binary(data)
+    }
+    text := str(data)
+    i := 0
+    // A UTF-8 byte order mark, which some editors write.
+    if data.len >= 3 && int(data[0]) == 0xEF && int(data[1]) == 0xBB && int(data[2]) == 0xBF {
+        i = 3
+    }
+    while i < text.len && is_space(text[i]) {
+        i += 1
+    }
+    rest := text.sub(i, text.len)
+    if rest.starts_with("<?xml") || rest.starts_with("<!DOCTYPE") || rest.starts_with("<plist") {
+        return try parse_xml(text)
+    }
+    return try parse_text(text)
+}
+
+fn is_space(char c) -> bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+// --- XML ---------------------------------------------------------------------
+
+struct X {
+    str s
+    int i
+}
+
+fn X.at(str word) -> bool {
+    if self.i + word.len > self.s.len {
+        return false
+    }
+    return self.s.sub(self.i, self.i + word.len) == word
+}
+
+fn X.skip(str upto) -> ! {
+    j := self.s.sub(self.i, self.s.len).find(upto)
+    if j < 0 {
+        return error("unterminated " + upto)
+    }
+    self.i += j + upto.len
+}
+
+// Spaces, and everything that is not data: <?xml ...?>, <!DOCTYPE ...>,
+// comments.
+fn X.misc() -> ! {
+    while true {
+        while self.i < self.s.len && is_space(self.s[self.i]) {
+            self.i += 1
+        }
+        if self.at("<?") {
+            try self.skip("?>")
+        } else if self.at("<!--") {
+            try self.skip("-->")
+        } else if self.at("<!") {
+            try self.skip(">")
+        } else {
+            return
+        }
+    }
+}
+
+// The tag at the cursor: its name, and whether it closes itself (<true/>).
+fn X.tag(mut bool empty) -> str! {
+    if !self.at("<") {
+        return error("expected a tag at byte " + str(self.i))
+    }
+    end := self.s.sub(self.i, self.s.len).find(">")
+    if end < 0 {
+        return error("unterminated tag at byte " + str(self.i))
+    }
+    inner := self.s.sub(self.i + 1, self.i + end)
+    self.i += end + 1
+    empty = inner.ends_with("/")
+    if empty {
+        inner = inner.sub(0, inner.len - 1)
+    }
+    // Attributes (<plist version="1.0">) are not needed.
+    sp := inner.find(" ")
+    if sp >= 0 {
+        inner = inner.sub(0, sp)
+    }
+    return inner.trim()
+}
+
+// Character data up to </name>, entities decoded.
+fn X.text(str name) -> str! {
+    close := "</" + name + ">"
+    end := self.s.sub(self.i, self.s.len).find(close)
+    if end < 0 {
+        return error("no " + close)
+    }
+    raw := self.s.sub(self.i, self.i + end)
+    self.i += end + close.len
+    return try unescape(raw)
+}
+
+fn unescape(str raw) -> str! {
+    if raw.find("&") < 0 {
+        return raw
+    }
+    str out
+    i := 0
+    while i < raw.len {
+        if raw[i] != '&' {
+            out = out + str(raw[i])
+            i += 1
+            continue
+        }
+        semi := raw.sub(i, raw.len).find(";")
+        if semi < 0 {
+            return error("unterminated entity")
+        }
+        ent := raw.sub(i + 1, i + semi)
+        i += semi + 1
+        if ent == "lt" {
+            out = out + "<"
+        } else if ent == "gt" {
+            out = out + ">"
+        } else if ent == "amp" {
+            out = out + "&"
+        } else if ent == "quot" {
+            out = out + "\""
+        } else if ent == "apos" {
+            out = out + "'"
+        } else if ent.starts_with("#x") || ent.starts_with("#X") {
+            cp := hex_number(ent.sub(2, ent.len)) or { return error("bad entity &" + ent + ";") }
+            out = out + json.utf8(cp)
+        } else if ent.starts_with("#") {
+            cp := int(ent.sub(1, ent.len)) or { return error("bad entity &" + ent + ";") }
+            out = out + json.utf8(cp)
+        } else {
+            return error("unknown entity &" + ent + ";")
+        }
+    }
+    return out
+}
+
+fn hex_digit(char c) -> int {
+    if c >= '0' && c <= '9' {
+        return int(c) - int('0')
+    }
+    if c >= 'a' && c <= 'f' {
+        return int(c) - int('a') + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return int(c) - int('A') + 10
+    }
+    return -1
+}
+
+fn hex_number(str s) -> int! {
+    if s.len == 0 || s.len > 15 {
+        return error("bad hex")
+    }
+    v := 0
+    for c in s {
+        d := hex_digit(c)
+        if d < 0 {
+            return error("bad hex")
+        }
+        v = v * 16 + d
+    }
+    return v
+}
+
+fn X.value(int depth) -> json.Json! {
+    if depth > 64 {
+        return error("nested too deeply")
+    }
+    try self.misc()
+    bool empty
+    name := try self.tag(mut empty)
+    if name == "true" || name == "false" {
+        if !empty {
+            try self.text(name)
+        }
+        return json.new_bool(name == "true")
+    }
+    if name == "dict" {
+        d := json.new_object()
+        if empty {
+            return d
+        }
+        while true {
+            try self.misc()
+            if self.at("</dict>") {
+                self.i += 7
+                return d
+            }
+            bool e2
+            k := try self.tag(mut e2)
+            if k != "key" {
+                return error("expected <key> in <dict>, found <" + k + ">")
+            }
+            key := if e2 { "" } else { try self.text("key") }
+            d.set(key, try self.value(depth + 1))
+        }
+    }
+    if name == "array" {
+        a := json.new_list()
+        if empty {
+            return a
+        }
+        while true {
+            try self.misc()
+            if self.at("</array>") {
+                self.i += 8
+                return a
+            }
+            a.push(try self.value(depth + 1))
+        }
+    }
+    t := if empty { "" } else { try self.text(name) }
+    if name == "string" || name == "date" {
+        return json.new_text(t)
+    }
+    if name == "data" {
+        // Base64, kept as written less its line breaks.
+        return json.new_text(t.replace("\n", "").replace("\t", "").replace(" ", ""))
+    }
+    if name == "integer" {
+        n := int(t.trim()) or { return error("bad <integer> " + t) }
+        return json.new_number(float(n))
+    }
+    if name == "real" {
+        f := float(t.trim()) or { return error("bad <real> " + t) }
+        return json.new_number(f)
+    }
+    return error("unknown element <" + name + ">")
+}
+
+fn parse_xml(str text) -> json.Json! {
+    x := X(s: text)
+    try x.misc()
+    bool empty
+    name := try x.tag(mut empty)
+    if name != "plist" {
+        return error("not a property list: <" + name + ">")
+    }
+    return try x.value(0)
+}
+
+// --- OpenStep text -----------------------------------------------------------
+
+struct T {
+    str s
+    int i
+}
+
+fn T.space() -> ! {
+    while self.i < self.s.len {
+        c := self.s[self.i]
+        if is_space(c) {
+            self.i += 1
+        } else if c == '/' && self.i + 1 < self.s.len && self.s[self.i + 1] == '/' {
+            while self.i < self.s.len && self.s[self.i] != '\n' {
+                self.i += 1
+            }
+        } else if c == '/' && self.i + 1 < self.s.len && self.s[self.i + 1] == '*' {
+            end := self.s.sub(self.i + 2, self.s.len).find("*/")
+            if end < 0 {
+                return error("unterminated comment")
+            }
+            self.i += end + 4
+        } else {
+            return
+        }
+    }
+}
+
+fn T.peek() -> char {
+    if self.i < self.s.len {
+        return self.s[self.i]
+    }
+    return char(0)
+}
+
+fn unquoted_char(char c) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+        c == '_' || c == '$' || c == '+' || c == '/' || c == ':' || c == '.' || c == '-'
+}
+
+fn T.string() -> str! {
+    if self.peek() != '"' {
+        start := self.i
+        while self.i < self.s.len && unquoted_char(self.s[self.i]) {
+            self.i += 1
+        }
+        if self.i == start {
+            return error("expected a string at byte " + str(self.i))
+        }
+        return self.s.sub(start, self.i)
+    }
+    self.i += 1
+    str out
+    while self.i < self.s.len {
+        c := self.s[self.i]
+        if c == '"' {
+            self.i += 1
+            return out
+        }
+        if c != '\\' {
+            out = out + str(c)
+            self.i += 1
+            continue
+        }
+        if self.i + 1 >= self.s.len {
+            break
+        }
+        e := self.s[self.i + 1]
+        self.i += 2
+        if e == 'n' {
+            out = out + "\n"
+        } else if e == 't' {
+            out = out + "\t"
+        } else if e == 'r' {
+            out = out + "\r"
+        } else if e == 'a' {
+            out = out + str(char(7))
+        } else if e == 'b' {
+            out = out + str(char(8))
+        } else if e == 'f' {
+            out = out + str(char(12))
+        } else if e == 'v' {
+            out = out + str(char(11))
+        } else if e == 'U' || e == 'u' {
+            if self.i + 4 > self.s.len {
+                return error("short \\U escape")
+            }
+            cp := hex_number(self.s.sub(self.i, self.i + 4)) or { return error("bad \\U escape") }
+            self.i += 4
+            out = out + json.utf8(cp)
+        } else if e >= '0' && e <= '7' {
+            v := int(e) - int('0')
+            n := 1
+            while n < 3 && self.i < self.s.len && self.s[self.i] >= '0' && self.s[self.i] <= '7' {
+                v = v * 8 + int(self.s[self.i]) - int('0')
+                self.i += 1
+                n += 1
+            }
+            out = out + str(char(v & 255))
+        } else {
+            out = out + str(e)
+        }
+    }
+    return error("unterminated string")
+}
+
+fn T.value(int depth) -> json.Json! {
+    if depth > 64 {
+        return error("nested too deeply")
+    }
+    try self.space()
+    c := self.peek()
+    if c == '{' {
+        self.i += 1
+        return try self.dict_body('}', depth)
+    }
+    if c == '(' {
+        self.i += 1
+        a := json.new_list()
+        while true {
+            try self.space()
+            if self.peek() == ')' {
+                self.i += 1
+                return a
+            }
+            a.push(try self.value(depth + 1))
+            try self.space()
+            if self.peek() == ',' {
+                self.i += 1
+            } else if self.peek() != ')' {
+                return error("expected , or ) at byte " + str(self.i))
+            }
+        }
+    }
+    if c == '<' {
+        self.i += 1
+        // GNUstep's typed values: <*I5> <*R1.5> <*BY> <*D2026-01-01 ...>
+        if self.peek() == '*' {
+            end := self.s.sub(self.i, self.s.len).find(">")
+            if end < 2 {
+                return error("bad <* > value")
+            }
+            body := self.s.sub(self.i + 2, self.i + end)
+            kind := self.s[self.i + 1]
+            self.i += end + 1
+            if kind == 'I' {
+                n := int(body) or { return error("bad <*I>") }
+                return json.new_number(float(n))
+            }
+            if kind == 'R' {
+                f := float(body) or { return error("bad <*R>") }
+                return json.new_number(f)
+            }
+            if kind == 'B' {
+                return json.new_bool(body == "Y")
+            }
+            return json.new_text(body)
+        }
+        // Data: hex digits and spaces.
+        str hex
+        while self.i < self.s.len && self.s[self.i] != '>' {
+            if !is_space(self.s[self.i]) {
+                hex = hex + str(self.s[self.i])
+            }
+            self.i += 1
+        }
+        if self.i >= self.s.len {
+            return error("unterminated <data>")
+        }
+        self.i += 1
+        return json.new_text(hex)
+    }
+    return json.new_text(try self.string())
+}
+
+// key = value; ... up to `close`, or to the end of the text when `close` is 0
+// (a .strings file is a dictionary without braces).
+fn T.dict_body(char close, int depth) -> json.Json! {
+    d := json.new_object()
+    while true {
+        try self.space()
+        if self.i >= self.s.len {
+            if close == char(0) {
+                return d
+            }
+            return error("unterminated dictionary")
+        }
+        if close != char(0) && self.peek() == close {
+            self.i += 1
+            return d
+        }
+        key := try self.string()
+        try self.space()
+        if self.peek() != '=' {
+            return error("expected = after \"" + key + "\" at byte " + str(self.i))
+        }
+        self.i += 1
+        d.set(key, try self.value(depth + 1))
+        try self.space()
+        if self.peek() == ';' {
+            self.i += 1
+        } else if !(close != char(0) && self.peek() == close) {
+            return error("expected ; after the value of \"" + key + "\"")
+        }
+    }
+}
+
+fn parse_text(str text) -> json.Json! {
+    t := T(s: text)
+    try t.space()
+    if t.peek() == '{' || t.peek() == '(' || t.peek() == '<' || t.peek() == '"' {
+        v := try t.value(0)
+        try t.space()
+        if t.i < t.s.len && t.peek() == '=' {
+            t.i = 0                           // "key" = value; ...: a .strings file
+            return try t.dict_body(char(0), 0)
+        }
+        if t.i < t.s.len {
+            return error("text after the property list at byte " + str(t.i))
+        }
+        return v
+    }
+    return try t.dict_body(char(0), 0)
+}
+
+// --- binary ------------------------------------------------------------------
+
+struct B {
+    []u8 d
+    int offsz
+    int refsz
+    int nobj
+    int table
+}
+
+fn B.uint(int pos, int n) -> int! {
+    if pos < 0 || n < 1 || n > 8 || pos + n > self.d.len {
+        return error("binary plist: read past the end")
+    }
+    v := 0
+    for k in 0..n {
+        v = v * 256 + int(self.d[pos + k])
+    }
+    return v
+}
+
+fn B.offset(int obj) -> int! {
+    if obj < 0 || obj >= self.nobj {
+        return error("binary plist: object \(obj) out of range")
+    }
+    return try self.uint(self.table + obj * self.offsz, self.offsz)
+}
+
+// The length that follows a marker whose low nibble is 15: an int object.
+fn B.length(int off, int lo, mut int start) -> int! {
+    if lo != 15 {
+        start = off + 1
+        return lo
+    }
+    m := try self.uint(off + 1, 1)
+    if m >> 4 != 1 {
+        return error("binary plist: bad length")
+    }
+    n := 1 << (m & 15)
+    start = off + 2 + n
+    return try self.uint(off + 2, n)
+}
+
+fn B.obj(int idx, int depth) -> json.Json! {
+    if depth > 64 {
+        return error("binary plist: nested too deeply")
+    }
+    off := try self.offset(idx)
+    marker := try self.uint(off, 1)
+    hi := marker >> 4
+    lo := marker & 15
+    if hi == 0 {
+        if lo == 8 || lo == 9 {
+            return json.new_bool(lo == 9)
+        }
+        return json.new_null()
+    }
+    if hi == 1 {
+        n := 1 << lo
+        v := try self.uint(off + 1, n)
+        return json.new_number(float(v))
+    }
+    if hi == 2 || hi == 3 {
+        n := 1 << (if hi == 3 { 3 } else { lo })
+        bits := try self.uint(off + 1, n)
+        if n == 4 {
+            return json.new_number(float(f32_from_bits(u32(bits))))
+        }
+        return json.new_number(f64_from_bits(u64(bits)))
+    }
+    if hi == 8 {
+        v := try self.uint(off + 1, lo + 1)
+        return json.new_number(float(v))
+    }
+    int start
+    n := try self.length(off, lo, mut start)
+    if n < 0 || start < 0 {
+        return error("binary plist: bad length")
+    }
+    if hi == 4 {
+        if start + n > self.d.len {
+            return error("binary plist: data past the end")
+        }
+        str hex
+        for k in 0..n {
+            b := int(self.d[start + k])
+            hex = hex + "0123456789abcdef".sub(b >> 4, (b >> 4) + 1) + "0123456789abcdef".sub(b & 15, (b & 15) + 1)
+        }
+        return json.new_text(hex)
+    }
+    if hi == 5 {
+        if start + n > self.d.len {
+            return error("binary plist: string past the end")
+        }
+        return json.new_text(str(self.d.slice(start, start + n)))
+    }
+    if hi == 6 {
+        if start + 2 * n > self.d.len {
+            return error("binary plist: string past the end")
+        }
+        str out
+        k := 0
+        while k < n {
+            u := int(self.d[start + 2 * k]) * 256 + int(self.d[start + 2 * k + 1])
+            k += 1
+            if u >= 0xD800 && u < 0xDC00 && k < n {
+                lo2 := int(self.d[start + 2 * k]) * 256 + int(self.d[start + 2 * k + 1])
+                if lo2 >= 0xDC00 && lo2 < 0xE000 {
+                    u = 0x10000 + ((u - 0xD800) << 10) + (lo2 - 0xDC00)
+                    k += 1
+                }
+            }
+            out = out + json.utf8(u)
+        }
+        return json.new_text(out)
+    }
+    if hi == 10 {
+        a := json.new_list()
+        for k in 0..n {
+            r := try self.uint(start + k * self.refsz, self.refsz)
+            a.push(try self.obj(r, depth + 1))
+        }
+        return a
+    }
+    if hi == 13 {
+        d := json.new_object()
+        for k in 0..n {
+            kr := try self.uint(start + k * self.refsz, self.refsz)
+            vr := try self.uint(start + (n + k) * self.refsz, self.refsz)
+            key := try self.obj(kr, depth + 1)
+            if key.kind != json.Kind.Text {
+                return error("binary plist: a dictionary key that is not a string")
+            }
+            d.set(key.text, try self.obj(vr, depth + 1))
+        }
+        return d
+    }
+    return error("binary plist: unknown object type \(hi)")
+}
+
+fn parse_binary([]u8 data) -> json.Json! {
+    if data.len < 40 {
+        return error("binary plist: too short")
+    }
+    b := B(d: data)
+    t := data.len - 32
+    b.offsz = try b.uint(t + 6, 1)
+    b.refsz = try b.uint(t + 7, 1)
+    b.nobj = try b.uint(t + 8, 8)
+    top := try b.uint(t + 16, 8)
+    b.table = try b.uint(t + 24, 8)
+    if b.offsz < 1 || b.offsz > 8 || b.refsz < 1 || b.refsz > 8 || b.nobj < 1 {
+        return error("binary plist: bad trailer")
+    }
+    return try b.obj(top, 0)
+}
+
+// --- tests -------------------------------------------------------------------
+
+fn must([]u8 b) -> json.Json {
+    p := parse(b) or {
+        assert(false, err)
+        return json.new_null()
+    }
+    return p
+}
+
+fn fails([]u8 b) -> bool {
+    p := parse(b) or {
+        return true
+    }
+    return p.is_null()
+}
+
+test "XML, as macOS writes it" {
+    x := """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.schos.Terminal</string>
+            <!-- a comment -->
+            <key>CFBundleName</key>
+            <string>Tom &amp; Jerry &#x263A;</string>
+            <key>Count</key>
+            <integer>42</integer>
+            <key>Ratio</key>
+            <real>1.5</real>
+            <key>Shown</key>
+            <true/>
+            <key>Empty</key>
+            <string/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+                <dict>
+                    <key>CFBundleTypeExtensions</key>
+                    <array><string>txt</string><string>md</string></array>
+                </dict>
+            </array>
+        </dict>
+        </plist>
+        """
+    p := must(x.bytes())
+    assert(p.get("CFBundleIdentifier").str_or("") == "org.schos.Terminal")
+    assert(p.get("CFBundleName").str_or("") == "Tom & Jerry " + json.utf8(0x263a))
+    assert(p.get("Count").int_or(0) == 42)
+    assert(p.get("Ratio").float_or(0.0) == 1.5)
+    assert(p.get("Shown").bool_or(false))
+    assert(p.get("Empty").str_or("x") == "")
+    assert(p.get("CFBundleDocumentTypes").at(0).get("CFBundleTypeExtensions").at(1).str_or("") == "md")
+}
+
+test "OpenStep text, as GNUstep writes it" {
+    t := """
+        {
+            NSExecutable = WPrefs;   // a comment
+            ApplicationName = "Window Maker Preferences";
+            /* another */
+            NSTypes = (
+                { NSUnixExtensions = ( wmstyle, "wmtheme" ); NSRole = Editor; }
+            );
+            NSIcon = <*I5>;
+            Data = <0fbd 7772>;
+            Escaped = "a\\tb\\"c\\U263a";
+        }
+        """
+    p := must(t.bytes())
+    assert(p.get("NSExecutable").str_or("") == "WPrefs")
+    assert(p.get("ApplicationName").str_or("") == "Window Maker Preferences")
+    assert(p.get("NSTypes").at(0).get("NSUnixExtensions").at(1).str_or("") == "wmtheme")
+    assert(p.get("NSIcon").int_or(0) == 5)
+    assert(p.get("Data").str_or("") == "0fbd7772")
+    assert(p.get("Escaped").str_or("") == "a\tb\"c" + json.utf8(0x263a))
+}
+
+test "a .strings file: a dictionary without braces" {
+    p := must("\"Open\" = \"Otwórz\";\nQuit = \"Zakończ\";\n".bytes())
+    assert(p.get("Open").str_or("") == "Otwórz")
+    assert(p.get("Quit").str_or("") == "Zakończ")
+}
+
+test "binary, as a Mac ships it" {
+    // plistlib.dumps({"CFBundleExecutable": "Calc", "N": 7, "B": True,
+    //                 "L": ["a", "żółw"]}, fmt=FMT_BINARY)
+    hex := "62706c6973743030d401020304050607085f1012434642756e646c6545786563" +
+        "757461626c65514e5142514c5443616c63100709a2090a516164017c00f30142" +
+        "0077081126282a2c31333437390000000000000101000000000000000b000000" +
+        "00000000000000000000000042"
+    []u8 b
+    i := 0
+    while i + 1 < hex.len {
+        b.push(u8(hex_digit(hex[i]) * 16 + hex_digit(hex[i + 1])))
+        i += 2
+    }
+    p := must(b)
+    assert(p.get("CFBundleExecutable").str_or("") == "Calc", json.stringify(p))
+    assert(p.get("N").int_or(0) == 7)
+    assert(p.get("B").bool_or(false))
+    assert(p.get("L").at(1).str_or("") == "żółw", p.get("L").at(1).str_or("?"))
+}
+
+test "malformed input is an error, not a crash" {
+    bad := ["<plist><dict><key>a</key>", "{ a = ; }", "{ a = b", "bplist00", "<plist><dict><string>x</string></dict></plist>", "(1, 2"]
+    for s in bad {
+        assert(fails(s.bytes()), "accepted: " + s)
+    }
+    []u8 junk
+    for k in 0..64 {
+        junk.push(u8(k * 37))
+    }
+    junk[0] = u8('b')
+    for k, c in "bplist00" {
+        junk[k] = u8(c)
+    }
+    assert(fails(junk), "accepted junk binary")
+}

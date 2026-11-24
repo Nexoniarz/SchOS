@@ -26,9 +26,12 @@
 #include "core/dma.h"
 #include "dev/usb.h"
 #include "fs/blkdev.h"
+#include "uapi/errno.h"
 
 #define CBW_SIGNATURE  0x43425355       // "USBC"
 #define CSW_SIGNATURE  0x53425355       // "USBS"
+#define BOT_RESET      0xff
+#define BOT_SCSI_ERROR -2
 
 struct cbw {
   uint32 signature;
@@ -67,6 +70,7 @@ struct ums {
   struct usb_dev *dev;
   int      present;
   int      gone;                        // unplugged; fail everything
+  int      transport_failed;
   uint32   nsectors;
   uint32   sector_size;
   uint32   tag;
@@ -106,6 +110,40 @@ rd_be32(const uint8 *p)
          ((uint32)p[2] << 8) | p[3];
 }
 
+static int
+clear_halt(struct usb_dev *dev, int addr)
+{
+  struct usb_setup req = {
+    .bmRequestType = USB_TYPE_STANDARD | USB_RECIP_ENDPOINT,
+    .bRequest = USB_REQ_CLEAR_FEATURE,
+    .wValue = USB_FEAT_ENDPOINT_HALT,
+    .wIndex = addr,
+  };
+
+  if(dev->ops->control(dev, &req, 0, 0) < 0)
+    return -1;
+  return dev->ops->reset_ep(dev, addr);
+}
+
+static int
+bot_reset(struct usb_dev *dev)
+{
+  struct usb_setup req = {
+    .bmRequestType = USB_TYPE_CLASS | USB_RECIP_INTERFACE,
+    .bRequest = BOT_RESET,
+    .wIndex = dev->iface.bInterfaceNumber,
+  };
+  int reset = dev->ops->control(dev, &req, 0, 0);
+  int in = clear_halt(dev, dev->bulk_in.bEndpointAddress);
+  int out = clear_halt(dev, dev->bulk_out.bEndpointAddress);
+
+  if(reset < 0 || in < 0 || out < 0){
+    cprintf("usb-storage: bulk reset recovery failed\n");
+    return -1;
+  }
+  return 0;
+}
+
 // One complete command-data-status exchange.
 //
 // `buf`, when there is data, must be DMA memory -- it is handed to the
@@ -117,9 +155,14 @@ bot_command(struct ums *u, const uint8 *cdb, int cdb_len, void *buf, int len,
   struct usb_dev *dev = u->dev;
   struct cbw *cbw = u->cbw;
   struct csw *csw = u->csw;
-  uint32 tag = ++u->tag;
-  int i, data_ok = 1;
+  uint32 tag;
+  int in_addr = dev->bulk_in.bEndpointAddress;
+  int out_addr = dev->bulk_out.bEndpointAddress;
+  int i, data = 0;
 
+  if(u->gone || u->transport_failed)
+    return -1;
+  tag = ++u->tag;
   memset(cbw, 0, sizeof(*cbw));
   cbw->signature = CBW_SIGNATURE;
   cbw->tag       = tag;
@@ -130,53 +173,52 @@ bot_command(struct ums *u, const uint8 *cdb, int cdb_len, void *buf, int len,
   for(i = 0; i < cdb_len && i < 16; i++)
     cbw->cb[i] = cdb[i];
 
-  if(dev->ops->bulk(dev, dev->bulk_out.bEndpointAddress, cbw,
-                    sizeof(*cbw)) != (int)sizeof(*cbw)){
+  if(dev->ops->bulk(dev, out_addr, cbw, sizeof(*cbw)) != (int)sizeof(*cbw)){
     cprintf("usb-storage: the device would not take the command\n");
-    return -1;
+    goto transport_error;
   }
 
   if(len > 0){
-    int addr = in ? dev->bulk_in.bEndpointAddress
-                  : dev->bulk_out.bEndpointAddress;
-    if(dev->ops->bulk(dev, addr, buf, len) < 0)
-      data_ok = 0;
+    int addr = in ? in_addr : out_addr;
+    data = dev->ops->bulk(dev, addr, buf, len);
+    // A stalled data phase may still be followed by a valid SCSI error.
+    if(data == -EPIPE && clear_halt(dev, addr) == 0)
+      data = 0;
+    if(data < 0)
+      goto transport_error;
   }
 
-  // The status wrapper is not optional and not advisory: a device that has
-  // sent its data is still waiting to be asked how it went.
-  //
-  // It is read even when the data phase failed, which is the whole point --
-  // returning early there would leave the device still holding a status it
-  // has not been asked for, so the *next* command's data phase would receive
-  // this command's status instead. One failed read would turn into every
-  // subsequent read failing, which is a far worse fault than the one that
-  // started it, and one that looks nothing like its cause.
+  // BOT permits one retry of the status wrapper after clearing a stall.
   memset(csw, 0, sizeof(*csw));
-  if(dev->ops->bulk(dev, dev->bulk_in.bEndpointAddress, csw,
-                    sizeof(*csw)) != (int)sizeof(*csw)){
+  int status_len = dev->ops->bulk(dev, in_addr, csw, sizeof(*csw));
+  if(status_len == -EPIPE && clear_halt(dev, in_addr) == 0)
+    status_len = dev->ops->bulk(dev, in_addr, csw, sizeof(*csw));
+  if(status_len != (int)sizeof(*csw)){
     cprintf("usb-storage: no status returned for command 0x%x\n", cdb[0]);
-    return -1;
+    goto transport_error;
   }
 
   if(csw->signature != CSW_SIGNATURE || csw->tag != tag){
     cprintf("usb-storage: status wrapper does not match the command\n");
-    return -1;
+    goto transport_error;
+  }
+  if(csw->status == 1){
+    kinfo("usb-storage: SCSI command 0x%x failed\n", cdb[0]);
+    return BOT_SCSI_ERROR;
   }
   if(csw->status != 0){
-    cprintf("usb-storage: command 0x%x failed (status %d)\n",
+    cprintf("usb-storage: command 0x%x has invalid phase or status %d\n",
             cdb[0], csw->status);
-    return -1;
+    goto transport_error;
   }
-  if(!data_ok)
-    return -1;
-
-  // Residue is what was *not* transferred, and a device is allowed to report
-  // more than was asked for only if it is broken -- clamp rather than return
-  // a negative length that a caller would read as an error code.
-  if(csw->residue > (uint32)len)
+  if(csw->residue > (uint32)len || len - (int)csw->residue > data)
     return -1;
   return len - (int)csw->residue;
+
+transport_error:
+  if(!u->gone && bot_reset(dev) < 0)
+    u->transport_failed = 1;
+  return -1;
 }
 
 static int
@@ -186,7 +228,7 @@ scsi_inquiry(struct ums *u, char *vendor, char *product)
   uint8 *r = u->xfer;
   int i;
 
-  if(bot_command(u, cdb, sizeof(cdb), r, 36, 1) < 0)
+  if(bot_command(u, cdb, sizeof(cdb), r, 36, 1) != 36)
     return -1;
 
   // Bytes 8-15 are the vendor, 16-31 the product, space padded and not
@@ -206,7 +248,7 @@ scsi_read_capacity(struct ums *u)
   uint8 cdb[10] = { SCSI_READ_CAPACITY10, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
   uint8 *r = u->xfer;
 
-  if(bot_command(u, cdb, sizeof(cdb), r, 8, 1) < 0)
+  if(bot_command(u, cdb, sizeof(cdb), r, 8, 1) != 8)
     return -1;
 
   // The first word is the address of the *last* sector, not the count.
@@ -425,6 +467,7 @@ storage_probe(struct usb_dev *dev)
   initsleeplock(&u->lock, "usbms");
   u->dev = dev;
   u->gone = 0;
+  u->transport_failed = 0;
   u->blkdev = -1;
   // The name is the slot's, not a count: pull usb0 out and put it back and
   // it comes back as usb0.
@@ -456,17 +499,28 @@ storage_probe(struct usb_dev *dev)
      dev->ops->open_ep(dev, &dev->bulk_in) < 0)
     goto fail;
 
-  // Deliberately no GET MAX LUN. It is answered with a STALL by
-  // single-LUN devices, and recovering from a STALL on endpoint 0 needs a
-  // Reset Endpoint command this driver does not implement yet. LUN 0 is the
-  // only one used below, so asking would gain nothing and could wedge us.
+  // Only LUN 0 is used, so no GET MAX LUN is needed.
 
   // A device that has just been configured is usually "not ready" for the
   // first command or two while it spins up or reads its own media.
   for(i = 0; i < 5; i++){
     uint8 cdb[6] = { SCSI_TEST_UNIT_READY, 0, 0, 0, 0, 0 };
-    if(bot_command(u, cdb, sizeof(cdb), 0, 0, 0) >= 0)
+    int status = bot_command(u, cdb, sizeof(cdb), 0, 0, 0);
+    if(u->transport_failed)
+      goto fail;
+    if(status >= 0)
       break;
+    if(status == BOT_SCSI_ERROR){
+      uint8 sense[6] = { SCSI_REQUEST_SENSE, 0, 0, 0, 18, 0 };
+      uint8 *r = u->xfer;
+      int n = bot_command(u, sense, sizeof(sense), r, 18, 1);
+
+      if(n >= 14 && (r[0] & 0x7e) == 0x70 &&
+         (r[2] & 0xf) == 2 && r[12] == 0x3a){
+        kinfo("usb-storage: no medium present\n");
+        goto fail;
+      }
+    }
     microdelay(100000);
   }
 

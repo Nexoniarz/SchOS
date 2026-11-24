@@ -62,7 +62,7 @@ ours.
 2. Declare it in `kernel/drivers/registry.c` and add it to the array.
 3. Add the object to `KERN_DRIVERS` in the `Makefile`.
 3½. If nothing else in the kernel calls it, make it optional: a `DRV_<NAME>` line in
-   `config/drivers.conf`, the name in `DRV_LIST` in the Makefile, the object behind
+   `config/drivers.conf`, the name in `DRV_LIST` in `config/kernel.mk`, the object behind
    `$(filter y,$(DRV_<NAME>))`, and an `#ifdef CONFIG_DRV_<NAME>` around its line in `registry.c`.
    A driver other code calls (`vga_fb`, the USB stack) cannot be optional.
 4. Fill in the **class vtable** for what it is, and point `.ops` at it. That is

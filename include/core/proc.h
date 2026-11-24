@@ -15,7 +15,14 @@
 // The table is inline in struct proc, so this is NPROC * NVMA * sizeof(struct
 // vma) of kernel memory, always resident. At 256 that is about 1 MB total,
 // which is worth it to stop a shell dying on a machine that has 1000 MB spare.
-#define NVMA 256
+// Mapping records per process: NVMA_INLINE in struct mm itself, and as many
+// as NVMA_PAGES more pages of them, allocated when a process needs them. A
+// library costs three or four (its span, its data segment, its .bss), so a
+// program like a web browser, with 176 libraries, needs several hundred:
+// 256 was the whole table, and Epiphany could not load its own libraries.
+#define NVMA_INLINE 256
+#define NVMA_PAGES  32
+#define NVMA        (NVMA_INLINE + NVMA_PAGES * VMA_PER_PG)
 
 // Protected ranges per address space: one per thread stack's guard page, a few
 // per shared library (code, read-only data, RELRO), and a JIT's reservation
@@ -29,9 +36,22 @@
 
 struct prot_range { uint64 addr, len; int prot; };
 
+struct inode;
+
 struct vma {
   uint64 addr;
   uint64 length;
+  // A private mapping of a file whose pages are read when first touched,
+  // not when it is mapped: vm_fault() reads page (va - addr) from `ip` at
+  // `foff` plus that. 0 for anonymous memory. Mapping Mesa used to read all
+  // 235 MB of it, twice -- musl maps a library whole and then each segment
+  // over it -- so Xorg took 30 seconds to load GLX and xinit gave up on it.
+  struct inode *ip;
+  uint64 foff;
+  // A file mapping made MAP_SHARED: its pages are the file's own, through the
+  // page cache, and a store reaches the file (kernel/fs/pagecache.c). 0 for a
+  // private one, whose writable pages are copies.
+  int shared;
   int used;
   // The pages under this mapping are not ours to free on unmap: either they
   // are device memory (the framebuffer) or they belong to something with a
@@ -46,6 +66,8 @@ struct vma {
   // write into every other process's copy. Linux's answer is EACCES.
   int never_write;
 };
+#define VMA_PER_PG ((int)(4096 / sizeof(struct vma)))
+
 
 // --- What threads share ---------------------------------------------------
 //
@@ -63,7 +85,10 @@ struct mm {
   uint64 sz;                   // top of the heap; p->sz mirrors it
   uint64 mmap_next;            // next free mmap VA (bump allocator, see sys_mmap)
   pml4e_t *pgdir;
-  struct vma vma[NVMA];        // VMA tracking for mmap
+  int has_ioports;             // PCI port grants shared by a driver's threads
+  struct vma vma_inline[NVMA_INLINE];  // the first records; see VMA() below
+  struct vma *vmapg[NVMA_PAGES];       // the rest, a page of them at a time
+  int vma_end;                         // one past the highest record that can be used
   struct mapname *names;       // which file each span came from; mapname.c
   // What mprotect() and mmap's prot have made of the address space, for the
   // ranges that are not read-write: PROT_NONE or read-only. Read-write is the
@@ -72,6 +97,25 @@ struct mm {
   struct prot_range *protpg[NPROTPG];
   int nprot;
 };
+
+// Record i of m, read or written in place: VMA(m, i).used, &VMA(m, i). A
+// record in a page not allocated yet reads as an unused one; writing a new
+// record goes through vma_slot(), which allocates its page (kernel/sys/sys_mem.c).
+extern struct vma vma_none;
+static inline struct vma *
+vma_at(struct mm *m, int i)
+{
+  if (i < NVMA_INLINE)
+    return &m->vma_inline[i];
+  i -= NVMA_INLINE;
+  struct vma *pg = m->vmapg[i / VMA_PER_PG];
+  return pg ? &pg[i % VMA_PER_PG] : &vma_none;
+}
+#define VMA(m, i) (*vma_at((m), (i)))
+// One past the last record that exists: the inline ones and the pages taken.
+static inline int vma_end(struct mm *m) { return m->vma_end; }
+struct vma *vma_slot(struct mm *m, int i);    // record i, its page allocated; 0 if none
+void vma_pages_free(struct mm *m);
 
 // The descriptor table, and FD_CLOEXEC beside it.
 struct files {
@@ -95,6 +139,7 @@ struct cpu {
   uchar apicid;               // Local APIC ID
   struct context *scheduler;  // swtch() here to enter scheduler
   volatile uint64 started;      // Has the CPU started?
+  volatile int parked;          // stopped for hibernation (cpu_park)
   int ncli;                   // Depth of pushcli nesting.
   int intena;                 // Were interrupts enabled before pushcli?
   void *local;                // CPU-local storage (GS base)
@@ -320,6 +365,11 @@ struct proc {
   struct sighand *sighand;     // dispositions, shared by threads
   struct trapframe saved_sigtf;
   int in_signal;
+  // Where the running handler's ucontext_t is (SA_SIGINFO), 0 otherwise.
+  // rt_sigreturn takes the general registers back from it, so a handler that
+  // changes uc_mcontext -- to step past a faulting instruction, as LDLS does
+  // for a Linux module's WARN -- is obeyed, as on Linux.
+  uint64 sigframe_uc;
 
   // rt_sigsuspend() support: the pre-suspend mask to restore once the
   // handler that woke us finishes (sigsuspend swaps the mask atomically
@@ -395,6 +445,13 @@ struct proc {
   uint64 slice_used;        // how much of it has been spent, in nanoseconds
   uint64 nivcsw, nvcsw;     // preempted / voluntary context switches
 
+  // Runs only on processor pin_cpu1 - 1 when non-zero: how hibernation gets
+  // onto the boot processor, which is the one a resume comes back on.
+  int    pin_cpu1;
+  // The hibernation pass this process last ran in (kernel/core/hibernate.c):
+  // its memory may have changed since that pass began.
+  uint   hib_ran;
+
   // The process's x87/SSE registers while it is off the CPU, as fxsave
   // writes them; and a copy taken when a signal handler starts, put back by
   // rt_sigreturn. See "The FPU" above scheduler() in kernel/proc/proc.c.
@@ -424,6 +481,11 @@ struct proc {
   // returns -- and equal to pid for every ordinary process.
   int tgid;
   uint64 clear_child_tid;      // CLONE_CHILD_CLEARTID: zeroed and woken at exit
+  // Read-only pages the kernel has written into on this thread's behalf during
+  // the current syscall, made writable for it and read-only again on the way
+  // out (kernel_write_fixup in kernel/sys/sys_mem.c).
+  uint64 wp_va[16];
+  int nwp;
   void *futex_key;             // the futex word this thread waits on, or 0
   int futex_woken;
   int autoreap;                // a thread: reapd frees it, nobody waits for it
@@ -439,6 +501,14 @@ struct proc {
 // masked, MXCSR 0x1F80 -- the state FNINIT and a reset leave, and what the
 // System V ABI promises a new program. In proc.c.
 extern const uint8 fpu_default[512];
+
+// Hibernation's hooks into the scheduler (kernel/proc/proc.c).
+extern int boot_cpu;                 // the processor kmain ran on
+extern volatile int cpus_park;
+extern volatile uint hib_epoch;
+void cpu_park(void);
+void proc_pin(int cpu);
+void proc_foreach_user(void (*fn)(void *ctx, pml4e_t *pgdir, int ran), void *ctx, uint epoch);
 
 // wait(2) status encoding, as understood by musl's WIFEXITED/WEXITSTATUS/
 // WIFSIGNALED/WTERMSIG macros:

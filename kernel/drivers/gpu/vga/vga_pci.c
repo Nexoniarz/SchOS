@@ -63,25 +63,17 @@ vga_pci_probe(struct pci_dev *d)
   struct pci_bar *bar = framebuffer_bar(d);
   uint64 vbe = vga_fb_phys();
 
-  // Memory decoding has to be on for the aperture to respond at all. The BIOS
-  // will have done this already to put up a boot splash, but a device we only
-  // reached through enumeration cannot be assumed to have been touched.
-  pci_enable(d, PCI_CMD_MEMORY);
-
   if (bar == 0) {
     kinfo("vga: display controller at %x:%x.%x has no framebuffer aperture\n",
             d->bus, d->slot, d->func);
     return 0;                           // still ours; nothing more to do
   }
 
-  if (vbe != 0 && (vbe < bar->base || vbe >= bar->base + bar->size)) {
-    // Trust VBE: it describes the mode that is actually programmed and being
-    // displayed, which is the thing vga.c is writing into. The BAR is the
-    // card's whole aperture and the mode may sit at an offset within it. Say
-    // so rather than silently preferring one.
-    kinfo("vga: framebuffer disagreement -- VBE says %x, BAR says %x\n",
-            (uint32)vbe, (uint32)bar->base);
-  }
+  // On a hybrid system the firmware framebuffer can belong to another GPU.
+  // Preserve the PCI command register of controllers whose memory we do not
+  // use, including systems where firmware supplies no linear framebuffer.
+  if (vbe >= bar->base && vbe - bar->base < bar->size)
+    pci_enable(d, PCI_CMD_MEMORY);
 
   kinfo("vga: display controller %x:%x, aperture %x (%d MB)\n",
           d->vendor, d->device, (uint32)bar->base,
@@ -92,6 +84,16 @@ vga_pci_probe(struct pci_dev *d)
 // Matched by class, not by model: every VGA-compatible controller answers
 // class 0x03, and this driver cares about none of the differences between
 // them.
+// Back from hibernation: the framebuffer is the firmware's, and the loader set
+// the mode the image was taken in again (boot/uefi/resume.inc). Decoding on is
+// all that is left.
+static int
+vga_pci_resume(struct pci_dev *d)
+{
+    pci_enable(d, PCI_CMD_MEMORY);
+    return 0;
+}
+
 static const struct pci_match vga_pci_match[] = {
     { PCI_ANY, PCI_ANY, PCI_CLASS_DISPLAY, 0xFF },
     { 0, 0, 0, 0 },
@@ -107,4 +109,5 @@ const struct pci_driver vga_pci_driver = {
     .match = vga_pci_match,
     .ops   = &vga_display_ops,
     .probe = vga_pci_probe,
+    .resume = vga_pci_resume,
 };

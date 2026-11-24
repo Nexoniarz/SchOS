@@ -534,6 +534,42 @@ defuse_one(unsigned char *insn)
   return 0;
 }
 
+// 65 REX 8b|2b ModRM(mod=00 reg rm=100) SIB=25 disp32: `op %gs:disp, %reg`
+// with an absolute displacement. Replaced by `xor %reg,%reg` and six nops, for
+// the reason defuse_one() gives.
+int
+ko_defuse_gs_fixed(struct ko *k, unsigned int disp)
+{
+  int n = 0;
+
+  if (!k->laid_out)
+    { ko_fail(k, "defuse before layout", 0); return -1; }
+  for (int i = 0; i < k->nsh; i++) {
+    struct ko_section *s = &k->sec[i];
+    if (!s->alloc || !(s->flags & KO_SHF_EXECINSTR) || !s->where || s->size < 9)
+      continue;
+    unsigned char *b = s->where;
+    for (unsigned long long j = 0; j + 9 <= s->size; j++) {
+      unsigned char *q = b + j;
+      if (q[0] != 0x65 || (q[1] & 0xF8) != 0x48 || (q[2] != 0x8b && q[2] != 0x2b))
+        continue;
+      if ((q[3] & 0xC7) != 0x04 || q[4] != 0x25)
+        continue;
+      if ((q[5] | q[6] << 8 | q[7] << 16 | (unsigned int)q[8] << 24) != disp)
+        continue;
+      unsigned int reg = ((q[1] & 0x4) << 1) | ((q[3] >> 3) & 0x7);
+      q[0] = (unsigned char)(0x48 | ((reg >= 8) ? 0x05 : 0x00));
+      q[1] = 0x31;
+      q[2] = (unsigned char)(0xC0 | ((reg & 7) << 3) | (reg & 7));
+      for (int z = 3; z < 9; z++)
+        q[z] = 0x90;
+      n++;
+      j += 8;
+    }
+  }
+  return n;
+}
+
 int
 ko_defuse_gs(struct ko *k, const char *sym)
 {
@@ -649,19 +685,31 @@ percpu_symbol(struct ko *k, unsigned int si)
 // after it, and assuming otherwise moved the wrong four bytes. So the opcode
 // has to be read far enough to know how big the immediate is.
 //
-// Returns the total length, or 0 for a shape we have not established the
-// meaning of. Refusing is the useful answer there: rule 5 says the driver tells
-// us what to implement next, and a silently mis-decoded instruction tells us
-// nothing at all.
+// Returns the total length, zero for a nonmatching prefix or operand, and
+// -1 for a matching GS reference with an unsupported opcode.
 static int
-gs_form(const unsigned char *p, int want_pre)
+gs_form(const unsigned char *p, int want_pre, int *gs)
 {
-  int j = 1, op, modrm, imm = 0, pre;
+  int j = 0, op, modrm, imm = 0, pre, operand16 = 0;
 
-  if (p[0] != 0x65)
+  if (p[j] == 0x66) {
+    operand16 = 1;
+    j++;
+  }
+  if (p[j] != 0x65)
     return 0;
-  if ((p[1] & 0xF0) == 0x40)            /* REX */
-    j = 2;
+  *gs = j++;
+  if (!operand16 && p[j] == 0x66) {
+    operand16 = 1;
+    j++;
+  }
+  if ((p[j] & 0xF0) == 0x40) {          /* REX */
+    if (p[j] & 8)
+      operand16 = 0;
+    j++;
+  }
+  if (j + 2 > want_pre || (p[j] == 0x0f && j + 3 > want_pre))
+    return 0;
   if (p[j] == 0x0f) {                   /* two-byte opcode */
     op = 0x0f00 | p[j + 1];
     modrm = p[j + 2];
@@ -692,12 +740,12 @@ gs_form(const unsigned char *p, int want_pre)
   case 0x80: case 0x83: case 0xc0: case 0xc1: case 0xc6:
     imm = 1; break;
   case 0x81: case 0xc7:
-    imm = 4; break;
+    imm = operand16 ? 2 : 4; break;
   /* group 3: only /0 (test) carries an immediate */
   case 0xf6:
     imm = ((modrm >> 3) & 7) == 0 ? 1 : 0; break;
   case 0xf7:
-    imm = ((modrm >> 3) & 7) == 0 ? 4 : 0; break;
+    imm = ((modrm >> 3) & 7) == 0 ? (operand16 ? 2 : 4) : 0; break;
   /* movzx, movsx, setcc, bit tests, cmpxchg, xadd */
   case 0x0fb6: case 0x0fb7: case 0x0fbe: case 0x0fbf:
   case 0x0fa3: case 0x0fab: case 0x0fb3: case 0x0fbb:
@@ -710,7 +758,7 @@ gs_form(const unsigned char *p, int want_pre)
       { imm = 0; break; }
     if (op >= 0x0f40 && op <= 0x0f4f)   /* cmovcc -- r8169 reads numa_node so */
       { imm = 0; break; }
-    return 0;
+    return -1;
   }
   return pre + 4 + imm;
 }
@@ -718,8 +766,8 @@ gs_form(const unsigned char *p, int want_pre)
 // A null `insn` measures without writing, which is how the first pass asks
 // whether every site is one this can do before the second pass does any of it.
 static int
-percpu_one(unsigned char *insn, int pre, int len, unsigned long long at,
-           unsigned long long tgt)
+percpu_one(unsigned char *insn, int gs, int pre, int len,
+           unsigned long long at, unsigned long long tgt)
 {
   long long rel;
   int i;
@@ -730,7 +778,7 @@ percpu_one(unsigned char *insn, int pre, int len, unsigned long long at,
   if (!insn)
     return 0;
 
-  for (i = 0; i < len - 1; i++)
+  for (i = gs; i < len - 1; i++)
     insn[i] = insn[i + 1];
   insn[len - 1] = 0x90;
 
@@ -765,7 +813,7 @@ ko_fixup_percpu(struct ko *k,
       if (sh->sh_info >= (unsigned int)k->nsh)
         continue;
       tgt = &k->sec[sh->sh_info];
-      if (!tgt->alloc || tgt->size == 0 || !(tgt->flags & KO_SHF_EXECINSTR))
+      if (!tgt->alloc || !tgt->data || !(tgt->flags & KO_SHF_EXECINSTR))
         continue;
 
       cnt = sh->sh_size / sizeof(struct ko_rela);
@@ -776,9 +824,9 @@ ko_fixup_percpu(struct ko *k,
         unsigned char *insn = 0;
         unsigned long long addr, t;
         const char *nm;
-        int pre, len = 0, r;
+        int pre, limit, gs = 0, len = 0, r;
 
-        if ((int)si >= k->nsym || rl->r_offset < 5 ||
+        if ((int)si >= k->nsym || rl->r_offset < 3 ||
             rl->r_offset + 4 > tgt->size)
           continue;
 
@@ -789,31 +837,23 @@ ko_fixup_percpu(struct ko *k,
         if (KO_R_TYPE(rl->r_info) != KO_R_X86_64_PC32)
           continue;
 
-        // The prefix sits three to five bytes before the displacement,
-        // depending on REX and on whether the opcode is two bytes. A REX byte
-        // is never 0x65 and neither is 0x0f, so the longest match that decodes
-        // is the right one.
-        for (pre = 5; pre >= 3; pre--) {
-          unsigned char *c = tgt->where + rl->r_offset - pre;
-          len = gs_form(c, pre);
-          if (len) { insn = c; break; }
+        // Read the object bytes. The relocation before this one may have
+        // written a literal 0x65 which was never an opcode prefix.
+        // Try the full prefix sequence first, so a 0x66 before %gs is kept.
+        limit = rl->r_offset < 6 ? (int)rl->r_offset : 6;
+        for (pre = limit; pre >= 3; pre--) {
+          const unsigned char *c = tgt->data + rl->r_offset - pre;
+          len = gs_form(c, pre, &gs);
+          if (len) {
+            insn = tgt->where + rl->r_offset - pre;
+            break;
+          }
         }
 
-        if (!insn) {
-          // Nothing decoded. Most of the time that is because this is an
-          // ordinary rip-relative reference ko_relocate already resolved and
-          // there is no %gs anywhere near it.
-          const unsigned char *q = tgt->where + rl->r_offset;
-          if (q[-3] != 0x65 && q[-4] != 0x65 && q[-5] != 0x65)
-            continue;
-          // A stray 0x65 in the tail of the previous instruction looks exactly
-          // like a prefix from here, so the byte alone is not evidence. Only a
-          // symbol that could actually *be* per-CPU is: an import, or
-          // something the module defines in .data..percpu.
-          if (!percpu_symbol(k, si))
-            continue;
-          // Then it is one, in a shape we have not established the meaning of.
-          // Naming it is the point: it is the next thing to implement.
+        // A previously defused stack-guard instruction has no GS prefix.
+        if (!insn || insn[gs] != 0x65 || !percpu_symbol(k, si))
+          continue;
+        if (len < 0) {
           ko_fail(k, "unrecognised %gs instruction for ",
                   k->str + k->sym[si].st_name);
           return -1;
@@ -825,11 +865,18 @@ ko_fixup_percpu(struct ko *k,
         nm = k->str + k->sym[si].st_name;
         addr = tgt->addr + (unsigned long long)(insn - tgt->where);
 
-        t = percpu ? percpu(ctx, nm) : 0;
+        const struct ko_sym *sym = &k->sym[si];
+        if (sym->st_shndx == KO_SHN_UNDEF)
+          t = percpu ? percpu(ctx, nm) : 0;
+        else
+          t = k->sec[sym->st_shndx].addr + sym->st_value;
         if (!t)
           { ko_fail(k, "no per-CPU storage for ", nm); return -1; }
 
-        r = percpu_one(pass ? insn : 0, pre, len, addr, t);
+        // ELF PC32 is relative to the relocation field. The CPU uses the
+        // end of the instruction, which may also include an immediate.
+        t += rl->r_addend + len - pre;
+        r = percpu_one(pass ? insn : 0, gs, pre, len, addr, t);
         if (r == -2)
           { ko_fail(k, "per-CPU storage is too far to reach for ", nm);
             return -1; }

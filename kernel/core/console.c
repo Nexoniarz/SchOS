@@ -183,6 +183,9 @@ cprintf(char *fmt, ...)
   int locking = cons.locking;
 
   va_start(ap, fmt);
+  // A warning or an error: the screen shows the log, not the splash.
+  if (!panicked)
+    bootsplash_request_end(1);
   if (locking)
     acquire(&cons.lock);
   vcprintf(fmt, ap);
@@ -236,6 +239,7 @@ kinfo(char *fmt, ...)
 void
 cons_panic_mode(void)
 {
+  bootsplash_panic();
   cons.locking     = 0;
   cons_serial_only = 1;
 }
@@ -250,6 +254,9 @@ cons_panic_mode(void)
 void
 console_takeover(void)
 {
+  // The splash stays until something wants the screen (kernel/dev/bootsplash.c).
+  if (bootsplash_active())
+    return;
   if (!cons_serial_only)
     return;                 // verbose boot: the console never left
   cons_serial_only = 0;
@@ -816,6 +823,10 @@ consolewrite(struct inode *ip, uint64 off, char *buf, int n)
 
   if (ip->minor == 2 || ip->minor == 3 || ip->minor == 4)
     return n;
+
+  // The first program to write to a terminal ends the splash.
+  if (bootsplash_active())
+    bootsplash_end(1);
 
   struct vt *v = vt_for_minor(ip->minor);
 

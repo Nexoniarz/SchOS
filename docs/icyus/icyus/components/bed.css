@@ -1,0 +1,62 @@
+/* ==========================================================================
+   Icyus — Bed
+   --------------------------------------------------------------------------
+     <div class="nv-bed"> … </div>
+
+   A bed is ground that is visibly *not* ordinary background. Where a card says
+   "this content belongs together", a bed says "what sits here is different in
+   kind" — a feature being shown off, a preview, a sandbox, an empty state, a
+   region under explanation.
+
+   Fine changes of plane give the backdrop a little structure under glass.
+   The facets follow the brand by default. Use --nv-bed-tint for a custom
+   accent or .nv-bed--quiet for a plain backdrop.
+   ========================================================================== */
+
+.nv-bed {
+  --_facet-strength: 7%;
+  --_facet-trace: 4%;
+  --_facet-tint: var(--nv-bed-tint, var(--nv-color-accent));
+
+  position: relative;
+  padding: var(--nv-space-6);
+
+  background-color: var(--nv-color-background-subtle);
+  background-image:
+    linear-gradient(145deg, transparent 47%, color-mix(in oklab, var(--_facet-tint) var(--_facet-trace), transparent) 47% 69%, transparent 69%),
+    linear-gradient(28deg, color-mix(in oklab, var(--_facet-tint) var(--_facet-strength), transparent) 28%, transparent 28%);
+  border: var(--nv-border-width) solid var(--nv-color-border-subtle);
+  border-radius: var(--nv-radius-xl);
+  overflow: hidden;
+  isolation: isolate;
+  transition: var(--nv-transition-surface);
+}
+
+.nv-bed--vivid {
+  --_facet-strength: 14%;
+  --_facet-trace: 8%;
+}
+
+/* A single broad plane under translucent content. */
+.nv-bed--single {
+  --_facet-trace: 0%;
+}
+
+.nv-bed--quiet {
+  background-image: none;
+}
+
+.nv-bed--flush {
+  border-radius: 0;
+  border-inline: 0;
+}
+
+.nv-bed__label {
+  display: block;
+  margin-block-end: var(--nv-space-4);
+  font: var(--nv-font-caption);
+  font-weight: var(--nv-font-weight-semibold);
+  letter-spacing: var(--nv-letter-spacing-wider);
+  text-transform: uppercase;
+  color: var(--nv-color-text-tertiary);
+}

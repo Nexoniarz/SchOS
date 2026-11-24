@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// bundle -- what an application bundle is, where they are, which one opens
+// what, and, for a program inside one, its own bundle (the bundle API: macOS's
+// NSBundle.mainBundle). The rules are docs/architecture/bundles.md; this is
+// them as code. `open`, `lsregister` and Files are built on it, and any Finch
+// program can be: `import bundle`.
+//
+//     b := bundle.main_bundle() or { ... }       the bundle this program is in
+//     icon := b.resource("Terminal.png")         a file in its Resources, or ""
+//     b.str_key("CFBundleShortVersionString")    anything in its Info.plist
+//
+//   macOS layout     Foo.app/Contents/Info.plist, Contents/MacOS/<CFBundleExecutable>
+//   GNUstep layout   Foo.app/Resources/Info-gnustep.plist, Foo.app/<NSExecutable>
+//
+// Domains are searched in order -- the user's, this machine's, the system's --
+// then GNUstep's own application folders, so a user can override anything for
+// themselves and the machine can override the system.
+
+import json
+import fs
+import path
+import plist
+import "unistd.h"
+import "stdlib.h"
+
+struct Bundle {
+    str dir                 // the .app folder, absolute
+    json.Json info          // Info.plist, whichever form it was in
+    bool gnustep            // the flat GNUstep layout
+    int domain              // index into domains(): lower wins
+}
+
+// The application folders, most specific first.
+fn domains(str home) -> []str {
+    []str d
+    if home.len > 0 {
+        d.push(path.join(home, "Applications"))
+    }
+    d.push("/Applications")
+    d.push("/System/Applications")
+    if home.len > 0 {
+        d.push(path.join(home, "GNUstep/Applications"))
+    }
+    d.push("/usr/local/lib/GNUstep/Applications")
+    d.push("/usr/lib/GNUstep/Applications")
+    return d
+}
+
+// Is `dir` an application bundle, and which layout. A folder that merely ends
+// in .app is not one: it needs a description, or (GNUstep at its barest) a
+// program of its own name.
+fn load(str dir) -> Bundle! {
+    d := dir
+    while d.len > 1 && d.ends_with("/") {
+        d = d.sub(0, d.len - 1)
+    }
+    if !fs.is_dir(d) {
+        return error(d + " is not a folder")
+    }
+    mac := path.join(d, "Contents/Info.plist")
+    if fs.exists(mac) {
+        info := try plist.read(mac)
+        if info.kind != json.Kind.Object {
+            return error(mac + " is not a dictionary")
+        }
+        return Bundle(dir: d, info: info)
+    }
+    for gp in [path.join(d, "Resources/Info-gnustep.plist"), path.join(d, "Info-gnustep.plist")] {
+        if fs.exists(gp) {
+            info := try plist.read(gp)
+            if info.kind != json.Kind.Object {
+                return error(gp + " is not a dictionary")
+            }
+            return Bundle(dir: d, info: info, gnustep: true)
+        }
+    }
+    bare := path.join(d, path.stem(d))
+    if d.ends_with(".app") && fs.exists(bare) && !fs.is_dir(bare) {
+        return Bundle(dir: d, info: json.new_object(), gnustep: true)
+    }
+    return error(d + " is not an application bundle (no Contents/Info.plist)")
+}
+
+fn Bundle.str_key(str key) -> str {
+    return self.info.get(key).str_or("")
+}
+
+fn Bundle.id() -> str {
+    id := self.str_key("CFBundleIdentifier")
+    if id.len == 0 {
+        id = self.str_key("NSIdentifier")
+    }
+    return id
+}
+
+// What a person calls it.
+fn Bundle.name() -> str {
+    for k in ["CFBundleDisplayName", "CFBundleName", "ApplicationName", "NSExecutable"] {
+        v := self.str_key(k)
+        if v.len > 0 {
+            return v
+        }
+    }
+    return path.stem(self.dir)
+}
+
+// The program inside, whether or not it is there.
+fn Bundle.executable() -> str {
+    if self.gnustep {
+        exe := self.str_key("NSExecutable")
+        if exe.len == 0 {
+            exe = path.stem(self.dir)
+        }
+        return path.join(self.dir, exe)
+    }
+    exe := self.str_key("CFBundleExecutable")
+    if exe.len == 0 {
+        exe = path.stem(self.dir)
+    }
+    return path.join(self.dir, "Contents/MacOS/" + exe)
+}
+
+// A file in the bundle's Resources folder: its path, or "" if it is not there.
+fn Bundle.resource(str name) -> str {
+    p := path.join(self.resources(), name)
+    if fs.exists(p) {
+        return p
+    }
+    return ""
+}
+
+// Its private libraries' folder, which a program in it finds through an rpath
+// of $ORIGIN/../Frameworks.
+fn Bundle.frameworks() -> str {
+    if self.gnustep {
+        return path.join(self.dir, "Frameworks")
+    }
+    return path.join(self.dir, "Contents/Frameworks")
+}
+
+// The bundle the running program is in: up from /proc/self/exe to the first
+// folder that is a bundle. SCHOS_BUNDLE, which open sets, when the program is
+// not inside one (a script run through an interpreter, say).
+fn main_bundle() -> Bundle! {
+    []char buf
+    for i in 0..4096 {
+        buf.push(char(0))
+    }
+    n := readlink("/proc/self/exe", buf.ptr, u64(4095))
+    if n > 0 {
+        d := path.dir(str(buf.ptr).sub(0, int(n)))
+        while d.len > 1 {
+            if d.ends_with(".app") {
+                b := load(d) or {
+                    break
+                }
+                return b
+            }
+            d = path.dir(d)
+        }
+    }
+    env := getenv("SCHOS_BUNDLE")
+    if env.len > 0 {
+        return try load(env)
+    }
+    return error("this program is not inside an application bundle")
+}
+
+fn Bundle.resources() -> str {
+    if self.gnustep {
+        return path.join(self.dir, "Resources")
+    }
+    return path.join(self.dir, "Contents/Resources")
+}
+
+// The icon file, if the bundle names one that is there.
+fn Bundle.icon() -> str {
+    name := self.str_key("CFBundleIconFile")
+    if name.len == 0 {
+        name = self.str_key("NSIcon")
+    }
+    if name.len == 0 {
+        return ""
+    }
+    for cand in [name, name + ".png", name + ".tiff", name + ".icns", name + ".svg"] {
+        p := path.join(self.resources(), cand)
+        if fs.exists(p) {
+            return p
+        }
+    }
+    return ""
+}
+
+// --- where they are ----------------------------------------------------------
+
+// A symbolic link, whatever it points at.
+fn is_link(str p) -> bool {
+    []char buf
+    for i in 0..64 {
+        buf.push(char(0))
+    }
+    return readlink(p, buf.ptr, u64(63)) >= 0
+}
+
+// Every bundle in the domains, in search order: each domain's .app folders,
+// and those one folder down (/Applications/Utilities/...), as macOS has them.
+// Not down through a link: /Applications/System is /System/Applications under
+// a second name, searched as itself in its own place in the order, and
+// following it would list every system application twice -- and in the local
+// domain's place, ahead of what it should lose to.
+fn all(str home) -> []Bundle {
+    []Bundle out
+    for di, d in domains(home) {
+        names := fs.list(d) or { continue }
+        names.sort()
+        for n in names {
+            p := path.join(d, n)
+            if n.ends_with(".app") {
+                b := load(p) or { continue }
+                b.domain = di
+                out.push(b)
+            } else if fs.is_dir(p) && !n.starts_with(".") && !is_link(p) {
+                inner := fs.list(p) or { continue }
+                inner.sort()
+                for m in inner {
+                    if m.ends_with(".app") {
+                        b := load(path.join(p, m)) or { continue }
+                        b.domain = di
+                        out.push(b)
+                    }
+                }
+            }
+        }
+    }
+    return out
+}
+
+// By what a person would type: the bundle's name or its folder's, any case,
+// with or without ".app". The first in search order.
+fn find_name([]Bundle bs, str name) -> int {
+    want := name.lower()
+    if want.ends_with(".app") {
+        want = want.sub(0, want.len - 4)
+    }
+    for i, b in bs {
+        if b.name().lower() == want || path.stem(b.dir).lower() == want {
+            return i
+        }
+    }
+    return -1
+}
+
+fn find_id([]Bundle bs, str id) -> int {
+    want := id.lower()
+    for i, b in bs {
+        if b.id().lower() == want {
+            return i
+        }
+    }
+    return -1
+}
+
+// --- what opens what ---------------------------------------------------------
+
+// How much a bundle wants to open a document of this extension: 0 not at all,
+// 1 as a viewer, 2 as an editor, the role it declares (macOS's
+// CFBundleDocumentTypes, GNUstep's NSTypes). "*" matches anything, weakly.
+fn Bundle.claims_ext(str ext) -> int {
+    best := 0
+    e := ext.lower()
+    types := self.info.get("CFBundleDocumentTypes")
+    for k in 0..types.len() {
+        t := types.at(k)
+        exts := t.get("CFBundleTypeExtensions")
+        hit := 0
+        for j in 0..exts.len() {
+            x := exts.at(j).str_or("").lower()
+            if x == e && e.len > 0 {
+                hit = 2
+            } else if x == "*" && hit == 0 {
+                hit = 1
+            }
+        }
+        if hit == 0 {
+            continue
+        }
+        role := t.get("CFBundleTypeRole").str_or("Viewer")
+        score := if role == "Editor" { 4 } else if role == "None" { 1 } else { 3 }
+        score = score * 2 + hit - 2
+        if score > best {
+            best = score
+        }
+    }
+    ns := self.info.get("NSTypes")
+    for k in 0..ns.len() {
+        t := ns.at(k)
+        exts := t.get("NSUnixExtensions")
+        for j in 0..exts.len() {
+            if exts.at(j).str_or("").lower() == e && e.len > 0 {
+                role := t.get("NSRole").str_or("Viewer")
+                score := if role == "Editor" { 8 } else { 6 }
+                if score > best {
+                    best = score
+                }
+            }
+        }
+    }
+    return best
+}
+
+// Whether it opens folders: a document type with macOS's folder OSType,
+// "fold", or the content type public.folder.
+fn Bundle.claims_folder() -> bool {
+    types := self.info.get("CFBundleDocumentTypes")
+    for k in 0..types.len() {
+        t := types.at(k)
+        os := t.get("CFBundleTypeOSTypes")
+        for j in 0..os.len() {
+            if os.at(j).str_or("") == "fold" {
+                return true
+            }
+        }
+        ct := t.get("LSItemContentTypes")
+        for j in 0..ct.len() {
+            if ct.at(j).str_or("") == "public.folder" {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn for_folder([]Bundle bs) -> int {
+    for i, b in bs {
+        if b.claims_folder() {
+            return i
+        }
+    }
+    return -1
+}
+
+fn Bundle.claims_scheme(str scheme) -> bool {
+    s := scheme.lower()
+    types := self.info.get("CFBundleURLTypes")
+    for k in 0..types.len() {
+        schemes := types.at(k).get("CFBundleURLSchemes")
+        for j in 0..schemes.len() {
+            if schemes.at(j).str_or("").lower() == s {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// The bundle that opens a file: the strongest claim, and among equal claims
+// the first in search order. -1 if nobody claims it.
+fn for_file([]Bundle bs, str file) -> int {
+    ext := path.ext(file)
+    if ext.starts_with(".") {
+        ext = ext.sub(1, ext.len)
+    }
+    best := -1
+    score := 0
+    for i, b in bs {
+        s := b.claims_ext(ext)
+        if s > score {
+            score = s
+            best = i
+        }
+    }
+    return best
+}
+
+fn for_scheme([]Bundle bs, str scheme) -> int {
+    for i, b in bs {
+        if b.claims_scheme(scheme) {
+            return i
+        }
+    }
+    return -1
+}
+
+// "https" from "https://...", "mailto" from "mailto:..."; "" when it is not a
+// URL. A path with a colon in it is a path: a scheme is letters, digits, + - .
+// and starts with a letter.
+fn scheme_of(str s) -> str {
+    c := s.find(":")
+    if c < 2 {
+        return ""
+    }
+    for k in 0..c {
+        ch := s[k]
+        letter := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+        if !(letter || (k > 0 && ((ch >= '0' && ch <= '9') || ch == '+' || ch == '-' || ch == '.'))) {
+            return ""
+        }
+    }
+    return s.sub(0, c).lower()
+}
+
+// --- tests -------------------------------------------------------------------
+
+fn write(str p, str text) {
+    fs.mkdir(path.dir(p)) or { }
+    write_file(p, text)
+}
+
+fn mkdirs(str p) {
+    if p.len <= 1 || fs.exists(p) {
+        return
+    }
+    mkdirs(path.dir(p))
+    fs.mkdir(p) or { }
+}
+
+fn must(str dir) -> Bundle {
+    b := load(dir) or {
+        assert(false, err)
+        return Bundle()
+    }
+    return b
+}
+
+fn loads(str dir) -> bool {
+    b := load(dir) or {
+        return false
+    }
+    return b.dir.len > 0
+}
+
+fn info_plist(str exe, str id, str exts, str role) -> str {
+    return "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>" +
+        "<key>CFBundleExecutable</key><string>" + exe + "</string>" +
+        "<key>CFBundleIdentifier</key><string>" + id + "</string>" +
+        "<key>CFBundleDocumentTypes</key><array><dict>" +
+        "<key>CFBundleTypeRole</key><string>" + role + "</string>" +
+        "<key>CFBundleTypeExtensions</key><array>" + exts + "</array>" +
+        "</dict></array>" +
+        "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key>" +
+        "<array><string>" + exe.lower() + "</string></array></dict></array>" +
+        "</dict></plist>"
+}
+
+test "both layouts, and what is not a bundle" {
+    root := "/tmp/bundletest-\(proc_id())"
+    mkdirs(root + "/Mac.app/Contents/MacOS")
+    write(root + "/Mac.app/Contents/Info.plist", info_plist("Mac", "org.x.Mac", "", "Viewer"))
+    mkdirs(root + "/Gnu.app/Resources")
+    write(root + "/Gnu.app/Resources/Info-gnustep.plist", "{ NSExecutable = GnuProg; ApplicationName = \"Gnu Thing\"; }")
+    mkdirs(root + "/Bare.app")
+    write(root + "/Bare.app/Bare", "#!/bin/sh\n")
+    mkdirs(root + "/Empty.app")
+
+    m := must(root + "/Mac.app/")
+    assert(!m.gnustep)
+    assert(m.executable() == root + "/Mac.app/Contents/MacOS/Mac")
+    assert(m.id() == "org.x.Mac")
+    g := must(root + "/Gnu.app")
+    assert(g.gnustep)
+    assert(g.executable() == root + "/Gnu.app/GnuProg")
+    assert(g.name() == "Gnu Thing")
+    b := must(root + "/Bare.app")
+    assert(b.executable() == root + "/Bare.app/Bare")
+    assert(!loads(root + "/Empty.app"), "an empty .app folder was taken for a bundle")
+    shell("rm -rf '" + root + "'")
+}
+
+test "the user's domain wins, and the editor wins" {
+    home := "/tmp/bundletest-home-\(proc_id())"
+    mkdirs(home + "/Applications/Writer.app/Contents")
+    write(home + "/Applications/Writer.app/Contents/Info.plist",
+        info_plist("Writer", "org.x.Writer", "<string>txt</string>", "Viewer"))
+    mkdirs(home + "/Applications/Utilities/Editor.app/Contents")
+    write(home + "/Applications/Utilities/Editor.app/Contents/Info.plist",
+        info_plist("Editor", "org.x.Editor", "<string>TXT</string><string>md</string>", "Editor"))
+    mkdirs(home + "/Applications/Any.app/Contents")
+    write(home + "/Applications/Any.app/Contents/Info.plist",
+        info_plist("Any", "org.x.Any", "<string>*</string>", "Editor"))
+    bs := all(home)
+    w := find_name(bs, "writer.app")
+    assert(w >= 0, "Writer not found")
+    assert(bs[w].domain == 0)
+    assert(find_id(bs, "ORG.X.EDITOR") >= 0, "Editor (in a subfolder) not found by id")
+    f := for_file(bs, "/tmp/notes.txt")
+    assert(f >= 0 && bs[f].id() == "org.x.Editor", "txt went to the wrong bundle")
+    f = for_file(bs, "/tmp/picture.xyz")
+    assert(f >= 0 && bs[f].id() == "org.x.Any", "the * claim did not catch .xyz")
+    s := for_scheme(bs, "writer")
+    assert(s >= 0 && bs[s].id() == "org.x.Writer")
+    shell("rm -rf '" + home + "'")
+}
+
+test "a folder that is a link is not searched again" {
+    // /Applications/System is a link to /System/Applications; the same shape,
+    // inside one domain: Linked -> Utilities.
+    home := "/tmp/bundletest-link-\(proc_id())"
+    mkdirs(home + "/Applications/Utilities/Editor.app/Contents")
+    write(home + "/Applications/Utilities/Editor.app/Contents/Info.plist",
+        info_plist("Editor", "org.x.Editor", "<string>md</string>", "Editor"))
+    shell("ln -s Utilities '" + home + "/Applications/Linked'")
+    bs := all(home)
+    n := 0
+    for b in bs {
+        if b.id() == "org.x.Editor" {
+            n += 1
+        }
+    }
+    assert(n == 1, "a bundle reached through a link was listed twice")
+    shell("rm -rf '" + home + "'")
+}
+
+test "URLs and paths" {
+    assert(scheme_of("https://schos.org") == "https")
+    assert(scheme_of("mailto:a@b") == "mailto")
+    assert(scheme_of("notes.txt") == "")
+    assert(scheme_of("/tmp/a:b") == "")
+    assert(scheme_of("C:/x") == "")
+}
+
+fn proc_id() -> int {
+    return int(getpid())
+}

@@ -4,7 +4,7 @@
 */
 
 /* ==========================================================================
-   Niveus — a calm, adaptive interface language.
+   Niveus — a tactile, adaptive interface language.
    Made by Nexoniarz.
    --------------------------------------------------------------------------
    The single entry point. An application links this file and nothing else:
@@ -26,6 +26,50 @@
 
 @layer niveus.tokens, niveus.theme, niveus.base, niveus.continuity,
   niveus.components, niveus.utilities;
+
+/* --- Fonts: the faces Niveus ships, so it reads the same everywhere ---------- */
+/* ==========================================================================
+   Niveus — Fonts
+   --------------------------------------------------------------------------
+   Niveus ships its own faces, so it reads the same wherever it is used
+   instead of depending on what a machine happens to have installed. Both are
+   variable fonts under the SIL Open Font License (fonts/OFL-*.txt), free to
+   bundle with anything.
+
+     Instrument Sans   the interface. Crisp, slightly narrow, warm at small
+                       sizes — the voice of every label, control and heading.
+     JetBrains Mono    code, figures, and the engraved labels (.nv-overline)
+                       that mark sections the way markings mark an instrument.
+
+   The paths are relative to this file and to dist/niveus.css alike: both sit
+   one level below the root, where fonts/ lives.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("../fonts/InstrumentSans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("../fonts/InstrumentSans-Italic.woff2") format("woff2");
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/JetBrainsMono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
 
 /* --- Tokens: the values, appearance-agnostic ------------------------------- */
 @layer niveus.tokens {
@@ -84,25 +128,37 @@
   }
 
   :root {
-    /* --- Neutral ---------------------------------------------------------- */
+    /* --- Neutral ----------------------------------------------------------
+       Warm graphite to warm paper. A grey that leans very slightly towards
+       yellow reads as a material (metal, enamel, paper); a grey that leans blue
+       reads as a screen. The lean is small enough that the brand tint still
+       decides the family. */
     --nv-palette-neutral-0: #ffffff;
-    --nv-palette-neutral-25: #fbfcfe;
-    --nv-palette-neutral-50: #f7f8fb;
-    --nv-palette-neutral-100: #f1f3f8;
-    --nv-palette-neutral-150: #e8ebf2;
-    --nv-palette-neutral-200: #dfe3ec;
-    --nv-palette-neutral-300: #ccd2de;
-    --nv-palette-neutral-400: #a7b0c0;
-    --nv-palette-neutral-500: #7c8797;
-    --nv-palette-neutral-600: #5b6574;
-    --nv-palette-neutral-700: #434b59;
-    --nv-palette-neutral-800: #2d3340;
-    --nv-palette-neutral-850: #232936;
-    --nv-palette-neutral-900: #1a1f29;
-    --nv-palette-neutral-925: #151a22;
-    --nv-palette-neutral-950: #10141b;
-    --nv-palette-neutral-975: #0b0e14;
-    --nv-palette-neutral-1000: #06080c;
+    --nv-palette-neutral-25: #fcfcfb;
+    --nv-palette-neutral-50: #f8f8f6;
+    --nv-palette-neutral-100: #f2f1ee;
+    --nv-palette-neutral-150: #eae9e5;
+    --nv-palette-neutral-200: #e1e0db;
+    --nv-palette-neutral-300: #cfcec8;
+    --nv-palette-neutral-400: #aeada7;
+    --nv-palette-neutral-500: #87867f;
+    --nv-palette-neutral-600: #63625d;
+    --nv-palette-neutral-700: #4a4945;
+    --nv-palette-neutral-800: #343337;
+    --nv-palette-neutral-850: #2a2a2d;
+    --nv-palette-neutral-900: #1d1d20;
+    --nv-palette-neutral-925: #18181a;
+    --nv-palette-neutral-950: #131315;
+    --nv-palette-neutral-975: #0e0e10;
+    --nv-palette-neutral-1000: #08080a;
+
+    /* --- Window controls ----------------------------------------------------
+       The three lights at the start of a titlebar. They are the one place the
+       system uses fixed colors instead of the brand: their meaning is learned
+       from position and color together, and re-coloring them would unteach it. */
+    --nv-palette-window-close: #ff5f57;
+    --nv-palette-window-minimize: #febc2e;
+    --nv-palette-window-zoom: #28c840;
 
     /* --- Accent (indigo) --------------------------------------------------- */
     --nv-palette-accent-50: #eef2ff;
@@ -229,6 +285,33 @@
     --nv-color-highlight: light-dark(var(--nv-light-highlight), var(--nv-dark-highlight));
     --nv-color-highlight-strong: light-dark(var(--nv-light-highlight-strong), var(--nv-dark-highlight-strong));
 
+    /* The bevel's other half: the shade along a raised surface's bottom edge,
+       and the contact line around anything that sits on another surface. Light
+       along the top and shade along the bottom is what makes a control read as
+       something pressable instead of a painted rectangle. */
+    --nv-color-lowlight: light-dark(var(--nv-light-lowlight), var(--nv-dark-lowlight));
+    --nv-color-outline: light-dark(var(--nv-light-outline), var(--nv-dark-outline));
+
+    /* Sheen: the light falling across a raised face, top to bottom. The plain
+       pair is for neutral controls and surfaces; the strong pair is for filled
+       color (primary buttons, checked marks), where it has to read through a
+       saturated fill. Both are laid over a surface's own color, never instead
+       of it. */
+    --nv-color-sheen-top: light-dark(var(--nv-light-sheen-top), var(--nv-dark-sheen-top));
+    --nv-color-sheen-bottom: light-dark(var(--nv-light-sheen-bottom), var(--nv-dark-sheen-bottom));
+    --nv-color-sheen-strong-top: light-dark(var(--nv-light-sheen-strong-top), var(--nv-dark-sheen-strong-top));
+    --nv-color-sheen-strong-bottom: light-dark(var(--nv-light-sheen-strong-bottom), var(--nv-dark-sheen-strong-bottom));
+
+    /* Glow: light a surface gives off, as opposed to the shade it casts. It is
+       the accent seen through air — strong enough in dark to read as a lit
+       edge, faint in light, where paper does not emit. */
+    --nv-color-glow: light-dark(var(--nv-light-glow), var(--nv-dark-glow));
+
+    /* A knob: the thumb of a switch or a slider. It stays light in both
+       appearances, the way a physical knob does not change color with the room. */
+    --nv-color-knob: light-dark(var(--nv-light-knob), var(--nv-dark-knob));
+    --nv-color-knob-shade: light-dark(var(--nv-light-knob-shade), var(--nv-dark-knob-shade));
+
     /* Elevation tint: on a dark canvas a shadow has nothing to darken, so a
        raised surface also has to gain light. Transparent in light, where the
        shadow does all the work. */
@@ -241,6 +324,18 @@
     --nv-color-material-frosted: light-dark(var(--nv-light-material-frosted), var(--nv-dark-material-frosted));
     --nv-color-material-glass: light-dark(var(--nv-light-material-glass), var(--nv-dark-material-glass));
     --nv-color-material-border: light-dark(var(--nv-light-material-border), var(--nv-dark-material-border));
+    --nv-color-material-glaze: light-dark(var(--nv-light-material-glaze), var(--nv-dark-material-glaze));
+    --nv-color-glaze-rim-lit: light-dark(var(--nv-light-glaze-rim-lit), var(--nv-dark-glaze-rim-lit));
+    --nv-color-glaze-rim-far: light-dark(var(--nv-light-glaze-rim-far), var(--nv-dark-glaze-rim-far));
+    --nv-color-glaze-specular: light-dark(var(--nv-light-glaze-specular), var(--nv-dark-glaze-specular));
+
+    /* --- Window controls ------------------------------------------------------- */
+    --nv-color-window-close: light-dark(var(--nv-light-window-close), var(--nv-dark-window-close));
+    --nv-color-window-minimize: light-dark(var(--nv-light-window-minimize), var(--nv-dark-window-minimize));
+    --nv-color-window-zoom: light-dark(var(--nv-light-window-zoom), var(--nv-dark-window-zoom));
+    --nv-color-window-inactive: light-dark(var(--nv-light-window-inactive), var(--nv-dark-window-inactive));
+    --nv-color-window-control-ring: light-dark(var(--nv-light-window-control-ring), var(--nv-dark-window-control-ring));
+    --nv-color-window-glyph: light-dark(var(--nv-light-window-glyph), var(--nv-dark-window-glyph));
 
     /* --- Interaction --------------------------------------------------------- */
     --nv-color-focus-ring: light-dark(var(--nv-light-focus-ring), var(--nv-dark-focus-ring));
@@ -258,11 +353,13 @@
 
   :root {
     /* --- Families ----------------------------------------------------------- */
+    /* Both ship with Niveus (fonts.css); the rest of each stack only covers the
+       moment before they load, or a context that cannot load them. */
     --nv-font-family-sans:
-      "Inter var", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
-      "Helvetica Neue", Arial, sans-serif;
+      "Instrument Sans", "Inter var", "Inter", -apple-system, BlinkMacSystemFont,
+      "Segoe UI", "Helvetica Neue", Arial, sans-serif;
     --nv-font-family-mono:
-      "SF Mono", "JetBrains Mono", "IBM Plex Mono", ui-monospace, "Menlo",
+      "JetBrains Mono", "SF Mono", "IBM Plex Mono", ui-monospace, "Menlo",
       "Consolas", monospace;
 
     /* --- Size scale ---------------------------------------------------------- */
@@ -297,6 +394,8 @@
     --nv-letter-spacing-normal: 0em;
     --nv-letter-spacing-wide: 0.02em;
     --nv-letter-spacing-wider: 0.06em;
+    /* Engraved labels: small mono capitals, spaced like markings on a panel. */
+    --nv-letter-spacing-engraved: 0.1em;
 
     /* --- Composite roles ------------------------------------------------------
        Applied as classes in base.css (.nv-display, .nv-heading, …). Kept as
@@ -316,6 +415,11 @@
       var(--nv-line-height-normal) var(--nv-font-family-sans);
     --nv-font-code: var(--nv-font-weight-regular) var(--nv-font-size-sm) /
       var(--nv-line-height-normal) var(--nv-font-family-mono);
+    /* The engraved label: section markers, the clock, anything that names a
+       region rather than being read. Paired with uppercase and the engraved
+       tracking (see .nv-overline in base.css). */
+    --nv-font-engraved: var(--nv-font-weight-medium) var(--nv-font-size-2xs) /
+      var(--nv-line-height-snug) var(--nv-font-family-mono);
 
     /* --- Measure --------------------------------------------------------------- */
     --nv-measure-narrow: 44ch;
@@ -384,18 +488,19 @@
      Niveus — Radius
      --------------------------------------------------------------------------
      Corner softness carries as much of the Niveus character as shadow does.
-     Radii grow with the surface: controls stay modest, containers get rounder,
-     and only pills and avatars go fully round.
+     Radii grow with the surface: controls stay modest and machined, containers
+     get noticeably rounder — a window or a popover is a soft object, a button
+     is a key — and only pills, knobs and avatars go fully round.
      ========================================================================== */
 
   :root {
     --nv-radius-none: 0;
     --nv-radius-xs: 0.25rem; /*   4px — tags, swatches, nested chips */
     --nv-radius-sm: 0.5rem; /*    8px — small controls, menu items */
-    --nv-radius-md: 0.75rem; /*  12px — buttons, inputs, default control radius */
-    --nv-radius-lg: 1rem; /*     16px — cards, panels */
-    --nv-radius-xl: 1.375rem; /* 22px — dialogs, sheets, large containers */
-    --nv-radius-2xl: 1.75rem; /* 28px — hero surfaces */
+    --nv-radius-md: 0.625rem; /* 10px — buttons, inputs, default control radius */
+    --nv-radius-lg: 0.875rem; /* 14px — cards, panels, menus */
+    --nv-radius-xl: 1.25rem; /*  20px — windows, dialogs, sheets, popovers */
+    --nv-radius-2xl: 1.5rem; /*  24px — docks, hero surfaces */
     --nv-radius-full: 999rem; /*      — pills, avatars, switches */
 
     /* Nested radius: an inner surface inset by N should be N smaller than its
@@ -422,6 +527,12 @@
      consistent between appearances: an ambient contact shadow that keeps the
      edge crisp, a soft penumbra for the spread, and an umbra that only appears
      once a surface is genuinely far from the canvas.
+
+     Two things keep a shadow visible, and both have failed before. The soft
+     layers use only a mild negative spread: a deep one tucks the blur under the
+     element and leaves almost nothing outside it. And the canvas has to be
+     lighter than the shadow colour — black cannot darken black — which is why the
+     dark canvas is not the darkest value it could be.
      ========================================================================== */
 
   :root {
@@ -429,34 +540,35 @@
 
     --nv-elevation-1:
       0 1px 1px var(--nv-color-shadow-ambient),
-      0 1px 3px -1px var(--nv-color-shadow-penumbra);
+      0 2px 4px -1px var(--nv-color-shadow-penumbra),
+      0 6px 14px -5px var(--nv-color-shadow-umbra);
 
     --nv-elevation-2:
       0 1px 1px var(--nv-color-shadow-ambient),
-      0 2px 4px -1px var(--nv-color-shadow-penumbra),
-      0 4px 8px -4px var(--nv-color-shadow-umbra);
+      0 3px 6px -2px var(--nv-color-shadow-penumbra),
+      0 10px 20px -7px var(--nv-color-shadow-umbra);
 
     --nv-elevation-3:
-      0 1px 1px var(--nv-color-shadow-ambient),
-      0 4px 8px -2px var(--nv-color-shadow-penumbra),
-      0 10px 20px -6px var(--nv-color-shadow-umbra);
+      0 1px 2px var(--nv-color-shadow-ambient),
+      0 6px 12px -4px var(--nv-color-shadow-penumbra),
+      0 18px 36px -9px var(--nv-color-shadow-umbra);
 
     --nv-elevation-4:
       0 1px 2px var(--nv-color-shadow-ambient),
-      0 8px 16px -4px var(--nv-color-shadow-penumbra),
-      0 20px 40px -10px var(--nv-color-shadow-umbra);
+      0 10px 20px -6px var(--nv-color-shadow-penumbra),
+      0 30px 60px -12px var(--nv-color-shadow-umbra);
 
     --nv-elevation-5:
-      0 1px 2px var(--nv-color-shadow-ambient),
-      0 14px 28px -6px var(--nv-color-shadow-penumbra),
-      0 32px 64px -14px var(--nv-color-shadow-umbra);
+      0 2px 3px var(--nv-color-shadow-ambient),
+      0 16px 32px -8px var(--nv-color-shadow-penumbra),
+      0 44px 88px -16px var(--nv-color-shadow-umbra);
 
     /* --- Inset ---------------------------------------------------------------
        Recessed surfaces: fields, wells, tracks, pressed controls. */
     --nv-elevation-inset-sm: inset 0 1px 2px var(--nv-color-shadow-inset);
     --nv-elevation-inset-md:
       inset 0 1px 1px var(--nv-color-shadow-inset),
-      inset 0 2px 5px -1px var(--nv-color-shadow-inset);
+      inset 0 3px 6px -2px var(--nv-color-shadow-inset);
     --nv-elevation-inset-lg:
       inset 0 2px 3px var(--nv-color-shadow-inset),
       inset 0 6px 12px -3px var(--nv-color-shadow-inset);
@@ -471,6 +583,29 @@
       inset 0 1px 0 var(--nv-color-highlight),
       inset 0 0 0 1px var(--nv-color-border-subtle);
 
+    /* --- Bevel -----------------------------------------------------------------
+       The highlight's other half. A raised face is lit along its top edge and
+       shaded along its bottom one; together they are the bevel, and the bevel is
+       what makes a Niveus control look like something a finger could press.
+       Raised controls and surfaces take the full bevel; the highlight alone is
+       for things that sit flush. */
+    --nv-lowlight-bottom: inset 0 -1px 0 var(--nv-color-lowlight);
+    --nv-bevel:
+      inset 0 1px 0 var(--nv-color-highlight),
+      inset 0 -1px 0 var(--nv-color-lowlight);
+
+    /* --- Outline ---------------------------------------------------------------
+       The contact line: a hairline just outside a raised surface, where it meets
+       whatever it rests on. In dark it is near-black and does most of the
+       separating; in light it only softens the border beside it. */
+    --nv-outline: 0 0 0 1px var(--nv-color-outline);
+
+    /* --- Ledge -----------------------------------------------------------------
+       A recess catches light on its *lower* lip, the edge facing the viewer.
+       Paired with an inset shadow, it turns a field from a dark rectangle into
+       a well cut into the surface. */
+    --nv-ledge: 0 1px 0 var(--nv-color-highlight);
+
     /* --- Focus ---------------------------------------------------------------
        A contrast ring sits under the accent ring so focus stays visible on both
        light and dark surfaces, and on accent-filled controls. */
@@ -478,6 +613,32 @@
     --nv-focus-ring:
       0 0 0 1px var(--nv-color-focus-ring-contrast),
       0 0 0 calc(1px + var(--nv-focus-ring-width)) var(--nv-color-focus-ring);
+
+    /* --- Glow ------------------------------------------------------------------
+       Light a surface emits rather than the shade it casts. Glow is for things
+       that are *on* — a live status, the selected item in a showcase, a lit key —
+       and it always sits beside an elevation, never instead of one: a glowing
+       surface still rests on something.
+
+       The geometry is a scale like elevation. The color is the component's: a
+       tinted surface glows in its own tint, mixed down to --nv-glow-strength. */
+    --nv-glow-strength: 40%;
+    --nv-glow-blur-sm: 12px;
+    --nv-glow-spread-sm: -2px;
+    --nv-glow-blur-md: 28px;
+    --nv-glow-spread-md: -6px;
+    --nv-glow-blur-lg: 64px;
+    --nv-glow-spread-lg: -12px;
+  }
+
+  /* The accent glows are declared on every branded subtree as well as the root:
+     a var() inside a custom property resolves where the property is declared, so
+     a root-only declaration would glow in the root brand everywhere. */
+  :root,
+  [data-nv-brand] {
+    --nv-glow-sm: 0 0 var(--nv-glow-blur-sm) var(--nv-glow-spread-sm) var(--nv-color-glow);
+    --nv-glow-md: 0 0 var(--nv-glow-blur-md) var(--nv-glow-spread-md) var(--nv-color-glow);
+    --nv-glow-lg: 0 0 var(--nv-glow-blur-lg) var(--nv-glow-spread-lg) var(--nv-color-glow);
   }
 }
 @layer niveus.tokens {
@@ -565,6 +726,15 @@
     --nv-travel-sm: 4px;
     --nv-travel-md: 8px;
     --nv-travel-lg: 16px;
+
+    /* --- Sequence ---------------------------------------------------------------
+       The gap between siblings arriving one after another. Short enough that a
+       group reads as one movement, long enough that the eye sees an order. */
+    --nv-stagger: 60ms;
+
+    /* A loading shimmer is a slow, constant sweep — slow enough to read as
+       "waiting", never fast enough to read as an alert. */
+    --nv-duration-shimmer: 1600ms;
   }
 
   /* Reduced motion is a system-wide contract, not a per-component opt-in: cut
@@ -586,6 +756,7 @@
       --nv-travel-sm: 0px;
       --nv-travel-md: 0px;
       --nv-travel-lg: 0px;
+      --nv-stagger: 0ms;
     }
   }
 }
@@ -600,29 +771,69 @@
        solid      opaque, stable. The default. Content lives here.
        elevated   solid with depth and a top highlight. Separated from context.
        inset      recessed into its parent. Fields, wells, tracks.
-       frosted    translucent, heavily blurred. Chrome that sits over content:
-                  navigation bars, toolbars, sticky headers.
-       glass      more translucent, less blurred. Contextual layers where the
+       frosted    translucent, moderately blurred, bevelled. Chrome that sits
+                  over content: bars, docks, launchers, notifications, menus.
+       glass      more translucent, lightly blurred. Contextual layers where the
                   content behind should stay legible: overlays, hover cards.
+       glaze     glass with a dial. How frosted it is belongs to whoever is
+                  looking at it, so it is one number (--nv-glass-frost) rather
+                  than a fixed recipe, and it carries a rim that catches the
+                  light and follows the pointer.
 
-     Translucency has a cost — it tints whatever is behind it and forces the GPU
-     to composite. Use frosted and glass for layers that move over content, not
-     for content itself.
+     Niveus is a solid system with glass used sparingly. Windows, cards, dialogs
+     and everything that holds content are solid; translucency is reserved for
+     the chrome that floats over them. Translucency has a cost — it tints
+     whatever is behind it and forces the GPU to composite — and used everywhere
+     it stops meaning "this floats".
+
+     Sheen is the light falling across a raised face. It is laid over a
+     surface's own color as background-image, so a surface keeps its role color
+     and gains the gradient; anything that does not draw gradients simply shows
+     the role color.
      ========================================================================== */
 
   :root {
     /* --- Blur ---------------------------------------------------------------- */
-    --nv-blur-sm: 8px;
-    --nv-blur-md: 16px;
-    --nv-blur-lg: 28px;
-    --nv-blur-xl: 44px;
+    --nv-blur-sm: 12px;
+    --nv-blur-md: 24px;
+    --nv-blur-lg: 36px;
+    --nv-blur-xl: 56px;
 
     /* Backdrops lose saturation when blurred; a touch of saturate() puts the
-       color back so frosted surfaces do not read as gray films. */
+       color back so frosted surfaces do not read as gray films. Moderate on
+       purpose: the blur says "this floats", it is not the look itself. */
     --nv-backdrop-saturate: 180%;
-    --nv-backdrop-frosted: blur(var(--nv-blur-lg)) saturate(var(--nv-backdrop-saturate));
-    --nv-backdrop-glass: blur(var(--nv-blur-md)) saturate(var(--nv-backdrop-saturate));
-    --nv-backdrop-scrim: blur(var(--nv-blur-sm)) saturate(120%);
+    --nv-backdrop-frosted: blur(var(--nv-blur-md)) saturate(var(--nv-backdrop-saturate));
+    --nv-backdrop-glass: blur(var(--nv-blur-sm)) saturate(var(--nv-backdrop-saturate));
+
+    /* --- Frost ------------------------------------------------------------------
+       The one input the glaze material derives from: 0 is clear glass, 1 is
+       nearly opaque frost. Set it on :root for the whole site, on a subtree to
+       change just that region, or bind a slider to it with data-nv-var and let
+       the person looking choose. The glaze recipe reads it where it is used,
+       so a subtree override always reaches the surfaces inside it. */
+    --nv-glass-frost: 0.5;
+    --nv-glaze-blur-max: 56px;   /* blur at frost 1 */
+    --nv-glaze-tint-min: 4%;     /* tint opacity at frost 0 */
+    --nv-glaze-tint-max: 78%;    /* tint opacity at frost 1 */
+    --nv-glaze-rim: 1.5px;
+    /* The light a pane holds just inside its edge, so it reads as a thick lens
+       rather than a flat film. */
+    --nv-glaze-glow: inset 0 0 1.5rem -0.5rem var(--nv-color-glaze-specular);
+
+    /* --- Sheen ------------------------------------------------------------------
+       raised    neutral controls: buttons, the selected tab, a titlebar
+       filled    saturated fills: primary and danger buttons, checked marks
+       surface   large surfaces: windows, dialogs, cards. Brightest along the
+                 top edge, easing through the middle and settling into a faint
+                 shade at the foot, so a panel reads as a curved, lit body
+                 rather than as a flat sheet.
+       knob      a round thumb: lit from above, shaded towards its rim */
+    --nv-sheen-raised: linear-gradient(var(--nv-color-sheen-top), var(--nv-color-sheen-bottom));
+    --nv-sheen-filled: linear-gradient(var(--nv-color-sheen-strong-top), var(--nv-color-sheen-strong-bottom));
+    --nv-sheen-surface: linear-gradient(var(--nv-color-sheen-top), transparent 7rem, transparent 55%, var(--nv-color-sheen-bottom));
+    --nv-sheen-knob: radial-gradient(circle at 50% 22%, var(--nv-color-highlight-strong), transparent 45%), radial-gradient(circle at 50% 30%, transparent 40%, var(--nv-color-knob-shade));
+    --nv-backdrop-scrim: blur(var(--nv-blur-sm)) saturate(140%);
 
     /* --- Material recipes -----------------------------------------------------
        Each recipe is the full set of properties that defines the material.
@@ -633,19 +844,19 @@
 
     --nv-material-elevated-bg: var(--nv-color-surface-elevated);
     --nv-material-elevated-border: var(--nv-color-border-subtle);
-    --nv-material-elevated-shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+    --nv-material-elevated-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
 
     --nv-material-inset-bg: var(--nv-color-surface-inset);
     --nv-material-inset-border: var(--nv-color-border-subtle);
-    --nv-material-inset-shadow: var(--nv-elevation-inset-md);
+    --nv-material-inset-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
 
     --nv-material-frosted-bg: var(--nv-color-material-frosted);
     --nv-material-frosted-border: var(--nv-color-material-border);
-    --nv-material-frosted-shadow: var(--nv-highlight-top), var(--nv-elevation-3);
+    --nv-material-frosted-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
 
     --nv-material-glass-bg: var(--nv-color-material-glass);
     --nv-material-glass-border: var(--nv-color-material-border);
-    --nv-material-glass-shadow: var(--nv-highlight-top-strong), var(--nv-elevation-4);
+    --nv-material-glass-shadow: var(--nv-highlight-top-strong), var(--nv-outline), var(--nv-elevation-4);
   }
 
   /* Where translucency cannot be honoured — reduced transparency, or a browser
@@ -683,9 +894,12 @@
      how much of the brand bleeds into the greys. See tokens/color.css for the
      inputs.
 
-     Light Niveus reads as paper on a cool, slightly recessed canvas: surfaces are
-     near-white, depth comes from soft shadow rather than from contrast, and a
-     crisp top highlight gives raised elements their edge.
+     Light Niveus reads as soft paper and enamel on a warm grey desk: surfaces
+     that hold content stay near-white, so documents never look yellowed; the
+     canvas around them is a few steps warmer and darker, so a window sits *on*
+     something. Raised controls are bevelled — a bright top edge, a soft shade
+     along the bottom, light falling across the face — and shadows are warm,
+     the color of shade on paper rather than of a grey filter.
      ========================================================================== */
 
   :root {
@@ -702,17 +916,19 @@
   :root,
   [data-nv-brand] {
     /* --- Canvas and surfaces -----------------------------------------------
-       Paper stays paper: the two surfaces that hold content are left untinted so
-       text keeps its contrast. Everything the surfaces sit *in* picks up a trace
-       of the brand, which is what stops an accent from looking stuck on. */
-    --nv-light-background: color-mix(in oklab, #e9ecf3, var(--nv-brand) var(--nv-brand-tint));
-    --nv-light-background-subtle: color-mix(in oklab, #eff1f6, var(--nv-brand) var(--nv-brand-tint));
-    --nv-light-surface: var(--nv-palette-neutral-0);
-    --nv-light-surface-elevated: var(--nv-palette-neutral-0);
-    --nv-light-surface-inset: color-mix(in oklab, #e4e8f0, var(--nv-brand) var(--nv-brand-tint));
-    --nv-light-surface-hover: color-mix(in oklab, #f4f6fa, var(--nv-brand) var(--nv-brand-tint));
-    --nv-light-surface-active: color-mix(in oklab, #e8ebf2, var(--nv-brand) var(--nv-brand-tint));
-    --nv-light-scrim: rgb(16 21 30 / 0.32);
+       Every neutral carries a trace of the brand, content surfaces included, the
+       way dark does: that is what stops an accent from looking stuck on, and what
+       makes the two appearances read as one material. The paper is a soft
+       grey-stone, not white — a bright field glares, and flattens the bevels that
+       are meant to shape it. Text keeps its contrast: the primary is neutral. */
+    --nv-light-background: color-mix(in oklab, #d8d5ce, var(--nv-brand) calc(var(--nv-brand-tint) * 2));
+    --nv-light-background-subtle: color-mix(in oklab, #dedbd4, var(--nv-brand) calc(var(--nv-brand-tint) * 2));
+    --nv-light-surface: color-mix(in oklab, #eeede9, var(--nv-brand) var(--nv-brand-tint));
+    --nv-light-surface-elevated: color-mix(in oklab, #f2f1ed, var(--nv-brand) var(--nv-brand-tint));
+    --nv-light-surface-inset: color-mix(in oklab, #dddbd4, var(--nv-brand) calc(var(--nv-brand-tint) * 2));
+    --nv-light-surface-hover: color-mix(in oklab, #e6e4de, var(--nv-brand) var(--nv-brand-tint));
+    --nv-light-surface-active: color-mix(in oklab, #dad8d1, var(--nv-brand) var(--nv-brand-tint));
+    --nv-light-scrim: rgb(28 24 18 / 0.34);
 
     /* --- Text ---------------------------------------------------------------
        Primary text stays neutral — it carries the reading contrast. The quieter
@@ -720,14 +936,14 @@
        loss of legibility. */
     --nv-light-text-primary: var(--nv-palette-neutral-900);
     --nv-light-text-secondary: color-mix(in oklab, var(--nv-palette-neutral-600), var(--nv-brand) 8%);
-    --nv-light-text-tertiary: color-mix(in oklab, var(--nv-palette-neutral-500), var(--nv-brand) 8%);
+    --nv-light-text-tertiary: color-mix(in oklab, color-mix(in oklab, var(--nv-palette-neutral-500), var(--nv-palette-neutral-600) 40%), var(--nv-brand) 8%);
     --nv-light-text-disabled: var(--nv-palette-neutral-400);
     --nv-light-text-inverted: var(--nv-palette-neutral-0);
 
     /* --- Borders ------------------------------------------------------------ */
-    --nv-light-border-subtle: rgb(16 21 30 / 0.06);
-    --nv-light-border: rgb(16 21 30 / 0.11);
-    --nv-light-border-strong: rgb(16 21 30 / 0.2);
+    --nv-light-border-subtle: rgb(28 24 18 / 0.07);
+    --nv-light-border: rgb(28 24 18 / 0.13);
+    --nv-light-border-strong: rgb(28 24 18 / 0.22);
 
     /* --- Accent --------------------------------------------------------------
        Every filled color is pushed away from the middle of the lightness range
@@ -805,12 +1021,26 @@
     /* --- Depth and material -------------------------------------------------
        Three shadow colors build every elevation level: an ambient contact
        shadow, a soft penumbra, and a deeper umbra for high elevations. */
-    --nv-light-shadow-ambient: rgb(16 21 30 / 0.05);
-    --nv-light-shadow-penumbra: rgb(16 21 30 / 0.08);
-    --nv-light-shadow-umbra: rgb(16 21 30 / 0.06);
-    --nv-light-shadow-inset: rgb(16 21 30 / 0.12);
-    --nv-light-highlight: rgb(255 255 255 / 0.85);
-    --nv-light-highlight-strong: rgb(255 255 255 / 1);
+    --nv-light-shadow-ambient: rgb(32 28 22 / 0.12);
+    --nv-light-shadow-penumbra: rgb(32 28 22 / 0.15);
+    --nv-light-shadow-umbra: rgb(32 28 22 / 0.24);
+    --nv-light-shadow-inset: rgb(32 28 22 / 0.2);
+    --nv-light-highlight: rgb(255 255 255 / 0.7);
+    --nv-light-highlight-strong: rgb(255 255 255 / 0.85);
+
+    /* Paper already has a border doing the contact work, so the outline only
+       softens it; the bottom shade is faint for the same reason. */
+    --nv-light-lowlight: rgb(32 28 22 / 0.14);
+    --nv-light-outline: rgb(32 28 22 / 0.08);
+
+    --nv-light-sheen-top: rgb(255 255 255 / 0.55);
+    --nv-light-sheen-bottom: rgb(32 28 22 / 0.11);
+    --nv-light-sheen-strong-top: rgb(255 255 255 / 0.32);
+    --nv-light-sheen-strong-bottom: rgb(20 16 10 / 0.16);
+    --nv-light-glow: oklch(from var(--nv-light-accent) l c h / 0.3);
+
+    --nv-light-knob: var(--nv-palette-neutral-0);
+    --nv-light-knob-shade: rgb(40 32 20 / 0.13);
 
     /* Light surfaces are already lighter than their canvas; the shadow alone
        carries elevation, so there is nothing to add. */
@@ -820,9 +1050,24 @@
     --nv-light-elevation-tint-4: transparent;
     --nv-light-elevation-tint-5: transparent;
 
-    --nv-light-material-frosted: rgb(255 255 255 / 0.72);
-    --nv-light-material-glass: rgb(255 255 255 / 0.5);
-    --nv-light-material-border: rgb(255 255 255 / 0.55);
+    --nv-light-material-frosted: color-mix(in oklab, rgb(228 227 222 / 0.6), var(--nv-brand) var(--nv-brand-tint));
+    --nv-light-material-glass: color-mix(in oklab, rgb(228 227 222 / 0.44), var(--nv-brand) var(--nv-brand-tint));
+    --nv-light-material-border: rgb(255 255 255 / 0.5);
+
+    /* Glaze: the tint it is made of, the rim that catches light on the side
+       facing the pointer, the rim on the far side, and the specular bloom. */
+    --nv-light-material-glaze: color-mix(in oklab, rgb(232 231 226 / 1), var(--nv-brand) calc(var(--nv-brand-tint) * 2));
+    --nv-light-glaze-rim-lit: rgb(255 255 255 / 0.9);
+    --nv-light-glaze-rim-far: rgb(255 255 255 / 0.4);
+    --nv-light-glaze-specular: rgb(255 255 255 / 0.4);
+
+    /* --- Window controls --------------------------------------------------------- */
+    --nv-light-window-close: var(--nv-palette-window-close);
+    --nv-light-window-minimize: var(--nv-palette-window-minimize);
+    --nv-light-window-zoom: var(--nv-palette-window-zoom);
+    --nv-light-window-inactive: var(--nv-palette-neutral-300);
+    --nv-light-window-control-ring: rgb(0 0 0 / 0.16);
+    --nv-light-window-glyph: rgb(0 0 0 / 0.55);
 
     /* --- Interaction ----------------------------------------------------------- */
     --nv-light-focus-ring: oklch(from var(--nv-light-accent) l c h / 0.4);
@@ -838,11 +1083,13 @@
      light-dark() in tokens/color.css. Like the light appearance, almost nothing
      here is a literal color — every role is derived from --nv-brand.
 
-     Dark Niveus is not the light theme inverted. Surfaces get *lighter* as they
-     rise, shadows deepen rather than disappear, and the top highlight thins to a
-     faint rim so elevation still reads without glare. The accent moves up its
-     own ramp too: a mid-tone that reads as vivid on paper reads as muddy on a
-     dark canvas.
+     Dark Niveus is warm graphite, not the light theme inverted. Surfaces get
+     *lighter* as they rise and each step is large enough to see; shadows are
+     deep and every raised thing carries a near-black contact line, because on a
+     dark canvas a shadow alone has nothing left to darken. The bevel is what
+     carries depth here — a lit top edge, a shaded bottom one — and filled color
+     stays saturated: a vivid accent with a light label reads as a lit key, not
+     as a hole.
      ========================================================================== */
 
   :root[data-theme="dark"] {
@@ -852,20 +1099,20 @@
   :root,
   [data-nv-brand] {
     /* --- Canvas and surfaces ----------------------------------------------- */
-    --nv-dark-background: color-mix(in oklab, #0b0e14, var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-background-subtle: color-mix(in oklab, #10141b, var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-surface: color-mix(in oklab, #171c24, var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-surface-elevated: color-mix(in oklab, #1e242e, var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-surface-inset: color-mix(in oklab, #10141b, var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-surface-hover: color-mix(in oklab, #222835, var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-surface-active: color-mix(in oklab, #2a3140, var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-scrim: rgb(3 5 9 / 0.62);
+    --nv-dark-background: color-mix(in oklab, #17171b, var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-background-subtle: color-mix(in oklab, #1d1d21, var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-surface: color-mix(in oklab, #232327, var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-surface-elevated: color-mix(in oklab, #2d2d32, var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-surface-inset: color-mix(in oklab, #111113, var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-surface-hover: color-mix(in oklab, #313136, var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-surface-active: color-mix(in oklab, #39393f, var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-scrim: rgb(6 6 8 / 0.62);
 
     /* --- Text --------------------------------------------------------------- */
-    --nv-dark-text-primary: #e9edf4;
-    --nv-dark-text-secondary: color-mix(in oklab, #a3aebf, var(--nv-brand) 8%);
-    --nv-dark-text-tertiary: color-mix(in oklab, #7a8494, var(--nv-brand) 8%);
-    --nv-dark-text-disabled: #58616f;
+    --nv-dark-text-primary: #ecebe8;
+    --nv-dark-text-secondary: color-mix(in oklab, #a9a8a3, var(--nv-brand) 8%);
+    --nv-dark-text-tertiary: color-mix(in oklab, #7d7c77, var(--nv-brand) 8%);
+    --nv-dark-text-disabled: #58585c;
     --nv-dark-text-inverted: var(--nv-palette-neutral-975);
 
     /* --- Borders ------------------------------------------------------------ */
@@ -874,30 +1121,38 @@
     --nv-dark-border-strong: rgb(255 255 255 / 0.2);
 
     /* --- Accent -------------------------------------------------------------
-       Lifted up the ramp and slightly desaturated: saturated mid-tones read as
-       muddy on dark canvases, and fully saturated light ones read as neon. The
-       floor also puts every filled color above the pivot, so on a dark canvas
-       the derived label is always the dark one — which is what makes an accent
-       button read as lit rather than as a hole. */
-    --nv-dark-accent: oklch(from var(--nv-brand) clamp(0.72, calc(l + 0.12), 0.86) clamp(0.02, calc(c * 0.92), 0.2) h);
+       The same derivation as light: a fill is pushed out of the mid-tones until
+       its label clears 4.5:1, so the brand keeps its full saturation and a light
+       label. Earlier Niveus lifted the dark accent into pastel to avoid neon;
+       with bevel and sheen doing the shaping, a saturated fill reads as a lit
+       key instead, and the pastel was what made the whole system feel washed
+       out. Only the accent *text* (links, subtle labels) moves up the ramp,
+       because text on a dark canvas needs the lightness that a fill does not. */
+    --nv-dark-accent: oklch(from var(--nv-brand) calc(
+      clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1) * min(l, var(--nv-contrast-dark)) +
+      (1 - clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1)) * max(l, var(--nv-contrast-light))
+    ) clamp(0.02, c, 0.25) h);
     --nv-dark-accent-hover: oklch(from var(--nv-dark-accent) calc(l + 0.05) c h);
     --nv-dark-accent-active: oklch(from var(--nv-dark-accent) calc(l + 0.09) c h);
-    --nv-dark-accent-subtle: oklch(from var(--nv-dark-accent) l c h / 0.15);
-    --nv-dark-accent-subtle-hover: oklch(from var(--nv-dark-accent) l c h / 0.22);
-    --nv-dark-accent-border: oklch(from var(--nv-dark-accent) l c h / 0.38);
-    --nv-dark-accent-text: oklch(from var(--nv-dark-accent) clamp(0.72, calc(l + 0.08), 0.9) calc(c * 0.9) h);
+    --nv-dark-accent-subtle: oklch(from var(--nv-dark-accent) l c h / 0.2);
+    --nv-dark-accent-subtle-hover: oklch(from var(--nv-dark-accent) l c h / 0.28);
+    --nv-dark-accent-border: oklch(from var(--nv-dark-accent) l c h / 0.5);
+    --nv-dark-accent-text: oklch(from var(--nv-dark-accent) clamp(0.74, calc(l + 0.2), 0.9) calc(c * 0.9) h);
     --nv-dark-on-accent: oklch(from var(--nv-dark-accent)
       calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
       calc(c * 0.2) h);
 
     /* --- Success ------------------------------------------------------------ */
     --nv-dark-success: oklch(from
-      color-mix(in oklab, var(--nv-palette-success-400), var(--nv-brand) var(--nv-brand-harmony))
-      clamp(0.72, calc(l + 0.1), 0.88) clamp(0.02, calc(c * 0.9), 0.18) h);
+      color-mix(in oklab, var(--nv-palette-success-500), var(--nv-brand) var(--nv-brand-harmony))
+      calc(
+      clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1) * min(l, var(--nv-contrast-dark)) +
+      (1 - clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1)) * max(l, var(--nv-contrast-light))
+    ) clamp(0.02, c, 0.25) h);
     --nv-dark-success-hover: oklch(from var(--nv-dark-success) calc(l + 0.05) c h);
-    --nv-dark-success-subtle: oklch(from var(--nv-dark-success) l c h / 0.15);
+    --nv-dark-success-subtle: oklch(from var(--nv-dark-success) l c h / 0.2);
     --nv-dark-success-border: oklch(from var(--nv-dark-success) l c h / 0.35);
-    --nv-dark-success-text: oklch(from var(--nv-dark-success) clamp(0.74, calc(l + 0.08), 0.9) calc(c * 0.9) h);
+    --nv-dark-success-text: oklch(from var(--nv-dark-success) clamp(0.76, calc(l + 0.2), 0.9) calc(c * 0.9) h);
     --nv-dark-on-success: oklch(from var(--nv-dark-success)
       calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
       calc(c * 0.2) h);
@@ -905,51 +1160,85 @@
     /* --- Warning ------------------------------------------------------------ */
     --nv-dark-warning: oklch(from
       color-mix(in oklab, var(--nv-palette-warning-400), var(--nv-brand) var(--nv-brand-harmony))
-      clamp(0.74, calc(l + 0.1), 0.88) clamp(0.02, calc(c * 0.9), 0.18) h);
+      calc(
+      clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1) * min(l, var(--nv-contrast-dark)) +
+      (1 - clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1)) * max(l, var(--nv-contrast-light))
+    ) clamp(0.02, c, 0.25) h);
     --nv-dark-warning-hover: oklch(from var(--nv-dark-warning) calc(l + 0.05) c h);
-    --nv-dark-warning-subtle: oklch(from var(--nv-dark-warning) l c h / 0.15);
+    --nv-dark-warning-subtle: oklch(from var(--nv-dark-warning) l c h / 0.2);
     --nv-dark-warning-border: oklch(from var(--nv-dark-warning) l c h / 0.35);
-    --nv-dark-warning-text: oklch(from var(--nv-dark-warning) clamp(0.76, calc(l + 0.08), 0.9) calc(c * 0.9) h);
+    --nv-dark-warning-text: oklch(from var(--nv-dark-warning) clamp(0.76, calc(l + 0.2), 0.9) calc(c * 0.9) h);
     --nv-dark-on-warning: oklch(from var(--nv-dark-warning)
       calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
       calc(c * 0.2) h);
 
     /* --- Danger ------------------------------------------------------------- */
     --nv-dark-danger: oklch(from
-      color-mix(in oklab, var(--nv-palette-danger-400), var(--nv-brand) var(--nv-brand-harmony))
-      clamp(0.72, calc(l + 0.1), 0.88) clamp(0.02, calc(c * 0.9), 0.18) h);
+      color-mix(in oklab, var(--nv-palette-danger-500), var(--nv-brand) var(--nv-brand-harmony))
+      calc(
+      clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1) * min(l, var(--nv-contrast-dark)) +
+      (1 - clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1)) * max(l, var(--nv-contrast-light))
+    ) clamp(0.02, c, 0.25) h);
     --nv-dark-danger-hover: oklch(from var(--nv-dark-danger) calc(l + 0.05) c h);
     --nv-dark-danger-active: oklch(from var(--nv-dark-danger) calc(l + 0.09) c h);
-    --nv-dark-danger-subtle: oklch(from var(--nv-dark-danger) l c h / 0.15);
+    --nv-dark-danger-subtle: oklch(from var(--nv-dark-danger) l c h / 0.2);
     --nv-dark-danger-border: oklch(from var(--nv-dark-danger) l c h / 0.35);
-    --nv-dark-danger-text: oklch(from var(--nv-dark-danger) clamp(0.74, calc(l + 0.08), 0.9) calc(c * 0.9) h);
+    --nv-dark-danger-text: oklch(from var(--nv-dark-danger) clamp(0.76, calc(l + 0.2), 0.9) calc(c * 0.9) h);
     --nv-dark-on-danger: oklch(from var(--nv-dark-danger)
       calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
       calc(c * 0.2) h);
 
     /* --- Depth and material -------------------------------------------------- */
-    --nv-dark-shadow-ambient: rgb(0 0 0 / 0.3);
-    --nv-dark-shadow-penumbra: rgb(0 0 0 / 0.4);
-    --nv-dark-shadow-umbra: rgb(0 0 0 / 0.35);
-    --nv-dark-shadow-inset: rgb(0 0 0 / 0.5);
-    --nv-dark-highlight: rgb(255 255 255 / 0.07);
-    --nv-dark-highlight-strong: rgb(255 255 255 / 0.12);
+    --nv-dark-shadow-ambient: rgb(0 0 0 / 0.6);
+    --nv-dark-shadow-penumbra: rgb(0 0 0 / 0.62);
+    --nv-dark-shadow-umbra: rgb(0 0 0 / 0.72);
+    --nv-dark-shadow-inset: rgb(0 0 0 / 0.65);
+    --nv-dark-highlight: rgb(255 255 255 / 0.15);
+    --nv-dark-highlight-strong: rgb(255 255 255 / 0.24);
+
+    /* The contact line is what separates graphite from graphite: a raised
+       surface over a dark canvas has no shadow to show, but it always has an
+       edge. */
+    --nv-dark-lowlight: rgb(0 0 0 / 0.5);
+    --nv-dark-outline: rgb(0 0 0 / 0.72);
+
+    --nv-dark-sheen-top: rgb(255 255 255 / 0.09);
+    --nv-dark-sheen-bottom: rgb(0 0 0 / 0.18);
+    --nv-dark-sheen-strong-top: rgb(255 255 255 / 0.3);
+    --nv-dark-sheen-strong-bottom: rgb(0 0 0 / 0.2);
+    --nv-dark-glow: oklch(from var(--nv-dark-accent) l c h / 0.5);
+
+    --nv-dark-knob: #f4f3ef;
+    --nv-dark-knob-shade: rgb(40 32 20 / 0.3);
 
     /* The higher a surface sits, the more light reaches it. */
-    --nv-dark-elevation-tint-1: rgb(255 255 255 / 0.025);
-    --nv-dark-elevation-tint-2: rgb(255 255 255 / 0.042);
-    --nv-dark-elevation-tint-3: rgb(255 255 255 / 0.06);
-    --nv-dark-elevation-tint-4: rgb(255 255 255 / 0.078);
-    --nv-dark-elevation-tint-5: rgb(255 255 255 / 0.095);
+    --nv-dark-elevation-tint-1: rgb(255 255 255 / 0.03);
+    --nv-dark-elevation-tint-2: rgb(255 255 255 / 0.05);
+    --nv-dark-elevation-tint-3: rgb(255 255 255 / 0.07);
+    --nv-dark-elevation-tint-4: rgb(255 255 255 / 0.09);
+    --nv-dark-elevation-tint-5: rgb(255 255 255 / 0.11);
 
-    --nv-dark-material-frosted: color-mix(in oklab, rgb(23 28 36 / 0.72), var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-material-glass: color-mix(in oklab, rgb(30 36 46 / 0.55), var(--nv-brand) var(--nv-brand-tint));
-    --nv-dark-material-border: rgb(255 255 255 / 0.1);
+    --nv-dark-material-frosted: color-mix(in oklab, rgb(34 34 40 / 0.5), var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-material-glass: color-mix(in oklab, rgb(44 44 52 / 0.36), var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-material-border: rgb(255 255 255 / 0.14);
+
+    --nv-dark-material-glaze: color-mix(in oklab, rgb(30 30 38 / 1), var(--nv-brand) var(--nv-brand-tint));
+    --nv-dark-glaze-rim-lit: rgb(255 255 255 / 0.55);
+    --nv-dark-glaze-rim-far: rgb(255 255 255 / 0.14);
+    --nv-dark-glaze-specular: rgb(255 255 255 / 0.18);
+
+    /* --- Window controls --------------------------------------------------------- */
+    --nv-dark-window-close: var(--nv-palette-window-close);
+    --nv-dark-window-minimize: var(--nv-palette-window-minimize);
+    --nv-dark-window-zoom: var(--nv-palette-window-zoom);
+    --nv-dark-window-inactive: var(--nv-palette-neutral-700);
+    --nv-dark-window-control-ring: rgb(0 0 0 / 0.35);
+    --nv-dark-window-glyph: rgb(0 0 0 / 0.6);
 
     /* --- Interaction ---------------------------------------------------------- */
-    --nv-dark-focus-ring: oklch(from var(--nv-dark-accent) l c h / 0.5);
-    --nv-dark-focus-ring-contrast: rgb(6 8 12 / 0.9);
-    --nv-dark-selection: oklch(from var(--nv-dark-accent) l c h / 0.3);
+    --nv-dark-focus-ring: oklch(from var(--nv-dark-accent-text) l c h / 0.55);
+    --nv-dark-focus-ring-contrast: rgb(8 8 10 / 0.9);
+    --nv-dark-selection: oklch(from var(--nv-dark-accent) l c h / 0.4);
   }
 }
 
@@ -981,6 +1270,14 @@
     margin: 0;
     min-height: 100svh;
     background-color: var(--nv-color-background);
+    /* The canvas is lit, not painted: a wash of the accent falls in from the top
+       corner and a fainter one pools at the opposite foot. It is what gives
+       translucent surfaces something to be translucent against, and keeps a
+       page of solid panels from reading as one flat field. */
+    background-image:
+      radial-gradient(120% 80% at 0% 0%, color-mix(in oklab, var(--nv-color-accent) light-dark(10%, 16%), transparent), transparent 60%),
+      radial-gradient(90% 70% at 100% 100%, color-mix(in oklab, var(--nv-color-accent) light-dark(6%, 10%), transparent), transparent 60%);
+    background-attachment: fixed;
     color: var(--nv-color-text-primary);
     font: var(--nv-font-body);
     letter-spacing: var(--nv-letter-spacing-normal);
@@ -1083,6 +1380,21 @@
     border-radius: var(--nv-radius-xs);
   }
 
+  /* A link to a place on the same page travels there instead of cutting. */
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
+  /* Whatever the browser draws itself — a bare checkbox, a progress bar, the
+     text caret, a date field's glyphs — takes the brand, so no native colour
+     survives next to the system's own. */
+  :root {
+    accent-color: var(--nv-color-accent);
+    caret-color: var(--nv-color-accent);
+  }
+
   ::selection {
     background-color: var(--nv-color-selection);
     color: var(--nv-color-text-primary);
@@ -1132,10 +1444,11 @@
     color: var(--nv-color-text-secondary);
   }
 
+  /* Engraved: small mono capitals that mark a region the way markings mark an
+     instrument panel. Not for anything that has to be read as a sentence. */
   .nv-overline {
-    font: var(--nv-font-caption);
-    font-weight: var(--nv-font-weight-semibold);
-    letter-spacing: var(--nv-letter-spacing-wider);
+    font: var(--nv-font-engraved);
+    letter-spacing: var(--nv-letter-spacing-engraved);
     text-transform: uppercase;
     color: var(--nv-color-text-tertiary);
   }
@@ -1152,6 +1465,35 @@
   .nv-text-success { color: var(--nv-color-success-text); }
   .nv-text-warning { color: var(--nv-color-warning-text); }
   .nv-text-danger { color: var(--nv-color-danger-text); }
+
+  /* Lit text: type cut from the same material as the surfaces — bright along
+     the top, warming towards the accent below, the way light falls across a
+     raised face. Each line is lit on its own. For one display line on a page,
+     not for running text. */
+  .nv-text-lit {
+    background-image: linear-gradient(
+      180deg,
+      var(--nv-color-text-primary) 30%,
+      color-mix(in oklab, var(--nv-color-accent-text) 30%, var(--nv-color-text-primary))
+    );
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: var(--nv-color-accent-text);
+  }
+
+  /* The accent alone, lit from above: for an accented phrase inside a display
+     line, where flat accent text would read as a link. */
+  .nv-text-lit--accent {
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--nv-color-accent-text) 55%, var(--nv-color-text-primary)),
+      var(--nv-color-accent-text) 60%,
+      var(--nv-color-accent)
+    );
+  }
 }
 
 /* --- Continuity: how one state becomes the next ----------------------------- */
@@ -1218,15 +1560,25 @@
 
      The fix is to capture the labels too and order the groups explicitly. The
      marker travels below; the items ride above it, exactly as they do at rest.
-     niveus.js assigns each item its name — they have to be unique per document,
-     which no stylesheet can guarantee — and items it has not named simply stay in
-     the page snapshot.
+     niveus.js names the items of the group that is changing, and only while it
+     changes — names have to be unique per document, which no stylesheet can
+     guarantee — and every other item simply stays in the page snapshot.
 
      Because the layering is now correct, the marker needs no trick to stay out of
      the way: it travels at full opacity, like the solid object it is. */
 
   ::view-transition-group(.nv-travelling) {
     z-index: 0;
+  }
+
+  /* The marker changes shape as it travels — a short label's pill becomes a
+     long one's. By default the browser scales each snapshot to the group's
+     width and keeps its aspect ratio, so mid-way a 40×26 pill stretched to
+     80px wide is drawn 52px tall, hanging out below its strip. The marker is a
+     plain surface, so its snapshots fill the box instead. */
+  ::view-transition-old(.nv-travelling),
+  ::view-transition-new(.nv-travelling) {
+    block-size: 100%;
   }
 
   ::view-transition-group(.nv-carried) {
@@ -1259,40 +1611,56 @@
      Moving forward and moving back should not look the same. The application
      sets data-nv-direction on the root for the length of the transition; content
      then leaves towards where the user came from and enters from where they are
-     going. Without a direction, content simply rises into place. */
+     going. Without a direction, content simply rises into place.
 
-  ::view-transition-old(nv-content) {
-    animation: nv-fade-out var(--nv-duration-quick) var(--nv-ease-exit) both;
+     Content hands over; it does not cross-fade. Two blocks of text at half
+     opacity on top of each other read as a rendering fault, not as motion, so
+     the outgoing content is gone (fast) before the incoming arrives (delayed by
+     that same beat). The box itself never empties for longer than a blink.
+
+     Any element whose content changes in place takes part by carrying the
+     nv-content class: .nv-continuous and .nv-tab-panel both do.
+
+     The box clips what it holds. When a tall panel gives way to a short one,
+     the page around it has already reflowed to the new height, so unclipped
+     outgoing content would spill out below its own card. */
+
+  ::view-transition-group(.nv-content) {
+    overflow: clip;
   }
 
-  ::view-transition-new(nv-content) {
-    animation:
-      nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) both,
-      nv-rise var(--nv-duration-normal) var(--nv-ease-entrance) both;
+  ::view-transition-old(.nv-content) {
+    animation: nv-fade-out var(--nv-duration-fast) var(--nv-ease-exit) both;
   }
 
-  :root[data-nv-direction="forward"]::view-transition-old(nv-content) {
+  ::view-transition-new(.nv-content) {
     animation:
-      nv-fade-out var(--nv-duration-quick) var(--nv-ease-exit) both,
-      nv-exit-to-start var(--nv-duration-normal) var(--nv-ease-emphasized) both;
+      nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) var(--nv-duration-fast) both,
+      nv-rise var(--nv-duration-normal) var(--nv-ease-entrance) var(--nv-duration-fast) both;
   }
 
-  :root[data-nv-direction="forward"]::view-transition-new(nv-content) {
+  :root[data-nv-direction="forward"]::view-transition-old(.nv-content) {
     animation:
-      nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) both,
-      nv-enter-from-end var(--nv-duration-normal) var(--nv-ease-emphasized) both;
+      nv-fade-out var(--nv-duration-fast) var(--nv-ease-exit) both,
+      nv-exit-to-start var(--nv-duration-fast) var(--nv-ease-exit) both;
   }
 
-  :root[data-nv-direction="backward"]::view-transition-old(nv-content) {
+  :root[data-nv-direction="forward"]::view-transition-new(.nv-content) {
     animation:
-      nv-fade-out var(--nv-duration-quick) var(--nv-ease-exit) both,
-      nv-exit-to-end var(--nv-duration-normal) var(--nv-ease-emphasized) both;
+      nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) var(--nv-duration-fast) both,
+      nv-enter-from-end var(--nv-duration-normal) var(--nv-ease-emphasized) var(--nv-duration-fast) both;
   }
 
-  :root[data-nv-direction="backward"]::view-transition-new(nv-content) {
+  :root[data-nv-direction="backward"]::view-transition-old(.nv-content) {
     animation:
-      nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) both,
-      nv-enter-from-start var(--nv-duration-normal) var(--nv-ease-emphasized) both;
+      nv-fade-out var(--nv-duration-fast) var(--nv-ease-exit) both,
+      nv-exit-to-end var(--nv-duration-fast) var(--nv-ease-exit) both;
+  }
+
+  :root[data-nv-direction="backward"]::view-transition-new(.nv-content) {
+    animation:
+      nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) var(--nv-duration-fast) both,
+      nv-enter-from-start var(--nv-duration-normal) var(--nv-ease-emphasized) var(--nv-duration-fast) both;
   }
 
   @keyframes nv-fade-in {
@@ -1329,6 +1697,34 @@
 
   .nv-continuous {
     view-transition-name: var(--nv-content-name, nv-content);
+    view-transition-class: nv-content;
+  }
+
+  /* --- Reveal ------------------------------------------------------------------------
+     Content arriving as it scrolls into view: it rises a short way and fades in,
+     once, so a long page is read in the order it was written instead of all at
+     once. .nv-reveal-group does the same for its children one after another,
+     --nv-stagger apart.
+
+     niveus.js marks what is waiting. Without the script, and under reduced
+     motion, nothing is ever marked — so nothing is ever hidden. */
+
+  .nv-reveal[data-nv-reveal="pending"],
+  .nv-reveal-group > [data-nv-reveal="pending"] {
+    opacity: 0;
+  }
+
+  .nv-reveal[data-nv-reveal="shown"],
+  .nv-reveal-group > [data-nv-reveal="shown"] {
+    animation: nv-arrive var(--nv-duration-slower) var(--nv-ease-entrance)
+      calc(var(--nv-reveal-index, 0) * var(--nv-stagger)) both;
+  }
+
+  @keyframes nv-arrive {
+    from {
+      opacity: 0;
+      translate: 0 var(--nv-travel-lg);
+    }
   }
 
   /* Collapsible region for markup that is not a <details>. The 0fr -> 1fr grid
@@ -1432,6 +1828,105 @@
     -webkit-backdrop-filter: var(--nv-backdrop-glass);
   }
 
+  /* --- Glaze ------------------------------------------------------------------
+     Glass with a dial, and a rim that catches the light.
+
+       .nv-material-glaze          the material
+       --nv-glass-frost: 0 … 1      clear glass … heavy frost (set anywhere)
+
+     Frost is read here, where the surface is drawn, not copied into a token
+     upstream: that is what lets a subtree (or a slider the visitor holds) change
+     it and have every surface inside follow. It moves three things together —
+     how far the backdrop is blurred, how much of the tint is laid over it, and
+     how much color the blur gives back — because a pane that changed only one
+     of them would stop looking like the same pane.
+
+     The rim is a 1.5px gradient border made with a masked ::before: bright on
+     the side facing the light, faint on the far side. ::after is the specular
+     bloom, a soft glow under the pointer. niveus.js sets --nv-light-x, -y and
+     -angle on the surface; without it both sit at their defaults (light from the
+     top left), so the material still reads as lit, just not as following you.
+
+     Zero specificity on position: a menu or dialog using it keeps the positioning
+     its own component gave it. */
+
+  :where(.nv-material-glaze) {
+    position: relative;
+  }
+
+  .nv-material-glaze {
+    --_frost: var(--nv-glass-frost);
+    isolation: isolate;
+    background-color: color-mix(
+      in oklab,
+      var(--nv-color-material-glaze)
+        calc(var(--nv-glaze-tint-min) + (var(--nv-glaze-tint-max) - var(--nv-glaze-tint-min)) * var(--_frost)),
+      transparent
+    );
+    border: var(--nv-border-width) solid transparent;
+    box-shadow:
+      var(--nv-highlight-top-strong),
+      var(--nv-glaze-glow),
+      var(--nv-outline),
+      var(--nv-elevation-4);
+    backdrop-filter:
+      blur(calc(4px + var(--_frost) * (var(--nv-glaze-blur-max) - 4px)))
+      saturate(calc(140% + var(--_frost) * 60%));
+    -webkit-backdrop-filter:
+      blur(calc(4px + var(--_frost) * (var(--nv-glaze-blur-max) - 4px)))
+      saturate(calc(140% + var(--_frost) * 60%));
+  }
+
+  .nv-material-glaze::before,
+  .nv-material-glaze::after {
+    content: "";
+    position: absolute;
+    inset: calc(var(--nv-border-width) * -1);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .nv-material-glaze::before {
+    padding: var(--nv-glaze-rim);
+    background: linear-gradient(
+      var(--nv-light-angle, 135deg),
+      var(--nv-color-glaze-rim-lit) 0%,
+      transparent 38%,
+      transparent 62%,
+      var(--nv-color-glaze-rim-far) 100%
+    );
+    mask:
+      linear-gradient(currentcolor 0 0) content-box,
+      linear-gradient(currentcolor 0 0);
+    mask-composite: exclude;
+    -webkit-mask-composite: xor;
+  }
+
+  .nv-material-glaze::after {
+    z-index: -1;
+    background: radial-gradient(
+      circle 16rem at var(--nv-light-x, 15%) var(--nv-light-y, 0%),
+      var(--nv-color-glaze-specular),
+      transparent 70%
+    );
+  }
+
+  /* Where translucency cannot be honoured, glaze falls back to the elevated
+     solid, as the other glass materials do. */
+  @media (prefers-reduced-transparency: reduce) {
+    .nv-material-glaze {
+      background-color: var(--nv-color-surface-elevated);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+    .nv-material-glaze::after { display: none; }
+  }
+
+  @supports not (backdrop-filter: blur(1px)) {
+    .nv-material-glaze { background-color: var(--nv-color-surface-elevated); }
+    .nv-material-glaze::after { display: none; }
+  }
+
   /* --- Elevation -------------------------------------------------------------
      Elevation utilities carry three things at once, because a lifted surface is
      never only a shadow: the shadow itself, the highlight along its top edge,
@@ -1499,6 +1994,9 @@
        .nv-button--icon             square, for a lone icon (needs a label)
        .nv-button--block            fills its container
 
+     A button is a key: a bevelled face with light falling across it, a contact
+     line where it meets the surface, and a press that sinks it into an inset.
+
      Every variant is defined purely by reassigning the private --_* properties
      below. Interaction — the lift on hover, the sink on press, the focus ring —
      lives once in the base rule, so a new variant can never drift from the way
@@ -1512,9 +2010,10 @@
     --_bg-active: var(--nv-color-surface-active);
     --_fg: var(--nv-color-text-primary);
     --_border: var(--nv-color-border);
-    --_shadow: var(--nv-highlight-top), var(--nv-elevation-2);
-    --_shadow-hover: var(--nv-highlight-top), var(--nv-elevation-3);
-    --_shadow-active: var(--nv-elevation-inset-sm);
+    --_sheen: var(--nv-sheen-raised);
+    --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
+    --_shadow-hover: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
+    --_shadow-active: var(--nv-elevation-inset-sm), var(--nv-outline);
 
     /* Size, overridden per size modifier. */
     --_height: var(--nv-control-height-md);
@@ -1535,6 +2034,7 @@
     border-radius: var(--_radius);
 
     background-color: var(--_bg);
+    background-image: var(--_sheen);
     color: var(--_fg);
     box-shadow: var(--_shadow);
 
@@ -1572,8 +2072,11 @@
     }
   }
 
+  /* Pressed, the face is pushed below the light: the sheen goes and the inset
+     takes over. */
   .nv-button:active:not(:disabled, [aria-disabled="true"]) {
     background-color: var(--_bg-active);
+    background-image: none;
     box-shadow: var(--_shadow-active);
     translate: 0 var(--nv-press-depth);
     transition-duration: var(--nv-duration-instant);
@@ -1587,6 +2090,7 @@
   .nv-button:disabled,
   .nv-button[aria-disabled="true"] {
     background-color: var(--nv-color-surface-inset);
+    background-image: none;
     color: var(--nv-color-text-disabled);
     border-color: var(--nv-color-border-subtle);
     box-shadow: none;
@@ -1602,6 +2106,13 @@
     --_bg-active: var(--nv-color-accent-active);
     --_fg: var(--nv-color-on-accent);
     --_border: transparent;
+    --_sheen: var(--nv-sheen-filled);
+    /* A filled key gives off a little of its own color: the glow is what makes
+       it read as lit rather than printed. */
+    --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2),
+      0 6px 16px -8px color-mix(in oklab, var(--_bg) 80%, transparent);
+    --_shadow-hover: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3),
+      0 8px 22px -8px color-mix(in oklab, var(--_bg) 85%, transparent);
     font-weight: var(--nv-font-weight-semibold);
   }
 
@@ -1611,6 +2122,11 @@
     --_bg-active: var(--nv-color-danger-active);
     --_fg: var(--nv-color-on-danger);
     --_border: transparent;
+    --_sheen: var(--nv-sheen-filled);
+    --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2),
+      0 6px 16px -8px color-mix(in oklab, var(--_bg) 80%, transparent);
+    --_shadow-hover: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3),
+      0 8px 22px -8px color-mix(in oklab, var(--_bg) 85%, transparent);
     --nv-color-focus-ring: var(--nv-color-danger-border);
     font-weight: var(--nv-font-weight-semibold);
   }
@@ -1621,9 +2137,18 @@
     --_bg-active: var(--nv-color-surface-active);
     --_fg: var(--nv-color-text-secondary);
     --_border: transparent;
+    --_sheen: none;
     --_shadow: none;
     --_shadow-hover: none;
     --_shadow-active: var(--nv-elevation-inset-sm);
+  }
+
+  /* A ghost has no material to lose, so disabling it only dims the label —
+     it does not suddenly grow a well its enabled siblings never had. */
+  .nv-button--ghost:disabled,
+  .nv-button--ghost[aria-disabled="true"] {
+    background-color: transparent;
+    border-color: transparent;
   }
 
   @media (hover: hover) {
@@ -1639,6 +2164,7 @@
     --_bg-active: var(--nv-color-accent-subtle-hover);
     --_fg: var(--nv-color-accent-text);
     --_border: var(--nv-color-accent-border);
+    --_sheen: none;
     --_shadow: none;
     --_shadow-hover: var(--nv-elevation-1);
   }
@@ -1648,6 +2174,7 @@
     --_bg-hover: var(--nv-material-frosted-bg);
     --_bg-active: var(--nv-material-frosted-bg);
     --_border: var(--nv-material-glass-border);
+    --_sheen: none;
     backdrop-filter: var(--nv-backdrop-glass);
     -webkit-backdrop-filter: var(--nv-backdrop-glass);
   }
@@ -1694,9 +2221,9 @@
      through every state. */
 
   .nv-button--float {
-    --_shadow: var(--nv-highlight-top), var(--nv-elevation-3);
-    --_shadow-hover: var(--nv-highlight-top), var(--nv-elevation-4);
-    --_shadow-active: var(--nv-highlight-top), var(--nv-elevation-2);
+    --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
+    --_shadow-hover: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-4);
+    --_shadow-active: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
 
     translate: var(--nv-button-offset, 0 0);
   }
@@ -1769,6 +2296,16 @@
     z-index: 1;
     translate: none;
   }
+
+  /* The chosen segment is a key held down: pressed into the surface, in the
+     brand colour, rather than a flat wash. This is what makes the appearance
+     toggle (and any segmented choice) show which option is in use. */
+  .nv-button-group > .nv-button[aria-pressed="true"] {
+    background-color: var(--nv-color-accent-subtle);
+    background-image: none;
+    color: var(--nv-color-accent-text);
+    box-shadow: var(--nv-elevation-inset-sm), var(--nv-ledge);
+  }
 }
 @layer niveus.components {
   /* ==========================================================================
@@ -1781,9 +2318,9 @@
        .nv-checkbox / .nv-radio     custom marks on the native controls
        .nv-switch                   binary control with an inset track
 
-     Inputs are the system's inset material: they read as recessed into the
-     surface that holds them, which is what distinguishes a place to type from a
-     thing to press. On focus the recess stays — only the ring and border change,
+     Inputs are the system's inset material: they read as wells cut into the
+     surface that holds them — shaded inside, lit along the lower lip — which is
+     what distinguishes a place to type from a thing to press. On focus the recess stays — only the ring and border change,
      so the field never appears to jump forward.
      ========================================================================== */
 
@@ -1832,12 +2369,14 @@
     min-inline-size: 0;
     block-size: var(--_height);
     padding-inline: var(--_padding);
-
-    background-color: var(--nv-color-surface-inset);
+    /* A well in dark, where recess reads as shade; paper in light, where a grey
+       well reads as a field that has been switched off. The inset shadow and
+       ledge carry the recess either way. */
+    background-color: light-dark(var(--nv-color-surface), var(--nv-color-surface-inset));
     color: var(--nv-color-text-primary);
     border: var(--nv-border-width) solid var(--_border);
     border-radius: var(--_radius);
-    box-shadow: var(--nv-elevation-inset-sm);
+    box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
 
     font-family: var(--nv-font-family-sans);
     font-size: var(--_font-size);
@@ -1860,7 +2399,7 @@
   .nv-input:focus {
     outline: none;
     --_border: var(--nv-color-accent);
-    box-shadow: var(--nv-elevation-inset-sm), var(--nv-focus-ring);
+    box-shadow: var(--nv-elevation-inset-md), var(--nv-focus-ring);
   }
 
   .nv-input[aria-invalid="true"] {
@@ -1907,7 +2446,13 @@
     padding: 0;
   }
 
-  .nv-input--color::-webkit-color-swatch,
+  .nv-input--color::-webkit-color-swatch {
+    border: var(--nv-border-width) solid var(--nv-color-border);
+    border-radius: calc(var(--nv-radius-md) - var(--nv-space-1));
+  }
+
+  /* Separate rules on purpose: a selector list that names another engine's
+     pseudo-element is invalid as a whole, and each browser would drop both. */
   .nv-input--color::-moz-color-swatch {
     border: var(--nv-border-width) solid var(--nv-color-border);
     border-radius: calc(var(--nv-radius-md) - var(--nv-space-1));
@@ -2000,13 +2545,16 @@
   .nv-radio {
     position: relative;
     flex: none;
+    /* The marks are drawn in em; pinning the size keeps them the same whatever
+       the label around them is set in. */
+    font-size: var(--nv-font-size-md);
     inline-size: var(--nv-space-5);
     block-size: var(--nv-space-5);
     margin: 0;
     background-color: var(--nv-color-surface-inset);
     border: var(--nv-border-width) solid var(--nv-color-border-strong);
     border-radius: var(--nv-radius-xs);
-    box-shadow: var(--nv-elevation-inset-sm);
+    box-shadow: var(--nv-elevation-inset-sm), var(--nv-ledge);
     cursor: pointer;
     appearance: none;
     transition: var(--nv-transition-control);
@@ -2020,8 +2568,9 @@
   .nv-radio:checked,
   .nv-checkbox:indeterminate {
     background-color: var(--nv-color-accent);
+    background-image: var(--nv-sheen-filled);
     border-color: transparent;
-    box-shadow: var(--nv-highlight-top), var(--nv-elevation-1);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
   }
 
   /* The marks are always present, at zero size and zero opacity, so checking a
@@ -2096,8 +2645,10 @@
   }
 
   /* --- Switch --------------------------------------------------------------------------
-     The track is inset and the thumb is elevated: the physical relationship does
-     the explaining, so the control reads as on or off without a label. */
+     The track is a slot cut into the surface and the thumb is a knob riding in
+     it: the physical relationship does the explaining, so the control reads as
+     on or off without a label. The slot stays recessed when it fills with color
+     — switching on lights the slot, it does not raise it. */
 
   .nv-switch {
     --_track-inline: calc(var(--nv-space-6) * 1.5);
@@ -2117,7 +2668,7 @@
     background-color: var(--nv-color-surface-inset);
     border: var(--nv-border-width) solid var(--nv-color-border);
     border-radius: var(--nv-radius-full);
-    box-shadow: var(--nv-elevation-inset-sm);
+    box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
     cursor: pointer;
     appearance: none;
     transition: var(--nv-transition-control);
@@ -2131,9 +2682,10 @@
     inline-size: var(--_thumb);
     block-size: var(--_thumb);
     translate: 0 -50%;
-    background-color: var(--nv-color-surface-elevated);
+    background-color: var(--nv-color-knob);
+    background-image: var(--nv-sheen-knob);
     border-radius: var(--nv-radius-full);
-    box-shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+    box-shadow: var(--nv-outline), var(--nv-elevation-2);
     transition:
       translate var(--nv-duration-travel) var(--nv-ease-emphasized),
       background-color var(--nv-duration-fast) var(--nv-ease-standard);
@@ -2142,6 +2694,7 @@
   .nv-switch:checked {
     background-color: var(--nv-color-accent);
     border-color: transparent;
+    box-shadow: var(--nv-elevation-inset-md), var(--nv-outline);
   }
 
   .nv-switch:checked::after {
@@ -2159,7 +2712,10 @@
     display: flex;
     align-items: center;
     gap: var(--nv-space-2-5);
+    /* Labelled at control size, so a row of switches and checkboxes sits level
+       with the buttons and fields beside it. */
     font: var(--nv-font-body);
+    font-size: var(--nv-font-size-sm);
     cursor: pointer;
   }
 
@@ -2176,6 +2732,122 @@
 }
 @layer niveus.components {
   /* ==========================================================================
+     Niveus — Slider
+     --------------------------------------------------------------------------
+       <input class="nv-slider" type="range" min="0" max="100" value="50">
+
+     A native range input dressed as the rest of the controls are: the track is a
+     well cut into the surface, the fill is the accent seen inside it, and the
+     thumb is a knob lit from above. Keyboard, touch, step and form behaviour are
+     the browser's.
+
+     Firefox draws the fill itself (::-moz-range-progress). Chromium and Safari
+     do not expose one, so the fill is a gradient sized by --nv-slider-pos, which
+     niveus.js keeps in step with the value. Without the script the fill is
+     simply absent in those two engines and the thumb still tells the truth.
+
+     To bind a slider to a design token, add data-nv-var="--nv-glass-frost" (and
+     optionally data-nv-var-target="#region" for a subtree instead of :root).
+     ========================================================================== */
+
+  .nv-slider {
+    --_track: 0.5rem;
+    --_thumb: 1.5rem;
+    --_pos: var(--nv-slider-pos, 50%);
+
+    display: block;
+    inline-size: 100%;
+    block-size: var(--_thumb);
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+  }
+
+  .nv-slider:focus-visible {
+    outline: none;
+  }
+
+  /* --- Track ------------------------------------------------------------------ */
+
+  .nv-slider::-webkit-slider-runnable-track {
+    block-size: var(--_track);
+    background:
+      linear-gradient(var(--nv-color-accent) 0 0) 0 / var(--_pos) 100% no-repeat,
+      var(--nv-color-surface-inset);
+    border: var(--nv-border-width) solid var(--nv-color-border);
+    border-radius: var(--nv-radius-full);
+    box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
+  }
+
+  .nv-slider::-moz-range-track {
+    block-size: var(--_track);
+    background-color: var(--nv-color-surface-inset);
+    border: var(--nv-border-width) solid var(--nv-color-border);
+    border-radius: var(--nv-radius-full);
+    box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
+  }
+
+  .nv-slider::-moz-range-progress {
+    block-size: var(--_track);
+    background-color: var(--nv-color-accent);
+    border-radius: var(--nv-radius-full);
+  }
+
+  /* --- Thumb ------------------------------------------------------------------ */
+
+  .nv-slider::-webkit-slider-thumb {
+    inline-size: var(--_thumb);
+    block-size: var(--_thumb);
+    margin-block-start: calc((var(--_track) - var(--_thumb)) / 2);
+    background-color: var(--nv-color-knob);
+    background-image: var(--nv-sheen-knob);
+    border: 0;
+    border-radius: var(--nv-radius-full);
+    box-shadow: var(--nv-outline), var(--nv-elevation-2);
+    appearance: none;
+    -webkit-appearance: none;
+    transition: scale var(--nv-duration-quick) var(--nv-ease-spring);
+  }
+
+  .nv-slider::-moz-range-thumb {
+    inline-size: var(--_thumb);
+    block-size: var(--_thumb);
+    box-sizing: border-box;
+    background-color: var(--nv-color-knob);
+    background-image: var(--nv-sheen-knob);
+    border: 0;
+    border-radius: var(--nv-radius-full);
+    box-shadow: var(--nv-outline), var(--nv-elevation-2);
+    transition: scale var(--nv-duration-quick) var(--nv-ease-spring);
+  }
+
+  /* Hover only where there is a pointer to hover with; touch would leave the
+     thumb enlarged after a tap. */
+  @media (hover: hover) {
+    .nv-slider:hover::-webkit-slider-thumb { scale: 1.06; }
+    .nv-slider:hover::-moz-range-thumb { scale: 1.06; }
+  }
+
+  .nv-slider:active::-webkit-slider-thumb { scale: 0.96; }
+  .nv-slider:active::-moz-range-thumb { scale: 0.96; }
+
+  .nv-slider:focus-visible::-webkit-slider-thumb {
+    box-shadow: var(--nv-focus-ring), var(--nv-elevation-2);
+  }
+
+  .nv-slider:focus-visible::-moz-range-thumb {
+    box-shadow: var(--nv-focus-ring), var(--nv-elevation-2);
+  }
+
+  .nv-slider:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
      Niveus — Card
      --------------------------------------------------------------------------
        .nv-card                     resting surface, elevation 1
@@ -2183,6 +2855,9 @@
        .nv-card--inset              recessed into its parent
        .nv-card--frosted            over imagery or scrolling content
        .nv-card--interactive        the whole card is one target
+       .nv-card--lit                lit along its top edge in its tint
+       .nv-card--glow               gives off its tint — the one card that is on
+       .nv-card--spotlight          catches a light that follows the pointer
        .nv-card__header / __body / __footer / __media
 
      A card is a container, not a look. If a card needs a shadow that is not on
@@ -2191,10 +2866,20 @@
      ========================================================================== */
 
   .nv-card {
-    --_bg: var(--nv-color-surface);
+    /* Content surfaces are mostly solid: enough of the canvas comes through to
+       tie a card to the light around it, never enough to compete with what it
+       holds. The blur keeps anything busy behind it (a bed, an image) from
+       reading through as texture. */
+    --_bg: color-mix(in oklab, var(--nv-color-surface) 90%, transparent);
     --_border: var(--nv-color-border-subtle);
-    --_shadow: var(--nv-highlight-top), var(--nv-elevation-1);
+    --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
+    --_sheen: var(--nv-sheen-surface);
     --_padding: var(--nv-space-5);
+    /* Light layers the variants switch on. Kept separate from --_shadow so a
+       lit or glowing card can still be elevated, floating or interactive. */
+    --_lit: 0 0 transparent;
+    --_glow: 0 0 transparent;
+    --_spot: linear-gradient(transparent, transparent);
 
     position: relative;
     display: flex;
@@ -2202,10 +2887,13 @@
     min-inline-size: 0;
 
     background-color: var(--_bg);
+    background-image: var(--_spot), var(--_sheen);
     color: var(--nv-color-text-primary);
     border: var(--nv-border-width) solid var(--_border);
     border-radius: var(--nv-radius-lg);
-    box-shadow: var(--_shadow);
+    box-shadow: var(--_lit), var(--_shadow), var(--_glow);
+    backdrop-filter: var(--nv-backdrop-glass);
+    -webkit-backdrop-filter: var(--nv-backdrop-glass);
 
     /* Children are clipped to the corner radius so media and inset regions
        cannot square off the card. */
@@ -2214,18 +2902,19 @@
   }
 
   .nv-card--elevated {
-    --_bg: var(--nv-color-surface-elevated);
-    --_shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+    --_bg: color-mix(in oklab, var(--nv-color-surface-elevated) 90%, transparent);
+    --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
   }
 
   .nv-card--floating {
-    --_bg: var(--nv-color-surface-elevated);
-    --_shadow: var(--nv-highlight-top), var(--nv-elevation-3);
+    --_bg: color-mix(in oklab, var(--nv-color-surface-elevated) 88%, transparent);
+    --_shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
   }
 
   .nv-card--inset {
-    --_bg: var(--nv-color-surface-inset);
-    --_shadow: var(--nv-elevation-inset-md);
+    --_bg: color-mix(in oklab, var(--nv-color-surface-inset) 85%, transparent);
+    --_shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
+    --_sheen: none;
     --_border: var(--nv-color-border-subtle);
   }
 
@@ -2233,6 +2922,7 @@
     --_bg: var(--nv-material-frosted-bg);
     --_border: var(--nv-material-frosted-border);
     --_shadow: var(--nv-material-frosted-shadow);
+    --_sheen: none;
     backdrop-filter: var(--nv-backdrop-frosted);
     -webkit-backdrop-filter: var(--nv-backdrop-frosted);
   }
@@ -2253,20 +2943,75 @@
 
   @media (hover: hover) {
     .nv-card--interactive:hover {
-      box-shadow: var(--nv-highlight-top), var(--nv-elevation-3);
+      box-shadow: var(--_lit), var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3), var(--_glow);
       translate: 0 calc(var(--nv-lift-hover) * 2);
     }
   }
 
   .nv-card--interactive:active {
-    box-shadow: var(--nv-highlight-top), var(--nv-elevation-1);
+    box-shadow: var(--_lit), var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1), var(--_glow);
     translate: 0 var(--nv-press-depth);
     transition-duration: var(--nv-duration-instant);
   }
 
   .nv-card--interactive:focus-visible {
     outline: none;
-    box-shadow: var(--_shadow), var(--nv-focus-ring);
+    box-shadow: var(--_lit), var(--_shadow), var(--_glow), var(--nv-focus-ring);
+  }
+
+  /* --- Light ------------------------------------------------------------------
+     Three ways a card can carry light, each stated once and combinable with
+     every elevation above. They all take the card's tint — the accent unless
+     --nv-card-tint names another color, the way --nv-bed-tint does for a bed.
+
+     Lit:       a strip of light along the top edge, spilling a little way down
+                the face. For a card that belongs to something with a color: a
+                project, a status, a category.
+     Glow:      the card gives off its tint. For the one card that is on — the
+                current plan, the live item. Two glowing cards side by side
+                cancel each other out.
+     Spotlight: a soft light follows the pointer across the face (niveus.js
+                tracks it). A showcase effect; a list of work items does not
+                need one. */
+
+  .nv-card--lit,
+  .nv-card--glow,
+  .nv-card--spotlight {
+    --nv-card-tint: var(--nv-color-accent);
+  }
+
+  .nv-card--lit {
+    --_lit:
+      inset 0 2px 0 color-mix(in oklab, var(--nv-card-tint) 85%, transparent),
+      inset 0 18px 28px -22px color-mix(in oklab, var(--nv-card-tint) 70%, transparent);
+    --_sheen:
+      radial-gradient(
+        120% 70% at 0% 0%,
+        color-mix(in oklab, var(--nv-card-tint) 12%, transparent),
+        transparent 70%
+      ),
+      var(--nv-sheen-surface);
+  }
+
+  .nv-card--glow {
+    --_border: color-mix(in oklab, var(--nv-card-tint) 40%, var(--nv-color-border-subtle));
+    --_glow: 0 0 var(--nv-glow-blur-md) var(--nv-glow-spread-md)
+      color-mix(in oklab, var(--nv-card-tint) var(--nv-glow-strength), transparent);
+  }
+
+  @media (hover: hover) {
+    .nv-card--glow.nv-card--interactive:hover {
+      --_glow: 0 0 var(--nv-glow-blur-lg) var(--nv-glow-spread-md)
+        color-mix(in oklab, var(--nv-card-tint) var(--nv-glow-strength), transparent);
+    }
+
+    .nv-card--spotlight:hover {
+      --_spot: radial-gradient(
+        22rem circle at var(--nv-pointer-x, 50%) var(--nv-pointer-y, 0%),
+        color-mix(in oklab, var(--nv-card-tint) 14%, var(--nv-color-sheen-top)),
+        transparent 70%
+      );
+    }
   }
 
   /* Cards whose whole area is clickable via a link inside: the link's target is
@@ -2373,11 +3118,17 @@
     max-block-size: min(42rem, calc(100svh - var(--nv-space-12)));
     padding: 0;
 
-    background-color: var(--nv-color-surface-elevated);
+    /* The dialog sits over a dimmed, blurred page, so it can afford to let a
+       little of it through: it reads as a pane lifted off the page rather than
+       a card pasted over it. */
+    background-color: color-mix(in oklab, var(--nv-color-surface-elevated) 86%, transparent);
+    background-image: var(--nv-sheen-surface);
+    backdrop-filter: var(--nv-backdrop-frosted);
+    -webkit-backdrop-filter: var(--nv-backdrop-frosted);
     color: var(--nv-color-text-primary);
     border: var(--nv-border-width) solid var(--nv-color-border-subtle);
     border-radius: var(--nv-radius-xl);
-    box-shadow: var(--nv-highlight-top), var(--nv-elevation-4);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-4);
 
     overflow: hidden;
 
@@ -2550,8 +3301,8 @@
        .nv-nav-tabs                 in-page tab strip with a sliding indicator
 
      Navigation is chrome: it sits above content rather than in it. That is why
-     the bar is frosted — the blur is not decoration, it is the signal that
-     content is passing underneath. A sidebar that scrolls with the page is not
+     the bar is frosted and bevelled — the blur is not decoration, it is the
+     signal that content is passing underneath. A sidebar that scrolls with the page is not
      chrome, so .nv-nav--vertical drops the translucency by default.
      ========================================================================== */
 
@@ -2562,18 +3313,19 @@
 
     display: flex;
     align-items: center;
-    gap: var(--nv-space-4);
+    flex-wrap: wrap;
+    gap: var(--nv-space-2) var(--nv-space-4);
     padding: var(--nv-space-2) var(--nv-space-4);
     min-block-size: var(--nv-control-height-lg);
-
     background-color: var(--nv-material-frosted-bg);
+    background-image: var(--nv-sheen-raised);
     border-block-end: var(--nv-border-width) solid var(--nv-color-border-subtle);
 
     /* The travelling selection marker sits behind its item at z-index -1; the
        bar has to be its own stacking context or the marker would fall behind
        the bar's background and disappear. */
     isolation: isolate;
-    box-shadow: var(--nv-highlight-top);
+    box-shadow: var(--nv-bevel);
     backdrop-filter: var(--nv-backdrop-frosted);
     -webkit-backdrop-filter: var(--nv-backdrop-frosted);
     transition: var(--nv-transition-surface);
@@ -2582,18 +3334,45 @@
   /* The bar only earns a shadow once something is behind it. Set data-scrolled
      from the application on scroll. */
   .nv-nav[data-scrolled] {
-    box-shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+    box-shadow: var(--nv-bevel), var(--nv-elevation-2);
     transition: box-shadow var(--nv-duration-normal) var(--nv-ease-standard);
   }
 
   .nv-nav--plain {
     background-color: var(--nv-color-surface);
+    background-image: var(--nv-sheen-raised);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 
   .nv-nav--static {
     position: static;
+  }
+
+  /* On a phone the bar keeps to one row. Wrapping put the controls on a second
+     line that sat over the links, and with glass behind it that read as a
+     collision. Instead the list gives way: it takes the room that is left and
+     scrolls sideways inside the bar, and everything else keeps its size. */
+  @media (max-width: 40rem) {
+    .nv-nav:not(.nv-nav--vertical):not(.nv-nav--inline) {
+      flex-wrap: nowrap;
+      gap: var(--nv-space-2);
+      padding-inline: var(--nv-space-3);
+    }
+
+    .nv-nav:not(.nv-nav--vertical):not(.nv-nav--inline) > * {
+      flex-shrink: 0;
+    }
+
+    .nv-nav:not(.nv-nav--vertical):not(.nv-nav--inline) > .nv-nav__list {
+      flex: 1 1 0;
+      flex-shrink: 1;
+      overflow-x: auto;
+    }
+
+    .nv-nav:not(.nv-nav--vertical):not(.nv-nav--inline) > .nv-nav__spacer {
+      display: none;
+    }
   }
 
   /* A navigation group used inside content rather than as page chrome: no bar,
@@ -2606,6 +3385,7 @@
 
     background-color: transparent;
     border-block-end: 0;
+    background-image: none;
     box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -2630,6 +3410,15 @@
     padding: 0;
     list-style: none;
     min-inline-size: 0;
+    /* On a narrow screen a long list scrolls inside the bar instead of pushing
+       the page sideways. */
+    max-inline-size: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .nv-nav__list::-webkit-scrollbar {
+    display: none;
   }
 
   .nv-nav__spacer {
@@ -2711,12 +3500,21 @@
     z-index: -1;
 
     background-color: var(--nv-color-surface-elevated);
+    background-image: var(--nv-sheen-raised);
     border: var(--nv-border-width) solid var(--nv-color-border-subtle);
     border-radius: inherit;
-    box-shadow: var(--nv-highlight-top), var(--nv-elevation-1);
-
-    view-transition-name: var(--nv-selection-name);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
     view-transition-class: nv-travelling;
+  }
+
+  /* The marker is named only while its own group is changing (niveus.js sets
+     data-nv-travelling for the length of the transition). A permanent name
+     would lift every marker on the page out of the page snapshot on every
+     transition, theme changes included. */
+  [data-nv-travelling] .nv-nav__item[aria-current]::before,
+  [data-nv-travelling] .nv-nav__item--active::before,
+  [data-nv-travelling] .nv-nav__item[aria-selected="true"]::before {
+    view-transition-name: var(--nv-selection-name);
   }
 
   /* Hovering an already-selected item should not restate the emphasis. */
@@ -2768,11 +3566,15 @@
     gap: var(--nv-space-1);
     inline-size: 15rem;
     block-size: 100svh;
+    flex-wrap: nowrap;
     padding: var(--nv-space-4) var(--nv-space-3);
-
-    background-color: var(--nv-color-background-subtle);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+    /* A sidebar is a pane of the canvas rather than chrome over content, so it
+       stays mostly opaque — but it lets the light of the canvas through, which
+       is what stops it reading as a grey slab beside the page. */
+    background-color: color-mix(in oklab, var(--nv-color-background-subtle) 72%, transparent);
+    background-image: var(--nv-sheen-surface);
+    backdrop-filter: var(--nv-backdrop-frosted);
+    -webkit-backdrop-filter: var(--nv-backdrop-frosted);
     border-block-end: 0;
     border-inline-end: var(--nv-border-width) solid var(--nv-color-border-subtle);
     box-shadow: none;
@@ -2794,11 +3596,11 @@
     margin-block-end: var(--nv-space-3);
   }
 
+  /* Engraved, like .nv-overline: a section marks a region, it is not read. */
   .nv-nav__section {
     padding: var(--nv-space-4) var(--nv-space-3) var(--nv-space-1-5);
-    font: var(--nv-font-caption);
-    font-weight: var(--nv-font-weight-semibold);
-    letter-spacing: var(--nv-letter-spacing-wider);
+    font: var(--nv-font-engraved);
+    letter-spacing: var(--nv-letter-spacing-engraved);
     text-transform: uppercase;
     color: var(--nv-color-text-tertiary);
   }
@@ -2814,13 +3616,13 @@
   .nv-nav-tabs {
     display: inline-flex;
     align-items: center;
+    max-inline-size: 100%;
     gap: var(--nv-space-0-5);
     padding: var(--nv-space-1);
-
-    background-color: var(--nv-color-surface-inset);
+    background-color: color-mix(in oklab, var(--nv-color-surface-inset) 80%, transparent);
     border: var(--nv-border-width) solid var(--nv-color-border-subtle);
     border-radius: var(--nv-radius-md);
-    box-shadow: var(--nv-elevation-inset-sm);
+    box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
     overflow-x: auto;
     scrollbar-width: none;
     isolation: isolate;
@@ -2849,12 +3651,12 @@
 
   /* --- Panels ----------------------------------------------------------------------
      Switching tabs should feel like moving through one surface rather than
-     swapping the interface. The panel carries the shared content name, so the
-     outgoing and incoming panels cross-fade inside the same box — and slide
-     with the direction of travel when the application supplies one. */
-
+     swapping the interface. nv.selectTab() gives the outgoing and incoming
+     panels one shared name for the length of the change, so they hand over
+     inside the same box — and slide with the direction of travel. The class is
+     what picks up the content animation in continuity.css. */
   .nv-tab-panel {
-    view-transition-name: var(--nv-content-name, nv-content);
+    view-transition-class: nv-content;
   }
 
   /* --- Breadcrumbs -------------------------------------------------------------------- */
@@ -2936,9 +3738,10 @@
     margin-block-start: var(--nv-space-2);
 
     background-color: var(--nv-material-frosted-bg);
+    background-image: var(--nv-sheen-surface);
     border: var(--nv-border-width) solid var(--nv-material-frosted-border);
-    border-radius: var(--nv-radius-md);
-    box-shadow: var(--nv-highlight-top), var(--nv-elevation-3);
+    border-radius: var(--nv-radius-lg);
+    box-shadow: var(--nv-material-frosted-shadow);
     backdrop-filter: var(--nv-backdrop-frosted);
     -webkit-backdrop-filter: var(--nv-backdrop-frosted);
     color: var(--nv-color-text-primary);
@@ -3034,7 +3837,8 @@
     cursor: not-allowed;
   }
 
-  .nv-menu__item[aria-checked="true"]::before {
+  .nv-menu__item[aria-checked="true"]::before,
+  .nv-menu__item[aria-selected="true"]::before {
     content: "";
     inline-size: 0.28em;
     block-size: 0.55em;
@@ -3069,6 +3873,398 @@
 }
 @layer niveus.components {
   /* ==========================================================================
+     Niveus — Picker
+     --------------------------------------------------------------------------
+       <button class="nv-input nv-picker nv-menu-trigger" popovertarget="fruit"
+               style="--nv-anchor: --fruit">
+         <span data-nv-picker-label>Choose a fruit</span>
+       </button>
+
+       <div class="nv-menu nv-menu--listbox" popover id="fruit" role="listbox"
+            style="--nv-anchor: --fruit">
+         <input class="nv-input nv-input--sm nv-menu__search" placeholder="Search…">
+         <button class="nv-menu__item" role="option" data-value="apple">Apple</button>
+         <button class="nv-menu__item" role="option" data-value="pear" aria-selected="true">Pear</button>
+       </div>
+
+     A popup list is a menu whose items are options: the same frosted surface,
+     anchoring and light dismiss, with a selection that stays. A picker is its
+     trigger: a field-shaped button that shows the current choice and a chevron
+     that turns over while the list is open.
+
+     niveus.js adds what a native <select> would give for free and a styled
+     popover does not: arrow-key movement, type-ahead, Enter or Space to choose,
+     filtering when a .nv-menu__search is present, and an `nv:select` event on the
+     trigger carrying { value, label }.
+     ========================================================================== */
+
+  .nv-picker {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--nv-space-2);
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .nv-picker[data-empty] {
+    color: var(--nv-color-text-tertiary);
+  }
+
+  .nv-picker::after {
+    content: "";
+    flex: none;
+    inline-size: 0.4em;
+    block-size: 0.4em;
+    translate: 0 -0.12em;
+    rotate: 45deg;
+    border-inline-end: 2px solid var(--nv-color-text-tertiary);
+    border-block-end: 2px solid var(--nv-color-text-tertiary);
+    transition: rotate var(--nv-duration-quick) var(--nv-ease-standard);
+  }
+
+  .nv-picker:has(+ .nv-menu:popover-open)::after {
+    rotate: 225deg;
+    translate: 0 0.12em;
+  }
+
+  .nv-menu--listbox {
+    min-inline-size: anchor-size(inline);
+  }
+
+  .nv-menu__search {
+    inline-size: 100%;
+    margin-block-end: var(--nv-space-1);
+  }
+
+  /* display on .nv-menu__item would otherwise win over the hidden attribute. */
+  .nv-menu__item[hidden] {
+    display: none;
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Calendar
+     --------------------------------------------------------------------------
+       <div class="nv-calendar nv-surface" data-nv-calendar data-nv-value="2026-10-28">
+         <div class="nv-calendar__header">
+           <button class="nv-button nv-button--ghost nv-button--icon"
+                   data-nv-calendar-step="-1" aria-label="Previous month">‹</button>
+           <h3 class="nv-calendar__title" aria-live="polite">October 2026</h3>
+           <button class="nv-button nv-button--ghost nv-button--icon"
+                   data-nv-calendar-step="1" aria-label="Next month">›</button>
+         </div>
+         <div class="nv-calendar__grid" role="grid" aria-labelledby="…">
+           <div role="row"> <span class="nv-calendar__weekday" role="columnheader">Mo</span> … </div>
+           <div role="row">
+             <button class="nv-calendar__day" role="gridcell" data-date="2026-10-01">1</button> …
+           </div>
+         </div>
+       </div>
+
+     A calendar holds content, so it takes no material of its own: put it on
+     .nv-surface, or on .nv-material-glaze when it floats over something. The
+     grid and its states are plain markup and render without niveus.js; the
+     script's only jobs are to build the days for a month, step between months,
+     and keep the keyboard model (arrows, PageUp/PageDown, Home/End).
+
+     State lives in attributes the platform already has a meaning for:
+       aria-selected="true"   the chosen day
+       aria-current="date"    today
+       data-outside           a day that belongs to the neighbouring month
+       disabled               outside data-nv-min / data-nv-max
+     ========================================================================== */
+
+  .nv-calendar {
+    --_cell: 2.5rem;
+
+    display: flex;
+    flex-direction: column;
+    gap: var(--nv-space-3);
+    inline-size: fit-content;
+    max-inline-size: 100%;
+    padding: var(--nv-space-4);
+    border-radius: var(--nv-radius-xl);
+    color: var(--nv-color-text-primary);
+  }
+
+  .nv-calendar__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--nv-space-2);
+  }
+
+  .nv-calendar__title {
+    margin: 0;
+    font: var(--nv-font-label);
+    font-size: var(--nv-font-size-md);
+    font-weight: var(--nv-font-weight-semibold);
+  }
+
+  .nv-calendar__grid {
+    display: grid;
+    grid-template-columns: repeat(7, var(--_cell));
+    gap: var(--nv-space-0-5) 0;
+  }
+
+  .nv-calendar__grid > [role="row"] {
+    display: contents;
+  }
+
+  .nv-calendar__weekday {
+    display: grid;
+    place-items: center;
+    block-size: var(--nv-space-8);
+    color: var(--nv-color-text-tertiary);
+    font: var(--nv-font-caption);
+    font-weight: var(--nv-font-weight-semibold);
+    letter-spacing: var(--nv-letter-spacing-wider);
+    text-transform: uppercase;
+  }
+
+  .nv-calendar__day {
+    inline-size: var(--_cell);
+    block-size: var(--_cell);
+    padding: 0;
+    background-color: transparent;
+    border: 0;
+    border-radius: var(--nv-radius-full);
+    color: var(--nv-color-text-primary);
+    font: var(--nv-font-label);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: var(--nv-transition-colors), var(--nv-transition-depth);
+  }
+
+  @media (hover: hover) {
+    /* Hover presses the day slightly into the surface; it is never a flat wash
+       of colour, because the chosen day is a raised key and the two must read as
+       the same material. */
+    .nv-calendar__day:hover:not(:disabled, [aria-selected="true"]) {
+      background-color: var(--nv-color-surface-hover);
+      box-shadow: var(--nv-elevation-inset-sm), var(--nv-ledge);
+    }
+  }
+
+  .nv-calendar__day[data-outside] {
+    color: var(--nv-color-text-tertiary);
+  }
+
+  /* Today is ringed, not filled: filled means chosen. */
+  .nv-calendar__day[aria-current="date"] {
+    color: var(--nv-color-accent-text);
+    box-shadow: inset 0 0 0 var(--nv-border-width-strong) var(--nv-color-accent), var(--nv-elevation-inset-sm);
+  }
+
+  /* The chosen day is a small raised key, lit like the filled buttons. */
+  .nv-calendar__day[aria-selected="true"] {
+    background-color: var(--nv-color-accent);
+    background-image: var(--nv-sheen-filled);
+    color: var(--nv-color-on-accent);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
+  }
+
+  .nv-calendar__day:focus-visible {
+    outline: none;
+    box-shadow: var(--nv-focus-ring);
+  }
+
+  .nv-calendar__day[aria-selected="true"]:focus-visible {
+    box-shadow: var(--nv-bevel), var(--nv-focus-ring);
+  }
+
+  .nv-calendar__day:disabled {
+    color: var(--nv-color-text-disabled);
+    cursor: not-allowed;
+  }
+
+  /* A day pressed into place springs up to full size. Only when it was just
+     chosen: a selection that is merely *there* on load stays still. */
+  .nv-calendar__day[aria-selected="true"][data-nv-pop] {
+    animation: nv-day-pop var(--nv-duration-quick) var(--nv-ease-spring);
+  }
+
+  @keyframes nv-day-pop {
+    from { scale: 0.72; }
+    to { scale: 1; }
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Time picker
+     --------------------------------------------------------------------------
+       <div class="nv-timepicker nv-surface" data-nv-timepicker
+            data-nv-value="09:30" data-nv-step="5" data-nv-format-toggle></div>
+
+     Wheels, as on a phone: each column scrolls and snaps, and whatever sits in
+     the lens across the middle is the value. Scrolling, snapping, momentum and
+     touch are the browser's; niveus.js builds the columns, reads which row is
+     centred, and exposes the value as data-nv-value and an `nv:time` event.
+
+     The lens is the selection colour laid over the centre row, so it follows the
+     brand. Rows fade towards the top and bottom with a mask rather than a
+     coloured gradient, which keeps the fade right on any surface — solid, or
+     Glaze with something moving behind it.
+
+     The format is 24-hour unless told otherwise. With data-nv-format-toggle a
+     third wheel reads 24H / AM / PM: swipe it to AM or PM and the hour wheel
+     becomes 1–12; swipe back to 24H and it returns to 0–23. The value stays
+     24-hour either way, so a form never has to know which the person used.
+
+     Without niveus.js the element is empty. For a no-script fallback, use a
+     native <input type="time" class="nv-input">.
+     ========================================================================== */
+
+  .nv-timepicker {
+    --_row: 2.25rem;
+    --_rows: 5;
+
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--nv-space-2);
+    padding: var(--nv-space-2) var(--nv-space-3);
+    border-radius: var(--nv-radius-xl);
+    color: var(--nv-color-text-primary);
+  }
+
+  .nv-timepicker__wheels {
+    position: relative;
+    display: flex;
+    gap: var(--nv-space-1);
+  }
+
+  /* The lens: a bar of tinted glass lying across the centre row. It is raised
+     like the keys elsewhere in the system — lit on top, shaded below, with a
+     contact line — not a flat band of colour, so it reads as a thing the wheels
+     pass under. */
+  .nv-timepicker__wheels::before {
+    content: "";
+    position: absolute;
+    inset-inline: calc(var(--nv-space-2) * -1);
+    inset-block-start: 50%;
+    block-size: var(--_row);
+    translate: 0 -50%;
+    background-color: var(--nv-color-selection);
+    background-image: var(--nv-sheen-raised);
+    border-radius: var(--nv-radius-md);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
+    pointer-events: none;
+  }
+
+  .nv-timepicker__column {
+    position: relative;
+    inline-size: 3.5rem;
+    block-size: calc(var(--_row) * var(--_rows));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    cursor: grab;
+    user-select: none;
+    /* The wheel owns vertical gestures, whatever the pointer: niveus.js drags it
+       itself so a finger, a mouse and a desktop browser's phone mode behave
+       alike. Without the script the wheel still scrolls natively with a wheel
+       or keys; set touch-action back to pan-y if you ship it without. */
+    touch-action: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-snap-type: y mandatory;
+    scrollbar-width: none;
+    mask-image: linear-gradient(
+      transparent,
+      currentcolor 28%,
+      currentcolor 72%,
+      transparent
+    );
+    /* Depth for the drum effect below: rows turn away from the viewer as they
+       leave the centre. */
+    perspective: 14rem;
+  }
+
+  .nv-timepicker__column::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Spacers, not padding: they let the first and last rows reach the centre.
+     Firefox leaves the bottom padding of a scroll container out of its
+     scrollable area, which stranded the last rows (and made a three-row wheel
+     unscrollable); real boxes always count. */
+  .nv-timepicker__column::before,
+  .nv-timepicker__column::after {
+    content: "";
+    display: block;
+    block-size: calc(var(--_row) * (var(--_rows) - 1) / 2);
+  }
+
+  .nv-timepicker__column[data-nv-dragging] {
+    cursor: grabbing;
+  }
+
+  .nv-timepicker__column:focus-visible {
+    outline: none;
+    border-radius: var(--nv-radius-md);
+    box-shadow: var(--nv-focus-ring);
+  }
+
+  .nv-timepicker__option {
+    display: grid;
+    place-items: center;
+    block-size: var(--_row);
+    scroll-snap-align: center;
+    color: var(--nv-color-text-tertiary);
+    font: var(--nv-font-label);
+    font-size: var(--nv-font-size-lg);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    /* --nv-pull is how far the wheel has been dragged past its end. Letting go
+       removes it, and the spring easing carries the rows back with a small
+       overshoot — the way a phone's list gives at its limit and settles. */
+    translate: 0 var(--nv-pull, 0);
+    transition:
+      var(--nv-transition-colors),
+      translate var(--nv-duration-slower) var(--nv-ease-spring);
+  }
+
+  .nv-timepicker__column[data-nv-pulling] .nv-timepicker__option {
+    transition: var(--nv-transition-colors);
+  }
+
+  /* A drum: each row shrinks, fades and tilts away in proportion to how far it
+     is from the lens. Driven by the scroll position itself, so it needs no
+     script and tracks a finger exactly. Where scroll-driven animation is missing
+     the rows are simply flat, which is still correct. */
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      .nv-timepicker__option {
+        animation: nv-wheel-drum linear both;
+        animation-timeline: view(block);
+      }
+    }
+  }
+
+  @keyframes nv-wheel-drum {
+    0% { scale: 0.78; opacity: 0.25; rotate: x 52deg; }
+    50% { scale: 1; opacity: 1; rotate: x 0deg; }
+    100% { scale: 0.78; opacity: 0.25; rotate: x -52deg; }
+  }
+
+  .nv-timepicker__option[aria-selected="true"] {
+    color: var(--nv-color-text-primary);
+    font-weight: var(--nv-font-weight-semibold);
+  }
+
+  .nv-timepicker__separator {
+    display: grid;
+    place-items: center;
+    align-self: center;
+    color: var(--nv-color-text-tertiary);
+    font: var(--nv-font-label);
+    font-size: var(--nv-font-size-lg);
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
      Niveus — Disclosure
      --------------------------------------------------------------------------
        <details class="nv-disclosure">
@@ -3090,9 +4286,10 @@
     --_padding: var(--nv-space-4);
 
     background-color: var(--nv-color-surface);
+    background-image: var(--nv-sheen-surface);
     border: var(--nv-border-width) solid var(--nv-color-border-subtle);
     border-radius: var(--nv-radius-lg);
-    box-shadow: var(--nv-highlight-top), var(--nv-elevation-1);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
     transition: var(--nv-transition-surface);
   }
 
@@ -3302,6 +4499,19 @@
 
     /* Read by .nv-button--float, which keeps it through hover and press. */
     --nv-button-offset: 0 -50%;
+  }
+
+  /* The arrows float over the cards, so they are glass: frosted, with the content
+     passing blurred beneath them, rather than an opaque key hiding what it sits
+     on. This is the system's rule for anything that floats over content. */
+  .nv-scroller-frame [data-nv-scroll] {
+    --_bg: var(--nv-material-frosted-bg);
+    --_bg-hover: var(--nv-material-frosted-bg);
+    --_bg-active: var(--nv-material-frosted-bg);
+    --_border: var(--nv-material-frosted-border);
+    --_sheen: none;
+    backdrop-filter: var(--nv-backdrop-frosted);
+    -webkit-backdrop-filter: var(--nv-backdrop-frosted);
   }
 
   /* Belt and braces: the frame knows these controls float, so their centring
@@ -3514,6 +4724,8 @@
     --_bg: var(--_solid-bg);
     --_fg: var(--_solid-fg);
     --_border: transparent;
+    background-image: var(--nv-sheen-filled);
+    box-shadow: var(--nv-highlight-top);
   }
 
   .nv-badge--square {
@@ -3633,6 +4845,754 @@
   .nv-table--interactive tbody tr:focus-visible {
     outline: none;
     box-shadow: var(--nv-focus-ring);
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Window
+     --------------------------------------------------------------------------
+       .nv-window                   a framed application window
+       .nv-window--inactive         a window that does not have focus
+       .nv-window__titlebar         controls · title · trailing actions
+       .nv-window__controls         the three lights, at the start of the bar
+       .nv-window__control          one light: --close, --minimize or --zoom
+       .nv-window__title            the window's name, centered on the bar
+       .nv-window__actions          trailing slot for a few ghost buttons
+       .nv-window__body             the content area
+
+     <div class="nv-window">
+       <div class="nv-window__titlebar">
+         <div class="nv-window__controls">
+           <button class="nv-window__control nv-window__control--close" aria-label="Close"></button>
+           <button class="nv-window__control nv-window__control--minimize" aria-label="Minimize"></button>
+           <button class="nv-window__control nv-window__control--zoom" aria-label="Zoom"></button>
+         </div>
+         <span class="nv-window__title">Settings</span>
+       </div>
+       <div class="nv-window__body">…</div>
+     </div>
+
+     A window is a solid object: the content it holds never sits on glass. Its
+     titlebar is a raised strip lit like a control, and the controls are three
+     lights at its start — close, minimize, zoom — always in that order and in
+     those colors, because people find them by position and color before they
+     read anything. Their glyphs appear only while the pointer is over the
+     group. An inactive window greys its lights and steps back one elevation,
+     and the lights regain their color the moment they are hovered.
+     ========================================================================== */
+
+  .nv-window {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+
+    background-color: var(--nv-color-surface);
+    background-image: var(--nv-sheen-surface);
+    color: var(--nv-color-text-primary);
+    border: var(--nv-border-width) solid var(--nv-color-border-subtle);
+    border-radius: var(--nv-radius-xl);
+    box-shadow: var(--nv-highlight-top), var(--nv-outline), var(--nv-elevation-4);
+
+    overflow: hidden;
+    transition: var(--nv-transition-surface);
+  }
+
+  .nv-window--inactive {
+    box-shadow: var(--nv-highlight-top), var(--nv-outline), var(--nv-elevation-3);
+  }
+
+  /* --- Titlebar ---------------------------------------------------------------
+     Three columns with the outer two sharing the slack, so the title stays on
+     the window's center line whatever the controls and actions measure. */
+
+  .nv-window__titlebar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: var(--nv-space-3);
+    /* Slim, as titlebars on the desktop are: tall enough for the lights and
+       a label, not a toolbar's height. */
+    min-block-size: calc(var(--nv-control-height-sm) + var(--nv-space-1));
+    padding-inline: var(--nv-space-3);
+
+    background-color: var(--nv-color-surface-elevated);
+    background-image: var(--nv-sheen-raised);
+    border-block-end: var(--nv-border-width) solid var(--nv-color-border-subtle);
+    box-shadow: var(--nv-highlight-top);
+    user-select: none;
+  }
+
+  .nv-window__title {
+    grid-column: 2;
+    min-inline-size: 0;
+    overflow: hidden;
+    font: var(--nv-font-label);
+    font-weight: var(--nv-font-weight-semibold);
+    color: var(--nv-color-text-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .nv-window--inactive .nv-window__title {
+    color: var(--nv-color-text-tertiary);
+  }
+
+  .nv-window__actions {
+    grid-column: 3;
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    gap: var(--nv-space-1);
+  }
+
+  /* --- Controls ----------------------------------------------------------------- */
+
+  .nv-window__controls {
+    grid-column: 1;
+    justify-self: start;
+    display: flex;
+    align-items: center;
+    gap: var(--nv-space-2);
+  }
+
+  .nv-window__control {
+    --_light: var(--nv-color-window-close);
+    --_c: var(--_light);
+
+    position: relative;
+    flex: none;
+    inline-size: var(--nv-space-3);
+    block-size: var(--nv-space-3);
+    margin: 0;
+    padding: 0;
+
+    background-color: var(--_c);
+    background-image: var(--nv-sheen-filled);
+    border: 0;
+    border-radius: var(--nv-radius-full);
+    box-shadow: inset 0 0 0 var(--nv-border-width) var(--nv-color-window-control-ring);
+
+    cursor: pointer;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: var(--nv-transition-colors);
+  }
+
+  .nv-window__control--minimize { --_light: var(--nv-color-window-minimize); }
+  .nv-window__control--zoom { --_light: var(--nv-color-window-zoom); }
+
+  /* The glyph is two bars drawn from the light's center: crossed for close, one
+     for minimize, a plus for zoom. They are always present and fade in, so the
+     whole group reveals at once instead of one glyph at a time. */
+  .nv-window__control::before,
+  .nv-window__control::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 50%;
+    inline-size: 55%;
+    block-size: calc(var(--nv-border-width) * 1.5);
+    translate: -50% -50%;
+    background-color: var(--nv-color-window-glyph);
+    border-radius: var(--nv-radius-full);
+    opacity: 0;
+    transition: opacity var(--nv-duration-fast) var(--nv-ease-standard);
+  }
+
+  .nv-window__control--close::before { rotate: 45deg; }
+  .nv-window__control--close::after { rotate: -45deg; }
+  .nv-window__control--minimize::after { display: none; }
+  .nv-window__control--zoom::after { rotate: 90deg; }
+
+  .nv-window__controls:hover .nv-window__control::before,
+  .nv-window__controls:hover .nv-window__control::after,
+  .nv-window__controls:focus-within .nv-window__control::before,
+  .nv-window__controls:focus-within .nv-window__control::after {
+    opacity: 1;
+  }
+
+  .nv-window__control:active {
+    background-image: none;
+    box-shadow:
+      inset 0 0 0 var(--nv-border-width) var(--nv-color-window-control-ring),
+      var(--nv-elevation-inset-sm);
+  }
+
+  .nv-window__control:focus-visible {
+    outline: none;
+    box-shadow:
+      inset 0 0 0 var(--nv-border-width) var(--nv-color-window-control-ring),
+      var(--nv-focus-ring);
+  }
+
+  .nv-window--inactive .nv-window__control {
+    --_c: var(--nv-color-window-inactive);
+  }
+
+  .nv-window--inactive .nv-window__controls:hover .nv-window__control {
+    --_c: var(--_light);
+  }
+
+  /* --- Body --------------------------------------------------------------------- */
+
+  .nv-window__body {
+    flex: 1;
+    min-block-size: 0;
+    overflow: auto;
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Tile
+     --------------------------------------------------------------------------
+       <span class="nv-tile"><svg …></svg></span>
+
+     A tile is a small raised key that holds one glyph: the icon beside a
+     feature, the mark of a product, the symbol on a stat. It is the physical
+     version of an icon — something with an edge you could press — which is why
+     a row of features reads as a set of objects rather than as clip art.
+
+       .nv-tile             soft key: tinted face, the glyph in its tint
+       .nv-tile--solid      filled key: saturated face, a light glyph
+       .nv-tile--glow       the key is lit from inside
+       .nv-tile--sm / --lg / --xl
+
+     Everything derives from --nv-tile-tint, the accent unless set. A tile is
+     not a button: if it does something, it is an .nv-button--icon.
+     ========================================================================== */
+
+  .nv-tile {
+    --nv-tile-tint: var(--nv-color-accent);
+    --_size: 2.75rem;
+    --_radius: var(--nv-radius-md);
+    --_bg: color-mix(in oklab, var(--nv-tile-tint) 16%, var(--nv-color-surface-elevated));
+    --_ink: color-mix(in oklab, var(--nv-tile-tint) 70%, var(--nv-color-text-primary));
+    --_sheen: var(--nv-sheen-raised);
+    --_glow: 0 0 transparent;
+
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    inline-size: var(--_size);
+    block-size: var(--_size);
+
+    background-color: var(--_bg);
+    background-image: var(--_sheen);
+    color: var(--_ink);
+    border: var(--nv-border-width) solid color-mix(in oklab, var(--nv-tile-tint) 30%, var(--nv-color-border-subtle));
+    border-radius: var(--_radius);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1), var(--_glow);
+    transition: var(--nv-transition-surface);
+  }
+
+  /* Glyphs take half the key; a mark that is itself a picture (an image, a
+     logo) fills it, clipped to the key's corners. */
+  .nv-tile > svg {
+    inline-size: 50%;
+    block-size: 50%;
+  }
+
+  .nv-tile > img {
+    inline-size: 100%;
+    block-size: 100%;
+    border-radius: inherit;
+    object-fit: cover;
+  }
+
+  .nv-tile--solid {
+    --_bg: var(--nv-tile-tint);
+    --_ink: var(--nv-color-on-accent);
+    --_sheen: var(--nv-sheen-filled);
+  }
+
+  .nv-tile--glow {
+    --_glow: 0 0 var(--nv-glow-blur-md) var(--nv-glow-spread-sm)
+      color-mix(in oklab, var(--nv-tile-tint) var(--nv-glow-strength), transparent);
+  }
+
+  .nv-tile--sm {
+    --_size: 2rem;
+    --_radius: var(--nv-radius-sm);
+  }
+
+  .nv-tile--lg {
+    --_size: 3.5rem;
+    --_radius: var(--nv-radius-lg);
+  }
+
+  .nv-tile--xl {
+    --_size: 4.5rem;
+    --_radius: var(--nv-radius-xl);
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Avatar
+     --------------------------------------------------------------------------
+       <span class="nv-avatar"><img src="…" alt=""></span>
+       <span class="nv-avatar">NX</span>
+
+     A person, as a round raised disc: an image when there is one, initials when
+     there is not. The disc is lit like a knob — highlight above, shade below —
+     so a face reads as something set into the interface, not pasted onto it.
+
+       .nv-avatar--ring       a ring in the tint, set off by a gap of surface
+       .nv-avatar--glow       the ring gives off its tint
+       .nv-avatar--sm / --lg / --xl
+       .nv-avatar__status     presence dot; --online lights it
+       .nv-avatar-group       overlapping row of avatars
+
+     --nv-avatar-tint picks the ring color; the accent unless set.
+     ========================================================================== */
+
+  .nv-avatar {
+    --nv-avatar-tint: var(--nv-color-accent);
+    --_size: 2.5rem;
+    --_ring: 0 0 transparent;
+    --_glow: 0 0 transparent;
+
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    inline-size: var(--_size);
+    block-size: var(--_size);
+
+    background-color: var(--nv-color-surface-elevated);
+    background-image: var(--nv-sheen-raised);
+    color: var(--nv-color-text-secondary);
+    font: var(--nv-font-label);
+    font-weight: var(--nv-font-weight-semibold);
+    border-radius: var(--nv-radius-full);
+    box-shadow: var(--_ring), var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1), var(--_glow);
+    user-select: none;
+  }
+
+  .nv-avatar > img {
+    inline-size: 100%;
+    block-size: 100%;
+    border-radius: inherit;
+    object-fit: cover;
+  }
+
+  /* The gap is drawn in the surface color, so the ring reads as a separate band
+     sitting around the disc rather than as a thick border painted onto it. */
+  .nv-avatar--ring,
+  .nv-avatar--glow {
+    --_ring:
+      0 0 0 2px var(--nv-color-surface),
+      0 0 0 4px var(--nv-avatar-tint);
+  }
+
+  .nv-avatar--glow {
+    --_glow: 0 0 var(--nv-glow-blur-md) var(--nv-glow-spread-sm)
+      color-mix(in oklab, var(--nv-avatar-tint) var(--nv-glow-strength), transparent);
+  }
+
+  .nv-avatar--sm {
+    --_size: 1.75rem;
+    font: var(--nv-font-caption);
+  }
+
+  .nv-avatar--lg {
+    --_size: 4rem;
+    font: var(--nv-font-title);
+  }
+
+  .nv-avatar--xl {
+    --_size: 6rem;
+    font: var(--nv-font-heading);
+  }
+
+  /* --- Status ------------------------------------------------------------------ */
+
+  .nv-avatar__status {
+    position: absolute;
+    inset-block-end: 4%;
+    inset-inline-end: 4%;
+    inline-size: max(0.625rem, 24%);
+    block-size: max(0.625rem, 24%);
+    border-radius: var(--nv-radius-full);
+    background-color: var(--nv-color-text-tertiary);
+    box-shadow: 0 0 0 2px var(--nv-color-surface);
+  }
+
+  .nv-avatar__status--online {
+    background-color: var(--nv-color-success);
+    box-shadow:
+      0 0 0 2px var(--nv-color-surface),
+      0 0 var(--nv-glow-blur-sm) var(--nv-glow-spread-sm)
+        color-mix(in oklab, var(--nv-color-success) var(--nv-glow-strength), transparent);
+  }
+
+  /* --- Group ----------------------------------------------------------------------- */
+
+  .nv-avatar-group {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .nv-avatar-group > .nv-avatar {
+    box-shadow: 0 0 0 2px var(--nv-color-surface), var(--nv-bevel), var(--nv-elevation-1);
+  }
+
+  .nv-avatar-group > .nv-avatar + .nv-avatar {
+    margin-inline-start: calc(var(--_size) * -0.3);
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Stat
+     --------------------------------------------------------------------------
+       <dl class="nv-stat-group">
+         <div class="nv-stat">
+           <dt class="nv-stat__label">Servers</dt>
+           <dd class="nv-stat__value">1,204</dd>
+         </div>
+       </dl>
+
+     A number the user is meant to read at a glance. A group of stats is set into
+     one shallow well, like the readout panel of an instrument: the figures sit
+     behind the surface, separated by hairlines, so a row of numbers reads as one
+     display instead of as four loose labels.
+
+       .nv-stat-group         the readout well; wraps without a media query
+       .nv-stat               one reading
+       .nv-stat__label        what is measured
+       .nv-stat__value        the figure, in tabular numerals
+       .nv-stat__delta        change since last time; --up / --down
+     ========================================================================== */
+
+  .nv-stat-group {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+    /* The hairlines between readings are the well itself showing through a
+       one-pixel gap, so they stay continuous however the row wraps. */
+    gap: var(--nv-border-width);
+    margin: 0;
+    background-color: var(--nv-color-border-subtle);
+    border: var(--nv-border-width) solid var(--nv-color-border-subtle);
+    border-radius: var(--nv-radius-lg);
+    box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
+    overflow: hidden;
+  }
+
+  .nv-stat {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nv-space-1);
+    min-inline-size: 0;
+    padding: var(--nv-space-4) var(--nv-space-5);
+  }
+
+  .nv-stat-group > .nv-stat {
+    background-color: var(--nv-color-surface-inset);
+  }
+
+  .nv-stat__label {
+    font: var(--nv-font-caption);
+    color: var(--nv-color-text-tertiary);
+  }
+
+  .nv-stat__value {
+    margin: 0;
+    font: var(--nv-font-heading);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: var(--nv-letter-spacing-tight);
+    color: var(--nv-color-text-primary);
+  }
+
+  .nv-stat__delta {
+    font: var(--nv-font-caption);
+    font-variant-numeric: tabular-nums;
+    color: var(--nv-color-text-secondary);
+  }
+
+  .nv-stat__delta--up {
+    color: var(--nv-color-success);
+  }
+
+  .nv-stat__delta--down {
+    color: var(--nv-color-danger);
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Steps
+     --------------------------------------------------------------------------
+       <ol class="nv-steps">
+         <li class="nv-steps__item" data-state="done">
+           <span class="nv-steps__marker">1</span>
+           <div class="nv-steps__body">
+             <h3 class="nv-steps__title">Listen</h3>
+             <p class="nv-steps__text">…</p>
+           </div>
+         </li>
+       </ol>
+
+     A sequence the user moves through: a process, an onboarding, an order's
+     progress. The steps sit on a rail — a groove cut into the surface — with
+     each marker a raised knob set into it. Finished steps light their stretch
+     of the rail, so progress reads as something filling up rather than as a
+     row of ticks.
+
+       .nv-steps              horizontal; becomes vertical on narrow screens
+       .nv-steps--vertical    always vertical
+       data-state="done"      the step and its stretch of rail are lit
+       aria-current="step"    the step in progress: lit marker, rail still dark
+     ========================================================================== */
+
+  .nv-steps {
+    --_marker: 2.25rem;
+    --_rail: 6px;
+    --_gap: var(--nv-space-4);
+
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--_gap);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .nv-steps__item {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--nv-space-3);
+    min-inline-size: 0;
+  }
+
+  /* Each step draws the rail from its own marker to the next one, so a finished
+     step can light exactly its stretch and the rail never runs past the end. */
+  .nv-steps__item:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    inset-block-start: calc((var(--_marker) - var(--_rail)) / 2);
+    inset-inline-start: calc(var(--_marker) / 2);
+    inline-size: calc(100% + var(--_gap));
+    block-size: var(--_rail);
+    border-radius: var(--nv-radius-full);
+    background-color: var(--nv-color-surface-inset);
+    box-shadow: var(--nv-elevation-inset-sm), var(--nv-ledge);
+    transition: var(--nv-transition-surface);
+  }
+
+  .nv-steps__item[data-state="done"]:not(:last-child)::before {
+    background-color: var(--nv-color-accent);
+    background-image: var(--nv-sheen-filled);
+    box-shadow: var(--nv-glow-sm);
+  }
+
+  .nv-steps__marker {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: var(--_marker);
+    block-size: var(--_marker);
+
+    background-color: var(--nv-color-surface-elevated);
+    background-image: var(--nv-sheen-raised);
+    color: var(--nv-color-text-secondary);
+    font: var(--nv-font-label);
+    font-weight: var(--nv-font-weight-semibold);
+    font-variant-numeric: tabular-nums;
+    border-radius: var(--nv-radius-full);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
+    transition: var(--nv-transition-surface);
+  }
+
+  .nv-steps__item[data-state="done"] > .nv-steps__marker,
+  .nv-steps__item[aria-current="step"] > .nv-steps__marker {
+    background-color: var(--nv-color-accent);
+    background-image: var(--nv-sheen-filled);
+    color: var(--nv-color-on-accent);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2), var(--nv-glow-md);
+  }
+
+  .nv-steps__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--nv-space-1);
+    min-inline-size: 0;
+  }
+
+  .nv-steps__title {
+    margin: 0;
+    font: var(--nv-font-title);
+    letter-spacing: var(--nv-letter-spacing-tight);
+    color: var(--nv-color-text-primary);
+  }
+
+  .nv-steps__text {
+    margin: 0;
+    font: var(--nv-font-caption);
+    color: var(--nv-color-text-secondary);
+  }
+
+  /* --- Vertical -------------------------------------------------------------------
+     Marker beside the text and the rail running down between markers. Also what
+     a horizontal sequence becomes once its columns are too narrow to read. */
+
+  .nv-steps--vertical {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    --_gap: var(--nv-space-5);
+  }
+
+  .nv-steps--vertical > .nv-steps__item {
+    flex-direction: row;
+    gap: var(--nv-space-4);
+  }
+
+  .nv-steps--vertical > .nv-steps__item:not(:last-child)::before {
+    inset-block-start: calc(var(--_marker) / 2);
+    inset-inline-start: calc((var(--_marker) - var(--_rail)) / 2);
+    inline-size: var(--_rail);
+    block-size: calc(100% + var(--_gap));
+  }
+
+  @media (max-width: 40rem) {
+    .nv-steps {
+      grid-auto-flow: row;
+      grid-auto-columns: auto;
+      --_gap: var(--nv-space-5);
+    }
+
+    .nv-steps > .nv-steps__item {
+      flex-direction: row;
+      gap: var(--nv-space-4);
+    }
+
+    .nv-steps > .nv-steps__item:not(:last-child)::before {
+      inset-block-start: calc(var(--_marker) / 2);
+      inset-inline-start: calc((var(--_marker) - var(--_rail)) / 2);
+      inline-size: var(--_rail);
+      block-size: calc(100% + var(--_gap));
+    }
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Deck
+     --------------------------------------------------------------------------
+       <div class="nv-deck">
+         <article class="nv-card">…</article>
+         <div class="nv-deck__layer" aria-hidden="true"></div>
+         <div class="nv-deck__layer" aria-hidden="true"></div>
+       </div>
+
+     One surface in front of others of its kind: the current item of a set that
+     has more behind it. The layers are cards seen edge-on, stepping back and
+     dimming with distance, so the set has depth without anything having to
+     move. Use it where "there are more of these" is part of the message — a
+     showcase of products, a stack of notifications, a carousel at rest.
+
+     Everything in the deck shares one grid cell. The front surface is any
+     element; the layers are decorative and hidden from assistive technology.
+     Panels that swap (an .nv-tab-panel set) can live in the deck together:
+     the hidden ones take no space.
+     ========================================================================== */
+
+  .nv-deck {
+    --_step: var(--nv-space-3);
+
+    display: grid;
+    position: relative;
+    isolation: isolate;
+    /* Room above the front surface for the layers that peek out behind it. */
+    padding-block-start: calc(var(--_step) * 2);
+  }
+
+  .nv-deck > * {
+    grid-area: 1 / 1;
+    min-inline-size: 0;
+  }
+
+  .nv-deck__layer {
+    --_depth: 1;
+
+    z-index: -1;
+    pointer-events: none;
+    background-color: color-mix(in oklab, var(--nv-color-surface) 90%, transparent);
+    background-image: var(--nv-sheen-surface);
+    border: var(--nv-border-width) solid var(--nv-color-border-subtle);
+    border-radius: var(--nv-radius-lg);
+    box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
+    translate: 0 calc(var(--_step) * var(--_depth) * -1);
+    scale: calc(1 - var(--_depth) * 0.05) 1;
+    opacity: calc(1 - var(--_depth) * 0.3);
+  }
+
+  .nv-deck__layer + .nv-deck__layer {
+    --_depth: 2;
+    z-index: -2;
+  }
+}
+@layer niveus.components {
+  /* ==========================================================================
+     Niveus — Skeleton
+     --------------------------------------------------------------------------
+       <span class="nv-skeleton nv-skeleton--text"></span>
+
+     The shape of content that has not arrived yet. A skeleton is a shallow well
+     cut where the content will sit, with a slow band of light crossing it — the
+     surface is recessed and waiting, not broken.
+
+       .nv-skeleton           a block; size it with the layout
+       .nv-skeleton--text     one line of body text
+       .nv-skeleton--circle   an avatar or a tile
+
+     Under reduced motion the light stops crossing and the well stays: the state
+     is still legible, it just does not move.
+     ========================================================================== */
+
+  .nv-skeleton {
+    display: block;
+    min-block-size: var(--nv-space-4);
+    border-radius: var(--nv-radius-md);
+    background-color: var(--nv-color-surface-inset);
+    background-image: linear-gradient(
+      100deg,
+      transparent 30%,
+      var(--nv-color-sheen-top) 50%,
+      transparent 70%
+    );
+    background-size: 220% 100%;
+    box-shadow: var(--nv-elevation-inset-sm), var(--nv-ledge);
+    animation: nv-shimmer var(--nv-duration-shimmer) var(--nv-ease-linear) infinite;
+  }
+
+  .nv-skeleton--text {
+    inline-size: 100%;
+    min-block-size: 0;
+    block-size: 0.75em;
+    border-radius: var(--nv-radius-full);
+  }
+
+  /* A paragraph of skeleton lines ends short, like the paragraph it stands for. */
+  .nv-skeleton--text:last-child:not(:first-child) {
+    inline-size: 60%;
+  }
+
+  .nv-skeleton--circle {
+    aspect-ratio: 1;
+    border-radius: var(--nv-radius-full);
+  }
+
+  @keyframes nv-shimmer {
+    from { background-position: 100% 0; }
+    to { background-position: -120% 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .nv-skeleton {
+      animation: none;
+    }
   }
 }
 

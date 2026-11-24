@@ -1,0 +1,8 @@
+# Alpine packages needed to *build* SchOS programs, never installed in the
+# image: the headers for what the image's own libraries offer. Same format as
+# world.lock -- file, sha256, repository -- and the versions must match the
+# runtime packages world.lock installs (libx11 1.8.14-r0 there, so its -dev here;
+# libxext-dev for MIT-SHM, which NiveusKit draws through).
+libx11-dev-1.8.14-r0.apk e6f72a43c12c734fb76bee5e01856f42dbefc37cc4bacb52667fe31d858238fc main
+xorgproto-2025.1-r0.apk 8e43324c60aa227a1a335aef357dc2c0c26afcc536952f992b4a32293d230d76 main
+libxext-dev-1.3.7-r0.apk 1ece3bac09c39b7b90baa87df1f2ecf7d2593a466ed18431d433bd16424438f9 main

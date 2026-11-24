@@ -212,7 +212,8 @@ https://www.kernel.org/ . The BTF type data staged beside them
 (/lib/modules/btf) is generated from that kernel build.
 
 --------------------------------------------------------------------------------
-Realtek RTL8168/8111 PHY firmware (rtl_nic/rtl8168*.fw)   Realtek / linux-firmware
+Realtek RTL8168/8111 and RTL8125 firmware (rtl_nic/rtl8168*.fw, rtl8125*.fw)
+                                                      Realtek / linux-firmware
 --------------------------------------------------------------------------------
 Copyright (c) Realtek Semiconductor Corp.
 
@@ -278,6 +279,18 @@ under Apache-2.0. It is a separate data file loaded at run time, not code
 linked into SchOS, so it sits beside the GPL as an aggregate and keeps its own
 licence; the obligation is this notice. Intended for the desktop, window
 manager and compositor.
+
+--------------------------------------------------------------------------------
+Instrument Sans                                               SIL OFL 1.1
+--------------------------------------------------------------------------------
+Copyright 2022 The Instrument Sans Project Authors
+(https://github.com/Instrument/instrument-sans)
+
+Shipped in /System/Library/Fonts/, from docs/Website/niveus/fonts
+(full licence text at docs/Website/niveus/fonts/OFL-InstrumentSans.txt), and
+rasterised into include/gfx/nvfont.h for the boot manager; the website carries
+its WOFF2s, and the wordmark (docs/branding/schos-wordmark.svg) is its
+SemiBold glyphs converted to outlines. The interface face of Niveus.
 
 --------------------------------------------------------------------------------
 JetBrains Mono                                                SIL OFL 1.1

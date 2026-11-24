@@ -45,6 +45,9 @@ extern const struct pci_driver e1000_driver;
 #ifdef CONFIG_DRV_AC97
 extern const struct pci_driver ac97_driver;
 #endif
+#ifdef CONFIG_DRV_HDA
+extern const struct pci_driver hda_driver;
+#endif
 #ifdef CONFIG_DRV_RTL8139
 extern const struct pci_driver rtl8139_driver;
 #endif
@@ -74,7 +77,7 @@ static const struct pci_driver *drivers[] = {
     &e1000_driver,
 #endif
     // The RTL8168 is driven by Linux's own r8169 through LDLS
-    // (etc/schinit/ldls-r8169.job), which a kernel driver here would claim
+    // (the ldls-r8169 boot job), which a kernel driver here would claim
     // first -- so DRV_R8169 is off by default. The native driver stays in the
     // tree as the fallback for a machine without that job.
 #ifdef CONFIG_DRV_R8169
@@ -92,6 +95,9 @@ static const struct pci_driver *drivers[] = {
 #endif
 #ifdef CONFIG_DRV_AC97
     &ac97_driver,
+#endif
+#ifdef CONFIG_DRV_HDA
+    &hda_driver,
 #endif
     0,      // keeps the array non-empty when everything optional is off
 };

@@ -1,0 +1,26 @@
+/* Icyus geometry. Set data-geometry on the root or a region. The optional
+   --nv-corner-radius sets the panel size and derives smaller control corners. */
+:root,
+[data-geometry="crystal"] {
+  --_radius-preset: 3px;
+}
+
+[data-geometry="glacial"] {
+  --_radius-preset: 10px;
+}
+
+/* Resolve the scale on each geometry region so its controls inherit it. */
+:where(:root, [data-geometry]) {
+  --_radius-panel: var(--nv-corner-radius, var(--_radius-preset));
+  --nv-radius-none: 0;
+  --nv-radius-xs: max(0px, calc(var(--_radius-panel) - 4px));
+  --nv-radius-sm: max(1px, calc(var(--_radius-panel) - 3px));
+  --nv-radius-md: max(2px, calc(var(--_radius-panel) - 2px));
+  --nv-radius-lg: var(--_radius-panel);
+  --nv-radius-xl: var(--_radius-panel);
+  --nv-radius-2xl: var(--_radius-panel);
+  --nv-radius-full: 999rem;
+
+  --nv-radius-nested-md: max(0px, calc(var(--nv-radius-lg) - var(--nv-space-2)));
+  --nv-radius-nested-lg: max(0px, calc(var(--nv-radius-xl) - var(--nv-space-3)));
+}

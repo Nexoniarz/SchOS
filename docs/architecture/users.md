@@ -6,10 +6,16 @@ the part that makes it a multi-user system.
 
 ## What you meet
 
-- **`login` on all twelve terminals, tty1–tty12.** `etc/schos-getty` takes the
-  terminal back from whoever had it and runs `login`, which asks who is there
-  and starts their shell; when the shell exits `schinit` starts the prompt
-  again. Alt+F1…F12 (or Ctrl+Alt+F1…F12) switches between them. (There is no
+- **`login` on eleven terminals, tty1–tty12 less tty7**, which is kept free
+  for X ([desktop.md](desktop.md)). `packaging/base/root/etc/schos-getty` takes the terminal back
+  from whoever had it, asks for a name, and runs `login` with it, which asks
+  for the password and starts their shell; when the shell exits `schinit`
+  starts the prompt again. The getty asks for the name itself because
+  `login`'s 60-second timeout starts when its prompt is printed: every
+  terminal nobody was looking at timed out and restarted, and switching to one
+  showed "Login timed out" first. Now the wait for a name has no limit and the
+  timeout only covers the password, as with agetty. Alt+F1…F12 (or
+  Ctrl+Alt+F1…F12) switches between them. (There is no
   longer a login-free root shell on tty6.)
 - **One account in the image: `root`**, with an empty password, so `login` lets
   it in without asking — it is a live image. `passwd` sets one. More users are

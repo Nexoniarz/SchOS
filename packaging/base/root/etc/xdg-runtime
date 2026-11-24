@@ -1,0 +1,15 @@
+#!/bin/sh
+# XDG_RUNTIME_DIR for every account, at boot: /run/user/UID, owned by the user,
+# mode 0700, empty -- what logind does on Linux. /run is on the root volume
+# here, so last boot's sockets are cleared first. Root, and every account from
+# 1000 up in /etc/passwd; one added later gets a private directory in /tmp
+# until the next boot (/etc/profile.d/xdg.sh).
+rm -rf /run/user
+mkdir -p /run/user
+chmod 0755 /run/user
+while IFS=: read -r name pw uid gid rest; do
+    case "$uid" in ''|*[!0-9]*) continue ;; esac
+    [ "$uid" -eq 0 ] || [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] || continue
+    mkdir -m 0700 "/run/user/$uid" && chown "$uid:$gid" "/run/user/$uid"
+done < /etc/passwd
+exit 0

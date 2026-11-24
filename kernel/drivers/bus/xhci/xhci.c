@@ -33,9 +33,12 @@
 #include "dev/pci.h"
 #include "dev/usb.h"
 #include "core/hwinfo.h"
+#include "uapi/errno.h"
 #include "xhci.h"
 
-#define RING_TRBS   64                  // TRBs per ring, including the link
+#define RING_TRBS   256                 // TRBs per ring, including the link: one
+                                        // page, and room for an isochronous URB's
+                                        // 128 packets
 #define RING_BYTES  (RING_TRBS * 16)
 #define MAX_SLOTS   16                  // device slots we are willing to use
 
@@ -61,7 +64,7 @@ struct event_ring {
   int    cycle;
 };
 
-#define MAX_EPS     4                   // endpoints beyond EP0, per device
+#define MAX_EPS     30                  // endpoints beyond EP0, per device: all of them
 
 // One non-control endpoint. `buf` stays allocated for the life of the
 // endpoint and is re-queued after every completion, because an interrupt
@@ -89,6 +92,27 @@ struct xhci_ep {
   // which for a composite device is not the slot's own. Completions are
   // delivered to its `complete`.
   struct usb_dev *owner;
+  // Caller-driven, the way bulk always is, for an interrupt endpoint too:
+  // usbfs hands every endpoint of an interface it claims to the program that
+  // claimed it, which brings its own buffers and waits for each transfer.
+  // Without it an interrupt endpoint re-arms itself into `buf` forever.
+  int    sync;
+  int    busy;                          // a transfer is on the ring (sync mode)
+  int    reqlen;                        // ...and this is how long it was
+  // A cancel that arrived before the transfer reached the ring: the next
+  // xhci_xfer returns -ENOENT at once instead of waiting for ever.
+  int    cancel_pending;
+  // What it was opened with, to configure it again after a device reset.
+  struct usb_endpoint_desc desc;
+  uchar  comp[6];                       // SuperSpeed companion descriptor
+  int    has_comp;
+  // An isochronous transfer in flight: one TD per packet, matched to its
+  // events by TRB address, since each packet has a result of its own. The
+  // arrays belong to the waiting caller.
+  int    iso_n, iso_left;
+  uint64 *iso_first, *iso_last;         // TRB addresses of each packet's TD
+  int    *iso_flen;                     // bytes in a TD's first TRB
+  int    *iso_len, *iso_actual, *iso_status;
 };
 
 struct xhci {
@@ -126,6 +150,13 @@ struct xhci {
   struct trb cmd_ev;
   volatile int port_event;              // a Port Status Change arrived
 
+  // Back from hibernation (xhci_resume): the controller was reset with the
+  // machine, so every slot it knew is gone. `gone` stops free_slot() from
+  // asking it to disable them; `need_resume` has the hot-plug thread bring it
+  // up again and enumerate what is plugged in now.
+  int gone;
+  volatile int need_resume;
+
   // What is on each root port, and ports whose device would not enumerate
   // (left alone until it is unplugged, rather than retried every scan).
   uchar root_slot[256];
@@ -160,6 +191,7 @@ static struct xhci xhcis[2];
 static int nxhci;
 
 static void transfer_done(struct xhci *x, struct trb *ev);
+static struct xhci_ep *find_ep(struct xhci *x, int slot, int dci);
 
 // ---------------------------------------------------------------------------
 // Register access
@@ -720,53 +752,50 @@ endpoint_interval(int speed, const struct usb_endpoint_desc *ep)
   return i;
 }
 
+// The service interval of a periodic endpoint, as the exponent xHCI wants
+// (2^n 125 us microframes). Isochronous endpoints give an exponent at every
+// speed -- 2^(bInterval-1) frames at full speed, microframes above it -- where
+// full- and low-speed interrupt endpoints give plain milliseconds.
 static int
-xhci_open_ep(struct usb_dev *dev, const struct usb_endpoint_desc *epd)
+periodic_interval(int speed, const struct usb_endpoint_desc *ep)
 {
-  struct xhci *x = dev->hc;
-  int slot = dev->slot;
-  struct xhci_ep *ep;
+  if(USB_EP_XFERTYPE(ep->bmAttributes) != USB_EP_ISOC)
+    return endpoint_interval(speed, ep);
+  int i = (ep->bInterval ? ep->bInterval : 1) - 1;
+  if(speed != XSPEED_HIGH && speed != XSPEED_SUPER)
+    i += 3;
+  return i > 15 ? 15 : i;
+}
+
+// Tell the controller about one endpoint: Configure Endpoint with its context
+// built from the descriptor it was opened with. Used when it is opened, and
+// again for every open endpoint after a device reset, which leaves only EP0.
+static int
+ep_configure(struct xhci *x, struct usb_dev *dev, struct xhci_ep *ep)
+{
+  const struct usb_endpoint_desc *epd = &ep->desc;
+  int slot = dev->slot, dci = ep->dci, xfer = ep->type, in = USB_EP_IS_IN(ep->addr);
+  int mps = epd->wMaxPacketSize & 0x7FF, burst = 0, mult = 0, type, cc;
+  uint32 esit, *ctrl, *sc, *ec;
   void *input;
-  uint32 *ctrl, *sc, *ec;
-  int dci, cc, type, mps;
 
-  int xfer = USB_EP_XFERTYPE(epd->bmAttributes);
-
-  if(x->slot[slot].nep >= MAX_EPS)
-    return -1;
-  if(xfer != USB_EP_INTERRUPT && xfer != USB_EP_BULK){
-    cprintf("xhci: endpoint 0x%x is neither interrupt nor bulk\n",
-            epd->bEndpointAddress);
-    return -1;
+  // How much more than one packet per interval it may move. High speed says
+  // so in bits 11-12 of wMaxPacketSize; SuperSpeed in the companion
+  // descriptor that follows the endpoint descriptor.
+  if(dev->speed == XSPEED_SUPER && ep->has_comp){
+    burst = ep->comp[2];
+    if(xfer == USB_EP_ISOC)
+      mult = ep->comp[3] & 3;
+    esit = (uint32)(ep->comp[4] | ep->comp[5] << 8);
+  } else {
+    if(dev->speed == XSPEED_HIGH && (xfer == USB_EP_ISOC || xfer == USB_EP_INTERRUPT))
+      burst = (epd->wMaxPacketSize >> 11) & 3;
+    esit = (uint32)(mps * (burst + 1));
   }
 
-  ep  = &x->slot[slot].ep[x->slot[slot].nep];
-  dci = endpoint_dci(epd->bEndpointAddress);
-  mps = epd->wMaxPacketSize & 0x7FF;
-
-  if(ring_init(&ep->ring) < 0)
-    return -1;
-  ep->dci  = dci;
-  ep->addr = epd->bEndpointAddress;
-  ep->type = xfer;
-  ep->len  = mps;
-  ep->owner = dev;
-
-  // An interrupt endpoint owns a standing buffer, because it is re-armed
-  // immediately after every report and there is nobody to supply one. A bulk
-  // endpoint is driven by a caller who brings their own.
-  if(xfer == USB_EP_INTERRUPT){
-    ep->buf = dma_alloc(mps, 64);
-    if(ep->buf == 0)
-      return -1;
-  }
-
-  // An input context has to be big enough to hold every context up to the one
-  // being added: control, slot, then one per DCI.
   input = dma_alloc(x->ctxsize * 33, 64);
   if(input == 0)
     return -1;
-
   ctrl = ctx_at(x, input, 0);
   sc   = ctx_at(x, input, 1);
   ec   = ctx_at(x, input, dci + 1);
@@ -798,17 +827,21 @@ xhci_open_ep(struct usb_dev *dev, const struct usb_endpoint_desc *epd)
   sc[0] = (sc[0] & ~(0x1Fu << 27)) | ((uint32)x->slot[slot].max_dci << 27);
 
   if(xfer == USB_EP_INTERRUPT)
-    type = EPTYPE_INT_IN;
+    type = in ? EPTYPE_INT_IN : EPTYPE_INT_OUT;
+  else if(xfer == USB_EP_ISOC)
+    type = in ? EPTYPE_ISOCH_IN : EPTYPE_ISOCH_OUT;
   else
-    type = USB_EP_IS_IN(epd->bEndpointAddress) ? EPTYPE_BULK_IN
-                                               : EPTYPE_BULK_OUT;
+    type = in ? EPTYPE_BULK_IN : EPTYPE_BULK_OUT;
 
   // Bulk has no service interval -- it is "whenever there is bus time left",
   // which is exactly why it is the right transfer type for a disk and the
-  // wrong one for a keyboard.
-  ec[0] = (xfer == USB_EP_INTERRUPT)
-        ? ((uint32)endpoint_interval(dev->speed, epd) << 16) : 0;
-  ec[1] = ((uint32)type << 3) | (3 << 1) | ((uint32)mps << 16);
+  // wrong one for a keyboard. Isochronous gets no retries (CErr 0): a packet
+  // late is a packet lost, and retrying it would only make the next one late.
+  ec[0] = (xfer == USB_EP_BULK) ? 0
+        : ((uint32)periodic_interval(dev->speed, epd) << 16) |
+          ((uint32)mult << 8) | ((esit >> 16) << 24);
+  ec[1] = ((uint32)type << 3) | ((xfer == USB_EP_ISOC ? 0u : 3u) << 1) |
+          ((uint32)burst << 8) | ((uint32)mps << 16);
   *(uint64*)&ec[2] = ep->ring.phys | 1;
 
   // Max ESIT Payload is how much the endpoint may move per service interval,
@@ -816,22 +849,94 @@ xhci_open_ep(struct usb_dev *dev, const struct usb_endpoint_desc *epd)
   // interval, so it must be left zero rather than filled in with the packet
   // size for symmetry.
   ec[4] = (uint32)mps;
-  if(xfer == USB_EP_INTERRUPT)
-    ec[4] |= (uint32)mps << 16;
+  if(xfer != USB_EP_BULK)
+    ec[4] |= (esit & 0xFFFF) << 16;
 
-  cc = command(x, dma_phys(input), 0,
-               TRB_TYPE(TRB_CONFIG_EP) | TRB_SLOT(slot), 0);
+  cc = command(x, dma_phys(input), 0, TRB_TYPE(TRB_CONFIG_EP) | TRB_SLOT(slot), 0);
   dma_free(input, x->ctxsize * 33);
-
   if(cc != CC_SUCCESS){
     cprintf("xhci: Configure Endpoint failed for ep 0x%x, code %d\n",
             epd->bEndpointAddress, cc);
     return -1;
   }
+  return 0;
+}
+
+// Open an endpoint. `comp` is its SuperSpeed companion descriptor (6 bytes),
+// or 0 -- kernel drivers pass 0, and a SuperSpeed endpoint then runs without
+// bursting, which is slower but correct.
+static int
+open_ep(struct usb_dev *dev, const struct usb_endpoint_desc *epd, const uchar *comp)
+{
+  struct xhci *x = dev->hc;
+  int slot = dev->slot;
+  struct xhci_ep *ep;
+  int xfer = USB_EP_XFERTYPE(epd->bmAttributes);
+
+  // Opened before -- by a driver that has since let go of the interface, or by
+  // usbfs -- so the controller has it configured already. Hand it to the new
+  // owner in the standing mode a kernel driver expects; see `sync`.
+  {
+    struct xhci_ep *old = find_ep(x, slot, endpoint_dci(epd->bEndpointAddress));
+    if(old && old->open){
+      acquire(&x->lock);
+      old->owner = dev;
+      old->sync  = 0;
+      release(&x->lock);
+      if(old->type == USB_EP_INTERRUPT && USB_EP_IS_IN(old->addr) && old->buf == 0 &&
+         (old->buf = dma_alloc(old->len, 64)) == 0)
+        return -1;
+      return 0;
+    }
+  }
+  if(x->slot[slot].nep >= MAX_EPS)
+    return -1;
+  if(xfer == USB_EP_CONTROL){
+    cprintf("xhci: endpoint 0x%x is a control endpoint\n", epd->bEndpointAddress);
+    return -1;
+  }
+
+  ep = &x->slot[slot].ep[x->slot[slot].nep];
+  memset(ep, 0, sizeof *ep);
+  if(ring_init(&ep->ring) < 0)
+    return -1;
+  ep->dci   = endpoint_dci(epd->bEndpointAddress);
+  ep->addr  = epd->bEndpointAddress;
+  ep->type  = xfer;
+  ep->len   = epd->wMaxPacketSize & 0x7FF;
+  ep->owner = dev;
+  ep->desc  = *epd;
+  if(comp){
+    memmove(ep->comp, comp, 6);
+    ep->has_comp = 1;
+  }
+
+  // An interrupt endpoint owns a standing buffer, because it is re-armed
+  // immediately after every report and there is nobody to supply one. A bulk
+  // or isochronous endpoint is driven by a caller who brings their own.
+  if(xfer == USB_EP_INTERRUPT && USB_EP_IS_IN(epd->bEndpointAddress)){
+    ep->buf = dma_alloc(ep->len, 64);
+    if(ep->buf == 0)
+      return -1;
+  }
+  if(ep_configure(x, dev, ep) < 0)
+    return -1;
 
   ep->open = 1;
   x->slot[slot].nep++;
   return 0;
+}
+
+static int
+xhci_open_ep(struct usb_dev *dev, const struct usb_endpoint_desc *epd)
+{
+  if(USB_EP_XFERTYPE(epd->bmAttributes) != USB_EP_INTERRUPT &&
+     USB_EP_XFERTYPE(epd->bmAttributes) != USB_EP_BULK){
+    cprintf("xhci: endpoint 0x%x is neither interrupt nor bulk\n",
+            epd->bEndpointAddress);
+    return -1;
+  }
+  return open_ep(dev, epd, 0);
 }
 
 static struct xhci_ep *
@@ -893,7 +998,7 @@ xhci_control(struct usb_dev *dev, struct usb_setup *s, void *buf, int len)
 // that busy-waited would burn a CPU for the duration and, on a single-core
 // machine, prevent the very interrupt it is waiting for from being handled.
 //
-// Returns the number of bytes transferred, or -1.
+// Returns the number of bytes transferred or a negative errno.
 static int
 xhci_bulk(struct usb_dev *dev, int ep_addr, void *buf, int len)
 {
@@ -903,7 +1008,7 @@ xhci_bulk(struct usb_dev *dev, int ep_addr, void *buf, int len)
   int rc, cc;
 
   if(ep == 0 || !ep->open)
-    return -1;
+    return -ENODEV;
 
   acquire(&x->lock);
   ep->done = 0;
@@ -934,7 +1039,7 @@ xhci_bulk(struct usb_dev *dev, int ep_addr, void *buf, int len)
     if(!ep->done){
       release(&x->lock);
       cprintf("xhci: bulk transfer on ep 0x%x timed out\n", ep_addr);
-      return -1;
+      return -ETIMEDOUT;
     }
   } else {
     while(!ep->done)
@@ -942,14 +1047,417 @@ xhci_bulk(struct usb_dev *dev, int ep_addr, void *buf, int len)
   }
 
   cc = ep->cc;
-  rc = (cc == CC_SUCCESS || cc == CC_SHORT_PACKET) ? len - ep->residue : -1;
+  rc = (cc == CC_SUCCESS || cc == CC_SHORT_PACKET) ? len - ep->residue : -EIO;
   release(&x->lock);
 
-  // Read out of ep before releasing: once the lock is gone another transfer
-  // on the same endpoint may already have overwritten the result.
+  // BOT clears the device's halt, then resets this endpoint before retrying.
+  if(cc == CC_STALL)
+    return -EPIPE;
   if(rc < 0)
     cprintf("xhci: bulk transfer on ep 0x%x failed, code %d\n", ep_addr, cc);
   return rc;
+}
+
+// --- endpoints a program drives, through usbfs -------------------------------
+
+// The Dequeue Pointer to hand Set TR Dequeue: where the next TRB will be
+// written, so everything still on the ring is skipped.
+static uint64
+ring_deq(struct ring *r)
+{
+  return (r->phys + (uint64)r->enq * 16) | (r->cycle ? 1 : 0);
+}
+
+// Take an endpoint out of whatever it is doing and point it past everything
+// queued: Stop Endpoint, then Set TR Dequeue. A transfer that was waiting
+// completes as CC_STOPPED -- by the controller's own event if it sends one,
+// and by hand if it does not, because a program waiting for a cancelled
+// interrupt transfer must not wait for ever.
+static void
+ep_stop(struct xhci *x, int slot, struct xhci_ep *ep)
+{
+  uint64 deq;
+
+  command(x, 0, 0, TRB_TYPE(TRB_STOP_EP) | ((uint32)ep->dci << 16) | TRB_SLOT(slot), 0);
+  acquire(&x->lock);
+  deq = ring_deq(&ep->ring);
+  release(&x->lock);
+  command(x, deq, 0, TRB_TYPE(TRB_SET_TR_DEQ) | ((uint32)ep->dci << 16) | TRB_SLOT(slot), 0);
+
+  acquire(&x->lock);
+  if(ep->type == USB_EP_ISOC && ep->busy && !ep->done){
+    for(int k = 0; k < ep->iso_n; k++)
+      if(ep->iso_status[k] == 1)
+        ep->iso_status[k] = -ENOENT;
+    ep->iso_left = 0;
+    ep->done = 1;
+    wakeup(ep);
+  } else if(ep->sync && ep->busy && !ep->done){
+    ep->cc      = CC_STOPPED;
+    ep->residue = ep->reqlen;
+    ep->done    = 1;
+    wakeup(ep);
+  }
+  release(&x->lock);
+}
+
+// Make an endpoint of `dev` the caller's: open it if nobody has, and switch it
+// to caller-driven. One a kernel driver was using is stopped first, which
+// throws away the transfer it kept queued.
+static int
+xhci_claim_ep(struct usb_dev *dev, const struct usb_endpoint_desc *epd, const uchar *comp)
+{
+  struct xhci *x = dev->hc;
+  struct xhci_ep *ep = find_ep(x, dev->slot, endpoint_dci(epd->bEndpointAddress));
+
+  if(ep == 0 || !ep->open){
+    if(open_ep(dev, epd, comp) < 0)
+      return -1;
+    ep = find_ep(x, dev->slot, endpoint_dci(epd->bEndpointAddress));
+    if(ep == 0)
+      return -1;
+    acquire(&x->lock);
+    ep->sync = 1;
+    ep->owner = dev;
+    release(&x->lock);
+    return 0;
+  }
+  if(ep->sync)
+    return 0;
+  acquire(&x->lock);
+  ep->sync  = 1;                        // the stop's event lands nowhere now
+  ep->busy  = 0;
+  ep->owner = dev;
+  release(&x->lock);
+  if(ep->type == USB_EP_INTERRUPT && USB_EP_IS_IN(ep->addr))
+    ep_stop(x, dev->slot, ep);
+  return 0;
+}
+
+// One transfer on a caller-driven endpoint, synchronously. 0 or a negative
+// errno, and the bytes moved in *actual either way: -EPIPE for a stall (the
+// endpoint stays halted until xhci_reset_ep, as Linux leaves it), -ENOENT for
+// a transfer xhci_cancel stopped, -EOVERFLOW for babble.
+static int
+xhci_xfer(struct usb_dev *dev, int ep_addr, void *buf, int len, int *actual)
+{
+  struct xhci *x = dev->hc;
+  struct xhci_ep *ep = find_ep(x, dev->slot, endpoint_dci(ep_addr));
+  int in = USB_EP_IS_IN(ep_addr), cc, res;
+
+  *actual = 0;
+  if(ep == 0 || !ep->open || !ep->sync || !x->can_sleep)
+    return -ENOENT;
+  acquire(&x->lock);
+  if(ep->busy){
+    release(&x->lock);
+    return -EBUSY;
+  }
+  if(ep->cancel_pending){
+    ep->cancel_pending = 0;
+    release(&x->lock);
+    return -ENOENT;
+  }
+  ep->busy    = 1;
+  ep->done    = 0;
+  ep->cc      = 0;
+  ep->residue = 0;
+  ep->reqlen  = len;
+  ring_push(&ep->ring, len ? dma_phys(buf) : 0, len,
+            TRB_TYPE(TRB_NORMAL) | TRB_IOC | (in ? TRB_ISP : 0));
+  x->db[dev->slot] = ep->dci;
+  __sync_synchronize();
+  while(!ep->done)
+    sleep(ep, &x->lock);
+  cc  = ep->cc;
+  res = ep->residue;
+  ep->busy = 0;
+  ep->cancel_pending = 0;               // whatever it was for has finished
+  release(&x->lock);
+
+  if(cc == CC_SUCCESS || cc == CC_SHORT_PACKET || cc == CC_STOPPED)
+    *actual = res <= len ? len - res : 0;
+  switch(cc){
+  case CC_SUCCESS:
+  case CC_SHORT_PACKET:     return 0;
+  case CC_STALL:            return -EPIPE;
+  case CC_STOPPED:
+  case CC_STOPPED_LEN_INV:  return -ENOENT;
+  case CC_BABBLE:           return -EOVERFLOW;
+  case 0:                   return -ENODEV;   // unplugged: see free_slot
+  }
+  return -EIO;
+}
+
+// Stop whatever is in flight on the endpoint; its xhci_xfer returns -ENOENT.
+static int
+xhci_cancel(struct usb_dev *dev, int ep_addr)
+{
+  struct xhci *x = dev->hc;
+  struct xhci_ep *ep = find_ep(x, dev->slot, endpoint_dci(ep_addr));
+
+  if(ep == 0 || !ep->open)
+    return -1;
+  acquire(&x->lock);
+  int idle = !ep->busy;
+  if(idle && ep->sync)
+    ep->cancel_pending = 1;
+  release(&x->lock);
+  if(!idle)
+    ep_stop(x, dev->slot, ep);
+  return 0;
+}
+
+// Out of the Halted state a stall leaves an endpoint in: Reset Endpoint, then
+// skip whatever was queued behind the failed transfer.
+static int
+xhci_reset_ep(struct usb_dev *dev, int ep_addr)
+{
+  struct xhci *x = dev->hc;
+  struct xhci_ep *ep = find_ep(x, dev->slot, endpoint_dci(ep_addr));
+  uint64 deq;
+  int cc;
+
+  if(ep == 0 || !ep->open)
+    return -1;
+  cc = command(x, 0, 0, TRB_TYPE(TRB_RESET_EP) | ((uint32)ep->dci << 16) |
+               TRB_SLOT(dev->slot), 0);
+  if(cc == CC_CTX_STATE)
+    return 0;                           // not halted: nothing to clear
+  if(cc != CC_SUCCESS)
+    return -1;
+  acquire(&x->lock);
+  deq = ring_deq(&ep->ring);
+  release(&x->lock);
+  cc = command(x, deq, 0, TRB_TYPE(TRB_SET_TR_DEQ) | ((uint32)ep->dci << 16) |
+               TRB_SLOT(dev->slot), 0);
+  return cc == CC_SUCCESS ? 0 : -1;
+}
+
+// Unconfigure an endpoint, for an interface switching alternate setting: the
+// controller is told to drop it, and its ring goes.
+static int
+xhci_drop_ep(struct usb_dev *dev, int ep_addr)
+{
+  struct xhci *x = dev->hc;
+  int slot = dev->slot, dci = endpoint_dci(ep_addr), cc;
+  struct xhci_ep *ep = find_ep(x, slot, dci);
+  void *input;
+  uint32 *ctrl, *sc;
+
+  if(ep == 0 || !ep->open)
+    return 0;
+  if(ep->sync || ep->type == USB_EP_INTERRUPT)
+    ep_stop(x, slot, ep);
+
+  input = dma_alloc(x->ctxsize * 33, 64);
+  if(input == 0)
+    return -1;
+  ctrl = ctx_at(x, input, 0);
+  sc   = ctx_at(x, input, 1);
+  ctrl[0] = 1u << dci;                  // drop this one
+  ctrl[1] = 1;                          // and restate the slot
+  {
+    uint32 *cur = ctx_at(x, x->slot[slot].devctx, 0);
+    sc[0] = cur[0]; sc[1] = cur[1]; sc[2] = cur[2]; sc[3] = 0;
+  }
+  cc = command(x, dma_phys(input), 0, TRB_TYPE(TRB_CONFIG_EP) | TRB_SLOT(slot), 0);
+  dma_free(input, x->ctxsize * 33);
+  if(cc != CC_SUCCESS)
+    return -1;
+
+  acquire(&x->lock);
+  ep->open = 0;
+  void *ring = (void *)ep->ring.trb, *buf = ep->buf;
+  int blen = ep->len;
+  int i = (int)(ep - x->slot[slot].ep);
+  x->slot[slot].ep[i] = x->slot[slot].ep[x->slot[slot].nep - 1];
+  x->slot[slot].nep--;
+  release(&x->lock);
+  dma_free(ring, RING_BYTES);
+  if(buf)
+    dma_free(buf, blen);
+  return 0;
+}
+
+// One isochronous URB, synchronously: n packets of len[i] bytes laid end to
+// end in `buf`, one TD each, started as soon as the controller can. Fills
+// actual[] and status[] (0, -EXDEV for a missed interval, -ENOENT if
+// cancelled, -ENODEV if unplugged, -EPROTO/-EOVERFLOW for a bad packet).
+// 0, or a negative errno if it could not be queued at all.
+static int
+xhci_isoch(struct usb_dev *dev, int ep_addr, void *buf, int n, const int *len,
+           int *actual, int *status)
+{
+  struct xhci *x = dev->hc;
+  struct xhci_ep *ep = find_ep(x, dev->slot, endpoint_dci(ep_addr));
+  uint64 first[128], last[128];
+  int flen[128], trbs = 0, off = 0;
+
+  if(ep == 0 || !ep->open || ep->type != USB_EP_ISOC || !x->can_sleep)
+    return -ENOENT;
+  if(n < 1 || n > 128)
+    return -EINVAL;
+  addr_t base = dma_phys(buf);
+  for(int i = 0; i < n; i++){
+    addr_t p = base + off;
+    trbs += (len[i] && (p & 0xFFFF) + len[i] > 0x10000) ? 2 : 1;
+    off += len[i];
+  }
+  if(trbs > RING_TRBS - 2)
+    return -EINVAL;
+
+  acquire(&x->lock);
+  if(ep->busy){
+    release(&x->lock);
+    return -EBUSY;
+  }
+  if(ep->cancel_pending){
+    ep->cancel_pending = 0;
+    release(&x->lock);
+    return -ENOENT;
+  }
+  ep->busy = 1;
+  ep->done = 0;
+  ep->iso_n = n;
+  ep->iso_left = n;
+  ep->iso_first = first; ep->iso_last = last; ep->iso_flen = flen;
+  ep->iso_len = (int *)len; ep->iso_actual = actual; ep->iso_status = status;
+  off = 0;
+  for(int i = 0; i < n; i++){
+    addr_t p = base + off;
+    int l = len[i];
+    actual[i] = 0;
+    status[i] = 1;                      // in flight
+    first[i] = ep->ring.phys + (uint64)ep->ring.enq * 16;
+    // A TRB may not cross a 64 KB boundary: such a packet is a TD of two,
+    // an Isoch TRB chained to a Normal one.
+    if(l && (p & 0xFFFF) + l > 0x10000){
+      int l1 = (int)(0x10000 - (p & 0xFFFF));
+      flen[i] = l1;
+      ring_push(&ep->ring, p, (uint32)l1 | (1u << 17),
+                TRB_TYPE(TRB_ISOCH) | TRB_SIA | TRB_ISP | TRB_CH);
+      last[i] = ep->ring.phys + (uint64)ep->ring.enq * 16;
+      ring_push(&ep->ring, p + l1, (uint32)(l - l1),
+                TRB_TYPE(TRB_NORMAL) | TRB_ISP | TRB_IOC);
+    } else {
+      flen[i] = l;
+      last[i] = first[i];
+      ring_push(&ep->ring, l ? p : 0, (uint32)l,
+                TRB_TYPE(TRB_ISOCH) | TRB_SIA | TRB_ISP | TRB_IOC);
+    }
+    off += l;
+  }
+  x->db[dev->slot] = ep->dci;
+  __sync_synchronize();
+
+  // Every TD has a result coming. If the controller loses one -- a missed
+  // interval reported without saying which TD -- the endpoint is stopped
+  // after far longer than the packets could take, and the rest count as
+  // missed.
+  int ms = 2000 + n * 32;
+  int rc = wait_flag(x, &ep->done, ms);
+  release(&x->lock);
+  if(rc < 0){
+    ep_stop(x, dev->slot, ep);
+    acquire(&x->lock);
+    for(int k = 0; k < n; k++)
+      if(status[k] == 1 || status[k] == -ENOENT)
+        status[k] = -EXDEV;
+    release(&x->lock);
+  }
+  acquire(&x->lock);
+  ep->busy = 0;
+  ep->iso_n = 0;
+  ep->cancel_pending = 0;
+  release(&x->lock);
+  return 0;
+}
+
+// Put a ring back to empty, as ring_init left it, for a reset device.
+static void
+ring_reset(struct ring *r)
+{
+  for(int i = 0; i < RING_TRBS - 1; i++){
+    r->trb[i].param = 0; r->trb[i].status = 0; r->trb[i].control = 0;
+  }
+  r->trb[RING_TRBS - 1].control = TRB_TYPE(TRB_LINK) | TRB_TC;
+  r->enq = 0;
+  r->cycle = 1;
+}
+
+// USBDEVFS_RESET: a USB reset of the device's port, then the slot brought
+// back to where it was -- Reset Device, Address Device, EP0's packet size,
+// and every endpoint that was open configured again on an empty ring. The
+// configuration and alternate settings are the core's to restore. A hub is
+// refused: the devices behind it would need enumerating again.
+static int
+xhci_reset_device(struct usb_dev *dev)
+{
+  struct xhci *x = dev->hc;
+  int slot = dev->slot, parent = x->slot[slot].parent, cc, i;
+
+  if(dev->maxchild)
+    return -EBUSY;
+
+  if(parent == 0){
+    int port = x->slot[slot].port;
+    uint32 sc = rd32(x->op, XHCI_PORTSC(port));
+    wr32(x->op, XHCI_PORTSC(port), (sc & ~PORT_RW1C) | PORT_PR);
+    for(i = 0; i < 500; i++){
+      microdelay(1000);
+      sc = rd32(x->op, XHCI_PORTSC(port));
+      if(!(sc & PORT_PR) && (sc & PORT_PED))
+        break;
+    }
+    // The hot-plug thread may acknowledge PRC before this does; it only acts
+    // on a connect change, so a reset never looks like an unplug.
+    wr32(x->op, XHCI_PORTSC(port), (sc & ~PORT_RW1C) | PORT_PRC);
+    if(!(rd32(x->op, XHCI_PORTSC(port)) & PORT_PED))
+      return -ENODEV;
+  } else if(usb_hub_port_reset(&x->slot[parent].dev, x->slot[slot].pport) < 0){
+    return -ENODEV;
+  }
+  microdelay(20000);                    // TRSTRCY, as after enumeration
+
+  cc = command(x, 0, 0, TRB_TYPE(TRB_RESET_DEV) | TRB_SLOT(slot), 0);
+  if(cc != CC_SUCCESS && cc != CC_CTX_STATE){
+    cprintf("xhci: Reset Device failed on slot %d, code %d\n", slot, cc);
+    return -EIO;
+  }
+
+  // Endpoints are all disabled now except EP0, which starts over too.
+  acquire(&x->lock);
+  ring_reset(&x->slot[slot].ep0);
+  x->slot[slot].max_dci = DCI_EP0;
+  for(i = 0; i < x->slot[slot].nep; i++){
+    struct xhci_ep *ep = &x->slot[slot].ep[i];
+    ring_reset(&ep->ring);
+    ep->busy = 0;
+    ep->cancel_pending = 0;
+  }
+  release(&x->lock);
+
+  if(address_device(x, slot, dev) < 0)
+    return -EIO;
+  if(dev->desc.bMaxPacketSize0 != default_mps0(dev->speed) && dev->desc.bMaxPacketSize0 >= 8)
+    set_mps0(x, slot, dev->desc.bMaxPacketSize0);
+
+  // The same device must answer: Linux gives up on a reset that brings back
+  // something else, and so does this.
+  struct usb_device_desc *d = dma_alloc(sizeof *d, 64);
+  if(d == 0)
+    return -ENOMEM;
+  int same = get_descriptor(x, slot, USB_DT_DEVICE, 0, d, sizeof *d) == 0 &&
+             d->idVendor == dev->desc.idVendor && d->idProduct == dev->desc.idProduct;
+  dma_free(d, sizeof *d);
+  if(!same)
+    return -ENODEV;
+
+  for(i = 0; i < x->slot[slot].nep; i++)
+    if(x->slot[slot].ep[i].open && ep_configure(x, dev, &x->slot[slot].ep[i]) < 0)
+      return -EIO;
+  return 0;
 }
 
 static const struct usb_hc_ops xhci_ops = {
@@ -957,6 +1465,13 @@ static const struct usb_hc_ops xhci_ops = {
   .open_ep  = xhci_open_ep,
   .queue_in = xhci_queue_in,
   .bulk     = xhci_bulk,
+  .xfer     = xhci_xfer,
+  .claim_ep = xhci_claim_ep,
+  .cancel   = xhci_cancel,
+  .reset_ep = xhci_reset_ep,
+  .drop_ep  = xhci_drop_ep,
+  .isoch    = xhci_isoch,
+  .reset_device = xhci_reset_device,
   .attach   = xhci_attach,
   .set_hub  = xhci_set_hub,
   .detach   = xhci_detach,
@@ -1108,7 +1623,19 @@ free_slot(struct xhci *x, int slot)
   for(i = 0; i < x->slot[slot].nep; i++){
     struct xhci_ep *ep = &x->slot[slot].ep[i];
     ep->open = 0;
-    if(ep->type == USB_EP_BULK){
+    // Whoever is waiting on it -- the storage driver on a bulk endpoint, a
+    // usbfs program on any it drives -- is told now: nothing will ever
+    // complete on a device that has gone, and a cancel cannot reach a closed
+    // endpoint either.
+    if(ep->type == USB_EP_ISOC && ep->busy){
+      for(int k = 0; k < ep->iso_n; k++)
+        if(ep->iso_status[k] == 1)
+          ep->iso_status[k] = -ENODEV;
+      ep->iso_left = 0;
+      ep->done = 1;
+      if(x->can_sleep)
+        wakeup(ep);
+    } else if(ep->type == USB_EP_BULK || ep->sync){
       ep->cc = 0;                       // not CC_SUCCESS: the caller fails
       ep->done = 1;
       if(x->can_sleep)
@@ -1120,8 +1647,10 @@ free_slot(struct xhci *x, int slot)
   if(dev->in_use)
     usb_detach(dev);
 
-  // Every slot here came from Enable Slot, so there is always one to disable.
-  command(x, 0, 0, TRB_TYPE(TRB_DISABLE_SLOT) | TRB_SLOT(slot), 0);
+  // Every slot here came from Enable Slot, so there is always one to disable
+  // -- unless the controller has been reset under it, and forgot it already.
+  if(!x->gone)
+    command(x, 0, 0, TRB_TYPE(TRB_DISABLE_SLOT) | TRB_SLOT(slot), 0);
   x->dcbaa[slot] = 0;
 
   for(i = 0; i < x->slot[slot].nep; i++){
@@ -1326,10 +1855,58 @@ transfer_done(struct xhci *x, struct trb *ev)
 
   cc = TRB_CC(ev->status);
 
+  // Isochronous: the TD this event belongs to, by the address of its TRB.
+  if(ep->type == USB_EP_ISOC){
+    uint64 ptr = ev->param;
+    int res = (int)(ev->status & 0xFFFFFF), i;
+    if(!ep->busy || ep->iso_n == 0)
+      return;
+    if(cc == CC_RING_UNDERRUN || cc == CC_RING_OVERRUN)
+      return;                           // about the ring, not about a TD
+    if(cc == CC_STOPPED || cc == CC_STOPPED_LEN_INV){
+      // Cancelled: every packet not yet done is.
+      for(i = 0; i < ep->iso_n; i++)
+        if(ep->iso_status[i] == 1){ ep->iso_status[i] = -ENOENT; ep->iso_left--; }
+    } else {
+      for(i = 0; i < ep->iso_n; i++)
+        if(ep->iso_status[i] == 1 && (ptr == ep->iso_first[i] || ptr == ep->iso_last[i]))
+          break;
+      if(i == ep->iso_n)
+        return;                         // no TD of ours: nothing to record
+      // A missed service interval may skip several TDs with one event: the
+      // ones before this are lost too.
+      if(cc == CC_MISSED_SERVICE)
+        for(int k = 0; k < i; k++)
+          if(ep->iso_status[k] == 1){ ep->iso_status[k] = -EXDEV; ep->iso_left--; }
+      int got;
+      if(ptr == ep->iso_first[i] && ep->iso_first[i] != ep->iso_last[i])
+        got = ep->iso_flen[i] - res;    // short in the first of two TRBs
+      else if(ep->iso_first[i] != ep->iso_last[i])
+        got = ep->iso_flen[i] + (ep->iso_len[i] - ep->iso_flen[i]) - res;
+      else
+        got = ep->iso_len[i] - res;
+      ep->iso_actual[i] = got < 0 ? 0 : got;
+      ep->iso_status[i] = (cc == CC_SUCCESS || cc == CC_SHORT_PACKET) ? 0
+                        : cc == CC_MISSED_SERVICE ? -EXDEV
+                        : cc == CC_BABBLE ? -EOVERFLOW : -EPROTO;
+      if(cc == CC_MISSED_SERVICE)
+        ep->iso_actual[i] = 0;
+      ep->iso_left--;
+    }
+    if(ep->iso_left <= 0){
+      ep->done = 1;
+      if(x->can_sleep)
+        wakeup(ep);
+    }
+    return;
+  }
+
   // A bulk transfer has somebody asleep waiting for it; an interrupt endpoint
   // has nobody, and must instead be re-armed at once or the device is never
   // heard from again.
-  if(ep->type == USB_EP_BULK){
+  if(ep->type == USB_EP_BULK || ep->sync){
+    if(ep->sync && !ep->busy)
+      return;                           // a stop with nothing in flight
     ep->cc      = cc;
     ep->residue = (int)(ev->status & 0xFFFFFF);
     __sync_synchronize();
@@ -1543,6 +2120,10 @@ xhci_probe(struct pci_dev *d)
   uint32 hcs1, hcs2, hcc1;
   int caplen, port, spb;
 
+  // The match table only checks class/subclass. UHCI, OHCI and EHCI have
+  // different registers, even when they share a machine with xHCI.
+  if(d->prog_if != 0x30)
+    return -1;
   if(nxhci >= (int)(sizeof(xhcis)/sizeof(xhcis[0])))
     return -1;
   if(d->bar[0].base == 0)
@@ -1678,6 +2259,7 @@ xhci_probe(struct pci_dev *d)
   // scanned, so `usbN` is in /sys, and udev knows of it, ahead of anything
   // plugged into it.
   usb_bus_add(x, d->bus, d->slot, d->func);
+  usb_bus_ports(x, x->maxports);
 
   // Now, and only now, turn interrupts on. The order is: claim the line
   // (which unmasks it and sets level/active-low), clear anything the
@@ -1792,6 +2374,81 @@ scan_ports(struct xhci *x)
 // and every quarter second regardless. The quarter-second look costs a few
 // register reads, and it is what makes a lost or never-delivered interrupt
 // cost a delay rather than a device.
+// After hibernation, from the hot-plug thread: the controller came back from a
+// power cycle knowing nothing. Every device is let go as though unplugged --
+// its drivers are told, its programs see it leave -- the controller is brought
+// up again on the memory it already had, and the next port scan enumerates
+// whatever is plugged in now. A keyboard comes back as a keyboard; a USB disk
+// comes back as a new disk (what was mounted from it is gone, as on Linux when
+// the device does not survive "reset-resume").
+static void
+xhci_reinit(struct xhci *x)
+{
+  x->need_resume = 0;
+  x->gone = 1;
+  int was_running = x->running;
+  x->running = 0;
+  for(int i = 1; i <= MAX_SLOTS; i++)
+    if(x->slot[i].used)
+      free_slot(x, i);
+  for(int p = 0; p < 256; p++){
+    x->root_slot[p] = 0;
+    x->port_failed[p] = 0;
+  }
+
+  pci_enable(x->pci, PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER);
+  bios_handoff(x);
+  intel_route_ports(x->pci);
+  if(reset_controller(x) < 0){
+    cprintf("xhci: the controller would not reset after resume\n");
+    return;
+  }
+  for(int i = 1; i <= x->maxslots; i++)
+    x->dcbaa[i] = 0;
+  ring_reset(&x->cmd);
+  for(int i = 0; i < RING_TRBS; i++){
+    x->ev.trb[i].param = 0; x->ev.trb[i].status = 0; x->ev.trb[i].control = 0;
+  }
+  x->ev.deq = 0;
+  x->ev.cycle = 1;
+  x->cmd_done = 0;
+
+  wr32(x->op, XHCI_CONFIG, x->maxslots);
+  wr64(x->op, XHCI_DCBAAP, x->dcbaa_phys);
+  wr64(x->op, XHCI_CRCR, x->cmd.phys | CRCR_RCS);
+  wr32(x->rt, XHCI_IR0 + IR_ERSTSZ, 1);
+  wr64(x->rt, XHCI_IR0 + IR_ERDP, x->ev.phys);
+  wr64(x->rt, XHCI_IR0 + IR_ERSTBA, x->ev.erst_phys);
+  wr32(x->op, XHCI_USBCMD, CMD_RS);
+  for(int i = 0; i < 100 && (rd32(x->op, XHCI_USBSTS) & STS_HCH); i++)
+    microdelay(1000);
+  if(rd32(x->op, XHCI_USBSTS) & STS_HCH){
+    cprintf("xhci: the controller would not start after resume\n");
+    return;
+  }
+  x->gone = 0;
+  if(was_running){
+    x->running = 1;
+    wr32(x->op, XHCI_USBSTS, STS_EINT);
+    wr32(x->rt, XHCI_IR0 + IR_IMAN, IMAN_IP | IMAN_IE);
+    wr32(x->op, XHCI_USBCMD, rd32(x->op, XHCI_USBCMD) | CMD_INTE);
+  }
+  x->port_event = 1;
+  kinfo("xhci: back after resume; looking for devices\n");
+}
+
+// The PCI half of a resume, with interrupts off: only a note for the thread.
+static int
+xhci_resume(struct pci_dev *d)
+{
+  for(int i = 0; i < nxhci; i++)
+    if(xhcis[i].pci == d){
+      xhcis[i].gone = 1;
+      xhcis[i].need_resume = 1;
+    }
+  return 0;
+}
+
 static void
 usb_hotplug_thread(void)
 {
@@ -1807,6 +2464,9 @@ usb_hotplug_thread(void)
 
     for(i = 0; i < nxhci; i++){
       struct xhci *x = &xhcis[i];
+
+      if(x->need_resume)
+        xhci_reinit(x);
 
       // With no interrupt at all, nothing else reads the event ring.
       if(!x->running){
@@ -1853,4 +2513,5 @@ const struct pci_driver xhci_driver = {
   .name  = "xhci",
   .match = xhci_match,
   .probe = xhci_probe,
+  .resume = xhci_resume,
 };

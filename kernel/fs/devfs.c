@@ -39,12 +39,15 @@
 #include "uapi/errno.h"
 #include "fs/blkdev.h"
 #include "dev/pty.h"
+#include "dev/usbdev.h"
+#include "core/hwinfo.h"
 #include "core/uaccess.h"
 
 // Inode numbering. Two directories and a flat table of nodes, so the number is
 // either a directory id or an index into devnodes[] offset past them.
 #define DEVFS_ROOT     1ULL
 #define DEVFS_INPUT    2ULL          /* the /dev/input directory */
+#define DEVFS_DRI      6ULL          /* the /dev/dri directory: KMS, kernel/dev/drm.c */
 #define DEVFS_FILE0    16ULL         /* devnodes[0] is inode 16 */
 // Disks and partitions the block layer found: /dev/sata0, /dev/sata0p1,
 // /dev/usb0p1, named as it named them. Major 8 like hda, minor the block
@@ -57,6 +60,14 @@
 #define DEVFS_PTS      3ULL
 #define DEVFS_PTS0     8192ULL
 #define DEVFS_PTM0     12288ULL
+// usbfs, as Linux's devtmpfs lays it out: /dev/bus, /dev/bus/usb, a directory
+// per bus (/dev/bus/usb/001) and a node per device in it, the root hub as 001.
+// The kernel's, like the disks: they appear when a device is addressed and go
+// when it is unplugged. See include/dev/usbdev.h.
+#define DEVFS_BUS      4ULL
+#define DEVFS_BUSUSB   5ULL
+#define DEVFS_USBBUS0  16384ULL                 /* + bus number, 1..255 */
+#define DEVFS_USBDEV0  (1ULL << 20)             /* + (bus << 8 | devnum) */
 
 // Groups, by the numbers Alpine's /etc/group gives them.
 #define G_ROOT   0
@@ -182,6 +193,7 @@ extra_of(uint64 inum)
 // one instead of adding DEV_DIR_THIRD.
 #define D_ROOT   0
 #define D_INPUT  1
+#define D_DRI    2
 
 struct devnode {
   const char *name;
@@ -259,7 +271,12 @@ static const struct devnode devnodes[] = {
   // Raw input events, Linux evdev layout. The minor is the device index, so
   // event0 is the keyboard and event1 the mouse.
   { "event0",  7, 0,  D_INPUT , 0660, G_INPUT },
+  // The KMS device over the boot display. "video", as Linux's udev rules give
+  // DRM nodes, so a desktop user in that group can open it through seatd.
+  { "card0",   DRM_MAJOR, 0, D_DRI, 0660, G_VIDEO },
   { "event1",  7, 1,  D_INPUT , 0660, G_INPUT },
+  { "event2",  7, 2,  D_INPUT , 0660, G_INPUT },   // the power and sleep buttons
+  { "event3",  7, 3,  D_INPUT , 0660, G_INPUT },   // the lid
 };
 
 #define NDEVNODES ((int)(sizeof(devnodes) / sizeof(devnodes[0])))
@@ -296,8 +313,10 @@ devfs_iload(struct inode *ip)
       ip->nlink = 0;
     }
     release(&extras.lock);
-  } else if (ip->inum == DEVFS_ROOT || ip->inum == DEVFS_INPUT ||
-      ip->inum == DEVFS_PTS) {
+  } else if (ip->inum == DEVFS_ROOT || ip->inum == DEVFS_INPUT || ip->inum == DEVFS_DRI ||
+      ip->inum == DEVFS_PTS || ip->inum == DEVFS_BUS || ip->inum == DEVFS_BUSUSB ||
+      (ip->inum > DEVFS_USBBUS0 && ip->inum <= DEVFS_USBBUS0 + 255 &&
+       (int)(ip->inum - DEVFS_USBBUS0) <= usb_nbuses())) {
     ip->type  = T_DIR;
     ip->nlink = 2;
   } else if (ip->inum >= DEVFS_PTS0 && ip->inum < DEVFS_PTS0 + NPTY &&
@@ -319,7 +338,21 @@ devfs_iload(struct inode *ip)
     ip->minor = devnodes[i].minor;
     ip->mode  = devnodes[i].mode;
     ip->gid   = devnodes[i].gid;
-  } else if (ip->inum >= DEVFS_BLK0 &&
+  } else if (ip->inum >= DEVFS_USBDEV0 && ip->inum < DEVFS_USBDEV0 + 0x10000) {
+    int bus = (int)((ip->inum - DEVFS_USBDEV0) >> 8);
+    int dn  = (int)((ip->inum - DEVFS_USBDEV0) & 0xFF);
+    if (usbdev_present(bus, dn)) {
+      ip->type  = T_DEV;
+      ip->nlink = 1;
+      ip->major = USBDEV_MAJOR;
+      ip->minor = (short)USBDEV_MINOR(bus, dn);
+      ip->mode  = 0664;               // what udev's default rule gives them
+      ip->gid   = G_ROOT;
+    } else {
+      ip->type  = 0;
+      ip->nlink = 0;
+    }
+  } else if (ip->inum >= DEVFS_BLK0 && ip->inum < DEVFS_USBBUS0 &&
              blkdev_present((uint)(ip->inum - DEVFS_BLK0))) {
     ip->type  = T_DEV;
     ip->nlink = 1;
@@ -453,10 +486,37 @@ devfs_dirlookup(struct inode *dp, char *name, uint *poff)
   if (streq(name, ".") || (streq(name, "..") && dp->inum == DEVFS_ROOT))
     return iget(DEVFS_DEV, dp->inum);
   if (streq(name, ".."))
-    return iget(DEVFS_DEV, DEVFS_ROOT);     /* out of /dev/input */
+    return iget(DEVFS_DEV, dp->inum == DEVFS_BUSUSB ? DEVFS_BUS :
+                           dp->inum > DEVFS_USBBUS0 && dp->inum <= DEVFS_USBBUS0 + 255
+                           ? DEVFS_BUSUSB : DEVFS_ROOT);
+
+  // usbfs: bus/, bus/usb/, bus/usb/001/, bus/usb/001/002. Three digits each,
+  // and nothing else matches.
+  if (dp->inum == DEVFS_ROOT && streq(name, "bus"))
+    return iget(DEVFS_DEV, DEVFS_BUS);
+  if (dp->inum == DEVFS_BUS)
+    return streq(name, "usb") ? iget(DEVFS_DEV, DEVFS_BUSUSB) : 0;
+  if (dp->inum == DEVFS_BUSUSB || (dp->inum > DEVFS_USBBUS0 &&
+                                   dp->inum <= DEVFS_USBBUS0 + 255)) {
+    int v = 0;
+    for (int k = 0; k < 3; k++) {
+      if (name[k] < '0' || name[k] > '9')
+        return 0;
+      v = v * 10 + (name[k] - '0');
+    }
+    if (name[3])
+      return 0;
+    if (dp->inum == DEVFS_BUSUSB)
+      return v >= 1 && v <= usb_nbuses() ? iget(DEVFS_DEV, DEVFS_USBBUS0 + (uint64)v) : 0;
+    int bus = (int)(dp->inum - DEVFS_USBBUS0);
+    return usbdev_present(bus, v)
+           ? iget(DEVFS_DEV, DEVFS_USBDEV0 + ((uint64)bus << 8 | (uint64)v)) : 0;
+  }
 
   if (dp->inum == DEVFS_ROOT && streq(name, "input"))
     return iget(DEVFS_DEV, DEVFS_INPUT);
+  if (dp->inum == DEVFS_ROOT && streq(name, "dri"))
+    return iget(DEVFS_DEV, DEVFS_DRI);
   if (dp->inum == DEVFS_ROOT && streq(name, "pts"))
     return iget(DEVFS_DEV, DEVFS_PTS);
 
@@ -484,7 +544,7 @@ devfs_dirlookup(struct inode *dp, char *name, uint *poff)
       pty_used(myproc()->ctty - PTY_CTTY))
     return iget(DEVFS_DEV, DEVFS_PTS0 + (uint64)(myproc()->ctty - PTY_CTTY));
 
-  short want = dp->inum == DEVFS_INPUT ? D_INPUT : D_ROOT;
+  short want = dp->inum == DEVFS_INPUT ? D_INPUT : dp->inum == DEVFS_DRI ? D_DRI : D_ROOT;
   for (int i = 0; i < NDEVNODES; i++)
     if (devnodes[i].dir == want && streq(name, devnodes[i].name))
       return iget(DEVFS_DEV, DEVFS_FILE0 + (uint64)i);
@@ -612,8 +672,10 @@ devfs_getdents(struct inode *dp, char *out, int cap, uint64 *poff)
   uint64 n = *poff;
 
   int isx = extra_of(dp->inum) >= 0;
-  if (dp->inum != DEVFS_ROOT && dp->inum != DEVFS_INPUT &&
-      dp->inum != DEVFS_PTS && !isx)
+  int isbus = dp->inum == DEVFS_BUS || dp->inum == DEVFS_BUSUSB ||
+              (dp->inum > DEVFS_USBBUS0 && dp->inum <= DEVFS_USBBUS0 + 255);
+  if (dp->inum != DEVFS_ROOT && dp->inum != DEVFS_INPUT && dp->inum != DEVFS_DRI &&
+      dp->inum != DEVFS_PTS && !isx && !isbus)
     return -1;
 
   if (n == 0) {
@@ -645,6 +707,37 @@ devfs_getdents(struct inode *dp, char *out, int cap, uint64 *poff)
     goto out;
   }
 
+  // usbfs. /dev/bus holds usb; /dev/bus/usb a directory per bus, ordinal
+  // 1 + N for bus N; a bus directory its devices, ordinal 2 + devnum - 1, so
+  // one plugged in between two calls does not shift the rest.
+  if (dp->inum == DEVFS_BUS) {
+    if (n == 2) {
+      if (emit(out, cap, &used, DEVFS_BUSUSB, 4, "usb") < 0) goto out;
+      n++;
+    }
+    goto out;
+  }
+  if (isbus) {
+    int busdir = dp->inum == DEVFS_BUSUSB;
+    int bus = busdir ? 0 : (int)(dp->inum - DEVFS_USBBUS0);
+    for (; n >= 2 && n < 2 + (busdir ? 255 : 128); n++) {
+      int v = (int)(n - 1);
+      char nm[4] = { (char)('0' + v / 100), (char)('0' + v / 10 % 10),
+                     (char)('0' + v % 10), 0 };
+      if (busdir) {
+        if (v > usb_nbuses())
+          break;
+        if (emit(out, cap, &used, DEVFS_USBBUS0 + (uint64)v, 4, nm) < 0) goto out;
+      } else {
+        if (!usbdev_present(bus, v))
+          continue;
+        if (emit(out, cap, &used, DEVFS_USBDEV0 + ((uint64)bus << 8 | (uint64)v),
+                 2, nm) < 0) goto out;
+      }
+    }
+    goto out;
+  }
+
   // /dev/pts: the dots, then the pairs that exist. Ordinal 2 + N is pair N,
   // whether or not the ones before it exist, so a pair opened between two
   // calls does not shift the rest.
@@ -672,9 +765,17 @@ devfs_getdents(struct inode *dp, char *out, int cap, uint64 *poff)
     if (emit(out, cap, &used, DEVFS_PTS, 4, "pts") < 0) goto out;
     n++;
   }
+  if (dp->inum == DEVFS_ROOT && n == 4) {
+    if (emit(out, cap, &used, DEVFS_BUS, 4, "bus") < 0) goto out;
+    n++;
+  }
+  if (dp->inum == DEVFS_ROOT && n == 5) {
+    if (emit(out, cap, &used, DEVFS_DRI, 4, "dri") < 0) goto out;
+    n++;
+  }
 
-  short want = dp->inum == DEVFS_INPUT ? D_INPUT : D_ROOT;
-  uint64 base = dp->inum == DEVFS_ROOT ? 4 : 2;
+  short want = dp->inum == DEVFS_INPUT ? D_INPUT : dp->inum == DEVFS_DRI ? D_DRI : D_ROOT;
+  uint64 base = dp->inum == DEVFS_ROOT ? 6 : 2;
 
   for (int i = 0; i < NDEVNODES; i++) {
     if (devnodes[i].dir != want)

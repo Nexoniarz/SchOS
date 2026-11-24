@@ -42,11 +42,38 @@ ioapicread(int reg)
   return ioapic->data;
 }
 
+// What has been written to the redirection table, so that it can be written
+// again after hibernation, when the I/O APIC comes back from reset with every
+// line masked (ioapic_resume).
+#define IOAPIC_SHADOW 240
+static uint shadow[IOAPIC_SHADOW];
+static int nshadow;
+
 static void
 ioapicwrite(int reg, uint data)
 {
   ioapic->reg = reg;
   ioapic->data = data;
+  if(reg >= REG_TABLE && reg - REG_TABLE < IOAPIC_SHADOW){
+    shadow[reg - REG_TABLE] = data;
+    if(reg - REG_TABLE + 1 > nshadow)
+      nshadow = reg - REG_TABLE + 1;
+  }
+}
+
+void
+ioapic_resume(void)
+{
+  if(!ioapic)
+    return;
+  // The high half of each entry (the destination) first, then the low half,
+  // which unmasks: no line is live while it points at the wrong processor.
+  for(int i = 0; i + 1 < nshadow; i += 2){
+    ioapic->reg = REG_TABLE + i + 1;
+    ioapic->data = shadow[i + 1];
+    ioapic->reg = REG_TABLE + i;
+    ioapic->data = shadow[i];
+  }
 }
 
 void

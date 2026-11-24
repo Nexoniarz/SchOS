@@ -25,6 +25,8 @@
 #include "core/irq.h"
 #include "dev/acpi.h"
 #include "fs/fat.h"
+#include "dev/power.h"
+#include "dev/input.h"
 
 #include <uacpi/uacpi.h>
 #include <uacpi/utilities.h>
@@ -35,6 +37,10 @@
 #include <uacpi/registers.h>
 #include <uacpi/opregion.h>
 #include <uacpi/tables.h>
+#include <uacpi/notify.h>
+
+static void buttons_init(void);
+static int acpi_up;           // the namespace is loaded and initialized
 #include <uacpi/acpi.h>
 
 static int ready;
@@ -87,7 +93,9 @@ acpi_aml_init(void)
   if (uacpi_unlikely_error(st) && st != UACPI_STATUS_COMPILED_OUT)
     kinfo("acpi: no fixed power button: %s\n", uacpi_status_to_string(st));
 
+  buttons_init();
   uacpi_finalize_gpe_initialization();
+  acpi_up = 1;
 
   {
     uacpi_object *o = 0;
@@ -270,16 +278,104 @@ power_off_work(uacpi_handle ctx)
   cprintf("acpi: power-off failed; it is safe to switch off now\n");
 }
 
+// A button press, for whoever decides what it means.
+//
+// The power button used to power the machine off from here, always. What it
+// should do is policy -- power off, sleep, ask, nothing -- and policy belongs
+// to the session (powerd, logind, a desktop), as on Linux: the press goes out
+// as KEY_POWER on /dev/input/event2. Only when nothing is reading that device
+// does the kernel still power off itself, so a machine with no session to ask
+// still turns off when its button is pressed. A press that wakes a sleeping
+// machine does no more than that.
+static void
+button_pressed(int key, int wake)
+{
+  if (power_wake(wake))
+    return;
+  if (input_has_reader(INPUT_POWER)) {
+    input_report(INPUT_POWER, EV_KEY, key, 1);
+    input_report(INPUT_POWER, EV_SYN, SYN_REPORT, 0);
+    input_report(INPUT_POWER, EV_KEY, key, 0);
+    input_report(INPUT_POWER, EV_SYN, SYN_REPORT, 0);
+    return;
+  }
+  if (key == KEY_POWER) {
+    static int once;
+    if (!once) {
+      once = 1;
+      uacpi_kernel_schedule_work(UACPI_WORK_NOTIFICATION, power_off_work, 0);
+    }
+  }
+}
+
 static uacpi_interrupt_ret
 power_button(uacpi_handle ctx)
 {
-  static int once;
   (void)ctx;
-  if (!once) {
-    once = 1;
-    uacpi_kernel_schedule_work(UACPI_WORK_NOTIFICATION, power_off_work, 0);
-  }
+  button_pressed(KEY_POWER, WAKE_POWER);
   return UACPI_INTERRUPT_HANDLED;
+}
+
+// --- the control-method buttons and the lid -------------------------------------
+//
+// On many laptops the buttons are not ACPI's fixed events but devices --
+// PNP0C0C the power button, PNP0C0E the sleep button -- that say "pressed"
+// with Notify(…, 0x80). The lid, PNP0C0D, notifies 0x80 when it moves, and
+// _LID says which way: 0 closed. Its state goes out as SW_LID on
+// /dev/input/event3, 1 for closed, as Linux reports it.
+
+static uacpi_namespace_node *lid_node;
+
+static void
+lid_report(void)
+{
+  uacpi_u64 open = 1;
+  if (!lid_node || uacpi_eval_simple_integer(lid_node, "_LID", &open) != UACPI_STATUS_OK)
+    return;
+  if (open)
+    power_wake(WAKE_LID);
+  input_report(INPUT_LID, EV_SW, SW_LID, open ? 0 : 1);
+  input_report(INPUT_LID, EV_SYN, SYN_REPORT, 0);
+}
+
+static uacpi_status
+button_notify(uacpi_handle ctx, uacpi_namespace_node *node, uacpi_u64 value)
+{
+  (void)node;
+  if (value == 0x80) {
+    if ((uintptr_t)ctx == 1)
+      button_pressed(KEY_POWER, WAKE_POWER);
+    else if ((uintptr_t)ctx == 2)
+      button_pressed(KEY_SLEEP, WAKE_SLEEP);
+    else
+      lid_report();
+  }
+  return UACPI_STATUS_OK;
+}
+
+static uacpi_iteration_decision
+found_button(void *ctx, uacpi_namespace_node *node, uacpi_u32 depth)
+{
+  (void)depth;
+  if ((uintptr_t)ctx == 3) {
+    if (lid_node)
+      return UACPI_ITERATION_DECISION_CONTINUE;
+    lid_node = node;
+  }
+  uacpi_install_notify_handler(node, button_notify, ctx);
+  return UACPI_ITERATION_DECISION_CONTINUE;
+}
+
+static void
+buttons_init(void)
+{
+  uacpi_find_devices("PNP0C0C", found_button, (void *)1);
+  uacpi_find_devices("PNP0C0E", found_button, (void *)2);
+  uacpi_find_devices("PNP0C0D", found_button, (void *)3);
+  if (lid_node) {
+    kinfo("acpi: lid switch found\n");
+    lid_report();                      // the state at boot
+  }
 }
 
 int
@@ -788,4 +884,20 @@ cstate_find(void)
           (uint)acpi_idle.addr, acpi_idle.latency);
   else
     kinfo("acpi: no usable C2 in _CST; idle stays at C1\n");
+}
+
+// Back from hibernation. The machine went through a firmware boot, which left
+// ACPI in legacy mode with every event disabled; the namespace and every
+// handler are as they were, in the restored memory. ACPI mode, the power
+// button and the GPEs on again.
+void
+acpi_resume(void)
+{
+  if (!acpi_up)
+    return;
+  uacpi_enter_acpi_mode();
+  uacpi_enable_fixed_event(UACPI_FIXED_EVENT_POWER_BUTTON);
+  uacpi_enable_all_runtime_gpes();
+  if (lid_node)
+    lid_report();
 }

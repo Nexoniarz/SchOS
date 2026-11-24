@@ -1,0 +1,5 @@
+#!/bin/sh
+# fgconsole: the number of the virtual terminal on screen, as kbd's prints it.
+# SchOS has no kbd package; this reads what the kernel publishes for it.
+a=$(cat /sys/class/tty/tty0/active 2>/dev/null) || exit 1
+echo "${a#tty}"

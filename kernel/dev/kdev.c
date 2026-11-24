@@ -14,7 +14,7 @@
 #include "net/socket.h"
 
 static const char *const subsys[] = {
-  "input", "mem", "tty", "graphics", "block",
+  "input", "mem", "tty", "graphics", "block", "drm",
 };
 #define NSUBSYS ((int)(sizeof subsys / sizeof subsys[0]))
 
@@ -28,6 +28,10 @@ static const struct kdev table[] = {
   { "input", "event0", "input/event0", 7, 0, 0, 0,         KD_NONE },
   { "input", "input1", "",             0, 0, 0, NO_PARENT, KD_MOUSE },
   { "input", "event1", "input/event1", 7, 1, 0, 2,         KD_NONE },
+  { "input", "input2", "",             0, 0, 0, NO_PARENT, KD_POWER },
+  { "input", "event2", "input/event2", 7, 2, 0, 4,         KD_NONE },
+  { "input", "input3", "",             0, 0, 0, NO_PARENT, KD_LID },
+  { "input", "event3", "input/event3", 7, 3, 0, 6,         KD_NONE },
 
   { "mem", "null",    "null",    1, 2, 0, NO_PARENT, KD_NONE },
   { "mem", "zero",    "zero",    1, 5, 0, NO_PARENT, KD_NONE },
@@ -48,6 +52,11 @@ static const struct kdev table[] = {
   { "tty", "ptmx",    "ptmx",    PTMX_MAJOR, 0, 0, NO_PARENT, KD_NONE },
 
   { "graphics", "fb0", "fb0", 2, 0, 0, NO_PARENT, KD_NONE },
+
+  // The KMS device over the boot display (kernel/dev/drm.c). wlroots and
+  // every other DRM client find GPUs by asking udev for subsystem "drm",
+  // sysname card*.
+  { "drm", "card0", "dri/card0", DRM_MAJOR, 0, 0, NO_PARENT, KD_NONE },
 };
 #define NTABLE ((int)(sizeof table / sizeof table[0]))
 
@@ -215,6 +224,11 @@ vars(int i, char *buf, int cap, const char *action, int nl)
   }
   if (k.block) {
     n = put(buf, cap, n, "DEVTYPE=disk");
+    buf[n++] = sep;
+  }
+  // A DRM node says which kind of minor it is, as Linux's do.
+  if (k.subsys[0] == 'd' && k.subsys[1] == 'r' && k.subsys[2] == 'm' && !k.subsys[3]) {
+    n = put(buf, cap, n, "DEVTYPE=drm_minor");
     buf[n++] = sep;
   }
   return n;

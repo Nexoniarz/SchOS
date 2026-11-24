@@ -1,5 +1,6 @@
 #include "core/types.h"
 #include "core/defs.h"
+#include "arch/mmu.h"
 #include "uapi/stat.h"
 #include "core/param.h"
 #include "core/proc.h"
@@ -7,12 +8,17 @@
 #include "core/spinlock.h"
 #include "core/sleeplock.h"
 #include "fs/file.h"
+#include "dev/usbdev.h"
+#include "core/uaccess.h"
 #include "fs/fsstat.h"
 #include "uapi/posix.h"
 #include "uapi/errno.h"
 #include "uapi/inotify.h"
 #include "core/kmem.h"
 #include "dev/pty.h"
+#include "dev/pciuser.h"
+#include "dev/input.h"
+#include "net/netuser.h"
 
 extern struct devsw devsw[];
 
@@ -75,6 +81,7 @@ filealloc(void)
   // recycled from a non-blocking device would hand its flag to the next
   // pipe or socket that happened to land in this slot.
   f->nonblock = 0;
+  f->append = 0;
   release(&ftable.lock);
   return f;
 }
@@ -207,23 +214,146 @@ filestat(struct file *f, struct stat *st)
   return -1;
 }
 
+// read(2) and write(2) on an open file, to or from *user* memory at `uaddr`.
+//
+// Only the copy routines touch user memory. A regular file and a memfd take
+// the user address down to code that copies with them (readi/writei with
+// user = 1, memfd_rw likewise, and the event descriptors, whose reads are
+// already copy_to_user); a pipe, a socket and a device work in kernel memory,
+// so their bytes go through a page here. Handing an event descriptor a kernel
+// page made its own copy_to_user refuse it, every eventfd read failed, and a
+// daemon spinning on that starved the disk driver's timed waits. A
+// read through the page returns at most a page -- a short read, which POSIX
+// allows of anything that is not a regular file, and only when the source has
+// no more ready (see bounce_read) -- and a write goes a page at
+// a time until it is all in, which keeps a pipe write of up to PIPE_BUF
+// (4096, the page) atomic. These used to be handed the user address and
+// write through it as if it were the kernel's own memory.
+
+// `rd` a page at a time, copied out to `uaddr`: on while each page came back
+// full and `more` says the source has the next one ready -- so a read never
+// blocks where the same read into a large buffer would not have, and
+// /dev/zero answers a 1 MiB read with 1 MiB as Linux does, not with a page.
+static int
+bounce_read(addr_t uaddr, int n, int (*rd)(struct file *, char *, int), struct file *f,
+            int (*more)(struct file *))
+{
+  char *k = kalloc();
+  if(!k)
+    return -ENOMEM;
+  int done = 0, r = 0;
+  while(done < n){
+    int c = n - done > PGSIZE ? PGSIZE : n - done;
+    r = rd(f, k, c);
+    if(r <= 0)
+      break;
+    if(copy_to_user(uaddr + done, k, (uint64)r) < 0){
+      r = -EFAULT;
+      break;
+    }
+    done += r;
+    if(r < c || !more || !more(f))
+      break;
+  }
+  kfree(k);
+  return done > 0 ? done : r;
+}
+
+// `wr` a page at a time from `uaddr` until all `n` bytes are taken or it
+// takes fewer than it was given.
+static int
+bounce_write(addr_t uaddr, int n, int (*wr)(struct file *, char *, int), struct file *f)
+{
+  char *k = kalloc();
+  if(!k)
+    return -ENOMEM;
+  int done = 0, r = 0;
+  while(done < n){
+    int c = n - done > PGSIZE ? PGSIZE : n - done;
+    if(copy_from_user(k, uaddr + done, (uint64)c) < 0){
+      r = -EFAULT;
+      break;
+    }
+    r = wr(f, k, c);
+    if(r <= 0)
+      break;
+    done += r;
+    if(r < c)
+      break;
+  }
+  kfree(k);
+  return done > 0 ? done : r;
+}
+
+static int k_pipe_read(struct file *f, char *k, int n) { return piperead(f->pipe, k, n); }
+static int more_pipe(struct file *f) { return pipe_poll(f->pipe, f->readable, f->writable) & POLLIN; }
+static int more_sock(struct file *f) { return sockreadable(f->sock); }
+// A device with a readiness test is asked. The memory devices always have
+// more: major 1's null, zero, full, random and urandom (minors 2, 5, 7, 8, 9)
+// -- not the rest of major 1, which is the console and the terminals, where
+// asking for a second page would wait for more typing. Anything else gets one
+// page, which is a short read and allowed.
+static int
+more_dev(struct file *f)
+{
+  int m = f->ip->major, mi = f->ip->minor;
+  if(devsw[m].ready)
+    return devsw[m].ready(f->ip);
+  return m == 1 && (mi == 2 || mi == 5 || mi == 7 || mi == 8 || mi == 9);
+}
+static int k_pipe_write(struct file *f, char *k, int n){ return pipewrite(f->pipe, k, n); }
+static int k_sock_read(struct file *f, char *k, int n) { return sockread(f->sock, k, n); }
+static int k_sock_write(struct file *f, char *k, int n){ return sockwrite(f->sock, k, n); }
+
+// A device: the inode lock held across the call, the offset moved by it.
+static int
+k_dev_read(struct file *f, char *k, int n)
+{
+  ilock(f->ip);
+  int r = devsw[f->ip->major].read(f->ip, f->off, k, n);
+  if(r > 0)
+    f->off += r;
+  iunlock(f->ip);
+  return r;
+}
+
+static int
+k_input_read(struct file *f, char *k, int n)
+{
+  return input_read_at(f->ip->minor, &f->off, k, n);
+}
+
+static int
+k_dev_write(struct file *f, char *k, int n)
+{
+  ilock(f->ip);
+  int r = devsw[f->ip->major].write(f->ip, f->off, k, n);
+  if(r > 0)
+    f->off += r;
+  iunlock(f->ip);
+  return r;
+}
+
 int
-fileread(struct file *f, char *addr, int n)
+fileread(struct file *f, addr_t uaddr, int n)
 {
   int r;
 
   if(f->readable == 0)
     return -1;
+  // Before any lock below: see user_prefault().
+  if(n > 0)
+    user_prefault(uaddr, (uint64)n);
 
   if(f->type == FD_EVENT)
-    return ev_read(f, addr, n);
+    return ev_read(f, (char *)uaddr, n);   /* copies with copy_to_user itself */
 
   // A memfd is a file: read() and write() move bytes in and out of the shared
   // pages, and the descriptor carries its own offset like any other. mmap is
   // what it is usually for, but a descriptor that refuses read() is a surprise
   // nobody needs.
   if(f->type == FD_MEMFD){
-    r = memfd_rw(f->memfd_seg, 1, (uint64)addr, f->off, n, 0);
+    r = memfd_rw(f->memfd_seg, 1, uaddr, f->off, n, 0);
     if(r > 0)
       f->off += r;
     return r;
@@ -242,13 +372,13 @@ fileread(struct file *f, char *addr, int n)
     if(f->nonblock &&
        !(pipe_poll(f->pipe, f->readable, f->writable) & (POLLIN | POLLHUP)))
       return -EAGAIN;
-    return piperead(f->pipe, addr, n);
+    return bounce_read(uaddr, n, k_pipe_read, f, more_pipe);
   }
 
   if(f->type == FD_SOCKET){
     if(f->nonblock && !sockreadable(f->sock))
       return -EAGAIN;
-    return sockread(f->sock, addr, n);
+    return bounce_read(uaddr, n, k_sock_read, f, more_sock);
   }
 
   if(f->type == FD_INODE){
@@ -264,16 +394,16 @@ fileread(struct file *f, char *addr, int n)
       // frame -- it blocks in read() waiting for a key, and the result looks
       // exactly like a hung renderer rather than a blocking read.
       if(f->nonblock && devsw[f->ip->major].ready &&
-         !devsw[f->ip->major].ready(f->ip)){
+         (f->ip->major == INPUT_MAJOR ? !input_ready_at(f->ip->minor, f->off)
+                                      : !devsw[f->ip->major].ready(f->ip))){
         iunlock(f->ip);
         return -EAGAIN;
       }
-
-      r = devsw[f->ip->major].read(f->ip, f->off, addr, n);
-      if(r > 0)
-        f->off += r;
       iunlock(f->ip);
-      return r;
+      // /dev/input reads from this file's own position: see input_read_at().
+      if(f->ip->major == INPUT_MAJOR)
+        return bounce_read(uaddr, n, k_input_read, f, 0);
+      return bounce_read(uaddr, n, k_dev_read, f, more_dev);
     }
 
     if((f->ip->rwmode & 2) == 0){
@@ -284,19 +414,15 @@ fileread(struct file *f, char *addr, int n)
       return -1;
     }
 
-    // The "recycle bin" check that used to sit here is gone.
-    //
-    // It made a file that still existed, still had a name and still had blocks
-    // refuse every read with a printf -- a state no POSIX program is prepared
-    // for. It was reachable only through `delete`, a NO_LINUX syscall from the
-    // third-party filesystem this file derives from, which the decision to keep
-    // only Linux numbering had already orphaned.
-    //
-    // The on-disk `showmode` field stays for now: removing it changes the inode
-    // layout, and this whole file is being replaced by SchFS. It is simply
-    // never consulted.
-
-    if((r = readi(f->ip, 0, (uint64)addr, f->off, n)) > 0)
+    // The on-disk `showmode` field (the old "recycle bin") is never consulted.
+    // The filesystem copies straight to the caller; a buffer the program may
+    // not write is EFAULT before anything is read, rather than a bare failure
+    // from somewhere inside the copy.
+    if(n > 0 && !access_ok_write(uaddr, (uint64)n)){
+      iunlock(f->ip);
+      return -EFAULT;
+    }
+    if((r = readi(f->ip, 1, uaddr, f->off, n)) > 0)
       f->off += r;
     iunlock(f->ip);
     return r;
@@ -306,28 +432,30 @@ fileread(struct file *f, char *addr, int n)
 }
 
 int
-filewrite(struct file *f, char *addr, int n)
+filewrite(struct file *f, addr_t uaddr, int n)
 {
   int r;
 
   if(f->writable == 0)
     return -1;
+  if(n > 0)
+    user_prefault(uaddr, (uint64)n);
 
   if(f->type == FD_EVENT)
-    return ev_write(f, addr, n);
+    return ev_write(f, (char *)uaddr, n);  /* copies with copy_from_user itself */
 
   if(f->type == FD_MEMFD){
-    r = memfd_rw(f->memfd_seg, 1, (uint64)addr, f->off, n, 1);
+    r = memfd_rw(f->memfd_seg, 1, uaddr, f->off, n, 1);
     if(r > 0)
       f->off += r;
     return r;
   }
 
   if(f->type == FD_PIPE)
-    return pipewrite(f->pipe, addr, n);
+    return bounce_write(uaddr, n, k_pipe_write, f);
 
   if(f->type == FD_SOCKET)
-    return sockwrite(f->sock, addr, n);
+    return bounce_write(uaddr, n, k_sock_write, f);
 
   if(f->type == FD_INODE){
     ilock(f->ip);
@@ -337,11 +465,8 @@ filewrite(struct file *f, char *addr, int n)
         iunlock(f->ip);
         return -1;
       }
-      r = devsw[f->ip->major].write(f->ip, f->off, addr, n);
-      if(r > 0)
-        f->off += r;
       iunlock(f->ip);
-      return r;
+      return bounce_write(uaddr, n, k_dev_write, f);
     }
 
     if((f->ip->rwmode & 1) == 0){
@@ -351,8 +476,6 @@ filewrite(struct file *f, char *addr, int n)
       iunlock(f->ip);
       return -1;
     }
-
-    // Recycle-bin check removed here too; see the note in fileread().
     iunlock(f->ip);
 
     // How much may go in one call is the filesystem's business. v1 is bounded
@@ -360,13 +483,16 @@ filewrite(struct file *f, char *addr, int n)
     // because it makes one transaction out of whatever it is given.
     uint max = f->ip->ops->max_write;
     int i = 0;
+    r = 0;
     while(i < n){
       int n1 = n - i;
       if(max && (uint)n1 > max)
         n1 = (int)max;
 
       ilock(f->ip);
-      if ((r = writei(f->ip, 1, (uint64)(addr + i), f->off, n1)) > 0)
+      if (f->append)
+        f->off = f->ip->size;           // under the lock: the end as it is now
+      if ((r = writei(f->ip, 1, uaddr + i, f->off, n1)) > 0)
         f->off += r;
 
       iunlock(f->ip);
@@ -423,7 +549,7 @@ file_poll(struct file *f, int events)
     // poll loop into a busy loop that blocks in read().
     if(f->ip && f->ip->type == T_DEV && f->ip->major == INPUT_MAJOR){
       int rev = 0;
-      if((events & POLLIN) && f->readable && input_ready(f->ip->minor))
+      if((events & POLLIN) && f->readable && input_ready_at(f->ip->minor, f->off))
         rev |= POLLIN;
       if(events & POLLOUT)
         rev |= POLLOUT;
@@ -434,10 +560,24 @@ file_poll(struct file *f, int events)
        (f->ip->major == PTM_MAJOR || f->ip->major == PTS_MAJOR))
       return pty_poll(f->ip, events, f->readable, f->writable);
 
+    // usbfs: writable when a completed URB is waiting, which is how libusb
+    // learns a transfer finished (always-ready would spin its event loop),
+    // and POLLERR | POLLHUP once the device is unplugged.
+    if(f->ip && f->ip->type == T_DEV && f->ip->major == USBDEV_MAJOR)
+      return usbdev_poll(f->ip->minor, events);
+
     // /dev/dsp is writable when the driver has room. ALSA's OSS plugin waits
     // in poll() for exactly this between periods.
     if(f->ip && f->ip->type == T_DEV && f->ip->major == AUDIO_MAJOR)
       return (events & POLLOUT) && f->writable && dsp_writable() ? POLLOUT : 0;
+
+    if(f->ip && f->ip->type == T_DEV &&
+       (f->ip->major == PCIUSER_MAJOR || f->ip->major == NETUSER_MAJOR ||
+        f->ip->major == DRM_MAJOR)){
+      int rev = (events & POLLIN) && f->readable &&
+                devsw[f->ip->major].ready(f->ip) ? POLLIN : 0;
+      return rev | ((events & POLLOUT) && f->writable ? POLLOUT : 0);
+    }
 
     if(f->ip && f->ip->type == T_DEV && f->ip->major == CONSOLE){
       int rev = 0;

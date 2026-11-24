@@ -10,23 +10,13 @@ short version: the kernel wants long mode with paging on, its ELF segments
 placed, a 24-byte-entry E820-shaped memory map, and framebuffer geometry — and
 it does not care which firmware produced them.
 
-What this will need, in rough order:
+The build compiles the loader as x86-64 PE/COFF with clang and lld-link.
+It loads the ELF kernel, selects a GOP framebuffer, records the memory
+map and calls `ExitBootServices` before handing off to the kernel.
+See [the boot contract](../README.md) and [boot architecture](../../docs/architecture/boot.md).
 
-1. A PE/COFF target. clang can emit one directly
-   (`--target=x86_64-unknown-windows -fuse-ld=lld-link`), so no new toolchain:
-   the same LLVM install already builds every other target here.
-2. The handful of UEFI structures actually used — the system table, boot
-   services, `LOADED_IMAGE`, `SIMPLE_FILE_SYSTEM`, `GRAPHICS_OUTPUT`. Written
-   from the specification rather than by importing gnu-efi or EDK II, which is
-   both a licence question and a large dependency for something this small.
-3. `GetMemoryMap` translated into the same 24-byte entries `e820.c` already
-   parses. Not a second format for the kernel to learn.
-4. `ExitBootServices` before touching the memory it described.
-5. Graphics Output Protocol for the framebuffer, filling the same
-   `VBE_INFO_ADDR` structure the kernel reads.
-
-The image goes at `EFI/BOOT/BOOTX64.EFI` on a FAT ESP, which also means the
-ISO carries a single El Torito EFI entry.
+`make iso` packages the loader in an EFI El Torito image. `make usb` puts
+`EFI/BOOT/BOOTX64.EFI` on a raw FAT32 EFI system partition for removable boot.
 
 ## The boot manager
 

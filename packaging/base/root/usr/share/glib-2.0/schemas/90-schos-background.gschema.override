@@ -1,0 +1,21 @@
+# SchOS: the Graphite wallpaper, for GNOME, Budgie, MATE and Cinnamon. A desktop
+# that is not installed ignores its section.
+[org.gnome.desktop.background]
+picture-uri='file:///usr/share/backgrounds/schos/porcelain.jpg'
+picture-uri-dark='file:///usr/share/backgrounds/schos/default.jpg'
+picture-options='zoom'
+primary-color='#0B0A09'
+
+[org.gnome.desktop.screensaver]
+picture-uri='file:///usr/share/backgrounds/schos/default.jpg'
+primary-color='#0B0A09'
+
+[org.mate.background]
+picture-filename='/usr/share/backgrounds/schos/default.jpg'
+picture-options='zoom'
+primary-color='#0B0A09'
+
+[org.cinnamon.desktop.background]
+picture-uri='file:///usr/share/backgrounds/schos/default.jpg'
+picture-options='zoom'
+primary-color='#0B0A09'

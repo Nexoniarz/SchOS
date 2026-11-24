@@ -356,3 +356,25 @@ dma_largest_bytes(void)
   release(&arena.lock);
   return best;
 }
+
+// The arena's free extents, as physical page ranges: hibernation leaves them
+// out of its image like kalloc's free pages.
+void
+dma_walk_free(void (*fn)(void *ctx, uint64 pa, uint64 npages), void *ctx)
+{
+  acquire(&arena.lock);
+  for(int i = 0; i < arena.n; i++){
+    addr_t a = roundup(arena.free[i].base, PGSIZE);
+    addr_t e = (arena.free[i].base + arena.free[i].len) & ~(addr_t)(PGSIZE - 1);
+    if(e > a)
+      fn(ctx, V2P(a), (e - a) / PGSIZE);
+  }
+  release(&arena.lock);
+}
+
+void
+dma_bounds(uint64 *lo_pa, uint64 *hi_pa)
+{
+  *lo_pa = V2P(arena.lo);
+  *hi_pa = V2P(arena.hi);
+}

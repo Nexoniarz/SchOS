@@ -1,0 +1,40 @@
+#!/bin/sh
+# What a virtual terminal runs: take the terminal back from whoever had it, and
+# ask for a login. login hands the terminal to the user it lets in, and this
+# runs again when their shell exits.
+t=$(tty 2>/dev/null)
+if [ -n "$t" ]; then
+    chown root:tty "$t" 2>/dev/null
+    chmod 0660 "$t" 2>/dev/null
+fi
+
+# Ask for the name here, and only then start login. login's own prompt runs
+# under a 60-second alarm from the moment it is printed, so on every terminal
+# nobody was looking at it timed out, said so, and started again -- and the
+# first thing you saw on switching to one was "Login timed out". agetty works
+# the same way: it waits for a name for as long as it takes, and login's
+# timeout only covers the password.
+# Running live, the first terminal starts with the installer's welcome --
+# Install, Shell or Live System, as FreeBSD's media asks -- once per boot.
+# schinst --welcome returns at once on an installed system.
+if [ "$t" = /dev/tty1 ] && [ -x /bin/schinst ] && [ ! -e /tmp/.schinst-welcomed ]; then
+    : > /tmp/.schinst-welcomed
+    /bin/schinst --welcome
+    case $? in
+    10) echo "Type 'exit' to return to the login prompt; 'schinst' runs Setup."
+        # login sets up the session a shell expects; root has no password
+        # on the live system, and -f does not ask for one.
+        exec /bin/login -f root ;;
+    esac
+fi
+
+host=$(hostname 2>/dev/null || echo schos)
+while :; do
+    printf '%s login: ' "$host"
+    IFS= read -r user || exit 0
+    case "$user" in
+    '' ) continue ;;
+    -* ) echo "Login incorrect"; continue ;;
+    esac
+    exec /bin/login -- "$user"
+done

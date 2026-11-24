@@ -26,6 +26,8 @@
 #include "core/klog.h"
 #include "core/sbuf.h"
 #include "core/dbg.h"
+#include "core/uaccess.h"
+#include "uapi/errno.h"
 
 // consputc()'s cursor-movement escape, from kernel/core/console.c.
 #define BACKSPACE 0x100
@@ -334,7 +336,7 @@ klog_read(uint64 off, char *dst, int n)
 // <6> is KERN_INFO. There are no per-message levels to derive one from, and
 // inventing severity from the text would be a worse lie than a constant.
 int
-klog_render_syslog(char *dst, int cap)
+klog_render_syslog(addr_t udst, int cap)
 {
   uint64 have = klog_len(), off = 0;
   int out = 0, atline = 1;
@@ -380,6 +382,12 @@ klog_render_syslog(char *dst, int cap)
       break;
   }
 
+  // Into the caller's buffer through a small staging one: the copy routines
+  // are the only code that touches user memory.
+  char ob[256];
+  int ol = 0, flushed = 0;
+#define FLUSH() do { if (ol && copy_to_user(udst + flushed, ob, ol) < 0) return -EFAULT; \
+                     flushed += ol; ol = 0; } while (0)
   while (off < have && out < cap) {
     int got = klog_read(off, chunk, sizeof(chunk));
     if (got <= 0)
@@ -387,15 +395,22 @@ klog_render_syslog(char *dst, int cap)
     for (int i = 0; i < got && out < cap; i++) {
       if (atline) {
         if (out + 3 > cap)
-          return out;             // never emit half a prefix
-        dst[out++] = '<'; dst[out++] = '6'; dst[out++] = '>';
+          goto done;              // never emit half a prefix
+        if (ol + 3 > (int)sizeof ob) FLUSH();
+        ob[ol++] = '<'; ob[ol++] = '6'; ob[ol++] = '>';
+        out += 3;
         atline = 0;
       }
-      dst[out++] = chunk[i];
+      if (ol + 1 > (int)sizeof ob) FLUSH();
+      ob[ol++] = chunk[i];
+      out++;
       if (chunk[i] == '\n')
         atline = 1;
     }
     off += got;
   }
+done:
+  FLUSH();
+#undef FLUSH
   return out;
 }

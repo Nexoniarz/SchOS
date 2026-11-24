@@ -11,6 +11,9 @@
 #include "fs/fs.h"
 #include "fs/buf.h"
 #include "fs/blkdev.h"
+#include "arch/mmu.h"
+#include "core/proc.h"
+#include "uapi/errno.h"
 
 struct blkdev {
   int    used;
@@ -22,6 +25,7 @@ struct blkdev {
   uint32 secsize;
   int    parent;          // the disk's slot for a partition, -1 for a disk
   int    schfs;           // 1: typed SchFS; -1: typed FAT; 0: anything else
+  int    ro;              // refuses writes: /dev/liveimg
 };
 
 static struct blkdev devs[NBLKDEV];
@@ -58,6 +62,7 @@ add(const char *name, const struct blkdev_ops *ops, void *priv,
     d->secsize = secsize;
     d->parent = parent;
     d->schfs = schfs;
+    d->ro = 0;
     __sync_synchronize();
     d->used = 1;
     release(&blklock);
@@ -239,6 +244,46 @@ blkdev_register(const char *name, const struct blkdev_ops *ops, void *priv,
   return dev;
 }
 
+// Read a disk's partition table again: what an installer needs after writing
+// one, or the new partitions do not exist until the next boot. Linux's
+// BLKRRPART. Refused while any partition of the disk is mounted -- removing a
+// device a filesystem is reading from would pull it out from under the mount.
+int
+blkdev_rescan(uint dev)
+{
+  struct blkdev *d = lookup(dev);
+  if (!d || d->parent != -1)
+    return -ENOTBLK;
+  int disk = dev - BLKDEV_FIRST;
+  for (int i = 0; i < NBLKDEV; i++)
+    if (devs[i].used && devs[i].parent == disk &&
+        (schfs_bdev_busy(BLKDEV_FIRST + i) || fat_bdev_busy(BLKDEV_FIRST + i)))
+      return -EBUSY;
+  if (schfs_bdev_busy(dev) || fat_bdev_busy(dev))
+    return -EBUSY;
+
+  acquire(&blklock);
+  for (int i = 0; i < NBLKDEV; i++) {
+    if (devs[i].used && devs[i].parent == disk) {
+      devs[i].used = 0;
+      kinfo("blkdev: %s removed for a rescan\n", devs[i].name);
+      release(&blklock);
+      binval(BLKDEV_FIRST + i);
+      acquire(&blklock);
+    }
+  }
+  release(&blklock);
+  binval(dev);                      // the table itself may be cached
+
+  uchar *sec = (uchar *)kalloc();
+  if (!sec)
+    return -ENOMEM;
+  if (scan_gpt(disk, sec) < 0)
+    scan_mbr(disk, sec);
+  kfree((char *)sec);
+  return 0;
+}
+
 void
 blkdev_unregister(int dev)
 {
@@ -268,6 +313,89 @@ blkdev_present(uint dev)
   return lookup(dev) != 0;
 }
 
+void
+blkdev_set_readonly(int dev)
+{
+  struct blkdev *d = lookup((uint)dev);
+  if (d)
+    d->ro = 1;
+}
+
+int
+blkdev_readonly(uint dev)
+{
+  struct blkdev *d = lookup(dev);
+  return d && d->ro;
+}
+
+// --- the barrier hibernation raises ---------------------------------------
+//
+// An image of memory is only consistent with the disks if nothing is half-way
+// to one when it is taken, and nothing reaches one afterwards: the restored
+// kernel would otherwise believe in a write that never happened, or find on
+// disk one it never made. So hibernation raises this barrier, waits for what
+// is in flight to finish, and from then on every transfer but its own waits
+// here -- until the machine is off, or until the barrier comes down again
+// (the image could not be written, or the machine has resumed).
+
+static struct spinlock barlock;
+static int bar_ready, bar_up, inflight;
+static struct proc *bar_owner;
+
+static void
+bar_init(void)
+{
+  if (!bar_ready) {
+    initlock(&barlock, "blkbar");
+    bar_ready = 1;
+  }
+}
+
+static void
+io_enter(void)
+{
+  bar_init();
+  acquire(&barlock);
+  while (bar_up && myproc() && myproc() != bar_owner)
+    sleep(&bar_up, &barlock);
+  inflight++;
+  release(&barlock);
+}
+
+static void
+io_exit(void)
+{
+  acquire(&barlock);
+  if (--inflight == 0 && bar_up)
+    wakeup(&inflight);
+  release(&barlock);
+}
+
+// Raise the barrier for everyone but the caller, and wait until no transfer
+// is in progress.
+void
+blkdev_barrier_raise(void)
+{
+  bar_init();
+  acquire(&barlock);
+  bar_up = 1;
+  bar_owner = myproc();
+  while (inflight > 0)
+    sleep(&inflight, &barlock);
+  release(&barlock);
+}
+
+void
+blkdev_barrier_lower(void)
+{
+  bar_init();
+  acquire(&barlock);
+  bar_up = 0;
+  bar_owner = 0;
+  wakeup(&bar_up);
+  release(&barlock);
+}
+
 // Same contract as iderw(): fill b->data and set B_VALID on a read, write it
 // out and clear B_DIRTY on a write. A failed transfer panics, for the reason
 // usb_storage_rw() gives: bread() has no way to report one, and a buffer that
@@ -288,7 +416,10 @@ blkdev_rw(struct buf *b)
   if (lba + per > d->nsectors)
     panic("blkdev_rw: block out of range");
 
-  if (d->ops->rw(d->priv, d->start + lba, per, b->data, write) < 0) {
+  io_enter();
+  int rc = d->ops->rw(d->priv, d->start + lba, per, b->data, write);
+  io_exit();
+  if (rc < 0) {
     cprintf("blkdev: %s: %s of block %d failed\n", d->name,
             write ? "write" : "read", (int)b->blockno);
     panic("blkdev_rw: transfer failed");
@@ -302,10 +433,23 @@ blkdev_xfer(uint dev, uint64 lba, uint32 count, void *buf, int write)
 {
   struct blkdev *d = lookup(dev);
 
-  if (!d || count == 0 || (uint64)count * d->secsize > BSIZE ||
+  if (!d || count == 0 || (uint64)count * d->secsize > BLKDEV_MAXXFER ||
       lba + count > d->nsectors || lba + count < lba)
     return -1;
-  return d->ops->rw(d->priv, d->start + lba, count, buf, write) < 0 ? -1 : 0;
+  // In the pieces the driver takes: one call for a disk that takes the whole
+  // transfer, a page at a time for one that takes BSIZE.
+  uint32 per = (d->ops->maxxfer ? d->ops->maxxfer : BSIZE) / d->secsize;
+  int rc = 0;
+  io_enter();
+  while (count && rc >= 0) {
+    uint32 n = count < per ? count : per;
+    rc = d->ops->rw(d->priv, d->start + lba, n, buf, write);
+    lba += n;
+    buf = (char *)buf + (uint64)n * d->secsize;
+    count -= n;
+  }
+  io_exit();
+  return rc < 0 ? -1 : 0;
 }
 
 uint64
@@ -325,7 +469,10 @@ blkdev_flush(uint dev)
   struct blkdev *d = lookup(dev);
   if (!d || !d->ops->flush)
     return 0;
-  return d->ops->flush(d->priv);
+  io_enter();
+  int rc = d->ops->flush(d->priv);
+  io_exit();
+  return rc;
 }
 
 int

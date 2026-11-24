@@ -1,0 +1,167 @@
+/* Icyus — Light appearance. Semantic roles resolve through light-dark(). */
+
+:root {
+  /* Follow the environment unless the application states an appearance. */
+  color-scheme: light dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* [data-nv-brand] re-derives the whole set for a subtree, so one region can
+   carry a different brand without a second theme. */
+:root,
+[data-nv-brand] {
+  /* Canvas and surfaces */
+  --nv-light-background: color-mix(in oklab, oklch(from var(--nv-brand) 0.934 min(c, 0.013) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-background-subtle: color-mix(in oklab, oklch(from var(--nv-brand) 0.918 min(c, 0.016) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-surface: color-mix(in oklab, oklch(from var(--nv-brand) 0.983 min(c, 0.004) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-surface-elevated: color-mix(in oklab, oklch(from var(--nv-brand) 0.993 min(c, 0.003) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-surface-inset: color-mix(in oklab, oklch(from var(--nv-brand) 0.937 min(c, 0.013) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-surface-hover: color-mix(in oklab, oklch(from var(--nv-brand) 0.959 min(c, 0.013) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-surface-active: color-mix(in oklab, oklch(from var(--nv-brand) 0.930 min(c, 0.021) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-scrim: oklch(from var(--nv-brand) 0.225 min(c, 0.042) h / 0.42);
+
+  /* Text */
+  --nv-light-text-primary: var(--nv-palette-neutral-900);
+  --nv-light-text-secondary: color-mix(in oklab, var(--nv-palette-neutral-600), var(--nv-brand) 8%);
+  --nv-light-text-tertiary: oklch(from var(--nv-brand) 0.457 min(c, 0.042) h);
+  --nv-light-text-disabled: var(--nv-palette-neutral-400);
+  --nv-light-text-inverted: var(--nv-palette-neutral-0);
+
+  /* --- Borders ------------------------------------------------------------ */
+  --nv-light-border-subtle: oklch(from var(--nv-brand) 0.357 min(c, 0.060) h / 0.15);
+  --nv-light-border: oklch(from var(--nv-brand) 0.357 min(c, 0.060) h / 0.28);
+  --nv-light-border-strong: oklch(from var(--nv-brand) 0.357 min(c, 0.060) h / 0.56);
+
+  /* --- Accent --------------------------------------------------------------
+     Every filled color is pushed away from the middle of the lightness range
+     before it is used. A mid-tone is the one place where neither white nor
+     black text reaches 4.5:1, so a brand that lands there is darkened until
+     white works — or, if it is already light, lightened until black does. The
+     brand's hue and chroma are untouched; only its lightness moves, and only
+     as far as it has to. */
+  --nv-light-accent: oklch(from var(--nv-brand) calc(
+    clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1) * min(l, var(--nv-contrast-dark)) +
+    (1 - clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1)) * max(l, var(--nv-contrast-light))
+  ) clamp(0.02, c, 0.25) h);
+  --nv-light-accent-hover: oklch(from var(--nv-light-accent) calc(l - 0.045) c h);
+  --nv-light-accent-active: oklch(from var(--nv-light-accent) calc(l - 0.09) c h);
+  --nv-light-accent-subtle: oklch(from var(--nv-light-accent) 0.965 calc(c * 0.16) h);
+  --nv-light-accent-subtle-hover: oklch(from var(--nv-light-accent) 0.93 calc(c * 0.22) h);
+  --nv-light-accent-border: oklch(from var(--nv-light-accent) l c h / 0.32);
+  --nv-light-accent-text: oklch(from var(--nv-light-accent) clamp(0.3, calc(l - 0.12), 0.5) c h);
+  /* Text that lands on the color itself. The clamp is a step function: below
+     the lightness threshold it resolves to 1 and the text goes near-white,
+     above it to 0 and the text goes near-black — so a yellow brand gets dark
+     labels and a navy one gets light labels, with no second token to set. */
+  --nv-light-on-accent: oklch(from var(--nv-light-accent)
+    calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
+    calc(c * 0.2) h);
+
+  /* --- Success ------------------------------------------------------------- */
+  --nv-light-success: oklch(from
+    color-mix(in oklab, var(--nv-palette-success-500), var(--nv-brand) var(--nv-brand-harmony))
+    calc(
+    clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1) * min(l, var(--nv-contrast-dark)) +
+    (1 - clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1)) * max(l, var(--nv-contrast-light))
+  ) clamp(0.02, c, 0.25) h);
+  --nv-light-success-hover: oklch(from var(--nv-light-success) calc(l - 0.05) c h);
+  --nv-light-success-subtle: oklch(from var(--nv-light-success) 0.965 calc(c * 0.16) h);
+  --nv-light-success-border: oklch(from var(--nv-light-success) l c h / 0.3);
+  --nv-light-success-text: oklch(from var(--nv-light-success) clamp(0.3, calc(l - 0.1), 0.48) c h);
+  --nv-light-on-success: oklch(from var(--nv-light-success)
+    calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
+    calc(c * 0.2) h);
+
+  /* --- Warning -------------------------------------------------------------- */
+  /* Amber starts above the pivot on purpose. Pushed the other way it lands as
+     brown, which reads as neither a warning nor a color anyone chose. */
+  --nv-light-warning: oklch(from
+    color-mix(in oklab, var(--nv-palette-warning-400), var(--nv-brand) var(--nv-brand-harmony))
+    calc(
+    clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1) * min(l, var(--nv-contrast-dark)) +
+    (1 - clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1)) * max(l, var(--nv-contrast-light))
+  ) clamp(0.02, c, 0.25) h);
+  --nv-light-warning-hover: oklch(from var(--nv-light-warning) calc(l - 0.05) c h);
+  --nv-light-warning-subtle: oklch(from var(--nv-light-warning) 0.965 calc(c * 0.16) h);
+  --nv-light-warning-border: oklch(from var(--nv-light-warning) l c h / 0.32);
+  --nv-light-warning-text: oklch(from var(--nv-light-warning) clamp(0.3, calc(l - 0.1), 0.48) c h);
+  --nv-light-on-warning: oklch(from var(--nv-light-warning)
+    calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
+    calc(c * 0.2) h);
+
+  /* --- Danger ---------------------------------------------------------------- */
+  --nv-light-danger: oklch(from
+    color-mix(in oklab, var(--nv-palette-danger-500), var(--nv-brand) var(--nv-brand-harmony))
+    calc(
+    clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1) * min(l, var(--nv-contrast-dark)) +
+    (1 - clamp(0, (var(--nv-contrast-pivot) - l) * 100, 1)) * max(l, var(--nv-contrast-light))
+  ) clamp(0.02, c, 0.25) h);
+  --nv-light-danger-hover: oklch(from var(--nv-light-danger) calc(l - 0.05) c h);
+  --nv-light-danger-active: oklch(from var(--nv-light-danger) calc(l - 0.1) c h);
+  --nv-light-danger-subtle: oklch(from var(--nv-light-danger) 0.965 calc(c * 0.16) h);
+  --nv-light-danger-border: oklch(from var(--nv-light-danger) l c h / 0.3);
+  --nv-light-danger-text: oklch(from var(--nv-light-danger) clamp(0.3, calc(l - 0.1), 0.48) c h);
+  --nv-light-on-danger: oklch(from var(--nv-light-danger)
+    calc(0.14 + clamp(0, (0.68 - l) * 100, 1) * 0.84)
+    calc(c * 0.2) h);
+
+  /* --- Depth and material -------------------------------------------------
+     Three shadow colors build every elevation level: an ambient contact
+     shadow, a soft penumbra, and a deeper umbra for high elevations. */
+  --nv-light-shadow-ambient: oklch(from var(--nv-brand) 0.293 min(c, 0.051) h / clamp(0, calc(0.12 * var(--nv-shadow-depth)), 1));
+  --nv-light-shadow-penumbra: oklch(from var(--nv-brand) 0.293 min(c, 0.051) h / clamp(0, calc(0.15 * var(--nv-shadow-depth)), 1));
+  --nv-light-shadow-umbra: oklch(from var(--nv-brand) 0.293 min(c, 0.051) h / clamp(0, calc(0.24 * var(--nv-shadow-depth)), 1));
+  --nv-light-shadow-inset: oklch(from var(--nv-brand) 0.293 min(c, 0.051) h / clamp(0, calc(0.2 * var(--nv-shadow-depth)), 1));
+  --nv-light-highlight: rgb(255 255 255 / 0.7);
+  --nv-light-highlight-strong: rgb(255 255 255 / 0.85);
+
+  /* Paper already has a border doing the contact work, so the outline only
+     softens it; the bottom shade is faint for the same reason. */
+  --nv-light-lowlight: oklch(from var(--nv-brand) 0.293 min(c, 0.051) h / 0.14);
+  --nv-light-outline: oklch(from var(--nv-brand) 0.293 min(c, 0.051) h / 0.08);
+
+  --nv-light-sheen-top: rgb(255 255 255 / 0.33);
+  --nv-light-sheen-bottom: oklch(from var(--nv-brand) 0.293 min(c, 0.051) h / 0.11);
+  --nv-light-sheen-strong-top: rgb(255 255 255 / 0.32);
+  --nv-light-sheen-strong-bottom: oklch(from var(--nv-brand) 0.254 min(c, 0.052) h / 0.16);
+  --nv-light-glow: oklch(from var(--nv-light-accent) l c h / 0.3);
+
+  --nv-light-knob: var(--nv-palette-neutral-0);
+  --nv-light-knob-shade: oklch(from var(--nv-brand) 0.297 min(c, 0.051) h / 0.13);
+
+  /* Light surfaces are already lighter than their canvas; the shadow alone
+     carries elevation, so there is nothing to add. */
+  --nv-light-elevation-tint-1: transparent;
+  --nv-light-elevation-tint-2: transparent;
+  --nv-light-elevation-tint-3: transparent;
+  --nv-light-elevation-tint-4: transparent;
+  --nv-light-elevation-tint-5: transparent;
+
+  --nv-light-material-frosted: color-mix(in oklab, oklch(from var(--nv-brand) 0.976 min(c, 0.008) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-material-glass: color-mix(in oklab, oklch(from var(--nv-brand) 0.961 min(c, 0.016) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-material-deep: oklch(from var(--nv-brand) 0.977 min(c, 0.007) h);
+  --nv-light-material-border: oklch(from var(--nv-brand) 0.487 min(c, 0.077) h / 0.38);
+
+  /* Glaze: the tint it is made of, the rim that catches light on the side
+     facing the pointer, the rim on the far side, and the specular bloom. */
+  --nv-light-material-glaze: color-mix(in oklab, oklch(from var(--nv-brand) 0.968 min(c, 0.013) h), var(--nv-brand) var(--nv-brand-tint));
+  --nv-light-glaze-rim-lit: #ffffff;
+  --nv-light-glaze-rim-far: oklch(from var(--nv-brand) 0.746 min(c, 0.068) h / 0.6);
+  --nv-light-glaze-specular: rgb(255 255 255 / 0.26);
+
+  /* --- Window controls --------------------------------------------------------- */
+  --nv-light-window-close: var(--nv-palette-window-close);
+  --nv-light-window-minimize: var(--nv-palette-window-minimize);
+  --nv-light-window-zoom: var(--nv-palette-window-zoom);
+  --nv-light-window-inactive: var(--nv-palette-neutral-300);
+  --nv-light-window-control-ring: rgb(0 0 0 / 0.16);
+  --nv-light-window-glyph: rgb(0 0 0 / 0.55);
+
+  /* --- Interaction ----------------------------------------------------------- */
+  --nv-light-focus-ring: oklch(from var(--nv-brand) 0.443 min(c, 0.081) h);
+  --nv-light-focus-ring-contrast: rgb(255 255 255 / 0.9);
+  --nv-light-selection: oklch(from var(--nv-light-accent) l c h / 0.2);
+}

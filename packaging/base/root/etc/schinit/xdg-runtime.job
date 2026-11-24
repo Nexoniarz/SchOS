@@ -1,0 +1,10 @@
+# XDG_RUNTIME_DIR for each account: /etc/xdg-runtime.
+
+Label     = os.schos.xdg-runtime
+Program   = /bin/sh
+Args      = sh /etc/xdg-runtime
+RunAtLoad = yes
+KeepAlive = no
+
+StandardOut   = /dev/null
+StandardError = /dev/null

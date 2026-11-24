@@ -5,11 +5,10 @@ image, `tools/mkscff` writes that image as SCFF, and the kernel carries the
 `.scff` file as its ramdisk. Blocks are decompressed the first time something
 reads them.
 
-| | raw image | SCFF |
-|---|---|---|
-| root with Xorg and Window Maker | 358 MB | 102 MB |
-| kernel and ISO | carry all 358 MB | carry 102 MB |
-| memory the root takes at boot | 358 MB | what has been read |
+The reference live USB build produced a 506.4 MiB raw SchFS image and a
+144.1 MiB SCFF payload. The kernel embeds the compressed payload and allocates
+uncompressed pages as it reads them. Sizes vary with the package set and
+build settings.
 
 ## Layout
 
@@ -31,9 +30,8 @@ is stored in one of three ways, and its stored length says which:
 ## Why it is shaped like this
 
 **Chunks, not one stream.** Each chunk can be decompressed without the others,
-so reading one file does not mean decompressing the root. This costs a little
-ratio: the 358 MB root is 104 MB in 128 KB chunks and 97 MB in 1 MB chunks.
-128 KB is squashfs's default too.
+so reading one file decompresses its chunks on demand. Larger chunks usually
+compress better and make each miss more expensive. The default is 128 KiB.
 
 **A block image, not a compressed filesystem.** squashfs compresses files and
 is read-only, so a writable root needs an overlay filesystem above it. SCFF

@@ -31,12 +31,29 @@ access_ok(addr_t uaddr, uint64 size)
   return 1;
 }
 
-void*
-user_ptr(addr_t uaddr, uint64 size)
+// access_ok, for a range the kernel is about to store into directly: every
+// page must also be one the program's mapping lets it write.
+int
+access_ok_write(addr_t uaddr, uint64 size)
 {
-  if(uaddr == 0 || !access_ok(uaddr, size))
+  if(!access_ok(uaddr, size))
     return 0;
-  return (void*)uaddr;
+  for(addr_t a = PGROUNDDOWN(uaddr); size && a < uaddr + size; a += PGSIZE)
+    if(!user_may_write(a))
+      return 0;
+  return 1;
+}
+
+
+void
+user_prefault(addr_t uaddr, uint64 size)
+{
+  struct proc *p = myproc();
+  if(!p || size == 0 || uaddr >= KERNBASE || uaddr + size < uaddr)
+    return;
+  addr_t end = uaddr + size > KERNBASE ? KERNBASE : uaddr + size;
+  for(addr_t a = PGROUNDDOWN(uaddr); a < end; a += PGSIZE)
+    uva2ka(p->pgdir, (char *)a);
 }
 
 int

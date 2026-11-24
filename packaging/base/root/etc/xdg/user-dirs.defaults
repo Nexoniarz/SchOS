@@ -1,0 +1,11 @@
+# The XDG user directories a new account gets (xdg-user-dirs' format):
+# NAME=path relative to the home folder. /etc/profile.d/xdg.sh writes them into
+# ~/.config/user-dirs.dirs on the first login and makes the folders.
+DESKTOP=Desktop
+DOCUMENTS=Documents
+DOWNLOAD=Downloads
+MUSIC=Music
+PICTURES=Pictures
+VIDEOS=Videos
+TEMPLATES=Templates
+PUBLICSHARE=Public

@@ -29,6 +29,10 @@ PKGS=$(sed 's/#.*//' "$WORLD" | tr -s ' \t' '\n' | grep . || true)
 [ -n "$PKGS" ] || { echo "alpine-lock: $WORLD lists nothing" >&2; exit 1; }
 
 "$APK" --root "$T/root" --no-cache update -q
+# What the minirootfs already has. Those come with it, not with world, and an
+# old fetch may have left a copy in $DIST of a version Alpine has since
+# replaced -- which then named no repository, and the lock failed.
+"$APK" --root "$T/root" info -v 2>/dev/null | sort > "$T/base"
 # shellcheck disable=SC2086
 "$APK" --root "$T/root" --no-cache fetch --recursive --output "$DIST" $PKGS
 
@@ -52,6 +56,7 @@ done > "$T/where"
     while read -r nv; do
         f=$nv.apk
         [ -f "$DIST/$f" ] || continue        # in the minirootfs, not needed by world
+        grep -qx "$nv" "$T/base" && continue  # the minirootfs's own
         repo=$(awk -v f="$f" '$1 == f { print $2; exit }' "$T/where")
         [ -n "$repo" ] || { echo "alpine-lock: $f is in no repository" >&2; exit 1; }
         sum=$(sha256sum "$DIST/$f" | cut -d' ' -f1)

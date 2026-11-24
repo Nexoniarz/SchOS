@@ -1,0 +1,9 @@
+# The machine's name, from /etc/hostname. The kernel starts as "schos"; the
+# installer writes the name chosen during Setup to /etc/hostname, and until this
+# job existed nothing read it back at boot.
+
+Label         = os.schos.hostname
+Program       = /bin/hostname
+Args          = hostname -F /etc/hostname
+RunAtLoad     = yes
+KeepAlive     = no

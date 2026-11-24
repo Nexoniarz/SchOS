@@ -1,5 +1,6 @@
 #include "core/types.h"
 #include "core/defs.h"
+#include "arch/x86.h"
 #include "gfx/gfx.h"
 #include "core/param.h"
 #include "uapi/stat.h"
@@ -15,6 +16,7 @@
 #include "uapi/errno.h"
 #include "core/uaccess.h"
 #include "uapi/posix.h"
+#include "fs/pagecache.h"
 #include "dev/pciuser.h"
 
 extern int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
@@ -42,12 +44,161 @@ vma_anon(const struct vma *v)
     return v->used && !v->no_free && v->shmid < 0;
 }
 
+static struct spinlock faultlock;
+static int faultlock_ready;
+
+// --- the kernel writing into user memory ---------------------------------
+//
+// CR0.WP is set: the kernel's own stores obey a page's write bit, as the
+// program's do. Two things follow.
+//
+// A syscall told to write into read-only memory faults in the kernel. It used
+// to succeed silently, with WP clear, and that is kept: kernel_write_fixup()
+// makes the page writable for the rest of the syscall and kernel_write_restore()
+// makes it read-only again on the way out. Linux answers EFAULT through an
+// exception table; this keeps the old answer without the old danger.
+//
+// The danger was the page cache. A page of a file mapped read-only is one copy
+// for the whole machine (kernel/fs/pagecache.c); a write into it would land in
+// every process's copy. So before the kernel writes into such a page -- through
+// a fault here, or through the direct map, which the write bit cannot stop
+// (copyout, uva2ka_w) -- the page is swapped for a private copy.
+
+// The cached page mapped read-only at va, swapped for a private copy. 0 when
+// there was none to swap, or it is done; -1 when there is no memory.
+int
+cache_page_private(pml4e_t *pgdir, uint64 va)
+{
+    va = PGROUNDDOWN(va);
+    pte_t *pte = walkpte(pgdir, (void *)va);
+    if (!pte || !(*pte & PTE_P) || (*pte & PTE_W))
+        return 0;
+    uint64 pa = PTE_ADDR(*pte);
+    if (!pagecache_is_pa(pa))
+        return 0;
+    char *mem = kalloc();
+    if (!mem)
+        return -1;
+    memmove(mem, (char *)P2V(pa), PGSIZE);
+    if (!faultlock_ready) {
+        initlock(&faultlock, "vmfault");
+        faultlock_ready = 1;
+    }
+    acquire(&faultlock);
+    if (PTE_ADDR(*pte) != pa) {          // another thread swapped it first
+        release(&faultlock);
+        kfree(mem);
+        return 0;
+    }
+    *pte = (*pte & ~(pte_t)0x000FFFFFFFFFF000ull) | V2P((uint64)mem);
+    invlpg((void *)va);
+    release(&faultlock);
+    pagecache_unmap_pa(pa);
+    tlb_after_unmap(pgdir);
+    return 0;
+}
+
+// A kernel store faulted on a present, read-only user page. 0 when it can
+// retry; -1 for a fault that is real.
+int
+kernel_write_fixup(uint64 va)
+{
+    struct proc *p = myproc();
+    if (!p || !p->pgdir)
+        return -1;
+    va = PGROUNDDOWN(va);
+    pte_t *pte = walkpte(p->pgdir, (void *)va);
+    if (!pte || !(*pte & PTE_P))
+        return -1;
+    if (*pte & PTE_W)
+        return 0;                        // another thread already did
+    if (cache_page_private(p->pgdir, va) < 0)
+        return -1;
+    pte = walkpte(p->pgdir, (void *)va);
+    *pte |= PTE_W;
+    invlpg((void *)va);
+    // Remembered, to be made read-only again. Past sixteen in one syscall the
+    // page stays writable: the program's own memory, its own business.
+    if (p->nwp < (int)(sizeof(p->wp_va) / sizeof(p->wp_va[0])))
+        p->wp_va[p->nwp++] = va;
+    return 0;
+}
+
+void
+kernel_write_restore(void)
+{
+    struct proc *p = myproc();
+    if (!p || p->nwp == 0)
+        return;
+    for (int i = 0; i < p->nwp; i++) {
+        pte_t *pte = p->pgdir ? walkpte(p->pgdir, (void *)p->wp_va[i]) : 0;
+        if (pte && (*pte & PTE_P)) {
+            *pte &= ~(pte_t)PTE_W;
+            invlpg((void *)p->wp_va[i]);
+        }
+    }
+    p->nwp = 0;
+}
+
+// --- the table of records -----------------------------------------------
+//
+// NVMA_INLINE records live in struct mm; past them, a page of VMA_PER_PG at a
+// time, taken when the inline ones are full and given back with the address
+// space (include/core/proc.h).
+
+struct vma vma_none = { .shmid = -1 };    // what an absent record reads as
+
+struct vma *
+vma_slot(struct mm *m, int i)
+{
+    if (i < 0 || i >= NVMA)
+        return 0;
+    if (i < NVMA_INLINE)
+        return &m->vma_inline[i];
+    int pg = (i - NVMA_INLINE) / VMA_PER_PG;
+    if (!m->vmapg[pg]) {
+        struct vma *v = (struct vma *)kalloc();
+        if (!v)
+            return 0;
+        memset(v, 0, PGSIZE);
+        for (int k = 0; k < VMA_PER_PG; k++)
+            v[k].shmid = -1;
+        m->vmapg[pg] = v;
+        int end = NVMA_INLINE + (pg + 1) * VMA_PER_PG;
+        if (m->vma_end < end)
+            m->vma_end = end;
+    }
+    return vma_at(m, i);
+}
+
+void
+vma_pages_free(struct mm *m)
+{
+    for (int pg = 0; pg < NVMA_PAGES; pg++)
+        if (m->vmapg[pg]) {
+            kfree((char *)m->vmapg[pg]);
+            m->vmapg[pg] = 0;
+        }
+    m->vma_end = NVMA_INLINE;
+}
+
 static struct vma *
 vma_free_slot(struct proc *p)
 {
-    for (int i = 0; i < NVMA; i++)
-        if (!p->mm->vma[i].used)
-            return &p->mm->vma[i];
+    // The pages already taken first; a new one only when they are all in use.
+    for (int i = 0; i < NVMA; i++) {
+        if (i >= vma_end(p->mm) && i < NVMA_INLINE)
+            continue;
+        if (!VMA(p->mm, i).used) {
+            struct vma *v = vma_slot(p->mm, i);
+            if (!v)
+                return 0;
+            v->ip = 0;
+            v->foff = 0;
+            v->shared = 0;
+            return v;
+        }
+    }
     return 0;
 }
 
@@ -62,9 +213,12 @@ vma_free_slot(struct proc *p)
 static int
 vma_note_anon(struct proc *p, uint64 va, uint64 len)
 {
-    for (int i = 0; i < NVMA; i++) {
-        struct vma *v = &p->mm->vma[i];
-        if (vma_anon(v) && v->addr + v->length == va) {
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
+        // Never onto a file's record: its offset would carry on into the
+        // new range, and memory that should read as zeroes would read as
+        // whatever the file holds there.
+        if (vma_anon(v) && !v->ip && v->addr + v->length == va) {
             v->length += len;
             return 0;
         }
@@ -74,15 +228,144 @@ vma_note_anon(struct proc *p, uint64 va, uint64 len)
         return -ENOMEM;
     v->addr = va; v->length = len; v->used = 1;
     v->no_free = 0; v->shmid = -1; v->never_write = 0;
+    v->ip = 0; v->foff = 0;
     return 0;
+}
+
+// --- file mappings, read on demand ----------------------------------------
+//
+// A private mapping of a regular file is recorded, not read: vm_fault() reads
+// each page from the file the first time it is touched. Records of the same
+// file at contiguous offsets merge, so musl's way of loading a library -- the
+// whole span mapped once, each segment mapped over it with MAP_FIXED -- ends
+// as one or two records rather than a handful per library.
+
+// Record [va, va+len) as `ip` from file offset `foff`, MAP_SHARED or not.
+// 0 or -ENOMEM.
+static int
+vma_note_file(struct proc *p, uint64 va, uint64 len, struct inode *ip, uint64 foff, int shared)
+{
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
+        if (!vma_anon(v) || v->ip != ip || v->shared != shared)
+            continue;
+        if (v->addr + v->length == va && v->foff + v->length == foff) {
+            v->length += len;
+            return 0;
+        }
+        if (va + len == v->addr && foff + len == v->foff) {
+            v->addr = va; v->foff = foff; v->length += len;
+            return 0;
+        }
+    }
+    struct vma *v = vma_free_slot(p);
+    if (!v)
+        return -ENOMEM;
+    v->addr = va; v->length = len; v->used = 1;
+    v->no_free = 0; v->shmid = -1; v->never_write = 0;
+    v->ip = idup(ip); v->foff = foff; v->shared = shared;
+    return 0;
+}
+
+// The files behind writable shared mappings that [addr, addr+len) touches,
+// each held, so their pages can be written back once the range is unmapped
+// -- unmapping first is what marks a page as needing it (pagecache_unmap_pa).
+#define MAXFLUSH 16
+static int
+shared_files(struct proc *p, uint64 addr, uint64 len, struct inode **out)
+{
+    int n = 0;
+    for (int i = 0; i < vma_end(p->mm) && n < MAXFLUSH; i++) {
+        struct vma *v = &VMA(p->mm, i);
+        if (!v->used || !v->ip || v->shared != 2 ||
+            addr >= v->addr + v->length || addr + len <= v->addr)
+            continue;
+        int seen = 0;
+        for (int k = 0; k < n; k++)
+            seen |= out[k] == v->ip;
+        if (!seen)
+            out[n++] = idup(v->ip);
+    }
+    return n;
+}
+
+static int
+flush_files(struct inode **v, int n)
+{
+    int error = 0;
+    for (int i = 0; i < n; i++) {
+        int rc = pagecache_flush(v[i]);
+        if (rc < 0 && !error)
+            error = rc;
+        iput(v[i]);
+    }
+    return error;
+}
+
+// Whether va lies in a MAP_SHARED file mapping of the running process. For
+// vm_protect_range(), which must not give a private mapping write access to
+// a page of the cache.
+int
+vma_shared_at(uint64 va)
+{
+    struct proc *p = myproc();
+    if (!p || !p->mm)
+        return 0;
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
+        if (v->used && v->ip && v->addr <= va && va < v->addr + v->length)
+            return v->shared == 2;      // shared through a writable descriptor
+    }
+    return 0;
+}
+
+// Take [va, va+len) out of every record of ordinary memory it touches,
+// splitting one it falls in the middle of, keeping each piece's file offset
+// right. With no slot for a split, the record keeps covering the hole, which
+// for anonymous memory is harmless (fork and munmap skip absent pages).
+static void
+vma_carve(struct proc *p, uint64 addr, uint64 length)
+{
+    uint64 end = addr + length;
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
+        if (!vma_anon(v))
+            continue;
+        uint64 vs = v->addr, ve = v->addr + v->length;
+        if (end <= vs || addr >= ve)
+            continue;
+        if (addr <= vs && end >= ve) {
+            if (v->ip)
+                iput(v->ip);
+            v->used = v->addr = v->length = 0;
+            v->ip = 0; v->foff = 0;
+        } else if (addr <= vs) {
+            if (v->ip)
+                v->foff += end - vs;
+            v->addr = end;
+            v->length = ve - end;
+        } else if (end >= ve) {
+            v->length = addr - vs;
+        } else {
+            struct vma *w = vma_free_slot(p);
+            if (w) {
+                w->addr = end; w->length = ve - end; w->used = 1;
+                w->no_free = 0; w->shmid = -1; w->never_write = 0;
+                w->ip = v->ip ? idup(v->ip) : 0;
+                w->foff = v->ip ? v->foff + (end - vs) : 0;
+                w->shared = v->shared;
+                v->length = addr - vs;
+            }
+        }
+    }
 }
 
 // Nothing recorded and nothing mapped anywhere in [va, va+len).
 static int
 range_free(struct proc *p, uint64 va, uint64 len)
 {
-    for (int i = 0; i < NVMA; i++) {
-        struct vma *v = &p->mm->vma[i];
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
         if (v->used && va < v->addr + v->length && v->addr < va + len)
             return 0;
     }
@@ -108,8 +391,8 @@ mmap_va(struct proc *p, uint64 len, int mergeable)
     if (p->mm->mmap_next == 0)
         p->mm->mmap_next = 0x40000000;
     if (mergeable) {
-        for (int i = 0; i < NVMA; i++) {
-            struct vma *v = &p->mm->vma[i];
+        for (int i = 0; i < vma_end(p->mm); i++) {
+            struct vma *v = &VMA(p->mm, i);
             uint64 e = v->addr + v->length;
             if (vma_anon(v) && e >= 0x40000000 && e + len <= p->mm->mmap_next &&
                 range_free(p, e, len))
@@ -205,6 +488,21 @@ prot_at(struct mm *m, uint64 va)
             return r->prot;
     }
     return PROT_RW;
+}
+
+// May the running process write at `va`, as far as what it mapped says?
+// copy_to_user and access_ok_write ask this, so that a syscall told to write
+// into memory the program made read-only says EFAULT, as Linux does, instead
+// of writing through. A page that is read-only for the kernel's own reasons
+// -- shared with the page cache, or copy-on-write -- belongs to a writable
+// range and is answered yes; the copy routines make it private first.
+int
+user_may_write(uint64 va)
+{
+    struct proc *p = myproc();
+    if (!p || !p->mm)
+        return 1;
+    return (prot_at(p->mm, va) & PROT_WRITE) != 0;
 }
 
 // The protection x86 can give: write implies read, and execute alone is
@@ -313,13 +611,60 @@ mmap_lazy(int prot, int flags, uint64 length)
     return (flags & MAP_NORESERVE) || prot == PROT_NONE || length >= LAZY_MIN;
 }
 
-static struct spinlock faultlock;
-static int faultlock_ready;
 
 // Back the page at va if it lies in this process's anonymous memory and is
 // not there yet. 0 if it is there now, -1 if this is a real fault. Takes a
 // spinlock and nothing that sleeps, so uva2ka() may call it from anywhere;
 // the lock is what keeps two threads of one process from both mapping it.
+char *shm_page_make(int id, int pg);
+
+// A page of a memfd mapping that does not exist yet: made in the segment, so
+// every process mapping it sees the same page, and mapped here. Past the end
+// of the object it is a real fault, as on Linux (SIGBUS there, SIGSEGV here).
+static int
+shm_fault(struct proc *p, addr_t va)
+{
+    struct vma *v = 0;
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *c = &VMA(p->mm, i);
+        if (c->used && c->shmid >= 0 && !c->ip && c->addr <= va && va < c->addr + c->length) {
+            v = c;
+            break;
+        }
+    }
+    if (!v)
+        return -1;
+    int prot = prot_at(p->mm, va);
+    if (prot == PROT_NONE)
+        return -1;
+    int writable = (prot & PROT_WRITE) && !v->never_write;
+    char *mem = shm_page_make(v->shmid, (int)((v->foff + (va - v->addr)) / PGSIZE));
+    if (!mem)
+        return -1;
+    if (!faultlock_ready) {
+        initlock(&faultlock, "vmfault");
+        faultlock_ready = 1;
+    }
+    acquire(&faultlock);
+    pte_t *pte = walkpte(p->pgdir, (void *)va);
+    if (pte && (*pte & PTE_P)) {
+        int ours = (*pte & PTE_U) != 0;      // another thread mapped it first
+        release(&faultlock);
+        return ours ? 0 : -1;
+    }
+    if (mappages(p->pgdir, (void *)va, PGSIZE, V2P((uint64)mem),
+                 writable ? PTE_W | PTE_U : PTE_U) < 0) {
+        release(&faultlock);
+        return -1;
+    }
+    if (nx_enabled && !(prot & PROT_EXEC)) {
+        pte = walkpte(p->pgdir, (void *)va);
+        *pte |= PTE_NX;
+    }
+    release(&faultlock);
+    return 0;
+}
+
 int
 vm_fault(addr_t va)
 {
@@ -328,26 +673,94 @@ vm_fault(addr_t va)
     char *mem;
     int found = 0;
 
+    struct inode *ip = 0;
+    uint64 foff = 0;
+    int shared = 0;
+
     if (!p || !p->mm || va >= KERNBASE)
         return -1;
     va = PGROUNDDOWN(va);
-    for (int i = 0; i < NVMA; i++) {
-        struct vma *v = &p->mm->vma[i];
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
         if (vma_anon(v) && v->addr <= va && va < v->addr + v->length) {
             found = 1;
+            if (v->ip) {
+                ip = idup(v->ip);
+                foff = v->foff + (va - v->addr);
+                shared = v->shared;
+            }
             break;
         }
     }
     if (!found)
-        return -1;
+        return shm_fault(p, va);
     // A guard page, or anything else made PROT_NONE, is a real fault however
     // lazily it was reserved; a read-only page appears read-only.
     int prot = prot_at(p->mm, va);
-    if (prot == PROT_NONE)
+    if (prot == PROT_NONE) {
+        if (ip)
+            iput(ip);
         return -1;
-    if ((mem = kalloc()) == 0)
-        return -1;
-    memset(mem, 0, PGSIZE);
+    }
+    // A page of a file mapping comes from the file, which means the disk,
+    // which means sleeping. Not from under a spinlock -- the kernel touching
+    // user memory while holding one: fileread() and filewrite() fault their
+    // buffers in before they take any -- and not while this thread already
+    // holds the file's own lock. Past the end of the file it stays zeroes.
+    //
+    // Through the page cache (kernel/fs/pagecache.c): a shared mapping gets the
+    // file's page itself; a private one that is never written gets the copy
+    // every process of its user shares; a private writable one gets a copy of
+    // its own, made from the cached page rather than from the disk. One copy
+    // for the whole machine: the kernel never writes into a read-only one
+    // (kernel_write_fixup and cache_page_private above).
+    int cached = 0;
+    int writable = (prot & PROT_WRITE) != 0;
+    if (ip) {
+        if (mycpu()->ncli > 0 || holdingsleep(&ip->lock)) {
+            iput(ip);
+            return -1;
+        }
+        if (shared || !writable) {
+            char *pg = pagecache_map(ip, foff / PGSIZE, shared == 2 && writable);
+            if (pg) {
+                mem = pg;
+                cached = 1;
+            } else if (shared == 2) {
+                iput(ip);
+                return -1;
+            }
+        }
+        if (!cached) {
+            if ((mem = kalloc()) == 0) {
+                iput(ip);
+                return -1;
+            }
+            memset(mem, 0, PGSIZE);
+            char *pg = writable ? pagecache_map(ip, foff / PGSIZE, 0) : 0;
+            if (pg) {
+                memmove(mem, pg, PGSIZE);
+                pagecache_unmap_pa(V2P((uint64)pg));
+            } else {
+                ilock(ip);
+                int got = readi(ip, 0, (uint64)mem, foff, PGSIZE);
+                iunlock(ip);
+                if (got < 0) {
+                    kfree(mem);
+                    iput(ip);
+                    return -1;
+                }
+            }
+        }
+        iput(ip);
+    } else {
+        if ((mem = kalloc()) == 0)
+            return -1;
+        memset(mem, 0, PGSIZE);
+    }
+    // A cached page is writable only through a shared mapping of a file open
+    // for writing; anything else writing to it is the protection fault it is.
+    int pte_w = cached ? (shared == 2 && writable) : writable;
     if (!faultlock_ready) {
         initlock(&faultlock, "vmfault");
         faultlock_ready = 1;
@@ -359,13 +772,15 @@ vm_fault(addr_t va)
         // this is a protection fault: either way, not ours to fix.
         int ours = (*pte & PTE_U) != 0;
         release(&faultlock);
-        kfree(mem);
+        if (!cached || !pagecache_unmap_pa(V2P((uint64)mem)))
+            kfree(mem);
         return ours ? 0 : -1;
     }
     if (mappages(p->pgdir, (void *)va, PGSIZE, V2P((uint64)mem),
-                 (prot & PROT_WRITE) ? PTE_W | PTE_U : PTE_U) < 0) {
+                 pte_w ? PTE_W | PTE_U : PTE_U) < 0) {
         release(&faultlock);
-        kfree(mem);
+        if (!cached || !pagecache_unmap_pa(V2P((uint64)mem)))
+            kfree(mem);
         return -1;
     }
     if (nx_enabled && !(prot & PROT_EXEC)) {
@@ -391,8 +806,8 @@ vma_cover_anon(struct proc *p, uint64 va, uint64 len)
     while (cur < end) {
         uint64 next = end;
         int inside = -1;
-        for (int i = 0; i < NVMA; i++) {
-            struct vma *v = &p->mm->vma[i];
+        for (int i = 0; i < vma_end(p->mm); i++) {
+            struct vma *v = &VMA(p->mm, i);
             if (!v->used)
                 continue;
             if (v->addr <= cur && cur < v->addr + v->length)
@@ -401,7 +816,7 @@ vma_cover_anon(struct proc *p, uint64 va, uint64 len)
                 next = v->addr;
         }
         if (inside >= 0) {
-            cur = p->mm->vma[inside].addr + p->mm->vma[inside].length;
+            cur = VMA(p->mm, inside).addr + VMA(p->mm, inside).length;
             continue;
         }
         if (vma_note_anon(p, cur, next - cur) < 0)
@@ -457,9 +872,19 @@ mmap_locked(void)
     if (flags & MAP_FIXED) {
         if (bad_user_range(va, length) || (va % PGSIZE))
             return -EINVAL;
+        struct inode *was[MAXFLUSH];
+        int nwas = shared_files(myproc(), va, length, was);
         vm_unmap_range(myproc()->pgdir, va, length);
+        flush_files(was, nwas);
         int fixed_file = f && f->type == FD_INODE && f->ip->type != T_DEV &&
                          !(flags & MAP_ANONYMOUS);
+        // Whatever recorded these addresses before no longer describes them.
+        // Above all a file's record: left in place, it would fill this range
+        // from the file when it is touched -- musl maps a library's .bss
+        // anonymously inside the span it first mapped from the file, and that
+        // must read as zeroes.
+        if (!fixed_file)
+            vma_carve(myproc(), va, length);
         if (fixed_file)
             mapname_add(myproc()->mm, va, length, offset, f->path);
         else
@@ -471,6 +896,20 @@ mmap_locked(void)
             if (vma_cover_anon(myproc(), va, length) < 0)
                 return -ENOMEM;
             return va;
+        }
+        // A file: recorded, and read a page at a time as it is touched. When
+        // there is no slot for the record, read now, as it always was.
+        // Shared through a descriptor open for writing: the file's own pages,
+        // stores and all. Through a read-only one: shared, never written.
+        if (fixed_file && f->readable) {
+            int sh = !(flags & MAP_SHARED) ? 0 : f->writable ? 2 : 1;
+            if (sh == 1 && (prot & PROT_WRITE))
+                return -EACCES;
+            vma_carve(myproc(), va, length);
+            if (vma_note_file(myproc(), va, length, f->ip, offset, sh) == 0)
+                return va;
+            if (sh)
+                return -ENOMEM;          // a shared mapping cannot be a copy
         }
         for (uint64 a = va; a < va + length; a += PGSIZE) {
             char *mem = kalloc();
@@ -543,8 +982,21 @@ mmap_locked(void)
     // sees the object's stores on Linux too. GLib's GMappedFile maps a memfd
     // this way, and that is how gdk-pixbuf reads every image glycin decodes.
     // Private and writable would need a copy that is not made; it is refused.
-    if (f && f->type == FD_MEMFD) {
-        int id = f->memfd_seg;
+    // A DRM dumb buffer: a memfd segment the driver made, named by the fake
+    // offset MAP_DUMB gave out. From here it maps exactly like a memfd.
+    int drm_seg = -1;
+    if (f && f->type == FD_INODE && f->ip->type == T_DEV && f->ip->major == DRM_MAJOR) {
+        extern int drm_mmap_segment(uint64 offset, uint64 *inner);
+        uint64 inner;
+        drm_seg = drm_mmap_segment(offset, &inner);
+        if (drm_seg < 0)
+            return drm_seg;
+        offset = inner;
+        if (!(flags & MAP_SHARED))
+            return -EINVAL;
+    }
+    if (f && (f->type == FD_MEMFD || drm_seg >= 0)) {
+        int id = drm_seg >= 0 ? drm_seg : f->memfd_seg;
         uint64 have = PGROUNDUP(memfd_size(id));    // the tail page maps whole
 
         if (!(flags & MAP_SHARED) && (prot & PROT_WRITE))
@@ -564,10 +1016,15 @@ mmap_locked(void)
             return -ENOMEM;
 
         shm_ref(id);
+        // The pages that exist are mapped now; a hole is made, and mapped, by
+        // vm_fault when it is first touched (shm_page_make), so a sparse 512 MB
+        // memfd maps without 512 MB behind it.
         for (uint64 o = 0; o < length; o += PGSIZE) {
             char *pg = shm_page(id, (int)((offset + o) / PGSIZE));
-            if (!pg || mappages(myproc()->pgdir, (void*)(va + o), PGSIZE,
-                                V2P((uint64)pg), pte) < 0) {
+            if (!pg)
+                continue;
+            if (mappages(myproc()->pgdir, (void*)(va + o), PGSIZE,
+                         V2P((uint64)pg), pte) < 0) {
                 vm_unmap_norelease(myproc()->pgdir, va, o);
                 shm_detach(id);
                 return -ENOMEM;
@@ -575,6 +1032,8 @@ mmap_locked(void)
         }
         v->addr = va; v->length = length; v->used = 1;
         v->no_free = 1;                  // the segment owns these pages
+        v->foff = offset;                // where in the segment, for vm_fault
+        v->ip = 0;
         v->shmid = id;
         v->never_write = !(flags & MAP_SHARED);
         return va;
@@ -593,10 +1052,21 @@ mmap_locked(void)
     // them, and there is nothing here that could make that true; quietly
     // giving back a private copy would be the same lie in a new place.
     if (f && f->type == FD_INODE && f->ip->type != T_DEV) {
-        if ((flags & MAP_SHARED) && (prot & PROT_WRITE))
-            return -ENODEV;
         if (!f->readable)
             return -EACCES;
+        int sh = !(flags & MAP_SHARED) ? 0 : f->writable ? 2 : 1;
+        if (sh == 1 && (prot & PROT_WRITE))
+            return -EACCES;              // Linux's answer: the descriptor cannot write
+
+        // Recorded, and read as it is touched (vm_fault), through the page
+        // cache. Read now only when there is no slot for the record -- and a
+        // shared mapping, which must be the file's own pages, cannot be.
+        if (vma_note_file(myproc(), va, length, f->ip, offset, sh) == 0) {
+            mapname_add(myproc()->mm, va, length, offset, f->path);
+            return va;
+        }
+        if (sh)
+            return -ENOMEM;
 
         for (uint64 a = va; a < va + length; a += PGSIZE) {
             char *mem = kalloc();
@@ -720,8 +1190,8 @@ munmap_locked(void)
     // A segment or device mapping goes only as a whole, by its own address.
     // Part of one is refused: unmapping it the anonymous way below would kfree
     // pages that are the framebuffer's or another process's.
-    for (int i = 0; i < NVMA; i++) {
-        struct vma *v = &p->mm->vma[i];
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
         if (!v->used || vma_anon(v))
             continue;
         if (v->addr == addr) {
@@ -740,35 +1210,14 @@ munmap_locked(void)
             return -EINVAL;
     }
 
-    // Anonymous memory: trim every mapping the range touches, splitting one
-    // it falls in the middle of. With no slot for the split, the record keeps
-    // covering the hole, which is harmless -- fork and munmap skip pages that
-    // are not there, and the bump allocator never hands the addresses out
-    // again.
-    for (int i = 0; i < NVMA; i++) {
-        struct vma *v = &p->mm->vma[i];
-        if (!vma_anon(v))
-            continue;
-        uint64 vs = v->addr, ve = v->addr + v->length;
-        if (end <= vs || addr >= ve)
-            continue;
-        if (addr <= vs && end >= ve) {
-            v->used = v->addr = v->length = 0;
-        } else if (addr <= vs) {
-            v->addr = end;
-            v->length = ve - end;
-        } else if (end >= ve) {
-            v->length = addr - vs;
-        } else {
-            struct vma *w = vma_free_slot(p);
-            if (w) {
-                w->addr = end; w->length = ve - end; w->used = 1;
-                w->no_free = 0; w->shmid = -1; w->never_write = 0;
-                v->length = addr - vs;
-            }
-        }
-    }
+    // Anonymous memory and file mappings: trim every record the range
+    // touches, splitting one it falls in the middle of. See vma_carve().
+    // A writable shared mapping's pages reach its file once they are unmapped.
+    struct inode *was[MAXFLUSH];
+    int nwas = shared_files(p, addr, length, was);
+    vma_carve(p, addr, length);
     vm_unmap_range(p->pgdir, addr, length);
+    flush_files(was, nwas);
     return 0;
 }
 
@@ -781,8 +1230,8 @@ range_mapped(struct proc *p, uint64 va, uint64 len)
     while (a < end) {
         if (a < PGROUNDUP(p->sz)) { a = PGROUNDUP(p->sz); continue; }
         int hit = 0;
-        for (int i = 0; i < NVMA; i++) {
-            struct vma *v = &p->mm->vma[i];
+        for (int i = 0; i < vma_end(p->mm); i++) {
+            struct vma *v = &VMA(p->mm, i);
             if (v->used && a >= v->addr && a < v->addr + v->length) {
                 a = v->addr + v->length;
                 hit = 1;
@@ -815,9 +1264,10 @@ mprotect_locked(void)
     if (bad_user_range(addr, len) || !range_mapped(p, addr, len))
         return -ENOMEM;
     if (prot_effective(prot) & PROT_WRITE)
-        for (int i = 0; i < NVMA; i++) {
-            struct vma *v = &p->mm->vma[i];
-            if (v->used && v->never_write && addr < v->addr + v->length &&
+        for (int i = 0; i < vma_end(p->mm); i++) {
+            struct vma *v = &VMA(p->mm, i);
+            if (v->used && (v->never_write || (v->ip && v->shared == 1)) &&
+                addr < v->addr + v->length &&
                 v->addr < addr + len)
                 return -EACCES;
         }
@@ -882,8 +1332,23 @@ munmap_prot_locked(void)
 // process is visible to the other, because it is the same page.
 // ---------------------------------------------------------------------------
 
-#define NSHM        16          // segments
-#define SHM_MAXPAGES 512        // 2 MB each -- a 800x600x32 surface is 1.9 MB
+// A segment is as large as a window can be: 32 MB holds a 3840x2160 surface at
+// 32 bits. It was 2 MB, sized for 800x600, and a 960x560 window (2.15 MB) was
+// refused -- so Window Maker's image library and every MIT-SHM client fell back
+// to sending each frame through the X socket. The page table below is what this
+// costs, 64 KB a segment, 2 MB in all; the pages themselves are only allocated
+// for what is asked.
+// Segments, System V and memfd together. 32 was too few the moment there is a
+// display server: every Wayland client buffer is a memfd, and so is every DRM
+// dumb buffer (kernel/dev/drm.c). A segment with no pages costs a few dozen
+// bytes now that its page table is allocated as it grows.
+#define NSHM        256         // segments
+// A memfd can be up to 1 GB long. It is sparse, as on Linux: a page exists
+// once something touches it (memfd_rw, or a fault in a mapping -- see
+// shm_page_make), so ftruncate to 512 MB costs nothing until it is used.
+// foot reserves exactly that for its scrollback and grows into it. A System V
+// segment is still allocated whole at shmget.
+#define SHM_MAXPAGES 262144     // 1 GB each
 #define IPC_PRIVATE  0
 #define IPC_CREAT    01000
 #define IPC_EXCL     02000
@@ -903,8 +1368,30 @@ struct shmseg {
     uint   uid, gid, cuid, cgid, mode;
     int    cpid, lpid;
     uint64 atime, dtime, ctime;
-    char  *pages[SHM_MAXPAGES]; // kernel virtual addresses
+    // Kernel virtual addresses, two levels: dir[i / 512] is a page of 512
+    // page pointers, allocated when the segment first grows into it. A flat
+    // array of SHM_MAXPAGES made every segment 64 KB whether it held a page or
+    // not, which is what kept NSHM at 32.
+    char **dir[SHM_MAXPAGES / 512];
 };
+
+// The slot holding page i, made when `make` says so. A table page that cannot
+// be allocated gives a scratch slot that reads as no page.
+static char *shm_noslot;
+static char **
+pg_slot(struct shmseg *s, int i, int make)
+{
+    char ***d = &s->dir[i / 512];
+    if (!*d) {
+        if (!make || !(*d = (char **)kalloc())) {
+            shm_noslot = 0;
+            return &shm_noslot;
+        }
+        memset(*d, 0, PGSIZE);
+    }
+    return &(*d)[i % 512];
+}
+#define SPG(s, i) (*pg_slot((s), (i), 1))
 
 static uint64
 shm_now(void)
@@ -930,9 +1417,14 @@ shm_init_once(void)
 static void
 shm_free(struct shmseg *s)
 {
-    for (int i = 0; i < s->npages; i++)
-        if (s->pages[i])
-            kfree(s->pages[i]);
+    for (int i = 0; i < s->npages; i++) {
+        char **slot = pg_slot(s, i, 0);
+        if (*slot)
+            kfree(*slot);
+    }
+    for (int d = 0; d < SHM_MAXPAGES / 512; d++)
+        if (s->dir[d])
+            kfree((char *)s->dir[d]);
     memset(s, 0, sizeof(*s));
 }
 
@@ -1020,21 +1512,23 @@ shm_resize(int id, uint64 newsize)
     }
     release(&shmlock);
 
+    // A memfd grows sparse: its new pages are made when first touched.
     // Allocate outside the lock: kalloc takes its own, and a page allocator
     // called with a spinlock held is how the two orders meet.
-    for (i = sg->npages; i < want; i++) {
+    for (i = sg->npages; !sg->memfd && i < want; i++) {
         char *pg = kalloc();
         if (!pg) {
             // Undo this call's own allocations. Anything from an earlier
             // successful resize stays: the object is still that size.
-            for (int j = sg->npages; j < i; j++) { kfree(sg->pages[j]); sg->pages[j] = 0; }
+            for (int j = sg->npages; j < i; j++) { kfree(SPG(sg, j)); SPG(sg, j) = 0; }
             return -ENOMEM;
         }
         memset(pg, 0, PGSIZE);
-        sg->pages[i] = pg;
+        SPG(sg, i) = pg;
     }
     for (i = want; i < sg->npages; i++) {
-        if (sg->pages[i]) { kfree(sg->pages[i]); sg->pages[i] = 0; }
+        char **slot = pg_slot(sg, i, 0);
+        if (*slot) { kfree(*slot); *slot = 0; }
     }
 
     acquire(&shmlock);
@@ -1055,9 +1549,58 @@ shm_page(int id, int pg)
         return 0;
     shm_init_once();
     acquire(&shmlock);
-    p = (shm[id].used && pg < shm[id].npages) ? shm[id].pages[pg] : 0;
+    p = (shm[id].used && pg < shm[id].npages) ? *pg_slot(&shm[id], pg, 0) : 0;
     release(&shmlock);
     return p;
+}
+
+// Page `pg` of segment `id`, made (zeroed) if it does not exist yet. 0 past
+// the end. Both allocations happen before shmlock is taken -- see the note in
+// shm_resize -- and whichever lost a race is given back.
+char *
+shm_page_make(int id, int pg)
+{
+    struct shmseg *sg;
+    char *page, *dir = 0, *ret;
+
+    if (id < 0 || id >= NSHM || pg < 0 || pg >= SHM_MAXPAGES)
+        return 0;
+    shm_init_once();
+    sg = &shm[id];
+    if ((ret = shm_page(id, pg)) != 0)
+        return ret;
+    if (!(page = kalloc()))
+        return 0;
+    memset(page, 0, PGSIZE);
+    if (!sg->dir[pg / 512]) {
+        if (!(dir = kalloc())) { kfree(page); return 0; }
+        memset(dir, 0, PGSIZE);
+    }
+    acquire(&shmlock);
+    if (!sg->used || pg >= sg->npages) {
+        release(&shmlock);
+        kfree(page);
+        if (dir) kfree(dir);
+        return 0;
+    }
+    if (!sg->dir[pg / 512] && dir) {
+        sg->dir[pg / 512] = (char **)dir;
+        dir = 0;
+    }
+    char **slot = pg_slot(sg, pg, 0);
+    if (slot == &shm_noslot) {
+        ret = 0;
+    } else if (!*slot) {
+        *slot = page;
+        page = 0;
+        ret = *slot;
+    } else {
+        ret = *slot;
+    }
+    release(&shmlock);
+    if (page) kfree(page);
+    if (dir) kfree(dir);
+    return ret;
 }
 
 uint64
@@ -1138,8 +1681,22 @@ memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing)
         return -EINVAL;
     if (writing && (sg->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)))
         return -EPERM;
+    // A write past the end makes the file longer, as on any file. It used to
+    // write nothing and say 0, and WebKit -- which hands its web process its
+    // arguments in a memfd it writes from empty -- gave up with "Failed to
+    // write all args to memfd". F_SEAL_GROW is the one thing that refuses.
+    if (writing && off + (uint64)n > sg->bytes) {
+        if (sg->seals & F_SEAL_GROW) {
+            if (off >= sg->bytes)
+                return -EPERM;
+        } else {
+            int r = shm_resize(id, off + (uint64)n);
+            if (r < 0)
+                return r;
+        }
+    }
     if (off >= sg->bytes)
-        return 0;                       // EOF, or a write past the end
+        return 0;                       // EOF
     if (off + (uint64)n > sg->bytes)
         n = (int)(sg->bytes - off);
 
@@ -1150,7 +1707,24 @@ memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing)
         int    want  = PGSIZE - inpg;
         if (want > n - done)
             want = n - done;
-        char *p = sg->pages[pg] + inpg;
+        // A hole reads as zeroes, and is made when written.
+        char *base = writing ? shm_page_make(id, pg) : shm_page(id, pg);
+        if (writing && !base)
+            return done ? done : -ENOMEM;
+        if (!base) {
+            if (user) {
+                static const char zeros[512];
+                for (int z = 0; z < want; z += (int)sizeof zeros) {
+                    int c = want - z < (int)sizeof zeros ? want - z : (int)sizeof zeros;
+                    if (copy_to_user(buf + done + z, zeros, c) < 0) return -EFAULT;
+                }
+            } else {
+                memset((char*)(buf + done), 0, want);
+            }
+            done += want;
+            continue;
+        }
+        char *p = base + inpg;
 
         if (writing) {
             if (user) { if (copy_from_user(p, buf + done, want) < 0) return -EFAULT; }
@@ -1162,6 +1736,36 @@ memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing)
         done += want;
     }
     return done;
+}
+
+// A memfd segment made by the kernel, for a driver: a DRM dumb buffer
+// (kernel/dev/drm.c). Zeroed pages, `size` bytes, sealed against resizing; the
+// caller holds the one reference, and mmap takes more as for any memfd.
+int
+memfd_kernel(uint64 size)
+{
+    int id = -1;
+    shm_init_once();
+    acquire(&shmlock);
+    for (int i = 0; i < NSHM; i++)
+        if (!shm[i].used) {
+            memset(&shm[i], 0, sizeof(shm[i]));
+            shm[i].used = 1;
+            shm[i].key = IPC_PRIVATE;
+            shm[i].nattach = 1;
+            shm[i].memfd = 1;
+            id = i;
+            break;
+        }
+    release(&shmlock);
+    if (id < 0)
+        return -ENFILE;
+    if (shm_resize(id, size) < 0) {
+        shm_detach(id);
+        return -ENOMEM;
+    }
+    shm[id].seals = F_SEAL_SEAL | F_SEAL_GROW | F_SEAL_SHRINK;
+    return id;
 }
 
 addr_t
@@ -1258,16 +1862,16 @@ sys_shmget(void)
         struct shmseg *s = &shm[i];
         s->npages = (int)(size / PGSIZE);
         for (int pg = 0; pg < s->npages; pg++) {
-            s->pages[pg] = kalloc();
-            if (!s->pages[pg]) {
-                for (int j = 0; j < pg; j++) kfree(s->pages[j]);
+            SPG(s, pg) = kalloc();
+            if (!SPG(s, pg)) {
+                for (int j = 0; j < pg; j++) kfree(SPG(s, j));
                 memset(s, 0, sizeof(*s));
                 release(&shmlock);
                 return -ENOMEM;
             }
             // Zeroed, because a fresh segment handing out the last tenant's
             // bytes would leak them between processes.
-            memset(s->pages[pg], 0, PGSIZE);
+            memset(SPG(s, pg), 0, PGSIZE);
         }
         s->used = 1;
         s->key  = key;
@@ -1311,8 +1915,8 @@ shmat_locked(void)
     release(&shmlock);
 
     struct vma *v = 0;
-    for (int i = 0; i < NVMA; i++)
-        if (!myproc()->mm->vma[i].used) { v = &myproc()->mm->vma[i]; break; }
+    for (int i = 0; i < vma_end(myproc()->mm); i++)
+        if (!VMA(myproc()->mm, i).used) { v = &VMA(myproc()->mm, i); break; }
     if (!v) { shm_detach(id); return -ENOMEM; }
 
     // Ignore the hint and take a fresh range, the same way mmap does.
@@ -1324,7 +1928,7 @@ shmat_locked(void)
 
     for (int pg = 0; pg < npages; pg++) {
         if (mappages(myproc()->pgdir, (void*)(va + (uint64)pg * PGSIZE), PGSIZE,
-                     V2P((uint64)shm[id].pages[pg]), PTE_W | PTE_U) < 0) {
+                     V2P((uint64)SPG(&shm[id], pg)), PTE_W | PTE_U) < 0) {
             vm_unmap_norelease(myproc()->pgdir, va, (uint64)pg * PGSIZE);
             shm_detach(id);
             return -ENOMEM;
@@ -1347,19 +1951,46 @@ shmat_locked(void)
 // was still using it -- the worst kind of bug, silent and remote.
 //
 // Called from exit() and from exec() before the old address space goes away.
+// Writable shared mappings unmapped, and what they held written to their
+// files: from exit() and exec(), in the process's own context, while it is
+// the address space's only user. Not from mm_release_shared(), which wait()
+// can reach holding the process table's lock, where writing to a disk cannot
+// sleep. A page a later teardown unmaps without this is not lost either: it
+// is marked, and the next read, write or flush of its file writes it.
+void
+mm_flush_shared(struct mm *m)
+{
+    if (!m || mm_users(m) != 1)
+        return;
+    for (int i = 0; i < vma_end(m); i++) {
+        struct vma *v = &VMA(m, i);
+        if (v->used && v->ip && v->shared == 2) {
+            if (m->pgdir)
+                vm_unmap_range(m->pgdir, v->addr, v->length);
+            pagecache_flush(v->ip);
+        }
+    }
+}
+
 void
 mm_release_shared(struct mm *m)
 {
-    for (int i = 0; i < NVMA; i++) {
-        if (!m->vma[i].used || !m->vma[i].no_free)
+    // The files behind file mappings: their references.
+    for (int i = 0; i < vma_end(m); i++)
+        if (VMA(m, i).used && VMA(m, i).ip) {
+            iput(VMA(m, i).ip);
+            VMA(m, i).ip = 0;
+        }
+    for (int i = 0; i < vma_end(m); i++) {
+        if (!VMA(m, i).used || !VMA(m, i).no_free)
             continue;
         if (m->pgdir)
-            vm_unmap_norelease(m->pgdir, m->vma[i].addr, m->vma[i].length);
-        if (m->vma[i].shmid >= 0)
-            shm_detach(m->vma[i].shmid);
-        m->vma[i].used = 0;
-        m->vma[i].no_free = 0;
-        m->vma[i].shmid = -1;
+            vm_unmap_norelease(m->pgdir, VMA(m, i).addr, VMA(m, i).length);
+        if (VMA(m, i).shmid >= 0)
+            shm_detach(VMA(m, i).shmid);
+        VMA(m, i).used = 0;
+        VMA(m, i).no_free = 0;
+        VMA(m, i).shmid = -1;
     }
 }
 
@@ -1370,15 +2001,15 @@ shmdt_locked(void)
     if (argaddr(0, &addr) < 0)
         return -EINVAL;
 
-    for (int i = 0; i < NVMA; i++) {
-        if (myproc()->mm->vma[i].used && myproc()->mm->vma[i].addr == addr &&
-            myproc()->mm->vma[i].shmid >= 0) {
-            vm_unmap_norelease(myproc()->pgdir, addr, myproc()->mm->vma[i].length);
-            prot_forget(myproc()->mm, addr, myproc()->mm->vma[i].length);
-            shm_detach(myproc()->mm->vma[i].shmid);
-            myproc()->mm->vma[i].used = myproc()->mm->vma[i].addr = myproc()->mm->vma[i].length = 0;
-            myproc()->mm->vma[i].no_free = 0;
-            myproc()->mm->vma[i].shmid = -1;
+    for (int i = 0; i < vma_end(myproc()->mm); i++) {
+        if (VMA(myproc()->mm, i).used && VMA(myproc()->mm, i).addr == addr &&
+            VMA(myproc()->mm, i).shmid >= 0) {
+            vm_unmap_norelease(myproc()->pgdir, addr, VMA(myproc()->mm, i).length);
+            prot_forget(myproc()->mm, addr, VMA(myproc()->mm, i).length);
+            shm_detach(VMA(myproc()->mm, i).shmid);
+            VMA(myproc()->mm, i).used = VMA(myproc()->mm, i).addr = VMA(myproc()->mm, i).length = 0;
+            VMA(myproc()->mm, i).no_free = 0;
+            VMA(myproc()->mm, i).shmid = -1;
             return 0;
         }
     }
@@ -1522,21 +2153,51 @@ madvise_locked(void)
         return -ENOMEM;
     if (advice != MADV_DONTNEED && advice != MADV_FREE)
         return 0;
-    for (uint64 a = addr; a < addr + len; a += PGSIZE) {
-        if (a < PGROUNDUP(p->sz))
+    // Only the pages that are there are looked at. This used to ask, for every
+    // page of the range, which record it was in and whether a file had named
+    // it -- and WebKit gives back its reservations gigabytes at a time: a
+    // million pages times several hundred records, all with interrupts off,
+    // and the machine stood still for minutes with Epiphany starting. A range
+    // never touched has no page tables, and walkpte_skip() steps over a
+    // missing table in one go.
+    uint64 end = addr + len;
+    for (uint64 a = addr; a < end; ) {
+        pte_t *pte = walkpte_skip(p->pgdir, &a);
+        if (!pte)
+            continue;                    // a missing table: a has moved past it
+        if (!(*pte & PTE_P) || a < PGROUNDUP(p->sz)) {
+            a += PGSIZE;
             continue;
+        }
         int anon = 0;
-        for (int i = 0; i < NVMA && !anon; i++) {
-            struct vma *v = &p->mm->vma[i];
+        for (int i = 0; i < vma_end(p->mm) && !anon; i++) {
+            struct vma *v = &VMA(p->mm, i);
             anon = vma_anon(v) && a >= v->addr && a < v->addr + v->length;
         }
         if (anon && mapname_find(p->mm, a, name, sizeof(name), 0) < 0)
             vm_unmap_range(p->pgdir, a, PGSIZE);
+        a += PGSIZE;
     }
     return 0;
 }
 
-addr_t sys_msync(void)     { return 0; }
+// msync(): what writable shared mappings in the range hold reaches their files.
+// MS_ASYNC and MS_SYNC alike, since the write is done before this returns.
+addr_t
+sys_msync(void)
+{
+    addr_t addr, len;
+    if (argaddr(0, &addr) < 0 || argaddr(1, &len) < 0)
+        return -EINVAL;
+    if (addr % PGSIZE)
+        return -EINVAL;
+    struct mm *m = myproc()->mm;
+    struct inode *v[MAXFLUSH];
+    mm_lock(m);
+    int n = shared_files(myproc(), addr, PGROUNDUP(len), v);
+    mm_unlock(m);
+    return flush_files(v, n);
+}
 addr_t sys_mincore(void)   { return 0; }
 addr_t sys_mlock(void)     { return 0; }
 addr_t sys_munlock(void)   { return 0; }

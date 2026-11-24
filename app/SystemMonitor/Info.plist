@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>org.schos.SystemMonitor</string>
+    <key>CFBundleName</key>
+    <string>SystemMonitor</string>
+    <key>CFBundleDisplayName</key>
+    <string>System Monitor</string>
+    <key>CFBundleExecutable</key>
+    <string>SystemMonitor</string>
+    <key>CFBundleIconFile</key>
+    <string>SystemMonitor.png</string>
+    <key>SchOSWindowClass</key>
+    <string>SystemMonitor.SystemMonitor</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>0.1</string>
+</dict>
+</plist>

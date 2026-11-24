@@ -24,6 +24,12 @@ install as everything else (`--target=x86_64-unknown-windows`). It imports
 neither gnu-efi nor EDK II — the handful of structures it uses were written from
 the specification, which is both a smaller dependency and no licence question.
 
+On firmware that omits the ISO or hybrid USB device from its boot menu,
+`make usb` builds a raw image with an MBR partition table and one FAT32
+EFI system partition. The loader is at `\EFI\BOOT\BOOTX64.EFI` and the
+live kernel is at `\schos\kernel`. The image boots in QEMU/OVMF.
+See [building](../guides/building.md) for how to write it.
+
 ## 2. The loader
 
 Six steps, in this order, and the order is load-bearing:
@@ -97,12 +103,13 @@ means a one-in-three chance of drawing into an adapter with no aperture — a
 black screen with the firmware's own cursor still blinking on it, which looks
 exactly like a loader that crashed.
 
-So every handle is examined and scored: an adapter with no framebuffer address
-is not a candidate at all, one whose current mode is readable beats one that
-would need changing, and size breaks the tie. The report above is printed to
-the firmware's text console, which is cleared a few lines later before the
-splash — so on a boot that works nobody sees it, and on a boot that dies before
-the splash it is the only thing on the screen.
+The loader checks every GOP's active pixel layout, stride and aperture size
+before drawing. It prefers the physical GOP that backs the firmware console
+when that association is available, then uses another valid linear framebuffer.
+This keeps a larger mode on an unrelated adapter from winning over the console.
+Without a usable aperture the boot continues on serial. The loader writes the
+framebuffer and font fields, including zeroes for an absent framebuffer, after
+`ExitBootServices`.
 
 ### A framebuffer address is sixty-four bits
 
@@ -142,8 +149,8 @@ the kernel is not given to the page allocator yet.)
 
 **Every free page of that range is claimed first.** A segment lying wholly on claimed
 pages is read straight home; one that is not is read into a buffer elsewhere and
-**copied home after `ExitBootServices`**, when boot-services memory is ours. An HP
-all-in-one from 2012 used to freeze at the start of the loading bar because the loader
+**copied home after `ExitBootServices`**, when boot-services memory is ours. A
+Windows 8-era HP all-in-one used to freeze at the start of the loading bar because the loader
 said "could not reserve" and read the kernel there anyway, over the firmware's own memory
 with the firmware still running on it. Memory under the kernel that outlives the firmware
 (ACPI NVS, runtime services) is named, and so is the loader or its stack sitting in the
@@ -282,28 +289,16 @@ that did not come back. It costs three strings.
 Past `ExitBootServices` there is nothing left to report with, so the final
 label stands for the whole of the jump into the kernel.
 
-### Mirroring is a nicety, and booting is not
+### Secondary displays during the loader
 
-`mirrors_show()` copies the primary's framebuffer onto every other display
-adapter with `Blt`. Three rules keep a cosmetic feature from being able to stop
-a machine:
+The loader copies the primary BGRX framebuffer to device-backed BLT-only
+heads such as QEMU's virtio display. Each secondary head keeps its firmware
+mode, so the copy is centred or cropped to fit. On a hybrid-graphics laptop,
+reprogramming a second GOP can change the same physical panel as the primary,
+even if the handles appear to be separate.
 
-**Modes are matched once, at discovery, before anything is drawn.** It used to
-be done inside `mirrors_show()` — which is to say on every menu redraw and
-every segment of the kernel load. Setting a mode is not a cheap call on real
-hardware: it can take the best part of a second, it can blank a panel while it
-happens, and on a laptop the "other" adapter is quite often the *same* panel
-reached through a second GOP. Doing that repeatedly, in the middle of drawing a
-progress bar, produces a machine showing a background colour and nothing else
-while the loader waits on a firmware call.
-
-**One refusal turns it off for the boot.** A `Blt` that fails once will fail
-every time, and retrying it on every screen is how a nicety becomes a hang.
-
-**`\schos
-omirror` disables it entirely.** An empty file whose only job is to
-exist. There is no console to ask a question on and no way to reach a menu if
-the menu is what is broken, so the answer has to already be on the volume.
+A failed BLT turns mirroring off for the rest of the boot. An empty
+`\schos\nomirror` file on the boot volume skips mirroring entirely.
 
 ### Modes a real machine actually has
 
@@ -332,11 +327,55 @@ is a mode switch whose failure mode is a triple fault with no console. The
 
 ### The boot manager
 
-F8 (or `o` on a serial line) opens the boot manager. It used to be a text list
-on a dark plate; it is now drawn in the Niveus language the site is drawn in
-(`docs/Website/niveus`): a window with a title bar, keys with a lit upper edge
-and a shadow beneath, panels cut into the surface as wells, a graphite ground
-that darkens towards the bottom, and the mark above the list.
+F8 (or `o` on a serial line) opens the boot manager. It is drawn in
+[Icyus](../Website/icyus/README.md), the design system the site, the console and
+the applications share (IcyusKit), in its dark appearance:
+
+- **Ground:** blue-black, darkening towards the bottom.
+- **Window:** Icyus's Deep Ice dialog. It is a slate panel with crystal 3 px
+  corners, a hairline ice border, a lit top edge, a dark contact outline and
+  a long soft shadow.
+- **Header:** the ice mark and "SchOS", with what the screen is engraved on
+  the right ("BOOT MANAGER").
+- **Rows:** flush with the panel until one is chosen. The chosen row lights up
+  as an ice key with dark text and a soft glow. Each row's number sits on a
+  small inset keycap, and groups are set apart by hairlines.
+- **Panels:** wells cut into the surface (inset, with hairline rows).
+
+(It was Niveus, warm graphite and violet, until 2026-11-23; before that, for a
+day, flat Comet.)
+
+The boot mark is the Block S, cut from ice. The loader shades the rounded tile
+and engraved letter in `include/gfx/mark.h` using the packed coverage mask
+from `include/gfx/logo.h`. The splash, the kernel's splash and vgpud use the
+same renderer. The vector version is [schos-mark.svg](../branding/schos-mark.svg).
+
+### The splash
+
+One splash from power-on to the first screen, drawn by two programs from one
+description (`include/gfx/splash.h`), so the hand-over cannot be seen:
+
+- **The loader** (`boot/common/ui.c`) draws the ice mark with a faint halo of
+  light through it on the blue-black ground. Under it a hairline track fills as
+  the system is read, with a quiet status line beneath, which also names the
+  stage if a machine stops there.
+- **The kernel** (`kernel/dev/bootsplash.c`), on a quiet boot, keeps exactly
+  those pixels: it does not clear the screen, and it redraws the same splash
+  when its framebuffer moves into RAM. It turns the track into a glint
+  sweeping along it, Icyus's busy highlight, about 30 frames a second from a
+  kernel thread.
+
+The splash ends, and the screen becomes the console, when something wants
+the screen. Linux's Plymouth works the same way:
+
+- a program writes to a terminal (the welcome screen, a login prompt);
+- a display server takes the screen;
+- the kernel prints a warning or an error (`cprintf`, not `kinfo`), so a
+  machine in trouble still shows it;
+- or a key is pressed, as Esc shows the log under Plymouth.
+
+A verbose boot (F8, "Boot SchOS (verbose)") has no splash: the log is the
+point of it. A panic takes the screen from it at once.
 
 What makes that possible in a loader is that nothing in it is large:
 
@@ -346,7 +385,7 @@ What makes that possible in a loader is that nothing in it is large:
   uncached on real hardware and a read per pixel is the difference between a
   menu that appears and one that crawls. (The one exception is the pointer,
   which saves sixteen by nineteen pixels.)
-- **Type** is Instrument Sans, the face Niveus ships. A TrueType rasteriser
+- **Type** is Instrument Sans, the face Icyus ships. A TrueType rasteriser
   does not belong in a loader, so `tools/python/mknvfont.py` renders it once
   into `include/gfx/nvfont.h` as 8-bit coverage bitmaps with fractional
   advances, at the size for ordinary screens and at twice that for screens 1400
@@ -690,6 +729,9 @@ Three levels, then, and the middle one is new:
 | the klog | all of it, always, whichever of the two you booted |
 
 Userspace follows the same rule through `/proc/bootmode`, which holds one word.
+`/proc/cmdline` says the same in Linux's words (`BOOT_IMAGE=/schos/kernel quiet`) for
+programs written for Linux: udevd read it, found nothing, and printed "failed to parse
+kernel command line" under the login prompt on every boot.
 `schinit`, `schinitd` and `vgpud` read it and hold back their progress lines —
 but never their failures, because a supervisor that goes quiet when a job dies
 is worse than one that chatters.
@@ -701,9 +743,10 @@ in the one process that runs first.
 
 ## What it does not do
 
-- **No BIOS path.** A machine without UEFI does not boot SchOS. The ISO carries a real EFI
-  system partition (MBR type `0xEF`, FAT16 by cluster count, the type old firmware reads best),
-  so a stick written with `dd` or `write.sh` boots on strict firmware as well as on lenient.
+- **x64 UEFI boot.** An ISO built with xorriso also carries an MBR EFI system
+  partition (type `0xEF`, FAT16) for firmware that treats a raw-written USB stick
+  as a disk. The mkisofs fallback provides the El Torito optical entry. The
+  unsigned loader requires firmware that permits unsigned EFI applications.
 - **The quiet boot hides a slow one.** With nothing printing between the
   loader and the greeting, a boot that stalls for ten seconds looks the same as
   one that does not. F8 is the answer and it has to be pressed *before* the
@@ -719,6 +762,7 @@ in the one process that runs first.
   the machine's disks, and everything written to the root is gone at reboot. There is
   no installer, and no kernel that finds a root on a disk by SchFS's GPT type as its
   *default*. `make ramroot` is the same without compression.
+
 - **The 32-bit multiboot entry is dead code.** It is left in place deliberately:
   deleting kernel entry code is its own piece of work with its own way of
   failing silently.
@@ -726,3 +770,6 @@ in the one process that runs first.
   some configurations. The loader's map is correct; the fix went in with the
   region list above, and any remaining case is a fragmentation pattern not yet
   seen.
+
+`make qemu-iso` boots the disc through OVMF with an AHCI optical drive. To
+verify a different ISO, pass its path as `QEMU_ISO`.

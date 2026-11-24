@@ -4,12 +4,14 @@ schos.img
 schos.iso
 *.o
 *.d
+# The base package includes configuration directories such as conf.d.
+!/packaging/base/root/**/*.d/
 *.asm
 *.sym
 
-# The staged root filesystem. Assembled by the build from cmd/, lib/ and
-# ports/ -- tracking it would mean committing a second copy of every binary
-# on every build.
+# Generated package staging, including locally staged modules and binaries.
+/packaging/staging/
+# Older checkouts may still have their original staging tree.
 sysroot/
 
 # Upstream tarballs, fetched not authored: musl, toybox, mksh, dash, the DOOM
@@ -65,3 +67,7 @@ core.*
 # facts, write our own expression -- the rule docs/architecture/ldls.md section
 # 3 already states for Linux drivers.
 help/
+
+# Python bytecode
+__pycache__/
+*.pyc

@@ -13,6 +13,9 @@
 #include "core/irq.h"
 #include "arch/traps.h"
 #include "uapi/posix.h"        // PROT_*, for vm_protect_range()
+#include "fs/pagecache.h"
+
+int vma_shared_at(uint64 va);   // kernel/sys/sys_mem.c
 
 int mappages(pml4e_t *pgdir, void *va, addr_t size, addr_t pa, int perm);
 static pte_t * walkpgdir(pml4e_t *pml4, const void *va, int alloc);
@@ -714,7 +717,7 @@ walkpgdir(pml4e_t *pml4, const void *va, int alloc)
 // reservation is 262144 walks that all find nothing, and that made every
 // mmap() pay for its whole length once mmap() began setting NX -- X took
 // visibly longer to start.
-static pte_t *
+pte_t *
 walkpte_skip(pml4e_t *pml4, uint64 *a)
 {
   pml4e_t e = pml4[PMX(*a)];
@@ -898,7 +901,7 @@ tlb_shootdown(pml4e_t *pgdir)
 }
 
 // After unmapping from pgdir: shoot down if other threads may hold it.
-static void
+void
 tlb_after_unmap(pml4e_t *pgdir)
 {
   struct proc *p = myproc();
@@ -910,6 +913,10 @@ tlb_after_unmap(pml4e_t *pgdir)
 static void
 user_page_free(pml4e_t *pgdir, uint64 pa)
 {
+  // A page of a file's cache is the cache's: this mapping lets go of it,
+  // and it stays for the others (kernel/fs/pagecache.c).
+  if (pagecache_unmap_pa(pa))
+    return;
   struct proc *p = myproc();
   if (p && p->pgdir == pgdir && mm_shared(p->mm))
     defer_free(pa);
@@ -1093,6 +1100,25 @@ vm_protect_range(pml4e_t *pgdir, uint64 va, uint64 length, int prot)
       if (prot & PROT_WRITE) n |= PTE_W;
       else                   n &= ~PTE_W;
     }
+    // Made writable, a page of a file's cache in a private mapping would let
+    // this process write into every other process's copy. It gets a copy of
+    // its own instead -- what Linux's copy-on-write would make on the first
+    // store, made now. A shared mapping's page is the file's and stays.
+    if ((n & PTE_W) && !(*pte & PTE_W)) {
+      uint64 pa = PTE_ADDR(*pte);
+      if (vma_shared_at(a)) {
+        pagecache_mark_writable(pa);
+      } else if (pagecache_is_pa(pa)) {
+        char *mem = kalloc();
+        if (!mem) {
+          n &= ~PTE_W;                 // no memory: it stays read-only
+        } else {
+          memmove(mem, (char*)P2V(pa), PGSIZE);
+          pagecache_unmap_pa(pa);
+          n = (n & ~(pte_t)0x000FFFFFFFFFF000ull) | V2P(mem);
+        }
+      }
+    }
     if (nx_enabled) {
       if (prot & PROT_EXEC) n &= ~PTE_NX;
       else                  n |= PTE_NX;
@@ -1137,6 +1163,16 @@ copy_vma_range(pml4e_t *dstpgdir, pml4e_t *srcpgdir, uint64 va, uint64 length, i
     pte_t *spte = walkpgdir(srcpgdir, (void*)a, 0);
     if (!spte || !(*spte & PTE_P))
       continue;
+    // A page of a file's cache is shared, not copied: the child sees the same
+    // file through it, and a shared mapping's stores still reach the file.
+    if (pagecache_dup_pa(PTE_ADDR(*spte))) {
+      if (mappages(dstpgdir, (void*)a, PGSIZE, PTE_ADDR(*spte), PTE_FLAGS(*spte)) < 0) {
+        pagecache_unmap_pa(PTE_ADDR(*spte));
+        return -1;
+      }
+      copy_keep_u(dstpgdir, (void*)a, *spte);
+      continue;
+    }
     char *mem = kalloc();
     if (!mem)
       return -1;
@@ -1313,7 +1349,7 @@ freevm(pml4e_t *pml4)
               for(l = 0; l < 512; l++){
                 if(pt[l] & PTE_P) {
                   addr_t pa = PTE_ADDR(pt[l]);
-                  if(pa < PHYSTOP && pa != 0) {
+                  if(pa < PHYSTOP && pa != 0 && !pagecache_unmap_pa(pa)) {
                     kfree(P2V(pa));
                   }
                 }
@@ -1406,6 +1442,21 @@ uva2ka(pml4e_t *pgdir, char *uva)
   return (char*)P2V(pa) + ((addr_t)uva & 0xFFF);
 }
 
+// uva2ka() for a store. The direct map ignores a page's write bit, so a page
+// of the file cache mapped read-only is swapped for a private copy first:
+// otherwise this store would reach every process that maps the file.
+char*
+uva2ka_w(pml4e_t *pgdir, char *uva)
+{
+  char *ka = uva2ka(pgdir, uva);
+  if (ka && pagecache_is_pa(V2P((uint64)ka & ~0xFFFull))) {
+    if (cache_page_private(pgdir, (uint64)uva) < 0)
+      return 0;
+    ka = uva2ka(pgdir, uva);
+  }
+  return ka;
+}
+
 int
 copyout(pml4e_t *pgdir, addr_t va, void *p, uint64 len)
 {
@@ -1413,9 +1464,16 @@ copyout(pml4e_t *pgdir, addr_t va, void *p, uint64 len)
   addr_t n, va0;
 
   buf = (char*)p;
+  // Into the running process's own memory, a range it mapped read-only is a
+  // bad address, as on Linux: the direct map would write it regardless, and
+  // this is where that stops. exec() writes a new image's stack through a
+  // page table that is not yet the process's, and is not asked.
+  int own = myproc() && pgdir == myproc()->pgdir;
   while(len > 0){
     va0 = PGROUNDDOWN(va);
-    pa0 = uva2ka(pgdir, (char*)va0);
+    if(own && !user_may_write(va0))
+      return -1;
+    pa0 = uva2ka_w(pgdir, (char*)va0);
 
     if(pa0 == 0) {
       return -1;

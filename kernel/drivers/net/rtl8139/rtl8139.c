@@ -274,6 +274,69 @@ rtl8139_intr(void *arg)
 
 // --- probe ------------------------------------------------------------------
 
+// Wake the chip if the firmware left it asleep, and reset it. 0, or -1 when
+// it stays in reset.
+static int
+chip_reset(struct rtl8139 *r)
+{
+  wr8(r, R_CONFIG1, 0x00);
+  wr8(r, R_CR, CR_RST);
+  for (int i = 0; i < 10000; i++) {
+    microdelay(10);
+    if (!(rd8(r, R_CR) & CR_RST))
+      return 0;
+  }
+  return -1;
+}
+
+// The receive ring, the filters, and the receiver and transmitter on: what a
+// reset chip needs, at probe and after a resume.
+static void
+chip_start(struct rtl8139 *r)
+{
+  wr32(r, R_RBSTART, (uint32)r->rxbuf_phys);
+  r->rx_ptr = 0;
+  r->tx_slot = 0;
+  wr16(r, R_CAPR, (uint16)(0 - RXBUF_PAD));
+
+  wr32(r, R_RCR, RCR_APM | RCR_AM | RCR_AB | RCR_WRAP |
+                 RCR_RBLEN_8K | RCR_UNLIMITED);
+  wr32(r, R_TCR, 0x00000700);          // unlimited DMA burst
+  wr32(r, R_MAR0, 0xFFFFFFFF);         // multicast: everything; the stack filters
+  wr32(r, R_MAR0 + 4, 0xFFFFFFFF);
+
+  wr8(r, R_CR, CR_RE | CR_TE);
+  wr16(r, R_ISR, 0xFFFF);
+  wr16(r, R_IMR, ISR_ROK | ISR_RER | ISR_TOK | ISR_TER |
+                 ISR_RXOVW | ISR_FOVW | ISR_LINKCHG);
+}
+
+// After hibernation the chip is at its power-on state: reset (which loads
+// the MAC address from its EEPROM again) and started as at probe. Frames that
+// were in the rings when the image was taken are long gone from the wire; the
+// interface and the stack carry on.
+static int
+rtl8139_resume(struct pci_dev *d)
+{
+  struct rtl8139 *r = 0;
+  for (int i = 0; i < RTL8139_MAX_NICS; i++)
+    if (nics[i].ready && nics[i].pdev == d)
+      r = &nics[i];
+  if (!r)
+    return 0;
+  acquire(&r->lock);
+  pci_enable(d, PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER);
+  int rc = chip_reset(r);
+  if (rc == 0) {
+    memset(r->rxbuf, 0, RXBUF_TOTAL);
+    chip_start(r);
+  }
+  release(&r->lock);
+  if (rc == 0)
+    kinfo("rtl8139: resumed\n");
+  return rc;
+}
+
 static int
 rtl8139_probe(struct pci_dev *d)
 {
@@ -309,15 +372,7 @@ rtl8139_probe(struct pci_dev *d)
     return -1;
   }
 
-  // Wake the chip if the firmware left it asleep, then reset.
-  wr8(r, R_CONFIG1, 0x00);
-  wr8(r, R_CR, CR_RST);
-  for (int i = 0; i < 10000; i++) {
-    microdelay(10);
-    if (!(rd8(r, R_CR) & CR_RST))
-      break;
-  }
-  if (rd8(r, R_CR) & CR_RST) {
+  if (chip_reset(r) < 0) {
     cprintf("rtl8139: the chip did not come out of reset\n");
     return -1;
   }
@@ -345,20 +400,7 @@ rtl8139_probe(struct pci_dev *d)
     return -1;
   }
 
-  wr32(r, R_RBSTART, (uint32)r->rxbuf_phys);
-  r->rx_ptr = 0;
-  wr16(r, R_CAPR, (uint16)(0 - RXBUF_PAD));
-
-  wr32(r, R_RCR, RCR_APM | RCR_AM | RCR_AB | RCR_WRAP |
-                 RCR_RBLEN_8K | RCR_UNLIMITED);
-  wr32(r, R_TCR, 0x00000700);          // unlimited DMA burst
-  wr32(r, R_MAR0, 0xFFFFFFFF);         // multicast: everything; the stack filters
-  wr32(r, R_MAR0 + 4, 0xFFFFFFFF);
-
-  wr8(r, R_CR, CR_RE | CR_TE);
-  wr16(r, R_ISR, 0xFFFF);
-  wr16(r, R_IMR, ISR_ROK | ISR_RER | ISR_TOK | ISR_TER |
-                 ISR_RXOVW | ISR_FOVW | ISR_LINKCHG);
+  chip_start(r);
 
   pci_irq_attach(d, rtl8139_intr, r, "rtl8139", 0);   // no MSI on this part
 
@@ -461,4 +503,5 @@ const struct pci_driver rtl8139_driver = {
   .probe   = rtl8139_probe,
   .attached = rtl8139_attached,
   .release = rtl8139_release,
+  .resume  = rtl8139_resume,
 };

@@ -1,4 +1,5 @@
 #include "core/types.h"
+#include "dev/input.h"
 #include "core/defs.h"
 #include "gfx/gfx.h"
 #include "core/irq.h"
@@ -20,6 +21,8 @@ struct {
   int y;
   uint8 buttons;
 } mouse_state;
+
+static int ps2_wheel;       // 0, or the IntelliMouse id (3, 4): a fourth byte
 
 static void
 mouse_wait(int type)
@@ -136,7 +139,7 @@ mouse_set_abs(int x, int y, int buttons)
 void
 mouseintr(void)
 {
-  static uchar buf[3];
+  static uchar buf[4];
   static int phase = 0;
   uchar status;
 
@@ -157,8 +160,16 @@ mouseintr(void)
 
   buf[phase++] = data;
 
-  if(phase == 3){
+  if(phase == (ps2_wheel ? 4 : 3)){
     phase = 0;
+    // The wheel: the fourth byte, signed -- all of it from an id-3 mouse, its
+    // low four bits from an id-4 one. Positive is towards the user, which is
+    // evdev's negative.
+    int dz = 0;
+    if(ps2_wheel == 3)
+      dz = (signed char)buf[3];
+    else if(ps2_wheel == 4)
+      dz = (buf[3] & 0x08) ? (int)(buf[3] & 0x0F) - 16 : (buf[3] & 0x0F);
 
     mouse_state.buttons = buf[0] & 0x07;
     int dx = (buf[0] & 0x10) ? (int)buf[1] - 256 : buf[1];
@@ -175,6 +186,8 @@ mouseintr(void)
 
     // Outside the lock: input_report takes its own, and holding two at once
     // is how a lock ordering rule gets invented by accident.
+    if(dz)
+      input_report(INPUT_MOUSE, EV_REL, REL_WHEEL, -dz);
     input_mouse(dx, -dy, buf[0] & 0x07);
     return;
   }
@@ -225,12 +238,12 @@ mouseread(struct inode *ip, uint64 off, char *dst, int n)
   return size;
 }
 
-void
-mouseinit(void)
+// The 8042 and both devices on it, set up as this kernel wants them. 0 when
+// there is no controller. Also how they come back from hibernation, which
+// powered them off: ps2_resume().
+static int
+ps2_hw_init(void)
 {
-  initlock(&mouse_state.lock, "mouse");
-  mouse_state.x = 400;
-  mouse_state.y = 300;
 
   // No 8042 at all: the port floats and reads 0xFF. That is a machine with
   // USB input only -- most laptops and desktops built in the last few years,
@@ -239,7 +252,7 @@ mouseinit(void)
   // here. There is no mouse to set up, so do not.
   if(inb(KBD_S_STAT) == 0xFF){
     kinfo("ps2: no controller; mouse not set up\n");
-    return;
+    return 0;
   }
 
   // Drain whatever the controller is holding. Bounded, because a controller
@@ -247,6 +260,13 @@ mouseinit(void)
   for(int i = 0; i < 1024 && (inb(KBD_S_STAT) & 0x01); i++)
     inb(KBD_S_DATA);
 
+  // Both ports on: 0xAE the keyboard's, 0xA8 the mouse's.
+  //
+  // The keyboard's used to be left as the firmware had it. OVMF leaves it on,
+  // so under QEMU nothing showed; VMware's EFI leaves it off, and there no key
+  // did anything from the first screen on -- not the installer, not a login.
+  mouse_wait(1);
+  outb(KBD_S_STAT, 0xAE);
   mouse_wait(1);
   outb(KBD_S_STAT, 0xA8);
 
@@ -254,22 +274,75 @@ mouseinit(void)
   outb(KBD_S_STAT, 0x20);
   mouse_wait(0);
   uchar cb = inb(KBD_S_DATA);
-  
-  cb |= 0x02;
-  cb |= 0x01;
-  cb &= ~0x20;
-  
+
+  // Interrupts from both ports, both clocks running (bits 4 and 5 clear
+  // disable neither), and translation to set 1 (bit 6), which is what kbd.c's
+  // tables are in. A firmware that turned translation off would otherwise
+  // have every key arrive as some other key.
+  cb |= 0x01 | 0x02 | 0x40;
+  cb &= ~(0x10 | 0x20);
+
   mouse_wait(1);
   outb(KBD_S_STAT, 0x60);
   mouse_wait(1);
   outb(KBD_S_DATA, cb);
 
+  // And the keyboard itself told to send keys. A firmware's own PS/2 driver
+  // may stop it scanning (0xF5) when it hands the machine over; F4 starts it
+  // again, and is harmless to a keyboard that was already scanning.
+  mouse_wait(1);
+  outb(KBD_S_DATA, 0xF4);
+  for(int i = 0; i < 100000; i++){
+    uchar st = inb(KBD_S_STAT);
+    if((st & 0x21) == 0x01){
+      uchar a = inb(KBD_S_DATA);
+      if(a == 0xFA || a == 0xFE)
+        break;
+    }
+  }
+
   mouse_write(0xF6);
   mouse_read();
 
+  // The wheel. A PS/2 mouse is a three-byte, two-axis device until told
+  // otherwise, and the telling is IntelliMouse's knock: sample rates 200, 100,
+  // 80, then "what are you?" -- a mouse with a wheel answers 3 (4 with two
+  // more buttons) and from then on sends a fourth byte, the wheel's movement.
+  // One without answers 0 and carries on as it was. Without this no wheel
+  // ever scrolled on a PS/2 mouse: QEMU's, VMware's, most laptops' touchpads.
+  static const uchar knock[] = { 200, 100, 80 };
+  for(int i = 0; i < 3; i++){
+    mouse_write(0xF3);
+    mouse_read();
+    mouse_write(knock[i]);
+    mouse_read();
+  }
+  mouse_write(0xF2);
+  mouse_read();                         // the acknowledgement
+  uchar id = mouse_read();
+  ps2_wheel = id == 3 || id == 4 ? id : 0;
+  if(ps2_wheel)
+    kinfo("ps2: mouse with a wheel (id %d)\n", id);
+
   mouse_write(0xF4);
   mouse_read();
+  return 1;
+}
 
+void
+ps2_resume(void)
+{
+  ps2_hw_init();
+}
+
+void
+mouseinit(void)
+{
+  initlock(&mouse_state.lock, "mouse");
+  mouse_state.x = 400;
+  mouse_state.y = 300;
+  if(!ps2_hw_init())
+    return;
   irq_register(IRQ_MOUSE, mouse_irq, 0, "ps2-mouse", 0);
   irq_watch(IRQ_MOUSE, mouse_waiting);
 }

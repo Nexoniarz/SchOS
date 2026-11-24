@@ -98,5 +98,6 @@ directory ends at the first entry whose first byte is zero.
   filesystem, not a FAT variant.
 - **Code pages.** Short names are read as CP437 and written as ASCII; anything
   else goes in a long name.
-- **Directories don't move**, which is the VFS's rule for every filesystem.
+- **Cross-directory moves of FAT directories** return `EXDEV`. SchFS can
+  update the directory's parent in its inode. See [VFS rename](filesystem.md#rename-moves-directories).
 - **No `fsck`.** A volume found dirty is reported, not repaired.

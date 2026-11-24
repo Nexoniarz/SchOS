@@ -51,11 +51,14 @@
 #include "uapi/stat.h"
 #include "dev/pci.h"
 #include "dev/usb.h"
+#include "dev/usbdev.h"
 #include "core/hwinfo.h"
 #include "gfx/gfx.h"
 #include "dev/acpi.h"
 #include "dev/kdev.h"
+#include "dev/vt.h"
 #include "net/socket.h"
+#include "dev/power.h"
 
 // ---------------------------------------------------------------------------
 // Inode numbers: kind, index, file -- the whole identity, since iget gives
@@ -81,10 +84,16 @@
 #define K_USBIF   18ULL   // idx devidx << 8 | interface number: 1-5:1.0
 #define K_USBIFLN 19ULL   // the same, as the symlink in /sys/bus/usb/devices
 #define K_USBROOT 17ULL   // idx a bus number: the root hub, /sys/devices/pci.../usbN
+#define K_USBDEVT 20ULL   // idx bus << 8 | devnum (0: the root hub): /sys/dev/char/189:N
+#define K_PWR     21ULL   // file a PW_* below: /sys/power/* and /sys/class/rtc/rtc0/*
+
+// System sleep (kernel/core/power.c). Linux's files, Linux's formats.
+enum { PW_NONE, PW_STATE, PW_MEMSLEEP, PW_DISK, PW_WAKEALARM, PW_SINCE, PW_RTCNAME,
+       PW_LASTWAKE };
 
 // Files in a kdev directory (K_KDEV).
 enum { KF_DIR, KF_DEV, KF_UEVENT, KF_SUBSYSTEM, KF_NAME, KF_PROPERTIES,
-       KF_CAPS, KF_EV, KF_KEY, KF_REL, KF_ABS, KF_N };
+       KF_CAPS, KF_EV, KF_KEY, KF_REL, KF_ABS, KF_SW, KF_ACTIVE, KF_DEVICE, KF_N };
 
 #define INO(k, idx, f)  (((uint64)(k) << 40) | ((uint64)(idx) << 8) | (uint64)(f))
 #define I_KIND(i)       ((int)((i) >> 40))
@@ -94,7 +103,7 @@ enum { KF_DIR, KF_DEV, KF_UEVENT, KF_SUBSYSTEM, KF_NAME, KF_PROPERTIES,
 enum {
   D_ROOT, D_BUS, D_PCI, D_PCIDEV, D_USB, D_USBDEV, D_FW, D_ACPI, D_ACPITAB,
   D_DMI, D_DMITAB, D_MEMMAP, D_EFI, D_CLASS, D_CLASSDMI, D_DMIID, D_PSU,
-  D_DEVICES, D_VIRTUAL, D_DEVT, D_PCIROOT,
+  D_DEVICES, D_VIRTUAL, D_DEVT, D_PCIROOT, D_POWER, D_RTC, D_RTC0,
   D_NDIRS
 };
 
@@ -120,6 +129,9 @@ static const struct { const char *name; int parent; } dirs[D_NDIRS] = {
   [D_VIRTUAL]  = { "virtual", D_DEVICES },
   [D_DEVT]     = { "dev",     D_ROOT },
   [D_PCIROOT]  = { "pci0000:00", D_DEVICES },
+  [D_POWER]    = { "power",   D_ROOT },
+  [D_RTC]      = { "rtc",     D_CLASS },
+  [D_RTC0]     = { "rtc0",    D_RTC },
 };
 
 #define SYSFS_ROOT INO(K_DIR, D_ROOT, 0)
@@ -141,6 +153,10 @@ static const char *const pcifiles[] = {
 #define PCI_FB0      14
 #define PCI_SUBSYS   15           // symlink: ../../../bus/pci
 #define PCI_DRIVER   16           // symlink, only while a driver is bound
+// drm/ under the display device, empty like graphics/: libdrm takes a node to
+// be a DRM device when /sys/dev/char/M:m/device/drm exists, and card0's
+// `device` link (KF_DEVICE) points here.
+#define PCI_DRMDIR   17
 
 // The display device: the one whose memory the framebuffer is in, which is
 // what boot_vga means on Linux -- the card firmware brought up and drew on.
@@ -173,8 +189,16 @@ static const char *const usbfiles[] = {
   "version", "bMaxPacketSize0", "bNumInterfaces", "bConfigurationValue",
   "bmAttributes", "bMaxPower", "configuration", "maxchild", "devpath",
   "rx_lanes", "tx_lanes",
+  "descriptors",                // binary: what libusb lists devices from
+  "dev",                        // 189:N, the usbfs node's numbers
+  "manufacturer", "product", "serial",   // the device's strings, if it has them
 };
 #define NUSBFILES ((int)(sizeof usbfiles / sizeof usbfiles[0]))
+#define USB_DESCS 25
+#define USB_DEVT  26
+#define USB_MANUF 27
+#define USB_PROD  28
+#define USB_SERIAL 29
 #define USB_UEVENT 11
 #define USB_SUBSYS 12             // symlink
 #define USB_DRIVER 13             // symlink, only while a driver is bound
@@ -185,9 +209,12 @@ static const char *const hubfiles[] = {
   "bDeviceClass", "speed", "version", "bMaxPacketSize0", "bNumInterfaces",
   "bConfigurationValue", "bmAttributes", "bMaxPower", "configuration",
   "maxchild", "devpath", "rx_lanes", "tx_lanes", "bDeviceSubClass",
-  "bDeviceProtocol", "bcdDevice",
+  "bDeviceProtocol", "bcdDevice", "descriptors", "dev",
 };
 #define NHUBFILES ((int)(sizeof hubfiles / sizeof hubfiles[0]))
+#define HUB_DESCS 23
+#define HUB_DEVT  24
+
 #define HUB_UEVENT 1
 #define HUB_SUBSYS 2
 
@@ -210,14 +237,14 @@ enum {
   PS_TYPE = 1, PS_PRESENT, PS_STATUS, PS_CAPACITY, PS_LEVEL, PS_TECH,
   PS_CYCLES, PS_VNOW, PS_VMIN, PS_ENOW, PS_EFULL, PS_EDESIGN, PS_PNOW,
   PS_CNOW, PS_CFULL, PS_CDESIGN, PS_INOW, PS_MODEL, PS_MAKER, PS_SERIAL,
-  PS_UEVENT, PS_ONLINE, NPSUFILES
+  PS_UEVENT, PS_ONLINE, PS_SUBSYS, NPSUFILES
 };
 static const char *const psufiles[NPSUFILES] = {
   0, "type", "present", "status", "capacity", "capacity_level", "technology",
   "cycle_count", "voltage_now", "voltage_min_design", "energy_now",
   "energy_full", "energy_full_design", "power_now", "charge_now",
   "charge_full", "charge_full_design", "current_now", "model_name",
-  "manufacturer", "serial_number", "uevent", "online",
+  "manufacturer", "serial_number", "uevent", "online", "subsystem",
 };
 
 // ---------------------------------------------------------------------------
@@ -542,12 +569,20 @@ kd_devt(const struct kdev *k, char *name)
 static int
 kd_has(const struct kdev *k, int f)
 {
+  if (f == KF_DEVICE)
+    return k->subsys[0] == 'd' && k->subsys[1] == 'r' && k->subsys[2] == 'm' &&
+           !k->subsys[3] && boot_vga_idx() >= 0;
   switch (f) {
   case KF_DEV:        return k->devname[0] != 0;
   case KF_UEVENT:
   case KF_SUBSYSTEM:  return 1;
   case KF_NAME: case KF_PROPERTIES: case KF_CAPS:
                       return k->cap != KD_NONE;
+  // Linux's /sys/class/tty/tty0/active (and console/active): which terminal is
+  // on screen, as "tty3". fgconsole and logind read it.
+  case KF_ACTIVE:     return strncmp(k->subsys, "tty", 4) == 0 &&
+                             (strncmp(k->name, "tty0", 5) == 0 ||
+                              strncmp(k->name, "console", 8) == 0);
   }
   return 0;
 }
@@ -576,6 +611,28 @@ kd_children(uint64 dino, child_fn cb, void *ctx)
         if (cb(ctx, INO(K_KDEVL, i, 0), 2, name))
           return 1;
       }
+    // usbfs nodes, in /sys/dev/char: each root hub, then each device.
+    if (idx == 0) {
+      struct usb_info u;
+      for (int b = 1; b <= usb_nbuses(); b++) {
+        struct out o = { name, 0, 24 };
+        putu(&o, USBDEV_LINUX_MAJOR); putc_(&o, ':');
+        putu(&o, (uint64)USBDEV_MINOR(b, 1));
+        name[o.n] = 0;
+        if (cb(ctx, INO(K_USBDEVT, b << 8, 0), 2, name))
+          return 1;
+      }
+      for (int n = 0; usb_info_nth(n, &u) == 0; n++) {
+        if (u.devnum > 128)
+          continue;
+        struct out o = { name, 0, 24 };
+        putu(&o, USBDEV_LINUX_MAJOR); putc_(&o, ':');
+        putu(&o, (uint64)USBDEV_MINOR(u.bus, u.devnum));
+        name[o.n] = 0;
+        if (cb(ctx, INO(K_USBDEVT, (u.bus << 8) | u.devnum, 0), 2, name))
+          return 1;
+      }
+    }
   } else if (kind == K_KDEV && I_FILE(dino) == KF_DIR) {
     if (kdev_get(idx, &k) < 0)
       return 0;
@@ -593,9 +650,13 @@ kd_children(uint64 dino, child_fn cb, void *ctx)
           cb(ctx, INO(K_KDEV, i, 0), 1, c.name))
         return 1;
     }
+    if (kd_has(&k, KF_ACTIVE) && cb(ctx, INO(K_KDEV, idx, KF_ACTIVE), 0, "active"))
+      return 1;
+    if (kd_has(&k, KF_DEVICE) && cb(ctx, INO(K_KDEV, idx, KF_DEVICE), 2, "device"))
+      return 1;
   } else if (kind == K_KDEV && I_FILE(dino) == KF_CAPS) {
-    static const char *const names[] = { "ev", "key", "rel", "abs" };
-    for (int f = KF_EV; f <= KF_ABS; f++)
+    static const char *const names[] = { "ev", "key", "rel", "abs", "sw" };
+    for (int f = KF_EV; f <= KF_SW; f++)
       if (cb(ctx, INO(K_KDEV, idx, f), 0, names[f - KF_EV]))
         return 1;
   }
@@ -718,6 +779,19 @@ children(uint64 dino, child_fn cb, void *ctx)
           return 1;
       }
       break;
+    case D_POWER:
+      if (cb(ctx, INO(K_PWR, 0, PW_STATE), 0, "state") ||
+          cb(ctx, INO(K_PWR, 0, PW_MEMSLEEP), 0, "mem_sleep") ||
+          cb(ctx, INO(K_PWR, 0, PW_DISK), 0, "disk") ||
+          cb(ctx, INO(K_PWR, 0, PW_LASTWAKE), 0, "last_wake"))
+        return 1;
+      break;
+    case D_RTC0:
+      if (cb(ctx, INO(K_PWR, 0, PW_WAKEALARM), 0, "wakealarm") ||
+          cb(ctx, INO(K_PWR, 0, PW_SINCE), 0, "since_epoch") ||
+          cb(ctx, INO(K_PWR, 0, PW_RTCNAME), 0, "name"))
+        return 1;
+      break;
     case D_DMIID:
       for (int f = 0; f < DMI_NFIELDS; f++)
         if (dmi_field(f, name, sizeof name) >= 0 &&
@@ -734,6 +808,9 @@ children(uint64 dino, child_fn cb, void *ctx)
         return 1;
     if (idx == boot_vga_idx() && gfx_fb_phys() &&
         cb(ctx, INO(K_PCI, idx, PCI_GRAPHICS), 1, "graphics"))
+      return 1;
+    if (idx == boot_vga_idx() && gfx_fb_phys() &&
+        cb(ctx, INO(K_PCI, idx, PCI_DRMDIR), 1, "drm"))
       return 1;
     if (cb(ctx, INO(K_PCI, idx, PCI_SUBSYS), 2, "subsystem"))
       return 1;
@@ -775,6 +852,10 @@ children(uint64 dino, child_fn cb, void *ctx)
     for (int f = 1; f < NUSBFILES; f++) {
       if (f == USB_DRIVER && !(have && u.driver[0]))
         continue;
+      if ((f == USB_MANUF && !(have && u.manufacturer[0])) ||
+          (f == USB_PROD && !(have && u.product[0])) ||
+          (f == USB_SERIAL && !(have && u.serial[0])))
+        continue;
       if (cb(ctx, INO(K_USB, idx, f), f == USB_SUBSYS || f == USB_DRIVER ? 2 : 0,
              usbfiles[f]))
         return 1;
@@ -803,7 +884,8 @@ children(uint64 dino, child_fn cb, void *ctx)
     struct acpi_psu b;
     if (acpi_psu_get(idx, &b) == 0)
       for (int f = 1; f < NPSUFILES; f++)
-        if (psu_has(&b, f) && cb(ctx, INO(K_PSU, idx, f), 0, psufiles[f]))
+        if ((f == PS_SUBSYS || psu_has(&b, f)) &&
+            cb(ctx, INO(K_PSU, idx, f), 0, psufiles[f]))
           return 1;
   } else if (kind == K_KSUBV || kind == K_KCLASS || kind == K_KDEVD ||
              kind == K_KDEV) {
@@ -824,11 +906,13 @@ parent_of(uint64 dino)
   case K_PCI:
     if (I_FILE(dino) == PCI_GRAPHICS) return INO(K_PCI, I_IDX(dino), 0);
     if (I_FILE(dino) == PCI_FB0)      return INO(K_PCI, I_IDX(dino), PCI_GRAPHICS);
+    if (I_FILE(dino) == PCI_DRMDIR)   return INO(K_PCI, I_IDX(dino), 0);
     if (I_IDX(dino) < pci_count() && pci_parent(I_IDX(dino)) >= 0)
       return INO(K_PCI, pci_parent(I_IDX(dino)), 0);
     return INO(K_DIR, D_PCIROOT, 0);
   case K_PCILINK: return INO(K_DIR, D_PCIDEV, 0);
   case K_USBLINK: return INO(K_DIR, D_USBDEV, 0);
+  case K_USBDEVT: return INO(K_KDEVD, 0, 0);
   case K_USBROOT: {
     int hc = usb_hc_pci(I_IDX(dino));
     return hc >= 0 ? INO(K_PCI, hc, 0) : INO(K_DIR, D_PCIROOT, 0);
@@ -876,6 +960,26 @@ binary(uint64 ino, const uchar **src, uchar *buf)
     if ((I_FILE(ino) == 1 ? dmi_entry(&pa, &len) : dmi_table(&pa, &len)) != 0)
       return -1;
     break;
+  case K_USB: {
+    if (I_FILE(ino) != USB_DESCS)
+      return -1;
+    int idx = I_IDX(ino);
+    if (buf) {
+      *src = buf;
+      return usb_descriptors(idx >> 8, idx & 0xFF, buf, PGSIZE);
+    }
+    return usb_descriptors(idx >> 8, idx & 0xFF, 0, 0);
+  }
+  case K_USBROOT:
+    if (I_FILE(ino) != HUB_DESCS || I_IDX(ino) < 1 || I_IDX(ino) > usb_nbuses())
+      return -1;
+    {
+      int n;
+      const uchar *rd = usb_roothub_descs(&n);
+      if (src)
+        *src = rd;
+      return n;
+    }
   case K_PCI:
     if (I_FILE(ino) != PCI_CONFIG || I_IDX(ino) >= pci_count())
       return -1;
@@ -962,6 +1066,15 @@ gen_pci(struct out *o, struct pci_dev *d, int f)
   putc_(o, '\n');
 }
 
+// Three digits, zero-padded: the 001 of /dev/bus/usb/001.
+static void
+putu3(struct out *o, int v)
+{
+  if (v < 100) putc_(o, '0');
+  if (v < 10)  putc_(o, '0');
+  putu(o, (uint64)v);
+}
+
 static void
 gen_usb(struct out *o, const struct usb_info *u, int f)
 {
@@ -987,7 +1100,7 @@ gen_usb(struct out *o, const struct usb_info *u, int f)
   case 18: putx(o, u->attrs, 2, 0); break;
   case 19: putu(o, u->maxpower); puts_(o, "mA"); break;
   case 20: break;               // configuration: no string descriptor read
-  case 21: putu(o, 0); break;   // maxchild: a hub's port count is not recorded
+  case 21: putu(o, (uint64)u->maxchild); break;
   case 22: {                    // devpath: the port chain, "5" or "5.2"
     const char *q = u->path;
     while (*q && *q != '-') q++;
@@ -995,6 +1108,13 @@ gen_usb(struct out *o, const struct usb_info *u, int f)
     break;
   }
   case 23: case 24: putu(o, 1); break;
+  case USB_DEVT:
+    putu(o, USBDEV_LINUX_MAJOR); putc_(o, ':');
+    putu(o, (uint64)USBDEV_MINOR(u->bus, u->devnum));
+    break;
+  case USB_MANUF: puts_(o, u->manufacturer); break;
+  case USB_PROD:  puts_(o, u->product); break;
+  case USB_SERIAL: puts_(o, u->serial); break;
   case 11:
     puts_(o, "DEVTYPE=usb_device\n");
     if (u->driver[0]) { puts_(o, "DRIVER="); puts_(o, u->driver); putc_(o, '\n'); }
@@ -1017,6 +1137,13 @@ gen_usb(struct out *o, const struct usb_info *u, int f)
     puts_(o, "dsc"); putx(o, u->subcls, 2, 1);
     puts_(o, "dp"); putx(o, u->proto, 2, 1);
     puts_(o, "ic*isc*ip*in*");
+    // The node usbfs gives it, so udev can set its mode and make links.
+    if (u->devnum <= 128) {
+      puts_(o, "\nMAJOR="); putu(o, USBDEV_LINUX_MAJOR);
+      puts_(o, "\nMINOR="); putu(o, (uint64)USBDEV_MINOR(u->bus, u->devnum));
+      puts_(o, "\nDEVNAME=bus/usb/");
+      putu3(o, u->bus); putc_(o, '/'); putu3(o, u->devnum);
+    }
     break;
   }
   putc_(o, '\n');
@@ -1117,6 +1244,11 @@ link_text(uint64 ino, struct out *o)
   struct usb_info u;
 
   switch (I_KIND(ino)) {
+  case K_PSU:
+    if (idx >= acpi_psu_count() || f != PS_SUBSYS)
+      return -1;
+    puts_(o, "..");
+    return o->n;
   case K_PCILINK:
     if (idx >= pci_count())
       return -1;
@@ -1138,6 +1270,19 @@ link_text(uint64 ino, struct out *o)
       return o->n;
     }
     return -1;
+  case K_USBDEVT:
+    if ((idx & 0xFF) == 0) {
+      if (idx >> 8 < 1 || idx >> 8 > usb_nbuses())
+        return -1;
+      puts_(o, "../../");
+      usb_dir(o, idx >> 8, 0);
+      return o->n;
+    }
+    if (usb_by_idx(idx, &u) < 0)
+      return -1;
+    puts_(o, "../../");
+    usb_dir(o, u.bus, u.path);
+    return o->n;
   case K_USBLINK:
     if ((idx & 0xFF) == 0) {
       if (idx >> 8 < 1 || idx >> 8 > usb_nbuses())
@@ -1219,6 +1364,9 @@ gen_hub(struct out *o, int bus, int f)
     if (bus < 10)  putc_(o, '0');
     putu(o, (uint64)bus);
     puts_(o, "\nDEVNUM=001");
+    puts_(o, "\nMAJOR="); putu(o, USBDEV_LINUX_MAJOR);
+    puts_(o, "\nMINOR="); putu(o, (uint64)USBDEV_MINOR(bus, 1));
+    puts_(o, "\nDEVNAME=bus/usb/"); putu3(o, bus); puts_(o, "/001");
     break;
   case 3: puts_(o, "1d6b"); break;
   case 4: puts_(o, "0003"); break;
@@ -1233,12 +1381,16 @@ gen_hub(struct out *o, int bus, int f)
   case 13: puts_(o, "e0"); break;
   case 14: puts_(o, "0mA"); break;
   case 15: break;
-  case 16: puts_(o, "0"); break;
+  case 16: putu(o, (uint64)usb_bus_maxchild(bus)); break;
   case 17: puts_(o, "0"); break;
   case 18: case 19: puts_(o, "1"); break;
   case 20: puts_(o, "00"); break;
   case 21: puts_(o, "03"); break;
   case 22: puts_(o, "0601"); break;
+  case HUB_DEVT:
+    putu(o, USBDEV_LINUX_MAJOR); putc_(o, ':');
+    putu(o, (uint64)USBDEV_MINOR(bus, 1));
+    break;
   }
   putc_(o, '\n');
 }
@@ -1253,6 +1405,7 @@ text(uint64 ino, char *buf, int cap)
   switch (I_KIND(ino)) {
   case K_PCILINK:
   case K_USBLINK:
+  case K_USBDEVT:
     return link_text(ino, &o);
   case K_PCI:
     if (f == PCI_SUBSYS || f == PCI_DRIVER)
@@ -1275,7 +1428,7 @@ text(uint64 ino, char *buf, int cap)
     return o.n;
   }
   case K_USBROOT:
-    if (idx < 1 || idx > usb_nbuses() || f < 1 || f >= NHUBFILES)
+    if (idx < 1 || idx > usb_nbuses() || f < 1 || f >= NHUBFILES || f == HUB_DESCS)
       return -1;
     if (f == HUB_SUBSYS)
       return link_text(ino, &o);
@@ -1283,7 +1436,10 @@ text(uint64 ino, char *buf, int cap)
     return o.n;
   case K_USB: {
     struct usb_info u;
-    if (usb_by_idx(idx, &u) < 0 || f < 1 || f >= NUSBFILES)
+    if (usb_by_idx(idx, &u) < 0 || f < 1 || f >= NUSBFILES || f == USB_DESCS)
+      return -1;
+    if ((f == USB_MANUF && !u.manufacturer[0]) || (f == USB_PROD && !u.product[0]) ||
+        (f == USB_SERIAL && !u.serial[0]))
       return -1;
     if (f == USB_SUBSYS || f == USB_DRIVER)
       return link_text(ino, &o);
@@ -1293,6 +1449,8 @@ text(uint64 ino, char *buf, int cap)
   case K_PSU:
     if (idx >= acpi_psu_count() || f < 1 || f >= NPSUFILES)
       return -1;
+    if (f == PS_SUBSYS)
+      return link_text(ino, &o);
     gen_psu(&o, idx, f);
     return o.n;
   case K_MEMMAP: {
@@ -1334,19 +1492,43 @@ text(uint64 ino, char *buf, int cap)
       puts_(&o, k.subsys);
       return o.n;
     }
+    case KF_DEVICE: {
+      // The display's PCI directory, relative to this one: up to /sys, then
+      // down through the PCI hierarchy.
+      if (kdev_path(idx, path, sizeof path) < 0 || boot_vga_idx() < 0)
+        return -1;
+      for (const char *p = path; ; p++) {
+        if (*p == '/' || *p == 0)
+          puts_(&o, "../");
+        if (*p == 0)
+          break;
+      }
+      pci_dir(&o, boot_vga_idx());
+      return o.n;
+    }
     case KF_NAME:
-      puts_(&o, k.cap == KD_KEYBOARD ? "SchOS keyboard\n" : "SchOS mouse\n");
+      puts_(&o, k.cap == KD_KEYBOARD ? "SchOS keyboard\n" : k.cap == KD_POWER ? "Power Button\n" :
+                k.cap == KD_LID ? "Lid Switch\n" : "SchOS mouse\n");
       return o.n;
     case KF_PROPERTIES:
       puts_(&o, "0\n");
       return o.n;
+    // Linux's capability format: the bitmap as longs in hex, highest first.
+    // udev's input_id builtin reads these to tag a device ID_INPUT_KEY,
+    // ID_INPUT_SWITCH and the rest, and libinput takes no device it has not
+    // tagged -- so the buttons and the lid have to say what they are here too.
     case KF_EV:
-      puts_(&o, k.cap == KD_KEYBOARD ? "120013\n" : "17\n");
+      puts_(&o, k.cap == KD_KEYBOARD ? "120013\n" : k.cap == KD_POWER ? "3\n" :
+                k.cap == KD_LID ? "21\n" : "17\n");
       return o.n;
     case KF_KEY:
       puts_(&o, k.cap == KD_KEYBOARD
             ? "ffffffffffffffff ffffffffffffffff ffffffffffffffff fffffffffffffffe\n"
-            : "70000 0 0 0 0\n");
+            : k.cap == KD_POWER ? "4000 10000000000000 0\n"   // KEY_SLEEP, KEY_POWER
+            : k.cap == KD_LID ? "0\n" : "70000 0 0 0 0\n");
+      return o.n;
+    case KF_SW:
+      puts_(&o, k.cap == KD_LID ? "1\n" : "0\n");      // SW_LID
       return o.n;
     case KF_REL:
       puts_(&o, k.cap == KD_MOUSE ? "903\n" : "0\n");
@@ -1354,6 +1536,13 @@ text(uint64 ino, char *buf, int cap)
     case KF_ABS:
       puts_(&o, "0\n");
       return o.n;
+    case KF_ACTIVE: {
+      struct vt *v = vt_current();
+      puts_(&o, "tty");
+      putu(&o, (uint64)(v ? v->index + 1 : 1));
+      putc_(&o, '\n');
+      return o.n;
+    }
     }
     return -1;
   }
@@ -1364,6 +1553,37 @@ text(uint64 ino, char *buf, int cap)
       return -1;
     puts_(&o, "../../");
     puts_(&o, path);
+    return o.n;
+  }
+  case K_PWR: {
+    // What /sys/power/state offers is what can be entered: suspend to idle,
+    // under both of Linux's names for it. mem_sleep says "mem" means s2idle;
+    // disk is there and says hibernation is not (yet).
+    switch (f) {
+    case PW_STATE:    puts_(&o, hib_possible() ? "freeze mem disk\n" : "freeze mem\n"); break;
+    case PW_MEMSLEEP: puts_(&o, "[s2idle]\n"); break;
+    // Linux's modes, the two that mean something here: power off once the
+    // image is written, or restart (which tests a resume in one step).
+    case PW_DISK:
+      if (!hib_possible())
+        puts_(&o, "[disabled]\n");
+      else
+        puts_(&o, hib_mode_reboot ? "shutdown [reboot]\n" : "[shutdown] reboot\n");
+      break;
+    case PW_LASTWAKE: puts_(&o, power_last_wake()); putc_(&o, '\n'); break;
+    case PW_WAKEALARM:
+      if (power_wake_alarm()) { putu(&o, power_wake_alarm()); putc_(&o, '\n'); }
+      break;
+    case PW_SINCE: {
+      uint64 now;
+      wallclock(&now, 0);
+      putu(&o, now);
+      putc_(&o, '\n');
+      break;
+    }
+    case PW_RTCNAME:  puts_(&o, "rtc_cmos\n"); break;
+    default: return -1;
+    }
     return o.n;
   }
   case K_DMIID: {
@@ -1456,6 +1676,21 @@ hub_uevent(int bus, const char *action)
   announce(action, path, "usb", vars, v.n);
 }
 
+static void
+psu_uevent(int idx, const char *action)
+{
+  char name[16], path[40], vars[544];
+  struct out p = { path, 0, sizeof path - 1 }, v = { vars, 0, sizeof vars };
+
+  if (idx >= acpi_psu_count())
+    return;
+  psu_name(idx, name);
+  puts_(&p, "class/power_supply/"); puts_(&p, name);
+  path[p.n] = 0;
+  gen_psu(&v, idx, PS_UEVENT);
+  announce(action, path, "power_supply", vars, v.n);
+}
+
 void
 sysfs_usb_root_uevent(int bus, const char *action)
 {
@@ -1473,7 +1708,7 @@ exists_dir(uint64 ino)
   case K_DIR:
     return I_IDX(ino) < D_NDIRS && (I_IDX(ino) != D_EFI || boot_is_efi());
   case K_PCI:
-    if (I_FILE(ino) == PCI_GRAPHICS || I_FILE(ino) == PCI_FB0)
+    if (I_FILE(ino) == PCI_GRAPHICS || I_FILE(ino) == PCI_FB0 || I_FILE(ino) == PCI_DRMDIR)
       return I_IDX(ino) == boot_vga_idx() && gfx_fb_phys() != 0;
     return I_IDX(ino) < pci_count();
   case K_USB: {
@@ -1514,9 +1749,11 @@ is_link(uint64 ino)
   int k = I_KIND(ino);
   int f = I_FILE(ino);
   return k == K_KCLINK || k == K_KDEVL || k == K_PCILINK || k == K_USBLINK ||
+         k == K_USBDEVT ||
          k == K_USBIFLN ||
          (k == K_USBIF && (f == IF_SUBSYS || f == IF_DRIVER)) ||
-         (k == K_KDEV && f == KF_SUBSYSTEM) ||
+         (k == K_KDEV && (f == KF_SUBSYSTEM || f == KF_DEVICE)) ||
+         (k == K_PSU && f == PS_SUBSYS) ||
          (k == K_PCI && (f == PCI_SUBSYS || f == PCI_DRIVER)) ||
          (k == K_USB && (f == USB_SUBSYS || f == USB_DRIVER)) ||
          (k == K_USBROOT && f == HUB_SUBSYS);
@@ -1532,12 +1769,15 @@ sysfs_iload(struct inode *ip)
   ip->major = ip->minor = 0;
   ip->rwmode = 2;                      // read-only, as procfs marks it
   ip->showmode = 1;
-  ip->atime = ip->mtime = ip->ctime = 0;
+  memset(&ip->atime, 0, sizeof(ip->atime));
+  ip->mtime = ip->ctime = ip->btime = ip->atime;
+  ip->iflags = 0;
   ip->size = 0;
   ip->nlink = 1;
 
   int subdir = (I_KIND(ino) == K_PCI &&
-                (I_FILE(ino) == PCI_GRAPHICS || I_FILE(ino) == PCI_FB0)) ||
+                (I_FILE(ino) == PCI_GRAPHICS || I_FILE(ino) == PCI_FB0 ||
+                 I_FILE(ino) == PCI_DRMDIR)) ||
                (I_KIND(ino) == K_KDEV && I_FILE(ino) == KF_CAPS);
   if ((I_FILE(ino) == 0 || subdir) && exists_dir(ino)) {
     ip->type = T_DIR;
@@ -1573,7 +1813,10 @@ sysfs_iload(struct inode *ip)
           (I_KIND(ino) == K_USB && I_FILE(ino) == USB_UEVENT) ||
           (I_KIND(ino) == K_USBROOT && I_FILE(ino) == HUB_UEVENT) ||
           (I_KIND(ino) == K_USBIF && I_FILE(ino) == IF_UEVENT) ||
-          (I_KIND(ino) == K_KDEV && I_FILE(ino) == KF_UEVENT))
+          (I_KIND(ino) == K_PSU && I_FILE(ino) == PS_UEVENT) ||
+          (I_KIND(ino) == K_KDEV && I_FILE(ino) == KF_UEVENT) ||
+          (I_KIND(ino) == K_PWR && (I_FILE(ino) == PW_STATE || I_FILE(ino) == PW_MEMSLEEP ||
+                                    I_FILE(ino) == PW_WAKEALARM || I_FILE(ino) == PW_DISK)))
         ip->rwmode = 3;
       return;
     }
@@ -1631,10 +1874,75 @@ sysfs_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
 // kernel's drivers already turned decoding on for every device they use, and
 // one nobody drives does not need it -- so the write is accepted and changes
 // nothing, which is what it would have done on Linux for a device already on.
+// A write to /sys/power/state or rtc0/wakealarm, as text. Root only, as on
+// Linux, where the files are mode 0644.
+static int
+power_write(int f, int u, uint64 s, uint n)
+{
+  char v[32];
+  uint k = n < sizeof(v) - 1 ? n : (uint)sizeof(v) - 1;
+  if (u) {
+    if (copy_from_user(v, s, k) < 0)
+      return -EFAULT;
+  } else {
+    memmove(v, (void *)s, k);
+  }
+  while (k && (v[k - 1] == '\n' || v[k - 1] == ' '))
+    k--;
+  v[k] = 0;
+  if (!capable())
+    return -EACCES;
+  if (f == PW_STATE) {
+    if (strncmp(v, "freeze", 7) == 0 || strncmp(v, "mem", 4) == 0) {
+      int r = power_suspend();
+      return r < 0 ? r : (int)n;
+    }
+    if (strncmp(v, "disk", 5) == 0) {
+      if (!hib_possible())
+        return -ENODEV;
+      int r = hibernate();
+      return r < 0 ? r : (int)n;
+    }
+    return -EINVAL;                      // "standby": not here
+  }
+  if (f == PW_DISK) {
+    if (strncmp(v, "shutdown", 9) == 0 || strncmp(v, "platform", 9) == 0)
+      hib_mode_reboot = 0;
+    else if (strncmp(v, "reboot", 7) == 0)
+      hib_mode_reboot = 1;
+    else
+      return -EINVAL;
+    return (int)n;
+  }
+  if (f == PW_MEMSLEEP)
+    return strncmp(v, "s2idle", 7) == 0 ? (int)n : -EINVAL;
+  if (f == PW_WAKEALARM) {
+    // Seconds since the epoch, "+N" from now, or 0 to clear -- rtcwake's forms.
+    const char *q = v;
+    int rel = *q == '+';
+    if (rel) q++;
+    uint64 t = 0;
+    for (; *q >= '0' && *q <= '9'; q++)
+      t = t * 10 + (uint64)(*q - '0');
+    if (*q)
+      return -EINVAL;
+    if (rel) {
+      uint64 now;
+      wallclock(&now, 0);
+      t += now;
+    }
+    power_set_wake_alarm(t);
+    return (int)n;
+  }
+  return -EINVAL;
+}
+
 static int
 sysfs_write(struct inode *ip, int u, uint64 s, uint64 o, uint n)
 {
   (void)o;
+  if (I_KIND(ip->inum) == K_PWR)
+    return power_write(I_FILE(ip->inum), u, s, n);
   if (I_KIND(ip->inum) == K_PCI && I_FILE(ip->inum) == PCI_ENABLE)
     return (int)n;
   // `echo add > uevent`: udevadm trigger asks the kernel to say again what it
@@ -1645,8 +1953,9 @@ sysfs_write(struct inode *ip, int u, uint64 s, uint64 o, uint n)
     int usbe = kind == K_USB && f == USB_UEVENT;
     int hube = kind == K_USBROOT && f == HUB_UEVENT;
     int ife = kind == K_USBIF && f == IF_UEVENT;
+    int psue = kind == K_PSU && f == PS_UEVENT;
 
-    if (pcie || usbe || hube || ife) {
+    if (pcie || usbe || hube || ife || psue) {
       char act[16];
       uint k = n < sizeof(act) - 1 ? n : (uint)sizeof(act) - 1;
       if (u) {
@@ -1667,6 +1976,8 @@ sysfs_write(struct inode *ip, int u, uint64 s, uint64 o, uint n)
         sysfs_usb_uevent(&ui, a);
       else if (hube)
         hub_uevent(idx, a);
+      else if (psue)
+        psu_uevent(idx, a);
       else if (ife) {
         struct usb_if_info ii;
         if (usb_by_idx(idx >> 8, &ui) == 0 && usb_if_by_num(idx >> 8, idx & 0xFF, &ii) == 0)

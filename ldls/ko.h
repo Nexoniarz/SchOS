@@ -225,6 +225,13 @@ int ko_relocate(struct ko *k, ko_resolver r, void *ctx);
 // should not be editing it.
 int ko_defuse_gs(struct ko *k, const char *sym);
 
+// The same for kernels that read the guard at a fixed offset rather than
+// through a symbol: `mov %gs:0x28,%reg` and `sub %gs:0x28,%reg`, the form
+// before Linux 6.14 (Debian 6.12's modules). There is no relocation to find
+// them by, so executable sections are searched for that exact encoding -- nine
+// bytes specific enough that nothing else has them. Returns how many.
+int ko_defuse_gs_fixed(struct ko *k, unsigned int disp);
+
 // Turn every *other* `%gs:`-relative reference into an ordinary one.
 //
 // The stack guard is one per-CPU variable; there are others, and `current` is

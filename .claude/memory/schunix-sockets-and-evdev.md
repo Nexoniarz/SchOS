@@ -19,7 +19,7 @@ deadlock. Worse, a reader testing `peer_closed` under its own lock while the
 closer sets it under the peer's has no interlock and sleeps through its own
 wakeup. Don't "optimise" this into per-socket locks.
 
-**Socket names live in a table, not the filesystem.** `ls -l /tmp/schcom` will
+**Socket names live in a table, not the filesystem.** `ls -l` of a socket path will
 not show an `s` and `unlink()` of a socket path returns ENOENT. Fixing it
 properly means a new inode type through both filesystems, iget, dirlookup and
 stat — a VFS change, not a socket change. Everything that matters works.

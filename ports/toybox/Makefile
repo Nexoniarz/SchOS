@@ -73,13 +73,19 @@ $(SRCDIR): $(TARBALL)
 # are not here. If one of them ever matters, it goes in with the patch it needs
 # rather than by widening a wildcard.
 #
+# USERADD, USERDEL, GROUPADD and GROUPDEL were on this list and are not any
+# more. Their aliases -- adduser, addgroup, deluser, delgroup -- landed in /bin
+# over busybox's working ones in /usr/sbin, so which one ran depended on PATH
+# order; and toybox's emptied /etc/group (see update_password below) and, with
+# that fixed, crashed. Alpine's busybox provides all four.
+#
 # `vi` is in pending too and is deliberately **not** on this list. SchOS ships
 # an editor you do not have to be taught -- see ports/kilo.
 TOYBOX_PENDING = \
 	AWK BC DIFF MORE EXPR TR HEXDUMP STTY XZCAT CSPLIT \
 	LSOF MAN LAST FDISK CHSH GETTY \
 	TELNET TRACEROUTE ARP ARPING ROUTE \
-	IPCS IPCRM USERADD USERDEL GROUPADD GROUPDEL
+	IPCS IPCRM
 
 # toybox has no out-of-tree build mode, so its source is copied into $(BUILDDIR)
 # and built in place. $(SRCDIR) is an order-only prerequisite (|): the extracted
@@ -99,6 +105,15 @@ TOYBOX_PENDING = \
 # rebuilt on this machine at all, and the binary in the tree was one nobody
 # could reproduce.
 #
+# **update_password() is fixed.** toybox 0.8.12 opens the file it is about
+# to rewrite with fopen("w+"), which truncates it before reading a line: every
+# toybox tool that edits /etc/passwd, /etc/group or /etc/shadow -- useradd,
+# groupadd, userdel, groupdel, chsh -- left it empty. The installer found it:
+# busybox's adduser runs `addgroup` by PATH, a PATH with /bin first finds
+# toybox's, and the installed system had no groups at all. "r+" is what the
+# comment above that line says it means. The grep fails the build if a new
+# toybox has moved the line, rather than shipping the bug again silently.
+#
 # **Then the pending applets are switched on**, by editing .config directly.
 # Not via `make oldconfig`, which is the obvious way and does not work: every
 # pending symbol is `default n`, so oldconfig dutifully turns all of them back
@@ -110,6 +125,8 @@ $(BUILDDIR)/toybox: | $(SRCDIR)
 	mkdir -p $(BUILDDIR)
 	cp -r $(SRCDIR)/. $(BUILDDIR)/
 	sed -i '1s|^\#!/bin/bash$$|\#!/usr/bin/env bash|' $(BUILDDIR)/scripts/*.sh
+	sed -i 's|ofp = fopen(filename, "w+")|ofp = fopen(filename, "r+")|' $(BUILDDIR)/lib/password.c
+	grep -q 'fopen(filename, "r+")' $(BUILDDIR)/lib/password.c
 	$(MAKE) -C $(BUILDDIR) defconfig
 	for c in $(TOYBOX_PENDING); do \
 	    sed -i "s/^\# CONFIG_$$c is not set$$/CONFIG_$$c=y/" $(BUILDDIR)/.config; \
@@ -135,6 +152,8 @@ install: $(BUILDDIR)/toybox.installed
 $(BUILDDIR)/toybox.installed: $(BUILDDIR)/toybox | $(SYSROOT)/bin
 	cp $< $(SYSROOT)/bin/toybox
 	chmod 755 $(SYSROOT)/bin/toybox
+	@# Applets an earlier config installed and this one does not have.
+	rm -f $(addprefix $(SYSROOT)/bin/, useradd userdel groupadd groupdel adduser addgroup deluser delgroup)
 	@for a in $$($(BUILDDIR)/toybox); do \
 	    case " $(TOYBOX_SKIP) " in *" $$a "*) continue ;; esac; \
 	    rm -f $(SYSROOT)/bin/"$$a"; \

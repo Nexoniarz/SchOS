@@ -4,8 +4,7 @@
 
 // Unix domain sockets.
 //
-// These exist for Schcom. A compositor and its clients have to exchange
-// messages, and a pipe cannot do it: a pipe is one-directional, has no
+// A display server and its clients have to exchange messages, and a pipe cannot do it: a pipe is one-directional, has no
 // notion of a connection, and gives no way for a server to be *found* by a
 // client that starts later. A socket with a name in the filesystem is
 // exactly the missing piece.
@@ -242,6 +241,29 @@ struct rtattr {
 #define RTM_GETLINK     18
 #define RTM_NEWADDR     20
 #define RTM_GETADDR     22
+#define RTM_NEWROUTE    24
+#define RTM_DELROUTE    25
+#define RTM_GETROUTE    26
+#define NLM_F_ACK       0x004
+
+struct rtmsg {
+  uchar  rtm_family, rtm_dst_len, rtm_src_len, rtm_tos;
+  uchar  rtm_table, rtm_protocol, rtm_scope, rtm_type;
+  uint32 rtm_flags;
+};
+
+#define RTA_DST          1
+#define RTA_OIF          4
+#define RTA_GATEWAY      5
+#define RTA_PRIORITY     6
+#define RTA_TABLE        15
+#define RT_TABLE_MAIN    254
+#define RTPROT_KERNEL    2
+#define RTPROT_STATIC    4
+#define RTPROT_DHCP      16
+#define RT_SCOPE_UNIVERSE 0
+#define RT_SCOPE_LINK    253
+#define RTN_UNICAST      1
 
 #define IFLA_ADDRESS     1
 #define IFLA_IFNAME      3

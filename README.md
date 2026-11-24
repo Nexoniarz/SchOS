@@ -1,10 +1,13 @@
 <div align="center">
 
-<img src="docs/branding/shift.svg" alt="Shift, the SchOS mark" width="160">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/branding/schos-wordmark-white.svg">
+  <img src="docs/branding/schos-wordmark.svg" alt="SchOS" width="320">
+</picture>
 
 # SchOS
 
-**A 64-bit operating system, written from the metal up — and it runs Linux's software.**
+**An x86-64 operating system with its own kernel, a Linux-compatible userland and a NeXT-inspired desktop.**
 
 SMP kernel · copy-on-write filesystem · Linux syscall ABI · Alpine packages · Xorg · Linux's own drivers
 
@@ -21,40 +24,43 @@ programs run on it unmodified** — statically or dynamically linked, straight o
 of Alpine's package repositories — and a desktop (Xorg and Window Maker) and a
 web browser (NetSurf) come up on the framebuffer.
 
-It is honest about being a hobby system: what is listed below has been *run*,
-not inferred, and [the gaps](#not-there-yet) are listed as plainly as the
-features. It boots from a USB stick on three different real machines.
+The live system has booted from USB on three physical machines. QEMU is the
+repeatable test environment. See [current limitations](#not-there-yet) for
+hardware and desktop features still under development.
 
 ## In numbers
 
 <!-- stats:begin -->
 | | |
 |---|---|
-| **First-party code** | 72,766 lines, plus 23,670 lines of comments (25%) in 307 files |
-| **Kernel** (`kernel/`, `include/`) | 51,893 lines of code, 17,213 of comments |
-| **Syscalls** | 215, of which 193 on Linux numbering |
-| **Drivers** | 15 in the kernel |
-| **First-party programs** | 29 in `cmd/` |
-| **Alpine packages in the root** | 179, from 29 asked for in `ports/alpine/world` |
-| **History** | 292 commits since 2026-08-09 (78 days) |
+| **First-party code** | 106,338 lines, plus 28,538 lines of comments (21%) in 409 files |
+| **Kernel** (`kernel/`, `include/`) | 60,116 lines of code, 17,749 of comments |
+| **Syscalls** | 232, of which 216 on Linux numbering |
+| **Drivers** | 16 in the kernel |
+| **First-party programs** | 41 command source directories, 0 desktop application bundles |
+| **Alpine packages** | 210 pinned in `world.lock`, from 50 entries in `world` |
+| **History** | 310 commits since 2026-08-09 (107 days) |
 
 <details>
 <summary>Lines by language</summary>
 
 | Language | Code | Comments |
 |---|--:|--:|
-| C | 67,615 | 21,904 |
-| Assembly | 1,750 | 336 |
-| PowerShell | 1,362 | 638 |
-| Python | 943 | 150 |
-| Shell | 896 | 531 |
+| C | 96,539 | 25,073 |
+| Finch | 2,500 | 291 |
+| Python | 2,054 | 288 |
+| Shell | 1,459 | 718 |
+| PowerShell | 1,446 | 686 |
+| Assembly | 1,055 | 377 |
+| Make | 1,048 | 963 |
 | Perl | 129 | 45 |
-| Linker script | 71 | 66 |
+| Linker script | 75 | 69 |
+| Nix | 33 | 28 |
 
 </details>
 
-<sub>Measured by <code>tools/python/stats.py</code>; first-party code only, so
-<code>ports/</code> and generated tables are not counted.</sub>
+<sub>Measured by <code>tools/python/stats.py</code> from the working tree.
+Source totals exclude third-party ports, generated tables and vendored website assets.</sub>
 <!-- stats:end -->
 
 ## What it is made of
@@ -66,9 +72,8 @@ features. It boots from a USB stick on three different real machines.
 | Filesystem | **SchFS** | Transactional, copy-on-write, the root filesystem |
 | Image format | **SCFF** | The SchOS Compressed File Format the live root ships in |
 | Packages | **apk** | Alpine's package manager manages the root; SchOS itself is the package `schos-base` |
-| Desktop | **Xorg + Window Maker** | Alpine's, on the framebuffer |
+| Desktop | **Xorg + Window Maker** | Alpine's desktop on the framebuffer, with first-party `.app` bundles |
 | Crash screen | **PSOGM / GMMOS** | The Purple Screen of Guru Meditation, and the micro OS that runs under it |
-| API | **SchAPI** | The long-term native interface — *designed, not built* |
 
 `uname -s` reports `SchIFT`, the way every Unix reports its kernel rather than
 its distribution.
@@ -78,7 +83,8 @@ its distribution.
 **Kernel** — Long mode, 4-level paging, preemptive multitasking, a fair-share
 scheduler with `nice`. **SMP** up to 64 processors, enumerated from the ACPI
 MADT. **Threads** (`clone`, `futex`, TLB shootdowns), **demand paging** for the
-huge reservations browsers make, and dynamic linking. ACPI through
+huge reservations browsers make, shared cached pages for file mappings, and
+dynamic linking. ACPI through
 [uACPI](https://github.com/uACPI/uACPI): interrupt routing, the power button,
 clean power-off and reset, batteries and AC through a laptop's embedded
 controller, and deep idle states. Memory sized from the firmware's map, up to 256 GB.
@@ -96,15 +102,19 @@ credential passing, `poll`, `epoll`, `eventfd`, `timerfd`, `signalfd`, `inotify`
 pseudo-terminals. The root is managed by Alpine's **apk**: `ports/alpine/world`
 says what is installed, `world.lock` pins it, and `apk add` fetches more over HTTPS.
 
-**Desktop** — **Xorg with Window Maker**, `xterm`, the classic X clients, SDL games
-and the NetSurf browser, on the framebuffer (`/dev/fb0`, Linux fbdev) with input
-as Linux evdev. Twelve virtual terminals, switched with Ctrl+Alt+F1–F12, with X on
-a terminal of its own. Sound through ALSA (over OSS and an AC'97 driver).
+**Desktop** — **Xorg with Window Maker**, NetSurf, SDL games and seven bundled
+applications, including the NeXT-inspired Files, System Monitor and Volumes.
+[IcyusKit and the bundle layout](docs/architecture/bundles.md) give the apps a
+common toolkit and resource layout. Xorg uses Linux fbdev and persistent evdev
+input devices, with login prompts on eleven virtual terminals and X on tty7. Mesa
+provides software OpenGL 4.6 and Vulkan through llvmpipe and lavapipe. ALSA
+uses the OSS devices backed by AC'97 or Intel HDA.
 
 **Drivers** — written from the specifications, and **Linux's own, unmodified,
 through [LDLS](docs/architecture/ldls.md)**: a `.ko` runs in an ordinary process
 and reaches the hardware through `/dev/pci`, so a crashed driver costs an interface,
-not the machine. The laptop's Realtek NIC is driven that way.
+not the machine. The Linux Intel driver carries traffic in QEMU and the Linux
+Realtek `r8169` driver probes the laptop's adapter.
 
 | | |
 |---|---|
@@ -113,36 +123,42 @@ not the machine. The laptop's Realtek NIC is driven that way.
 | USB | xHCI, hubs, HID keyboards and mice |
 | Input | PS/2, I2C-HID laptop touchpads and keyboards (DesignWare I2C, found through ACPI) |
 | Display | UEFI GOP framebuffer, virtio-gpu, Bochs/stdvga |
-| Audio | AC'97 |
+| Audio | AC'97, Intel HDA (QEMU playback verified) |
 
 **Networking** — ARP, IPv4, ICMP, UDP, TCP and DHCP on lwIP; DNS, `wget` and `curl`
-over **HTTPS**, `ping`, `httpd`, netlink for `getifaddrs`.
+over **HTTPS**, `ping`, `httpd`, netlink for `getifaddrs` and `ip route`.
+`resolvconf` updates DNS from DHCP, and the IPv4 default route can fail over
+to another usable adapter when the current link drops.
 
 **When it dies** — PSOGM, the Purple Screen of Guru Meditation: stop code, fault
 address, call chain, and the log as QR codes. Under it runs **GMMOS**, a micro OS with
 its own keyboard drivers, so a dead machine can still show its log, take a few
 commands, and restart or power off.
 
-**On real hardware** — booted from a USB stick on an AMD B550 desktop (Ryzen 5
-4600G), an ASUS TUF A15 laptop and an Ivy Bridge HP all-in-one.
+**Hardware tested in earlier builds** — AMD B550 desktop (Ryzen 5 4600G), ASUS
+TUF A15 laptop and a Windows 8-era Ivy Bridge HP all-in-one. Display, touchpad,
+USB input and wired networking still need repeat testing on the laptop.
 
 ## Quick start
 
 ```sh
 make          # kernel + UEFI loader + root filesystem
 make qemu     # build it and boot it
-make iso      # a bootable ISO for VMware or real hardware
-./write.sh sdX   # write that ISO to a USB stick (Linux; it checks what it is overwriting)
+make iso      # UEFI ISO for virtual machines or compatible firmware
+make usb      # raw FAT32 USB image for UEFI removable-media boot
+./write.sh sdX build/schos-usb.img   # write to the selected USB disk on Linux
 ```
 
-The ISO is a hybrid image: it boots on any UEFI machine from a stick written with
-`write.sh`, `dd if=schos.iso of=/dev/sdX bs=4M`, or Rufus/Etcher in DD mode. **It runs
-from RAM and touches none of the machine's disks.** Log in on the console, and type
-`startx` for the desktop.
+With xorriso, the ISO is a hybrid image that can be written directly to USB.
+If the stick is missing from the firmware boot menu, `make usb` builds
+`build/schos-usb.img` with a single FAT32 EFI system partition. It uses
+`sfdisk` and mtools. Write it with `./write.sh sdX build/schos-usb.img`.
+The live system runs from RAM. Log in on the console and type `startx` for
+the desktop.
 
 Builds on **Linux, macOS, FreeBSD/OpenBSD/NetBSD and Windows** (Git Bash). The
 toolchain is clang + lld everywhere — it is a cross-compiler by construction, so
-one LLVM install targets the bare-metal kernel, the 16-bit boot code and musl
+one LLVM install targets the bare-metal kernel, the UEFI loader and musl
 userland from any host; `nix-shell` supplies all of it. See
 **[docs/guides/building.md](docs/guides/building.md)** for prerequisites per platform.
 
@@ -156,14 +172,15 @@ serial console and asserts on what comes back.
 tools/windows/bootcheck.ps1            # boot, run real commands, check the answers
 tools/windows/bootcheck.ps1 -Tty -Ps   # terminal behaviour, process enumeration
 make schfs-check                       # SchFS B-tree, object and image suites
+make ldls-check                        # Linux module loader and kernel API suites
 ```
 
 `bootcheck` is PowerShell because `pwsh` runs on every supported host. Several
 programs in `cmd/` (`socktest`, `memfdtest`, `xready`, …) exist to be run *on* the
 system and report which of their own checks failed. See
 **[docs/guides/testing.md](docs/guides/testing.md)** for what each proves. The numbers at
-the top are measured, not typed: `python3 tools/python/stats.py` rewrites them here
-and on the website.
+the top come from `python3 tools/python/stats.py`, which updates this README and
+the [repository website](docs/Website/README.md) together.
 
 ## Layout
 
@@ -174,10 +191,12 @@ ldls/       the Linux driver layer: the .ko loader, BTF reader, Linux symbols
 include/    kernel and userland headers, by subsystem (arch/ core/ fs/ dev/ ...)
 boot/       uefi/ (PE loader)  common/ (shared loader UI)
 lib/ cmd/   first-party userland runtime and programs
-etc/        what the image starts with: schinit's job manifests, motd, ...
+app/        the applications, one folder per bundle (Files, Calculator, ...)
+config/     build settings, driver selections, and QEMU defaults
+packaging/  schos-base files under base/root/ and generated staging under staging/
 ports/      third-party software built from source; ports/alpine is the apk root
 tools/      windows/ (.ps1)  posix/ (.sh)  python/ (.py)  and .c/.pl
-projects/   things that run ON SchOS (an installer, SchFS for Linux: both frozen)
+projects/   installer and SchFS-for-Linux designs
 docs/       architecture/ (what it is)  plan/ (what's next)
             guides/ (how to work on it)  history/ (why it's like this)
             Website/ (the site, and the docs reader)
@@ -185,8 +204,8 @@ docs/       architecture/ (what it is)  plan/ (what's next)
 
 **[docs/README.md](docs/README.md)** is the index. If you are reading the tree
 for the first time, [docs/architecture/README.md](docs/architecture/README.md)
-is the system layer by layer, and [docs/plan/1.0.md](docs/plan/1.0.md) says
-where it stands against its finish line.
+is the system layer by layer, and [docs/plan/roadmap.md](docs/plan/roadmap.md)
+is everything still open.
 
 One rule worth knowing: **the kernel and the host tools compile the same SchFS
 source**. `mkschfs` cannot disagree with the kernel about the on-disk format,
@@ -198,24 +217,25 @@ Another: **syscalls are declared in exactly one place**,
 
 ## Not there yet
 
-- **No installer, and nothing persists.** The live image runs from RAM and
-  writes nothing to the machine's disks, so what you install or save is gone at
-  reboot. This is the one thing between the system and its 1.0 definition.
-- **No GPU acceleration.** Xorg draws in software; the plan is Linux's `amdgpu`
-  through LDLS ([docs/plan/gpu.md](docs/plan/gpu.md)). There is no IOMMU either,
-  so a driver in a process is isolated against its bugs, not against malice.
-- **udev sees the kernel's own devices only.** eudev runs and Xorg finds its input devices
-  through it; PCI and USB devices are not yet in the `/sys/devices` tree.
-- **WebKit browsers do not start.** NetSurf does; Epiphany's web process dies at
-  start-up, and it has not been run to ground.
+- **`.sip` installation packages.** The live ISO installs to a disk
+  ([installing.md](docs/guides/installing.md)) by copying the running system;
+  the package format it is meant to apply instead is still a design
+  ([projects/schinst](projects/schinst/README.md)).
+- **Native GPU acceleration.** The live image uses software Mesa. Threaded LDLS
+  can inspect the AMD, Nouveau and virtio DRM module stacks, and a separate QEMU
+  VirGL experiment rendered OpenGL on the host GPU. The native path still needs
+  a DRM device, missing Linux interfaces and IOMMU-backed DMA isolation.
+  See [the GPU plan](docs/plan/gpu.md).
+- **Device coverage.** eudev sees PCI and USB, including USB hot-plug. Block
+  devices still need sysfs coverage.
+- **WebKit sandbox.** Epiphany has rendered a page in a development run with
+  its sandbox disabled. NetSurf is the browser shipped in the live image.
 - **USB 2.0 controllers (EHCI)** have no driver. On older machines the ports
   wired only to EHCI do nothing; xHCI ports work.
 - **Touchpads run in mouse mode**: pointer, click and tap, but no two-finger
   scroll yet.
-- **No page cache**, so writable `MAP_SHARED` of a file is refused rather than
-  faked.
-- **No Wi-Fi, no HDA audio**, and the Realtek NIC on the laptop has reached the
-  point of finding its PHY; whether it carries traffic there is not confirmed.
+- **Laptop support.** Wi-Fi, native HDA speaker and jack handling, and sustained
+  traffic through Linux `r8169` on the physical laptop remain open.
 - SchFS has no Linux driver yet; the plan is on-disk format version first, then
   FUSE, then a kernel module.
 - CFF/OpenType outlines and TrueType hinting are deliberately out of scope.

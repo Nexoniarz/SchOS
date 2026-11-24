@@ -14,7 +14,7 @@
 #define KDEV_DEVNAME  32
 #define KDEV_BLK0     256       // kdev indexes from here are block devices
 
-enum { KD_NONE, KD_KEYBOARD, KD_MOUSE };
+enum { KD_NONE, KD_KEYBOARD, KD_MOUSE, KD_POWER, KD_LID };
 
 struct kdev {
   char  subsys[16];             // class: input, mem, tty, graphics, block

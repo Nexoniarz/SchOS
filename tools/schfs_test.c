@@ -27,7 +27,7 @@
 #include <string.h>
 #include <assert.h>
 
-#include "../kernel/fs/schfs/btree.c"
+#include "../lib/schfs/btree.c"
 
 /* ------------------------------------------------------------------ */
 /* Memory-backed block device with commit/rollback                     */
@@ -43,6 +43,7 @@ struct memdev {
     uint64_t next;
     long     writes;
     int      fail_after;             // simulate a crash: -1 = never
+    int      alloc_budget;           // -1 = unlimited
 };
 
 static int
@@ -70,6 +71,10 @@ static uint64_t
 md_alloc(void *ctx)
 {
     struct memdev *d = ctx;
+    if (d->alloc_budget == 0)
+        return 0;
+    if (d->alloc_budget > 0)
+        d->alloc_budget--;
     for (uint64_t i = d->next; i < NBLOCKS; i++) {
         // Never hand back a block the committed tree still references --
         // that is the core copy-on-write safety rule.
@@ -263,6 +268,7 @@ mkdev(struct schfs_bdev *bd, struct memdev *d)
     memset(bd, 0, sizeof(*bd));      /* optional hooks must read as absent */
     d->next = SCHFS_UBER_START + 1;
     d->fail_after = -1;
+    d->alloc_budget = -1;
     bd->ctx    = d;
     bd->bread  = md_read;
     bd->bwrite = md_write;
@@ -281,6 +287,28 @@ main(void)
     printf("SchFS B-tree torture test\n");
     printf("  block size %d, max inline value %d, fanout %d/%d (kptr/item)\n\n",
            SCHFS_BLKSIZE, SCHFS_MAX_INLINE, SCHFS_MAX_KPTR, SCHFS_MAX_ITEMS);
+
+    static const uint8_t check[] = "123456789";
+    uint8_t sample[258];
+    for (unsigned i = 0; i < sizeof sample; i++)
+        sample[i] = (uint8_t)rnd();
+    int crc_ok = crc32c_portable(0, check, 9) == 0xe3069283u &&
+                 schfs_crc32c(0, check, 9) == 0xe3069283u;
+    for (unsigned len = 0; crc_ok && len < sizeof sample - 1; len++) {
+        unsigned half = len / 2;
+        uint32_t seed = rnd();
+        uint32_t whole = schfs_crc32c(seed, sample + 1, len);
+        uint32_t first = schfs_crc32c(seed, sample + 1, half);
+        crc_ok = whole == crc32c_portable(seed, sample + 1, len) &&
+                 whole == schfs_crc32c(first, sample + 1 + half, len - half);
+    }
+    if (!crc_ok) {
+        fprintf(stderr, "FAIL: CRC32c paths disagree\n");
+        failures++;
+    } else {
+        printf("  [ok] CRC32c agrees across implementations, offsets and split inputs\n");
+    }
+    rng_state = 12345;
 
     /* ---- 1. random insert / replace / delete against the model ---- */
     mkdev(&bd, &dev_storage);
@@ -588,6 +616,13 @@ main(void)
         uint64_t victim = t.root;
         memcpy(save, d->blk[victim], SCHFS_BLKSIZE);
 
+        static struct schfs_vnode verified[SCHFS_VCACHE_N];
+        bd.vcache = verified;
+        if (node_read(&bd, victim, t.root_crc, CTX_A) != 0) {
+            fprintf(stderr, "FAIL: could not warm the node layout cache\n");
+            failures++;
+        }
+
         d->blk[victim][sizeof(struct schfs_node_hdr) + 4] ^= 0xff;
         int r = schfs_btree_check(&t);
         if (r != -2) {
@@ -595,9 +630,26 @@ main(void)
                     "still verified (got %d, wanted -2)\n", r);
             failures++;
         } else {
-            printf("  [ok] bit flip in a node is caught by the checksum\n");
+            printf("  [ok] a fresh read rejects a bit flip after the layout cache is warm\n");
         }
         memcpy(d->blk[victim], save, SCHFS_BLKSIZE);
+
+        struct schfs_cursor cached;
+        struct schfs_key first = {0};
+        schfs_cursor_init(&cached, &t, CTX_A);
+        if (schfs_cursor_seek(&cached, &first) != 0)
+            return 1;
+        uint64_t leaf = cached.path[cached.depth].blocknr;
+        d->blk[leaf][SCHFS_BLKSIZE - 1] ^= 1;
+        unsigned len;
+        if (node_read(&bd, leaf, cached.path[cached.depth].crc, CTX_A) != -2 ||
+            schfs_cursor_val(&cached, &len) != NULL) {
+            fprintf(stderr, "FAIL: a cursor reused bytes from a rejected read\n");
+            failures++;
+        } else {
+            printf("  [ok] a rejected read invalidates other cursors sharing its buffer\n");
+        }
+        d->blk[leaf][SCHFS_BLKSIZE - 1] ^= 1;
 
         /* A block written to the wrong address still checksums correctly --
            only the self-pointer catches it. */
@@ -611,6 +663,64 @@ main(void)
             } else {
                 printf("  [ok] misdirected write caught by the self-pointer\n");
             }
+        }
+    }
+
+    /* ---- 6. failed reservations leave both current and committed paths intact ---- */
+    {
+        struct memdev *d = &dev_storage;
+        mkdev(&bd, d);
+        memset(&t, 0, sizeof t);
+        t.generation = 1;
+        if (schfs_btree_create(&t, &bd, &CTX) != 0)
+            return 1;
+        static const char value[SCHFS_MAX_INLINE] = {4};
+        struct schfs_key key = { .objectid = 16, .type = SCHFS_KEY_ATTR };
+        for (uint64_t i = 0; i < 3; i++) {
+            key.offset = i;
+            if (schfs_btree_insert(&t, &CTX, &key, value, sizeof value) != 0)
+                return 1;
+        }
+        key.offset = 3;
+        long writes = d->writes;
+        uint64_t available = 1;
+        t.allocatable = &available;
+        d->alloc_budget = 1;
+        if (schfs_btree_insert(&t, &CTX, &key, value, sizeof value) != -3 ||
+            d->alloc_budget != 1 || d->writes != writes) {
+            fprintf(stderr, "FAIL: a short reservation consumed a known free block\n");
+            failures++;
+        }
+        t.allocatable = NULL;
+        d->alloc_budget = 1;         // enough for the sibling, short one new root
+        int r = schfs_btree_insert(&t, &CTX, &key, value, sizeof value);
+        if (r != -3 || t.write_failed || writes != d->writes || schfs_btree_check(&t)) {
+            fprintf(stderr, "FAIL: split on a full device changed the open tree\n");
+            failures++;
+        } else {
+            printf("  [ok] a split that runs out of space writes no open-group nodes\n");
+        }
+        d->alloc_budget = -1;
+        if (schfs_btree_insert(&t, &CTX, &key, value, sizeof value) != 0)
+            return 1;
+        md_commit(d, &t);
+
+        uint64_t root = t.root;
+        uint32_t crc = t.root_crc;
+        writes = d->writes;
+        d->alloc_budget = 1;         // enough to copy the leaf, short one parent
+        r = schfs_btree_delete(&t, &CTX, &key);
+        if (r != -3 || t.write_failed || writes != d->writes ||
+            !d->allocated[root] || t.root != root || t.root_crc != crc || schfs_btree_check(&t)) {
+            fprintf(stderr, "FAIL: deletion on a full device changed the committed tree\n");
+            failures++;
+        } else {
+            printf("  [ok] a delete that runs out of space keeps the old path allocated\n");
+        }
+        d->alloc_budget = -1;
+        if (schfs_btree_delete(&t, &CTX, &key) != 0 || schfs_btree_check(&t) != 0) {
+            fprintf(stderr, "FAIL: could not retry the deletion after ENOSPC\n");
+            failures++;
         }
     }
 

@@ -1,0 +1,20 @@
+#!/bin/sh
+# SchOS: adduser, with home directories in /Users (docs/architecture/bundles.md).
+#
+# busybox's adduser always says /home/<name>. /home is a link to /Users, so the
+# files would land in the right place anyway, but /etc/passwd would name the
+# old path. This passes -h /Users/<name> unless a home was given, and is
+# otherwise busybox's adduser: same options, same output.
+user=
+skip=
+for a in "$@"; do
+    if [ -n "$skip" ]; then skip=; continue; fi
+    case "$a" in
+    -h|-H) exec /bin/busybox adduser "$@" ;;
+    -g|-s|-G|-u|-k) skip=1 ;;
+    -*) ;;
+    *) [ -z "$user" ] && user=$a ;;
+    esac
+done
+[ -n "$user" ] && exec /bin/busybox adduser -h "/Users/$user" "$@"
+exec /bin/busybox adduser "$@"

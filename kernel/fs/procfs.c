@@ -59,6 +59,7 @@
 
 #define PROCFS_ROOT     1ULL
 #define PROCFS_SELF     2ULL
+#define PROCFS_NET      3ULL      // the directory /proc/net
 #define PROCFS_GLOBAL   (1ULL << 40)
 
 #define PF_DIR      0        // the directory itself
@@ -112,10 +113,14 @@ static const struct global_file globals[] = {
   { "slab",        20 },
   // Disks and partitions, in Linux's format. See blkdev_info().
   { "partitions",  21 },
+  // Active swap areas, in Linux's format. See swap_info().
+  { "swaps",       34 },
   { "kmsg",        17 },
   // A program's name: from its next exec on, it and everything it starts log
   // every syscall. Empty to stop. See strace_call() in kernel/sys/syscall.c.
   { "strace",      31 },
+  // The kernel command line, in Linux's words; see PROC_CMDLINE.
+  { "cmdline",     32 },
 };
 #define NGLOBALS ((int)(sizeof(globals) / sizeof(globals[0])))
 
@@ -371,9 +376,11 @@ procfs_iload(struct inode *ip)
                 ((ino & 0xFF) == 10 || (ino & 0xFF) == 16 ||
                  (ino & 0xFF) == 31)) ? 3 : 2;
   ip->showmode = 1;
-  ip->atime = ip->mtime = ip->ctime = 0;
+  memset(&ip->atime, 0, sizeof(ip->atime));
+  ip->mtime = ip->ctime = ip->btime = ip->atime;
+  ip->iflags = 0;
 
-  if (ino == PROCFS_ROOT ||
+  if (ino == PROCFS_ROOT || ino == PROCFS_NET ||
       (!INO_IS_GLOBAL(ino) && (INO_FILE(ino) == PF_DIR || INO_FILE(ino) == PF_FD ||
                              INO_FILE(ino) == PF_TASK))) {
     ip->type = T_DIR;
@@ -564,6 +571,10 @@ procfs_dirlookup(struct inode *dp, char *name, uint *poff)
     return iget(dp->dev, (dp->inum & ~0xFFULL) | PF_FDENT | fd);
   }
 
+  // /proc/net: Linux's network files, of which SchOS has the routing table.
+  if (dp->inum == PROCFS_NET)
+    return namecmp(name, "route") == 0 ? iget(dp->dev, PROCFS_GLOBAL | 33) : 0;
+
   // Inside /proc/<pid>/
   if (dp->inum != PROCFS_ROOT) {
     for (i = 0; i < NPIDFILES; i++)
@@ -574,6 +585,8 @@ procfs_dirlookup(struct inode *dp, char *name, uint *poff)
 
   if (namecmp(name, "self") == 0)
     return iget(dp->dev, PROCFS_SELF);
+  if (namecmp(name, "net") == 0)
+    return iget(dp->dev, PROCFS_NET);
 
   // In /proc itself: a number is a process, a word is a global file.
   pid = name_to_pid(name);
@@ -671,6 +684,7 @@ procfs_getdents(struct inode *dp, char *out, int cap, uint64 *off)
     EMIT(PROCFS_ROOT, DT_DIR_, ".");
     EMIT(PROCFS_ROOT, DT_DIR_, "..");
     EMIT(PROCFS_SELF, DT_LNK_, "self");
+    EMIT(PROCFS_NET, DT_DIR_, "net");
     for (i = 0; i < NGLOBALS; i++)
       EMIT(PROCFS_GLOBAL | globals[i].id, DT_REG_, globals[i].name);
     // Processes only. A thread is reachable as /proc/<tid>, as on Linux,
@@ -681,6 +695,10 @@ procfs_getdents(struct inode *dp, char *out, int cap, uint64 *off)
       utoa((uint)pi.pid, name);
       EMIT(((uint64)pi.pid << 8) | PF_DIR, DT_DIR_, name);
     }
+  } else if (dp->inum == PROCFS_NET) {
+    EMIT(PROCFS_NET, DT_DIR_, ".");
+    EMIT(PROCFS_ROOT, DT_DIR_, "..");
+    EMIT(PROCFS_GLOBAL | 33, DT_REG_, "route");
   } else if (INO_FILE(dp->inum) == PF_FD) {
     uint64 mask[2];
     EMIT(dp->inum, DT_DIR_, ".");

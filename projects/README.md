@@ -29,8 +29,7 @@ Concretely, code in here:
 | `schinst/` | The installer, the installation environment, and `.sip` tooling. |
 | `schfs-linux/` | SchFS as a filesystem for Linux. FUSE first, a kernel module later. |
 
-`schcom/`, `schwm/` and `schde/` used to be here and were **deleted**: SchOS does not write its own compositor, window
-manager or desktop. The desktop is Xorg with Window Maker ([`docs/architecture/desktop.md`](../docs/architecture/desktop.md)),
+SchOS does not write its own compositor, window manager or desktop. The desktop is Xorg with Window Maker ([`docs/architecture/desktop.md`](../docs/architecture/desktop.md)),
 and the road to Wayland is Alpine's compositors on top of udev and a DRM device ([`docs/plan/roadmap.md`](../docs/plan/roadmap.md) §5).
 
 **`schfs-linux/` is written to stand on its own.** It does not mention SchOS
@@ -41,12 +40,12 @@ connection can be made later, once there is a finished system to connect it to.
 
 Practically, that means anything added there needs its own licence header, its
 own README framing, and no cross-references into this tree. It shares the
-*format* with `kernel/fs/schfs/`, not the prose.
+*format* with `lib/schfs/`, not the prose.
 
 Nothing here is a dependency of the kernel build, and nothing here is pointed at
 by anything above it.
 
 ## Status
 
-`schinst/` and `schfs-linux/` are scoped and unstarted, and are **frozen** -- see
-[`docs/plan/1.0.md`](../docs/plan/1.0.md).
+`schinst/` and `schfs-linux/` hold designs. Their implementation is tracked in
+[the roadmap](../docs/plan/roadmap.md).

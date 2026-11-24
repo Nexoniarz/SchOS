@@ -8,6 +8,7 @@
 #include "arch/x86.h"
 #include "uapi/errno.h"
 #include "dev/pty.h"
+#include "dev/usbdev.h"
 
 extern int consoleread(struct inode*, uint64, char*, int);
 extern int consolewrite(struct inode*, uint64, char*, int);
@@ -20,11 +21,8 @@ extern int mouseread(struct inode*, uint64, char*, int);
 // A program asking for a key, a nonce, a temporary filename or a hash seed got
 // one it shared with every other SchOS machine that had ever run.
 //
-// What is here now is still not a CSPRNG and does not pretend to be. It is an
-// LCG that is *seeded* from something real and re-stirred from the cycle
-// counter on every read, which fixes the one property that made the old one
-// dangerous rather than merely poor. See "What it does not do" in
-// docs/architecture/devices.md.
+// What is here now is seeded from something real (below) and generates with
+// ChaCha20 (random_bytes, further down).
 static uint64 rseed;
 static int    rseed_ready;
 static void   rseed_init(void);
@@ -111,20 +109,106 @@ zeroread(struct inode *ip, uint64 off, char *dst, int n)
   return n;
 }
 
+// --- The generator: ChaCha20, with fast key erasure ---------------------------
+//
+// The LCG that was here could be run forward from any 8 bytes of its output,
+// and getrandom(2) used a second one seeded from a pointer and the pid. Both
+// now come from one generator, built the way Linux's and the BSDs' are: ChaCha20
+// keyed with 256 bits, each request answered from the keystream, and the key
+// replaced by the first 32 bytes of that stream before anything is handed out
+// -- so a key read out of memory later tells nothing about what went before.
+// Every request also folds in RDRAND (where the CPU has it) and the cycle
+// counter, so the state does not depend on the seed alone.
+static uint32 ckey[8];
+static uint64 cctr;
+static struct spinlock rlock;
+static int rlock_ready;
+
+#define ROTL(x, n) (((x) << (n)) | ((x) >> (32 - (n))))
+#define QR(a, b, c, d) (a += b, d ^= a, d = ROTL(d, 16), c += d, b ^= c, b = ROTL(b, 12), \
+                        a += b, d ^= a, d = ROTL(d, 8),  c += d, b ^= c, b = ROTL(b, 7))
+
+static void
+chacha_block(const uint32 key[8], uint64 ctr, uint32 out[16])
+{
+  uint32 x[16], in[16] = {
+    0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+    key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7],
+    (uint32)ctr, (uint32)(ctr >> 32), 0, 0
+  };
+  for (int i = 0; i < 16; i++) x[i] = in[i];
+  for (int r = 0; r < 10; r++) {
+    QR(x[0], x[4], x[8], x[12]); QR(x[1], x[5], x[9], x[13]);
+    QR(x[2], x[6], x[10], x[14]); QR(x[3], x[7], x[11], x[15]);
+    QR(x[0], x[5], x[10], x[15]); QR(x[1], x[6], x[11], x[12]);
+    QR(x[2], x[7], x[8], x[13]); QR(x[3], x[4], x[9], x[14]);
+  }
+  for (int i = 0; i < 16; i++) out[i] = x[i] + in[i];
+}
+
+static void
+rkey_init(void)
+{
+  if (!rseed_ready)
+    rseed_init();
+  // The seed and whatever else differs between boots; the per-request
+  // stirring below is what the rest rests on.
+  for (int i = 0; i < 8; i++) {
+    uint64 v = 0;
+    if (!rdrand64(&v))
+      v = rdtsc() * 0x9E3779B97F4A7C15ULL;
+    ckey[i] = (uint32)(v ^ (v >> 32) ^ (rseed >> (i * 4)));
+  }
+  ckey[0] ^= (uint32)boot_epoch;
+}
+
+// `n` random bytes into kernel memory.
+void
+random_bytes(void *buf, int n)
+{
+  if (!rlock_ready) {
+    initlock(&rlock, "random");
+    rlock_ready = 1;
+  }
+  acquire(&rlock);
+  static int keyed;
+  if (!keyed) {
+    rkey_init();
+    keyed = 1;
+  }
+  // Fresh input folded into the key: RDRAND and the cycle counter.
+  uint64 v = 0;
+  rdrand64(&v);
+  v ^= rdtsc();
+  ckey[6] ^= (uint32)v;
+  ckey[7] ^= (uint32)(v >> 32);
+
+  uint32 blk[16];
+  // Fast key erasure: the first block's first half becomes the next key.
+  chacha_block(ckey, cctr++, blk);
+  for (int i = 0; i < 8; i++)
+    ckey[i] = blk[i];
+  unsigned char *o = buf;
+  int have = 32;                       // blk[8..15] are still unused
+  unsigned char *src = (unsigned char *)&blk[8];
+  while (n > 0) {
+    if (have == 0) {
+      chacha_block(ckey, cctr++, blk);
+      src = (unsigned char *)blk;
+      have = 64;
+    }
+    int k = n < have ? n : have;
+    memmove(o, src, k);
+    o += k; src += k; n -= k; have -= k;
+  }
+  memset(blk, 0, sizeof blk);
+  release(&rlock);
+}
+
 int
 randomread(struct inode *ip, uint64 off, char *dst, int n)
 {
-  if(!rseed_ready)
-    rseed_init();
-
-  for(int i = 0; i < n; i++){
-    // Re-stirred from the cycle counter every byte, so two reads a moment
-    // apart do not continue one sequence -- and so that a process cannot
-    // predict the next caller's bytes from its own.
-    rseed ^= rdtsc();
-    rseed = rseed * 6364136223846793005ULL + 1442695040888963407ULL;
-    dst[i] = (rseed >> 33) & 0xFF;
-  }
+  random_bytes(dst, n);
   return n;
 }
 
@@ -182,6 +266,12 @@ memwrite(struct inode *ip, uint64 off, char *dst, int n)
   }
 }
 
+int  drmread(struct inode *, uint64, char *, int);
+int  drmwrite(struct inode *, uint64, char *, int);
+int  drmready(struct inode *);
+void drmclose(struct inode *);
+void drmopen(struct inode *);
+
 struct devsw devsw[] = {
   [0] = { 0, 0 },
   [1] = { memread,   memwrite   },
@@ -207,7 +297,7 @@ struct devsw devsw[] = {
   // /dev/pci (major 9) -- PCI devices reachable from userspace, for drivers
   // that do not live in the kernel. Registers arrive through mmap and
   // everything else through ioctl; see include/dev/pciuser.h.
-  [9] = { pciuser_read, pciuser_write },
+  [9] = { pciuser_read, pciuser_write, pciuser_ready },
   // /dev/dbg (major 10) -- ask the kernel a question. Write a line, read the
   // answer; see include/core/dbg.h and docs/architecture/debugging.md.
   [10] = { dbg_read, dbg_write },
@@ -225,4 +315,10 @@ struct devsw devsw[] = {
   [PTMX_MAJOR] = { 0, 0 },
   [PTM_MAJOR]  = { ptm_read, ptm_write, ptm_ready, ptm_close, ptm_open },
   [PTS_MAJOR]  = { pts_read, pts_write, pts_ready, pts_close, pts_open },
+  // /dev/bus/usb/BBB/DDD -- usbfs, kernel/drivers/usb/core/usb.c. Read gives
+  // the descriptors; everything else is ioctl. See include/dev/usbdev.h.
+  [USBDEV_MAJOR] = { usbdev_read, usbdev_write, 0, usbdev_close },
+  // /dev/dri/card0 -- KMS over the boot display, kernel/dev/drm.c. Read gives
+  // page-flip and vblank events; everything else is ioctl and mmap.
+  [DRM_MAJOR] = { drmread, drmwrite, drmready, drmclose, drmopen },
 };

@@ -86,7 +86,7 @@ does.
 
 | | |
 |---|---|
-| **HID** (`usb/hid/`) | Keyboards in boot protocol. Pointers in report protocol, from their report descriptor: buttons, X, Y and wheel, relative (mice) or absolute (tablets, VM pointers), with report IDs. A boot mouse whose descriptor cannot be used falls back to boot protocol. Feeds the same input paths as PS/2. |
+| **HID** (`usb/hid/`) | Keyboards and pointers prefer report protocol. Boot-capable devices fall back to their fixed reports if needed. Lock LEDs use the declared output report. USB and I²C HID feed the same input paths as PS/2. |
 | **Mass storage** (`usb/storage/`) | Bulk-only transport and SCSI. Up to four sticks, `usb0`..`usb3`, each registered with the block layer with its partitions; pulling one out unregisters it. |
 | **Hub** (`usb/hub/`) | Route strings, hub slot contexts, per-port reset and power, and the status-change endpoint for hot-plug behind the hub. |
 
@@ -111,6 +111,13 @@ The HID path updates its `prev[]` key state **before returning** even when the
 device is grabbed — otherwise the next report looks like every held key had just
 been pressed again. See [graphics.md](graphics.md#input) for the grab itself.
 
+### Mass-storage recovery
+
+When a mass-storage bulk endpoint stalls, the transport completes
+Bulk-Only Transport recovery and clears the endpoint stalls before
+retrying. A removable reader with no medium can enumerate without
+exposing a usable block device.
+
 ## Testing
 
 `bootcheck -Usb` attaches an xHCI controller with a keyboard, a mouse and a
@@ -133,7 +140,9 @@ working one.
   game pads and the rest are declined. Caps, Num and Scroll Lock light their LEDs
   on USB and PS/2 keyboards, one state shared between keyboards.
 - **USB 3 hubs** are not driven: the hub driver speaks the USB 2 hub protocol.
-- **No isochronous transfers**, so no audio and no cameras.
+- **Isochronous transfers reach programs only**, through usbfs (libusb): there is no
+  kernel USB audio or video class driver, so a USB headset or webcam needs a program
+  that drives it ([udev.md](udev.md)).
 - **No USB 3 SuperSpeed-specific features** beyond what enumeration needs — the
   USB2 and USB3 descriptor paths both work, the rest of the difference is unused.
 - **16 device slots**, compile-time.

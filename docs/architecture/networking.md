@@ -107,7 +107,7 @@ It has since been done the other way as well. LDLS grew a driver core, devres,
 firmware loading and phylib's tables ([ldls.md](ldls.md), *A set of modules*),
 and the ASUS TUF A15's RTL8168H is now driven by **Linux's r8169, unmodified, in
 a process**: `make ldls-r8169` stages it with libphy, mdio-bus and the PHY driver,
-and `etc/schinit/ldls-r8169.job` starts it at boot. The native driver is **out of
+and `packaging/base/root/etc/schinit/ldls-r8169.job` starts it at boot. The native driver is **out of
 the registry** — it would claim the device first — and stays in the tree, with
 Linux's 8168H setup, as a fallback.
 
@@ -313,6 +313,15 @@ two-object locking needs an ordering rule every path obeys or it deadlocks.
 Worse, the wakeup races are subtle — a reader testing `peer_closed` under its own
 lock while the closer sets it under the peer's has no interlock at all.
 
+**A full buffer kicks the poll waiters.** Each socket has `SOCKBUF` (4 KB) of
+buffer. A writer that fills it used to wake only a reader blocked in `read()`,
+but Xorg -- like most servers -- waits in `poll`/`epoll`, which looked again only
+at the next timer tick. So anything larger than 4 KB crossed at 4 KB a tick: a
+2 MB `XPutImage` took five seconds. The writer now calls `poll_kick()` (outside
+the table lock, which `poll_kick`'s tick lock must not nest inside) before it
+sleeps, as the reader already did after draining. The same frame takes about
+200 ms through the socket now; clients that matter use MIT-SHM and send none of it.
+
 **A bound socket is a file.** `bind()` creates a `T_SOCK` node at the path, and
 `connect()` resolves the path and looks for the socket bound to **that inode**.
 
@@ -497,6 +506,44 @@ lo     flags=0x49    fam=2  addr=127.0.0.1  mask=255.0.0.0
 eth0   flags=0x1043  fam=2  addr=10.0.2.15  mask=255.255.255.0
 ```
 
+### Routing
+
+`kernel/net/route.c` is the IPv4 routing table, and it is small because lwIP
+already does most of routing. lwIP picks an interface in three steps -- one
+whose own subnet holds the destination, then `LWIP_HOOK_IP4_ROUTE_SRC`, then the
+default interface -- and for a destination off that interface's subnet asks
+`LWIP_HOOK_ETHARP_GET_GW` for the next hop, falling back to the interface's own
+gateway from DHCP. The file is those two hooks and up to 32 routes behind them,
+chosen by longest prefix and then lowest metric.
+
+What lwIP already knows is **shown, not copied**: each interface's subnet and
+DHCP's default route appear in every listing beside the table, so there is one
+source for each kind of route and nothing to keep in step.
+
+```
+route add -net 192.168.7.0 netmask 255.255.255.0 gw 10.0.2.2
+ip route add 172.16.0.0/16 via 10.0.2.2 dev eth0
+route del default            # DHCP's, if there is no other: no default at all
+```
+
+| | |
+|---|---|
+| `/proc/net/route` | Linux's format, hex in network order; `route -n` and scripts that look for the gateway parse it |
+| `RTM_GETROUTE` | the same list, which is what `ip route` shows |
+| `RTM_NEWROUTE`/`RTM_DELROUTE` | `ip route add|del`, answered with `NLMSG_ERROR` |
+| `SIOCADDRT`/`SIOCDELRT` | `route add|del`, Linux's `struct rtentry` |
+| `SIOCGIFINDEX`/`SIOCGIFNAME` | `if_nametoindex()`, without which `ip ... dev eth0` cannot name a device |
+
+Changing it needs euid 0. A connect with no route now fails with `ENETUNREACH`
+-- "Network unreachable" -- instead of `ECONNREFUSED`, because nobody refused.
+
+**One trap, already stepped in.** `ip4_route_src()` asks the hook *before*
+checking connected subnets. A default route of the user's (0/0 matches
+everything) therefore sent 127.0.0.1 out of eth0, and every loopback
+connection on the machine hung until abitest's TCP check timed out. The hook
+returns NULL for loopback and for any connected subnet, so a directly attached
+network always wins.
+
 ### Loopback
 
 `127.0.0.1` is a real destination: `LWIP_HAVE_LOOPIF` creates the interface and
@@ -542,19 +589,21 @@ the resolver looks is a copy and not a translation. It is empty until DHCP
 answers, which is the honest report: a file saying nothing is right, and one
 naming a server that does not exist is not.
 
-The policy is `cmd/resolvconf`, run once at boot by a `schinit` job. It waits
-for a nameserver, writes `/etc/resolv.conf` and exits — and **will not
-overwrite an existing one** without `-f`, because a machine with a hand-written
-`resolv.conf` has been configured on purpose.
-
-That division is the usual one here: the kernel knows a fact a process cannot
-find out for itself and publishes it; whether that fact should become
-`/etc/resolv.conf` is not the kernel's business.
+The live image runs `resolvconf -w` to keep a regular `/etc/resolv.conf` in
+sync with DHCP. The service atomically replaces the file whenever the kernel's
+nameservers change. It leaves a handwritten configuration alone once the
+`# Managed by SchOS DHCP` header is removed. `resolvconf -p` prints the kernel's
+nameservers, and `resolvconf -f` writes a static copy.
 
 ```
 # wget -O - http://example.com/ | head -1
 <!doctype html><html lang="en"><head><title>Example Domain</title>
 ```
+
+A working ICMP echo confirms that the route can carry ping traffic. Check
+DNS and a complete HTTP or HTTPS request separately when testing browser
+connectivity. DHCP resolver updates, default-route failover and an actual
+NetSurf page load have been checked in QEMU.
 
 ## Serving
 
@@ -631,10 +680,6 @@ information was there and the code did not ask.
   Past that `sendmsg` answers `ENOBUFS`. The cap exists because the kernel holds
   a reference to each one until it is received; a sender eight unreceived
   messages ahead of its receiver is not rescued by a ninth slot.
-- **Nothing re-runs `resolvconf`.** The nameserver is written once at boot
-  (`etc/schinit/resolvconf.job`). A lease that changes the DNS server, or a
-  `/dev/pci` handover that brings up a new interface, leaves a stale
-  `/etc/resolv.conf` until somebody runs it again.
 - **lwIP's own DNS client is unused.** Resolution happens entirely in the process
   (musl); nothing in the kernel can resolve a name.
 - **`httpd` serves HTTP/1.0** with `Connection: close`, one request per connection,
@@ -644,13 +689,13 @@ information was there and the code did not ask.
   callbacks.** `inet_close()` clears the argument and closes, which is enough
   because the pcb is freed, but it is a narrower guarantee than the main path
   makes and relies on `tcp_close()` succeeding.
-- **No routing table**, and no `/proc/net/route`. With two interfaces up, the first
-  is the default route and the second is reachable only by an address on its own
-  subnet. That is a rule rather than an accident, and it is not routing.
-- **Netlink is a responder**: `RTM_GETLINK` and `RTM_GETADDR` dumps (what
-  `getifaddrs` needs), `MSG_PEEK|MSG_TRUNC` sizing (GLib's network monitor measures
+- **IPv4 only, one table.** No policy routing, no `src` selection, no multipath, and
+  a user route's interface must be up when it is used (it is skipped, not queued).
+- **Netlink is a responder**: `RTM_GETLINK`, `RTM_GETADDR` and `RTM_GETROUTE` dumps,
+  `RTM_NEWROUTE`/`RTM_DELROUTE` with their acknowledgement (what `getifaddrs` and
+  `ip route` need), `MSG_PEEK|MSG_TRUNC` sizing (GLib's network monitor measures
   each datagram that way and spun at 100% when it answered 0), and nothing else. No
-  `RTM_GETROUTE`, no event stream, no multicast groups; a program that expects to
+  event stream, no multicast groups; a program that expects to
   *subscribe* to link changes gets a socket that answers dumps and never speaks
   again.
 - **`setsockopt` applies what it understands** (`SO_REUSEADDR`, `SO_KEEPALIVE`,

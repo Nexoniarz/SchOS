@@ -8,8 +8,8 @@
      .nv-nav-tabs                 in-page tab strip with a sliding indicator
 
    Navigation is chrome: it sits above content rather than in it. That is why
-   the bar is frosted — the blur is not decoration, it is the signal that
-   content is passing underneath. A sidebar that scrolls with the page is not
+   the bar is frosted and bevelled — the blur is not decoration, it is the
+   signal that content is passing underneath. A sidebar that scrolls with the page is not
    chrome, so .nv-nav--vertical drops the translucency by default.
    ========================================================================== */
 
@@ -20,18 +20,19 @@
 
   display: flex;
   align-items: center;
-  gap: var(--nv-space-4);
+  flex-wrap: wrap;
+  gap: var(--nv-space-2) var(--nv-space-4);
   padding: var(--nv-space-2) var(--nv-space-4);
   min-block-size: var(--nv-control-height-lg);
-
   background-color: var(--nv-material-frosted-bg);
+  background-image: var(--nv-sheen-raised);
   border-block-end: var(--nv-border-width) solid var(--nv-color-border-subtle);
 
   /* The travelling selection marker sits behind its item at z-index -1; the
      bar has to be its own stacking context or the marker would fall behind
      the bar's background and disappear. */
   isolation: isolate;
-  box-shadow: var(--nv-highlight-top);
+  box-shadow: var(--nv-bevel);
   backdrop-filter: var(--nv-backdrop-frosted);
   -webkit-backdrop-filter: var(--nv-backdrop-frosted);
   transition: var(--nv-transition-surface);
@@ -40,18 +41,45 @@
 /* The bar only earns a shadow once something is behind it. Set data-scrolled
    from the application on scroll. */
 .nv-nav[data-scrolled] {
-  box-shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+  box-shadow: var(--nv-bevel), var(--nv-elevation-2);
   transition: box-shadow var(--nv-duration-normal) var(--nv-ease-standard);
 }
 
 .nv-nav--plain {
   background-color: var(--nv-color-surface);
+  background-image: var(--nv-sheen-raised);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
 .nv-nav--static {
   position: static;
+}
+
+/* On a phone the bar keeps to one row. Wrapping put the controls on a second
+   line that sat over the links, and with glass behind it that read as a
+   collision. Instead the list gives way: it takes the room that is left and
+   scrolls sideways inside the bar, and everything else keeps its size. */
+@media (max-width: 40rem) {
+  .nv-nav:not(.nv-nav--vertical):not(.nv-nav--inline) {
+    flex-wrap: nowrap;
+    gap: var(--nv-space-2);
+    padding-inline: var(--nv-space-3);
+  }
+
+  .nv-nav:not(.nv-nav--vertical):not(.nv-nav--inline) > * {
+    flex-shrink: 0;
+  }
+
+  .nv-nav:not(.nv-nav--vertical):not(.nv-nav--inline) > .nv-nav__list {
+    flex: 1 1 0;
+    flex-shrink: 1;
+    overflow-x: auto;
+  }
+
+  .nv-nav:not(.nv-nav--vertical):not(.nv-nav--inline) > .nv-nav__spacer {
+    display: none;
+  }
 }
 
 /* A navigation group used inside content rather than as page chrome: no bar,
@@ -64,6 +92,7 @@
 
   background-color: transparent;
   border-block-end: 0;
+  background-image: none;
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -88,6 +117,15 @@
   padding: 0;
   list-style: none;
   min-inline-size: 0;
+  /* On a narrow screen a long list scrolls inside the bar instead of pushing
+     the page sideways. */
+  max-inline-size: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nv-nav__list::-webkit-scrollbar {
+  display: none;
 }
 
 .nv-nav__spacer {
@@ -169,12 +207,21 @@
   z-index: -1;
 
   background-color: var(--nv-color-surface-elevated);
+  background-image: var(--nv-sheen-raised);
   border: var(--nv-border-width) solid var(--nv-color-border-subtle);
   border-radius: inherit;
-  box-shadow: var(--nv-highlight-top), var(--nv-elevation-1);
-
-  view-transition-name: var(--nv-selection-name);
+  box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-1);
   view-transition-class: nv-travelling;
+}
+
+/* The marker is named only while its own group is changing (niveus.js sets
+   data-nv-travelling for the length of the transition). A permanent name
+   would lift every marker on the page out of the page snapshot on every
+   transition, theme changes included. */
+[data-nv-travelling] .nv-nav__item[aria-current]::before,
+[data-nv-travelling] .nv-nav__item--active::before,
+[data-nv-travelling] .nv-nav__item[aria-selected="true"]::before {
+  view-transition-name: var(--nv-selection-name);
 }
 
 /* Hovering an already-selected item should not restate the emphasis. */
@@ -226,11 +273,15 @@
   gap: var(--nv-space-1);
   inline-size: 15rem;
   block-size: 100svh;
+  flex-wrap: nowrap;
   padding: var(--nv-space-4) var(--nv-space-3);
-
-  background-color: var(--nv-color-background-subtle);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  /* A sidebar is a pane of the canvas rather than chrome over content, so it
+     stays mostly opaque — but it lets the light of the canvas through, which
+     is what stops it reading as a grey slab beside the page. */
+  background-color: color-mix(in oklab, var(--nv-color-background-subtle) 72%, transparent);
+  background-image: var(--nv-sheen-surface);
+  backdrop-filter: var(--nv-backdrop-frosted);
+  -webkit-backdrop-filter: var(--nv-backdrop-frosted);
   border-block-end: 0;
   border-inline-end: var(--nv-border-width) solid var(--nv-color-border-subtle);
   box-shadow: none;
@@ -252,11 +303,11 @@
   margin-block-end: var(--nv-space-3);
 }
 
+/* Engraved, like .nv-overline: a section marks a region, it is not read. */
 .nv-nav__section {
   padding: var(--nv-space-4) var(--nv-space-3) var(--nv-space-1-5);
-  font: var(--nv-font-caption);
-  font-weight: var(--nv-font-weight-semibold);
-  letter-spacing: var(--nv-letter-spacing-wider);
+  font: var(--nv-font-engraved);
+  letter-spacing: var(--nv-letter-spacing-engraved);
   text-transform: uppercase;
   color: var(--nv-color-text-tertiary);
 }
@@ -272,13 +323,13 @@
 .nv-nav-tabs {
   display: inline-flex;
   align-items: center;
+  max-inline-size: 100%;
   gap: var(--nv-space-0-5);
   padding: var(--nv-space-1);
-
-  background-color: var(--nv-color-surface-inset);
+  background-color: color-mix(in oklab, var(--nv-color-surface-inset) 80%, transparent);
   border: var(--nv-border-width) solid var(--nv-color-border-subtle);
   border-radius: var(--nv-radius-md);
-  box-shadow: var(--nv-elevation-inset-sm);
+  box-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
   overflow-x: auto;
   scrollbar-width: none;
   isolation: isolate;
@@ -307,12 +358,12 @@
 
 /* --- Panels ----------------------------------------------------------------------
    Switching tabs should feel like moving through one surface rather than
-   swapping the interface. The panel carries the shared content name, so the
-   outgoing and incoming panels cross-fade inside the same box — and slide
-   with the direction of travel when the application supplies one. */
-
+   swapping the interface. nv.selectTab() gives the outgoing and incoming
+   panels one shared name for the length of the change, so they hand over
+   inside the same box — and slide with the direction of travel. The class is
+   what picks up the content animation in continuity.css. */
 .nv-tab-panel {
-  view-transition-name: var(--nv-content-name, nv-content);
+  view-transition-class: nv-content;
 }
 
 /* --- Breadcrumbs -------------------------------------------------------------------- */

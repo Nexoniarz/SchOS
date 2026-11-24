@@ -97,22 +97,27 @@ addr_t
 sys_getrlimit(void)
 {
     int resource;
-    struct rlimit *rlp;
+    addr_t rlp;
+    struct rlimit rl;
     argint(0, &resource);
-    if (argptr(1, (char**)&rlp, sizeof(*rlp)) < 0)
-        return -1;
-    rlimit_of(resource, rlp);
-    return 0;
+    argaddr(1, &rlp);
+    rlimit_of(resource, &rl);
+    return copy_to_user(rlp, &rl, sizeof(rl)) < 0 ? -1 : 0;
 }
 
 addr_t
 sys_prlimit(void)
 {
     int resource;
-    struct rlimit *oldrlp;
+    addr_t oldrlp;
     argint(1, &resource);
-    if (argptr(3, (char**)&oldrlp, sizeof(*oldrlp)) == 0 && oldrlp)
-        rlimit_of(resource, oldrlp);
+    argaddr(3, &oldrlp);
+    if (oldrlp) {
+        struct rlimit rl;
+        rlimit_of(resource, &rl);
+        if (copy_to_user(oldrlp, &rl, sizeof(rl)) < 0)
+            return -EFAULT;
+    }
     return 0;
 }
 
@@ -177,8 +182,7 @@ sys_uname(void)
     };
     addr_t ubuf;
     argaddr(0, &ubuf);
-    struct utsname *u = (struct utsname*)user_ptr(ubuf, sizeof(*u));
-    if (!u) return -EFAULT;
+    struct utsname uv, *u = &uv;                // 390 bytes; the stack has 8 KiB
     memset(u, 0, sizeof(*u));
     memmove(u->sysname,    "SchIFT",   7);
     memmove(u->release,    UTS_RELEASE, sizeof(UTS_RELEASE));
@@ -188,7 +192,7 @@ sys_uname(void)
     memmove(u->nodename,   hostname,   65);
     memmove(u->domainname, domainname, 65);
     if (utslock_ready) release(&utslock);
-    return 0;
+    return copy_to_user(ubuf, u, sizeof(*u));
 }
 
 // socket/bind/listen/accept/connect live in sys_net.c now that they do
@@ -239,14 +243,13 @@ addr_t sys_syslog(void)
         return (addr_t)klog_len();
 
     case SYSLOG_READ_ALL: {
-        char *dst;
+        addr_t dst;
 
         if (len < 0)
             return -EINVAL;
         if (len == 0 || klog_len() == 0)
             return 0;
-        if (argptr(1, &dst, len) < 0)
-            return -EFAULT;
+        argaddr(1, &dst);
         return (addr_t)klog_render_syslog(dst, len);
     }
 
@@ -267,14 +270,21 @@ addr_t sys_getrandom(void)
     int len, flags;
     argaddr(0, &bufaddr); argint(1, &len); argint(2, &flags);
     if (len <= 0) return 0;
-    uint8 *buf = (uint8*)user_ptr(bufaddr, (uint64)len);
-    if (!buf) return -EFAULT;
-    // LCG seeded from proc pointer + pid; no lock needed (read-only fields).
-    uint rseed = (uint)(uintptr_t)myproc() ^ (uint)myproc()->pid;
-    for (int i = 0; i < len; i++) {
-        rseed = rseed * 1664525u + 1013904223u;
-        buf[i] = (uint8)(rseed >> 16);
+    // From the kernel's generator (ChaCha20, kernel/dev/cdev.c), a block at a
+    // time through a kernel buffer. This was an LCG seeded from a pointer and
+    // the pid: anyone could work out what a program's "random" key had been.
+    char kb[256];
+    int done = 0;
+    while (done < len) {
+        int k = len - done < (int)sizeof kb ? len - done : (int)sizeof kb;
+        random_bytes(kb, k);
+        if (copy_to_user(bufaddr + done, kb, k) < 0) {
+            memset(kb, 0, sizeof kb);
+            return done ? done : -EFAULT;
+        }
+        done += k;
     }
+    memset(kb, 0, sizeof kb);
     return len;
 }
 

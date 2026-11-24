@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>SchOS installation drive</title>
+  <g transform="rotate(-28 64 64)" fill="currentColor">
+    <path fill-rule="evenodd" d="M50 9h28a4 4 0 0 1 4 4v22H46V13a4 4 0 0 1 4-4Zm3 9v8h6v-8Zm16 0v8h6v-8Z"/>
+    <path fill-rule="evenodd" d="M46 42h36a11 11 0 0 1 11 11v51a14 14 0 0 1-14 14H49a14 14 0 0 1-14-14V53a11 11 0 0 1 11-11Zm30 22c-3-3-7-4-12-4-7 0-12 4-12 9 0 6 4 8 11 10 5 1 7 2 7 5s-3 4-6 4c-4 0-7-2-10-4l-4 5c4 4 9 6 14 6 8 0 13-4 13-11 0-6-5-9-12-10-4-1-6-2-6-5 0-2 2-3 5-3 4 0 7 1 9 3Z"/>
+  </g>
+</svg>

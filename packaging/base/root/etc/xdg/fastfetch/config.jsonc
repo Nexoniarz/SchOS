@@ -1,0 +1,49 @@
+// fastfetch on SchOS: the Block S mark as text, and SchOS's own field set, in
+// Icyus (docs/Website/icyus) -- the mark and the separators in ice, the keys in
+// a lighter step of it, the values in the text colour.
+//
+// System-wide (XDG_CONFIG_DIRS), so it is what everyone gets until they write
+// ~/.config/fastfetch/config.jsonc. The logo is /usr/share/schos/logo.txt, which
+// `make` installs from docs/branding/Ascii -- the same mark the kernel draws.
+//
+// Colours are the sixteen ANSI ones, not the 256-colour cube: the console
+// (kernel/dev/vt.c), xterm and foot all carry Icyus Dark, where cyan is the ice
+// accent and bright cyan its lighter step, and the console has no cube at all.
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "/usr/share/schos/logo.txt",
+    "color": { "1": "36" },
+    "padding": { "top": 1, "left": 2, "right": 4 }
+  },
+  "display": {
+    "separator": "  ",
+    "color": { "keys": "96", "title": "97", "output": "97", "separator": "36" },
+    "key": { "width": 12 },
+    "bar": { "char": { "elapsed": "■", "total": "·" }, "width": 12 },
+    "percent": { "type": 3 }
+  },
+  "modules": [
+    { "type": "title", "color": { "user": "97", "at": "36", "host": "96" } },
+    { "type": "separator", "string": "─" },
+    { "type": "os", "key": "System" },
+    { "type": "kernel", "key": "Kernel" },
+    { "type": "uptime", "key": "Uptime" },
+    { "type": "packages", "key": "Packages" },
+    { "type": "shell", "key": "Shell" },
+    { "type": "display", "key": "Display" },
+    { "type": "wm", "key": "Windows" },
+    { "type": "terminal", "key": "Terminal" },
+    { "type": "cpu", "key": "Processor" },
+    { "type": "gpu", "key": "Graphics" },
+    { "type": "memory", "key": "Memory" },
+    { "type": "swap", "key": "Swap" },
+    { "type": "disk", "key": "Disk", "folders": "/" },
+    { "type": "battery", "key": "Battery" },
+    { "type": "poweradapter", "key": "Power" },
+    { "type": "localip", "key": "Network" },
+    "break",
+    { "type": "colors", "symbol": "block" }
+  ]
+}

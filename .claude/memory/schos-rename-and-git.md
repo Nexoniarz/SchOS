@@ -13,10 +13,6 @@ ecosystem layout:
 |---|---|
 | Operating system | **SchOS** |
 | Kernel | **SchIFT** |
-| Desktop environment | SchDE |
-| Window manager | SchWM |
-| Compositor | SchCom |
-| API / subsystem | SchAPI |
 | File system | SchFS (unchanged) |
 
 **Every memory written before this date says "Schunix" and is filed under a

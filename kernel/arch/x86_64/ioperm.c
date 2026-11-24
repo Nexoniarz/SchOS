@@ -128,6 +128,7 @@ ioperm_grant(struct proc *p, uint16 base, uint16 len)
 
   if (len == 0)
     return;
+  p = proc_leader(p);
   for (i = 0; i < p->nioport; i++)
     if (p->ioport[i].base == base && p->ioport[i].len == len)
       return;
@@ -135,13 +136,17 @@ ioperm_grant(struct proc *p, uint16 base, uint16 len)
     return;                     // refused quietly; the driver will fault loudly
   p->ioport[p->nioport].base = base;
   p->ioport[p->nioport].len  = len;
-  p->nioport++;
+  __atomic_store_n(&p->nioport, i + 1, __ATOMIC_RELEASE);
+  __atomic_store_n(&p->mm->has_ioports, 1, __ATOMIC_RELEASE);
 }
 
 void
 ioperm_revoke_all(struct proc *p)
 {
-  p->nioport = 0;
+  p = proc_leader(p);
+  __atomic_store_n(&p->nioport, 0, __ATOMIC_RELEASE);
+  if (p->mm)
+    __atomic_store_n(&p->mm->has_ioports, 0, __ATOMIC_RELEASE);
   // The bitmap is not touched here. This can run on a CPU that is not the one
   // holding the process's ranges open, and the next switchuvm() on each CPU
   // closes what that CPU opened -- which is the only place the two can be made
@@ -163,12 +168,19 @@ ioperm_switch(struct proc *p)
     map_set(b->map, installed[c].r[i].base, installed[c].r[i].len, 0);
   installed[c].n = 0;
 
-  if (!p || p->nioport == 0)
+  if (!p || !p->mm || !__atomic_load_n(&p->mm->has_ioports, __ATOMIC_ACQUIRE))
     return;
 
-  for (i = 0; i < p->nioport && i < NIOPORT; i++) {
-    map_set(b->map, p->ioport[i].base, p->ioport[i].len, 1);
-    installed[c].r[i] = p->ioport[i];
+  // A userspace driver owns its device as a process. Its workers share the
+  // same address space and may execute in/out instructions from the module.
+  struct proc *leader = proc_leader(p);
+  if (leader->mm != p->mm)
+    return;
+  int n = __atomic_load_n(&leader->nioport, __ATOMIC_ACQUIRE);
+  for (i = 0; i < n && i < NIOPORT; i++) {
+    struct ioport_range range = leader->ioport[i];
+    map_set(b->map, range.base, range.len, 1);
+    installed[c].r[i] = range;
   }
   installed[c].n = i;
 }

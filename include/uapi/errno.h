@@ -37,6 +37,7 @@
 #define EPIPE       32   // Broken pipe
 #define EDOM        33   // Argument out of domain (a timeout setsockopt cannot hold)
 #define ERANGE      34   // Math result not representable
+#define EDEADLK     35   // Resource deadlock avoided
 #define ENAMETOOLONG 36  // File name too long
 #define ENOLCK      37   // No record locks available
 #define ENOSYS      38   // Function not implemented
@@ -48,6 +49,8 @@
 // prints the message the programmer expected rather than a neighbouring one.
 #define ENOTSOCK        88   // Socket operation on non-socket
 #define EDESTADDRREQ    89   // Destination address required
+#define EPROTO          71   // Protocol error; usbfs: a bad isochronous packet
+#define EOVERFLOW       75   // Value too large; usbfs: the device babbled
 #define EMSGSIZE        90   // Message too long
 #define EPROTOTYPE      91   // Protocol wrong type for socket
 #define ENOPROTOOPT     92   // Protocol not available

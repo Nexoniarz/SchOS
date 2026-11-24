@@ -1,15 +1,27 @@
 # Niveus
 
-A calm, adaptive interface language built around clarity, depth, material and
-consistency.
+A tactile, adaptive interface language. Controls are bevelled keys with light
+falling across them, fields are wells cut into the surface, windows are solid,
+and glass is kept for the chrome that floats over everything else. Warm
+graphite in dark, soft paper in light, one brand color driving both.
 
 Niveus is a **design-system layer**, not a component library bolted onto an
 application. Applications consume it; they do not redefine it. The visual rules
 live here and can change without touching a line of application logic.
 
 ```html
-<link rel="stylesheet" href="dist/niveus.css">
+<link rel="stylesheet" href="dist/niveus.css">   <!-- with fonts/ beside dist/ -->
 ```
+
+Niveus ships its own faces in `fonts/`: Instrument Sans for the interface and
+JetBrains Mono for code and engraved labels, both under the SIL Open Font
+License. Copy `fonts/` alongside `dist/` (or `niveus/`) and they load by
+themselves.
+
+The stylesheet uses the variable `.woff2` files. `fonts/static/` holds the
+same faces as plain TrueType files at the four weights Niveus uses (400, 500,
+600, 700, plus Instrument Sans italics), for native toolkits and font
+configurations that pick a weight by name rather than by variable axis.
 
 ```html
 <html data-theme="dark">   <!-- omit data-theme to follow the system -->
@@ -18,6 +30,10 @@ live here and can change without touching a line of application logic.
 Open `index.html` for the full specimen: materials, the elevation scale, every
 semantic color, the type scale, and each component in both appearances.
 `examples/` holds four complete products built with it.
+
+**[GUIDELINES.md](GUIDELINES.md) is the rulebook** — what Niveus is, what it
+decides, what it forbids, and a protocol for AI agents. Read it before you
+design with the system or change it.
 
 **[REFERENCE.md](REFERENCE.md) is the complete API** — every class, token,
 attribute and function, each listed beside the name the rest of the industry
@@ -73,7 +89,8 @@ niveus/
 ├── base.css         elements, before any component
 ├── continuity.css   how one state becomes the next
 ├── components/      surface, button, input, card, dialog, navigation,
-│                    menu, disclosure, scroller, bed, badge, table
+│                    menu, picker, calendar, timepicker, slider,
+│                    disclosure, scroller, bed, badge, table
 ├── utilities.css    the short list
 ├── niveus.css       the entry point
 └── niveus.js        optional — continuity for changes CSS cannot animate
@@ -124,6 +141,7 @@ answers how far that surface is from the canvas. They are independent.
 | `inset`    | fields, wells, tracks — anything recessed       |
 | `frosted`  | chrome that content passes under: bars, toolbars |
 | `glass`    | contextual layers where content behind must stay legible |
+| `glaze`   | glass the person looking can tune: `--nv-glass-frost` (0 clear … 1 frosted), with a rim that follows the pointer |
 
 | Elevation | Relationship                    |
 | --------- | ------------------------------- |
@@ -137,6 +155,27 @@ answers how far that surface is from the canvas. They are independent.
 Applied as classes: `.nv-material-frosted`, `.nv-elevation-3`. A shadow that is
 on neither scale is a shadow that means nothing.
 
+### Light
+
+Elevation is the shade a surface casts. **Glow** is the light it gives off —
+and it is reserved for things that are *on*: a live status, the plan you are
+on, a finished step, the selected item in a showcase. Glow never replaces an
+elevation; a glowing surface still rests on something.
+
+| Where | How |
+| ----- | --- |
+| A card that belongs to something with a color | `.nv-card--lit` — a lit top edge in `--nv-card-tint` |
+| The one card that is on | `.nv-card--glow` |
+| A showcase card | `.nv-card--spotlight` — light follows the pointer |
+| A feature icon or product mark | `.nv-tile`, `--glow` to light it |
+| A person | `.nv-avatar--glow` |
+| A display line | `.nv-text-lit` — type cut from the same lit material |
+
+Glows come in the same steps as everything else (`--nv-glow-sm/md/lg`), and a
+tinted surface glows in its own tint, mixed down to `--nv-glow-strength`. Two
+glowing things side by side cancel each other out: if everything is lit,
+nothing is.
+
 ## Continuity
 
 Every interaction should read as a continuation of the state before it. When
@@ -147,22 +186,24 @@ could have watched it reach.
 
 | Change | How it stays continuous |
 | ------ | ----------------------- |
-| Selection moves between items | The marker itself travels. It is a pseudo-element with a shared `view-transition-name`, so the browser interpolates its old box into its new one. |
-| Switching tabs | Panels cross-fade inside one box and slide with the direction of travel — forward one way, back the other. |
+| Selection moves between items | The marker itself travels. It is a pseudo-element; `niveus.js` measures it before and after the change and animates the new marker from the old box to its own. |
+| Switching tabs | The incoming panel slides in from the side the user is moving towards, and the marker travels with it. |
 | Content expanding | `interpolate-size` lets `block-size: auto` animate, so content grows from the row that revealed it. Nothing is measured. |
 | Menus and dialogs | A menu is anchored to its trigger and scales out of its edge; a dialog expands away from the control that opened it. |
-| Theme change | The whole surface cross-fades. Surfaces also transition their own colors, so it glides even with no script. |
+| Theme or brand change | Surfaces transition their own colors, so it glides even with no script. Nothing snapshots the page, so frosted glass stays live while it happens. |
 | Hover, press, focus, select | All have a duration. Marks grow from their centre, the switch thumb travels its track. |
 
-Most of this is plain CSS. The three cases CSS cannot do alone — a selection
-moving *between two elements*, one panel replacing another, and the whole page
-changing appearance — need a view transition, which needs one line of script:
+Most of this is plain CSS. The two cases CSS cannot do alone — a selection
+moving *between two elements*, and one panel replacing another — need one line
+of script. It deliberately does **not** use a view transition: a page-wide
+snapshot cannot blur what sits behind frosted glass, so every frosted surface
+went clear for the length of the change.
 
 ```js
-nv.transition(() => {           // or document.startViewTransition directly
+nv.transition(() => {
   previous.removeAttribute("aria-current");
   next.setAttribute("aria-current", "page");
-});
+}, { scope: group });           // the group whose marker should travel
 ```
 
 `niveus.js` is optional and dependency-free. Without it every component still
@@ -170,27 +211,18 @@ works; changes simply arrive rather than travel. It also wires
 `[data-nv-theme]`, `[data-nv-dialog]`, `[data-nv-tabs]` and `[data-nv-close]`
 so the common cases need no code at all.
 
-### One rule worth knowing
+Long pages can arrive in the order they were written: `.nv-reveal` rises into
+place once as it scrolls into view, and `.nv-reveal-group` brings its children
+in one after another, `--nv-stagger` apart. Only the script marks anything as
+waiting, so without it — and under reduced motion — nothing is ever hidden.
 
-A `view-transition-name` must be unique among all rendered elements, or the
-browser skips the transition entirely. Each selection group therefore needs its
-own marker name:
+### Nothing to name, nothing to keep unique
 
-```html
-<nav class="nv-nav" style="--nv-selection-name: nv-sel-sidebar"> … </nav>
-<nav class="nv-nav-tabs" style="--nv-selection-name: nv-sel-tabs"> … </nav>
-```
-
-Tab strips default to `nv-tabs-selection` and everything else to
-`nv-selection`, which is enough for one of each per page.
-
-### Motion under a transition
-
-Transition layers always paint above the page, so a travelling marker cannot
-stay behind the labels it passes the way it does at rest. Rather than let an
-opaque marker wipe them, Niveus thins it while it is in flight: it stays
-visible the whole way — it can still be followed — but reads as having lifted
-off the surface to travel.
+Because the marker is animated directly, several selection groups can change at
+once and none of them needs a name. (`--nv-selection-name` only matters to
+application code that starts its own view transition; if you do, remember that
+a `view-transition-name` must be unique among all rendered elements, and that
+the snapshot flattens frosted glass for as long as it runs.)
 
 `prefers-reduced-motion` collapses every duration at the token level and skips
 view transitions entirely. The change still happens; it just arrives.
@@ -314,7 +346,7 @@ interface tiring.
 | --- | --- |
 | **Clarity** | Every element has a purpose. Decoration never competes with content. |
 | **Soft physicality** | Depth comes from shadow, highlight and inset — not from ornament. |
-| **Material** | Surfaces are made of something. Solid, elevated, inset, frosted, glass. |
+| **Material** | Surfaces are made of something. Solid, elevated, inset, frosted, glass, glaze. |
 | **Restraint** | No effect exists because it is possible. Translucency and shadow are spent, not sprinkled. |
 | **Consistency** | The same control behaves the same way everywhere, including under a pointer. |
 | **Adaptability** | Nothing is defined in terms of an appearance or a color. |
@@ -379,7 +411,7 @@ probably not the problem the system has.
 | -------------- | --------------------------------------------------------- |
 | `.nv-button`   | `--primary` `--subtle` `--ghost` `--danger` `--frosted` `--float`, `--sm`/`--lg`, `--icon`, `--pill`, `--block`, `.nv-button-group` |
 | `.nv-input`    | with `.nv-field`, `.nv-input-group`, `.nv-select`, `.nv-checkbox`, `.nv-radio`, `.nv-switch`, `.nv-choice` |
-| `.nv-card`     | `--elevated` `--floating` `--inset` `--frosted` `--interactive`, `.nv-card-grid` |
+| `.nv-card`     | `--elevated` `--floating` `--inset` `--frosted` `--interactive`, light: `--lit` `--glow` `--spotlight`, `.nv-card-grid` |
 | `.nv-dialog`   | native `<dialog>`; `--sheet` `--compact` `--wide`          |
 | `.nv-nav`      | `--vertical` `--plain` `--inline`, plus `.nv-nav-tabs`, `.nv-tab-panel` and `.nv-breadcrumbs` |
 | `.nv-menu`     | anchored popover with `.nv-menu-trigger`, `__item`, `__separator`, `__label`, `__shortcut` |
@@ -388,6 +420,16 @@ probably not the problem the system has.
 | `.nv-bed`      | ground that is visibly not ordinary background; `--quiet` `--vivid` `--single` `--flush` |
 | `.nv-badge`    | state, not an action; `--accent` `--success` `--warning` `--danger`, `--solid` `--count` `--square` |
 | `.nv-table`    | inside `.nv-table-frame`; `__number` `__actions`, `--compact` `--interactive` |
+| `.nv-tile`     | a small raised key holding one glyph; `--solid` `--glow`, `--sm` `--lg` `--xl` |
+| `.nv-avatar`   | round raised disc; `--ring` `--glow`, sizes, `__status`, `.nv-avatar-group` |
+| `.nv-stat`     | readings set into one recessed well with `.nv-stat-group`; `__label` `__value` `__delta` |
+| `.nv-steps`    | markers set into a rail; `data-state="done"` lights the way, `--vertical` |
+| `.nv-deck`     | one surface in front of others of its kind, with `__layer` |
+| `.nv-skeleton` | a waiting well with a slow sweep of light; `--text` `--circle` |
+| `.nv-slider`   | native range input as an inset track and a knob; `data-nv-var` binds it to a token |
+| `.nv-calendar` | month grid with keyboard model; chosen day is a small raised key |
+| `.nv-timepicker` | scroll-snap wheels, 24-hour by default, optional 24H / AM/PM switch |
+| `.nv-picker`   | field-shaped trigger for a popup list (`.nv-menu--listbox`) with search and type-ahead |
 | `.nv-surface`  | materials and elevation as utilities                       |
 
 Variants are defined by reassigning private `--_*` properties. Interaction —
@@ -413,6 +455,14 @@ python3 tools/build.py --check  # fail if dist/ is stale (for CI)
 python3 tools/check.py          # enforce the system's own rules
 ```
 
+`tools/niveus_css.py` is not a command: it is an evaluator for the subset of
+CSS the token layer is written in (`oklch(from …)`, `color-mix()`,
+`light-dark()`, `calc()`), with CSS Color 4 gamut mapping, plus `read_rules()`
+for the component layer (which role a button's background is in each state).
+Every port that cannot read CSS — Android, Qt — imports it from here to
+generate its tokens and control recipes, so no platform restates a value by
+hand.
+
 `check.py` catches the failures that do not look broken: a role defined for one
 appearance but not the other, a token referenced but never defined, and a
 hard-coded color in a component.
@@ -428,16 +478,24 @@ to the state change simply happening rather than travelling:
 
 | Feature | Used for | Without it |
 | ------- | -------- | ---------- |
-| View transitions | travelling selection, tab panels, theme cross-fade | the change applies instantly |
+| Web Animations (`pseudoElement`) | travelling selection marker, tab panels | the change applies instantly |
 | `interpolate-size` | disclosure height | content appears at full height (`.nv-collapse` still animates) |
 | Anchor positioning | menus tied to their trigger | the menu centres itself |
 | `popover` | menus, light dismiss | needs the application's own toggle |
+| Scroll-driven animation | the time picker's drum effect | `niveus.js` applies the same curve from the scroll position (Firefox) |
 
 ---
 
-> Niveus is not about making interfaces look physical. It is about making
-> digital surfaces feel understandable.
+> Niveus borrows from physical things only what makes a surface easier to
+> understand: a key looks pressable, a well looks like a place to put
+> something, and glass means something is floating.
 
 ---
+
+## License
+
+Niveus is licensed under the [Apache License 2.0](LICENSE). The fonts in
+`fonts/` keep their own license, the SIL Open Font License 1.1
+(`fonts/OFL-*.txt`), which allows bundling them with anything.
 
 Made by **Nexoniarz**.

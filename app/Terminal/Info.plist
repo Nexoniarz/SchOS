@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>org.schos.Terminal</string>
+    <key>CFBundleName</key>
+    <string>Terminal</string>
+    <key>CFBundleExecutable</key>
+    <string>Terminal</string>
+    <key>CFBundleIconFile</key>
+    <string>Terminal.png</string>
+    <key>SchOSWindowClass</key>
+    <string>Terminal.XTerm</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>0.1</string>
+    <key>SchOSRequiredPackages</key>
+    <array>
+        <string>xterm</string>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Shell script</string>
+            <key>CFBundleTypeRole</key>
+            <string>Shell</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>command</string>
+                <string>sh</string>
+                <string>tool</string>
+            </array>
+        </dict>
+    </array>
+    <!-- The desktop entries this bundle stands in for: lsregister makes no
+         Linux bundle for them (docs/architecture/bundles.md). -->
+    <key>SchOSReplaces</key>
+    <array>
+        <string>xterm</string>
+        <string>uxterm</string>
+    </array>
+</dict>
+</plist>

@@ -13,6 +13,10 @@
 //
 // Indexing covers values written *after* the index is declared. There is no
 // reindexing pass, so declare the index first.
+//
+// Names are Linux's extended attribute names, so they live in a namespace. A
+// name given without one -- `tag` -- is `user.tag`, the namespace for things
+// people attach to their own files, and that is the name getfattr shows.
 
 #include "core/types.h"
 #include "uapi/user.h"
@@ -42,6 +46,21 @@ streq(const char *a, const char *b)
     return *a == *b;
 }
 
+// `tag` -> `user.tag`; a name that already has a namespace is left alone.
+static const char *
+qualify(const char *name, char *buf, int cap)
+{
+    for (const char *p = name; *p; p++)
+        if (*p == '.')
+            return name;
+    static const char ns[] = "user.";
+    int i = 0;
+    for (; ns[i]; i++) buf[i] = ns[i];
+    for (int j = 0; name[j] && i < cap - 1; j++) buf[i++] = name[j];
+    buf[i] = 0;
+    return buf;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -51,6 +70,13 @@ main(int argc, char *argv[])
         puts_("       schattr find <name> <value>\n");
         exit();
     }
+
+    char qbuf[256];
+    if ((streq(argv[1], "set") || streq(argv[1], "get") || streq(argv[1], "rm"))
+        && argc >= 4)
+        argv[3] = (char *)qualify(argv[3], qbuf, sizeof(qbuf));
+    else if ((streq(argv[1], "index") || streq(argv[1], "find")) && argc >= 3)
+        argv[2] = (char *)qualify(argv[2], qbuf, sizeof(qbuf));
 
     if (streq(argv[1], "set") && argc == 5) {
         int len = 0;
@@ -63,7 +89,9 @@ main(int argc, char *argv[])
     }
 
     if (streq(argv[1], "get") && argc == 4) {
-        char val[256];
+        // As large as a value can be (XATTR_SIZE_MAX), and static: it is
+        // too big for a stack.
+        static char val[65536 + 1];
         int n = getxattr(argv[2], argv[3], val, sizeof(val) - 1);
         if (n < 0) {
             puts_("schattr: no such attribute\n");

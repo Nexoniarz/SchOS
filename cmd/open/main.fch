@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// open -- open applications, documents and URLs, as macOS's open does
+// (docs/architecture/bundles.md).
+//
+//     open Calculator.app                start a bundle
+//     open notes.txt                     with the application that claims .txt
+//     open https://schos.org             with the one that claims https
+//     open -a Terminal                   an application by name, from any domain
+//     open -a Terminal notes.txt         ...with documents
+//     open -b org.schos.Terminal         by bundle identifier
+//     open -W ...                        wait for it to exit, and exit as it did
+//     open X.app --args -v 2             everything after --args goes to the program
+//     open --which notes.txt             print the application it would use, and change nothing
+//     open --candidates notes.txt        every application, those that claim it first
+//
+// Applications are found in the domains, user before local before system, then
+// GNUstep's folders. The program inside is started in a session of its own,
+// with SCHOS_BUNDLE naming its bundle, and open returns as soon as it is
+// running -- unless -W. A bundle SchOS cannot run (a Mac's Mach-O program, a
+// newer SchOS than this, packages that are not installed) is refused with the
+// reason, before anything is started.
+
+import "unistd.h"
+import "fcntl.h"
+import "sys/wait.h"
+import "stdlib.h"
+import "errno.h"
+import "string.h"
+import json
+import fs
+import path
+import proc
+import bundle
+
+fn say(str msg) {
+    line := msg + "\n"
+    write(2, line.ptr, u64(line.len))
+}
+
+fn usage() {
+    say("usage: open [-W] [-a application | -b bundle-id] [file | folder.app | URL ...] [--args arguments ...]")
+    say("       open --which file ...")
+    say("       open --candidates file")
+}
+
+// --- whether it can run here --------------------------------------------------
+
+// What kind of program a file is, by its first bytes.
+fn program_kind(str exe) -> str {
+    data := fs.read_bytes(exe) or { return "missing" }
+    if data.len >= 4 {
+        m := (int(data[0]) << 24) | (int(data[1]) << 16) | (int(data[2]) << 8) | int(data[3])
+        if m == 0x7F454C46 {
+            return "elf"
+        }
+        if m == 0xFEEDFACE || m == 0xFEEDFACF || m == 0xCEFAEDFE || m == 0xCFFAEDFE || m == 0xCAFEBABE {
+            return "macho"
+        }
+    }
+    if data.len >= 2 && data[0] == u8('#') && data[1] == u8('!') {
+        return "script"
+    }
+    return "unknown"
+}
+
+// "1.10.2" against "1.9": numerically, part by part.
+fn version_less(str a, str b) -> bool {
+    pa := a.split(".")
+    pb := b.split(".")
+    n := max(pa.len, pb.len)
+    for i in 0..n {
+        x := if i < pa.len { int(pa[i].trim()) or 0 } else { 0 }
+        y := if i < pb.len { int(pb[i].trim()) or 0 } else { 0 }
+        if x != y {
+            return x < y
+        }
+    }
+    return false
+}
+
+fn system_version() -> str {
+    text := read_file("/etc/os-release") or { return "" }
+    for line in text.split("\n") {
+        if line.starts_with("VERSION_ID=") {
+            return line.sub(11, line.len).replace("\"", "").trim()
+        }
+    }
+    return ""
+}
+
+fn installed_packages() -> []str {
+    []str out
+    text := read_file("/lib/apk/db/installed") or { return out }
+    for line in text.split("\n") {
+        if line.starts_with("P:") {
+            out.push(line.sub(2, line.len))
+        }
+    }
+    return out
+}
+
+// Everything that would stop the bundle from running here, as one message; ""
+// if nothing does.
+fn cannot_run(bundle.Bundle b) -> str {
+    exe := b.executable()
+    kind := program_kind(exe)
+    if kind == "missing" {
+        return b.name() + " has no program: " + exe + " is not there"
+    }
+    if kind == "macho" {
+        return b.name() + " is a macOS program (Mach-O), and SchOS cannot run macOS programs."
+    }
+    if kind == "unknown" {
+        return exe + " is not a program SchOS can run"
+    }
+    if access(exe, X_OK) != 0 {
+        return exe + " is not executable"
+    }
+    need := b.str_key("LSMinimumSystemVersion")
+    have := system_version()
+    if need.len > 0 && have.len > 0 && version_less(have, need) {
+        return b.name() + " needs SchOS " + need + " or newer; this is " + have
+    }
+    req := b.info.get("SchOSRequiredPackages")
+    if req.len() > 0 {
+        inst := installed_packages()
+        []str missing
+        for i in 0..req.len() {
+            p := req.at(i).str_or("")
+            if p.len > 0 && !inst.contains(p) {
+                missing.push(p)
+            }
+        }
+        if missing.len > 0 {
+            return b.name() + " needs packages that are not installed. Install them with:\n    apk add " + missing.join(" ")
+        }
+    }
+    return ""
+}
+
+// --- starting it ---------------------------------------------------------------
+
+// Start the bundle's program with `args`. Returns once it is running (the
+// exec has succeeded), or, with `wait`, once it has exited: its exit status.
+fn launch(bundle.Bundle b, []str args, bool wait) -> int! {
+    why := cannot_run(b)
+    if why.len > 0 {
+        return error(why)
+    }
+    exe := b.executable()
+    []str argv = [exe]
+    for a in args {
+        argv.push(a)
+    }
+    []ptr[char] av
+    for a in argv {
+        av.push(a.ptr)
+    }
+    av.push(null)
+
+    // A pipe closed by a successful exec: the child writes errno to it only if
+    // the exec failed, so an empty read means the program is running.
+    []i32 fds = [i32(-1), i32(-1)]
+    if pipe(fds.ptr) != 0 {
+        return error("cannot make a pipe")
+    }
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+    pid := fork()
+    if pid < 0 {
+        return error("cannot fork")
+    }
+    if pid == 0 {
+        close(fds[0])
+        setsid()
+        setenv("SCHOS_BUNDLE", b.dir, 1)
+        execv(exe, av.ptr)
+        []i32 e = [i32(deref(__errno_location()))]
+        write(fds[1], ptr(e.ptr), 4)
+        _exit(127)
+    }
+    close(fds[1])
+    []i32 e = [i32(0)]
+    n := read(fds[0], ptr(e.ptr), 4)
+    close(fds[0])
+    if n == 4 {
+        waitpid(pid, null, 0)
+        return error("cannot start " + exe + ": " + str(strerror(e[0])))
+    }
+    if !wait {
+        return 0
+    }
+    []i32 st = [i32(0)]
+    waitpid(pid, st.ptr, 0)
+    s := int(st[0])
+    if (s & 0x7F) == 0 {
+        return (s >> 8) & 0xFF
+    }
+    return 128 + (s & 0x7F)
+}
+
+// An argument as the program will see it: a path made absolute, so it means
+// the same thing whatever folder the program changes to; a URL as it is.
+fn absolute(str p) -> str {
+    if bundle.scheme_of(p).len > 0 || path.is_abs(p) {
+        return p
+    }
+    return path.clean(path.join(proc.cwd(), p))
+}
+
+fn with_args(str first, []str extra) -> []str {
+    []str out = [first]
+    for x in extra {
+        out.push(x)
+    }
+    return out
+}
+
+fn main([]str args) -> int {
+    str app_name
+    str app_id
+    bool wait
+    bool which
+    bool candidates
+    []str targets
+    []str extra
+    i := 1
+    while i < args.len {
+        a := args[i]
+        if a == "--args" {
+            for j in i + 1..args.len {
+                extra.push(args[j])
+            }
+            break
+        } else if a == "-a" || a == "-b" {
+            if i + 1 >= args.len {
+                usage()
+                return 1
+            }
+            if a == "-a" {
+                app_name = args[i + 1]
+            } else {
+                app_id = args[i + 1]
+            }
+            i += 2
+            continue
+        } else if a == "-W" || a == "--wait-apps" {
+            wait = true
+        } else if a == "--which" {
+            which = true
+        } else if a == "--candidates" {
+            candidates = true
+        } else if a == "-n" || a == "--new" || a == "-g" || a == "--background" {
+            // Every open starts a new instance, and there is no foreground to
+            // stay out of: accepted, and nothing to do.
+        } else if a == "-h" || a == "--help" {
+            usage()
+            return 0
+        } else if a.starts_with("-") && a.len > 1 {
+            say("open: unknown option " + a)
+            usage()
+            return 1
+        } else {
+            targets.push(a)
+        }
+        i += 1
+    }
+
+    home := proc.env("HOME", "")
+    bs := bundle.all(home)
+
+    // --candidates: for an "Open With" menu. Every application, one per line --
+    // how strongly it claims the file, a tab, its name, a tab, its bundle --
+    // the claims first, strongest first, then the rest. A folder is claimed
+    // only by what opens folders.
+    if candidates {
+        if targets.len != 1 {
+            usage()
+            return 1
+        }
+        p := absolute(targets[0])
+        folder := fs.is_dir(p) && !p.ends_with(".app")
+        ext := path.ext(p)
+        if ext.starts_with(".") {
+            ext = ext.sub(1, ext.len)
+        }
+        []int score
+        for b in bs {
+            if folder {
+                score.push(if b.claims_folder() { 8 } else { 0 })
+            } else {
+                score.push(b.claims_ext(ext))
+            }
+        }
+        lvl := 8
+        while lvl >= 0 {
+            for k, b in bs {
+                if score[k] == lvl {
+                    print(str(lvl) + "\t" + b.name() + "\t" + b.dir)
+                }
+            }
+            lvl -= 1
+        }
+        return 0
+    }
+
+    // --which: the application each target would open in, by the same rules,
+    // one line each: its name, a tab, its bundle; a line that is only a tab for
+    // a target nothing opens. For Files' "Open with", and for people.
+    if which {
+        for t in targets {
+            k := -1
+            p := absolute(t)
+            scheme := bundle.scheme_of(t)
+            if scheme.len > 0 && !fs.exists(t) {
+                k = bundle.for_scheme(bs, scheme)
+            } else if fs.is_dir(p) && !p.ends_with(".app") {
+                k = bundle.for_folder(bs)
+            } else if !fs.is_dir(p) {
+                k = bundle.for_file(bs, p)
+            }
+            if k < 0 {
+                print("\t")
+            } else {
+                print(bs[k].name() + "\t" + bs[k].dir)
+            }
+        }
+        return 0
+    }
+
+    // -a / -b: one application, every target given to it at once.
+    if app_name.len > 0 || app_id.len > 0 {
+        k := -1
+        if app_id.len > 0 {
+            k = bundle.find_id(bs, app_id)
+        } else if app_name.contains("/") || fs.is_dir(app_name) {
+            b := bundle.load(absolute(app_name)) or {
+                say("open: " + err)
+                return 1
+            }
+            bs.push(b)
+            k = bs.len - 1
+        } else {
+            k = bundle.find_name(bs, app_name)
+        }
+        if k < 0 {
+            say("open: no application named " + (if app_id.len > 0 { app_id } else { app_name }))
+            return 1
+        }
+        []str pass
+        for t in targets {
+            pass.push(absolute(t))
+        }
+        for x in extra {
+            pass.push(x)
+        }
+        r := launch(bs[k], pass, wait) or {
+            say("open: " + err)
+            return 1
+        }
+        return r
+    }
+
+    if targets.len == 0 {
+        usage()
+        return 1
+    }
+    status := 0
+    for t in targets {
+        scheme := bundle.scheme_of(t)
+        if scheme.len > 0 && !fs.exists(t) {
+            k := bundle.for_scheme(bs, scheme)
+            if k < 0 {
+                say("open: no application handles " + scheme + ": URLs")
+                status = 1
+                continue
+            }
+            r := launch(bs[k], with_args(t, extra), wait) or {
+                say("open: " + err)
+                status = 1
+                continue
+            }
+            status = max(status, r)
+            continue
+        }
+        p := absolute(t)
+        if !fs.exists(p) {
+            say("open: the file " + p + " does not exist")
+            status = 1
+            continue
+        }
+        if fs.is_dir(p) {
+            // A folder that is not a bundle opens in whichever application
+            // claims folders: Files.
+            if !p.ends_with(".app") && !fs.exists(path.join(p, "Contents/Info.plist")) {
+                k := bundle.for_folder(bs)
+                if k < 0 {
+                    say("open: no application opens folders")
+                    status = 1
+                    continue
+                }
+                r := launch(bs[k], with_args(p, extra), wait) or {
+                    say("open: " + err)
+                    status = 1
+                    continue
+                }
+                status = max(status, r)
+                continue
+            }
+            b := bundle.load(p) or {
+                say("open: " + err)
+                status = 1
+                continue
+            }
+            r := launch(b, extra, wait) or {
+                say("open: " + err)
+                status = 1
+                continue
+            }
+            status = max(status, r)
+            continue
+        }
+        k := bundle.for_file(bs, p)
+        if k < 0 {
+            say("open: no application knows how to open " + p)
+            status = 1
+            continue
+        }
+        r := launch(bs[k], with_args(p, extra), wait) or {
+            say("open: " + err)
+            status = 1
+            continue
+        }
+        status = max(status, r)
+    }
+    return status
+}
+
+test "versions compare by number" {
+    assert(version_less("0.1.0", "0.2"))
+    assert(version_less("1.9", "1.10"))
+    assert(!version_less("1.10", "1.9"))
+    assert(!version_less("2.0", "2"))
+}
+
+test "what kind of program" {
+    p := "/tmp/opentest-kind"
+    write_file(p, "#!/bin/sh\necho hi\n")
+    assert(program_kind(p) == "script")
+    []u8 macho = [u8(0xCF), u8(0xFA), u8(0xED), u8(0xFE), u8(7), u8(0), u8(0), u8(1)]
+    fs.write_bytes(p, macho) or { }
+    assert(program_kind(p) == "macho")
+    assert(program_kind("/tmp/opentest-nothing-here") == "missing")
+    delete_file(p)
+}

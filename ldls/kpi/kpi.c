@@ -27,8 +27,7 @@ void *kpi_napi;
 
 // --- the driver's interrupt handler ------------------------------------------
 //
-// LDLS has no interrupt to run this from, and for a while that was taken to
-// mean the handler could simply never run: request_irq returned 0, the NAPI
+// Early LDLS let request_irq return 0 without arranging delivery, the NAPI
 // poll was called from a loop, and 8139too was perfectly happy.
 //
 // e1000 is not, and the reason is worth writing down because it is not about
@@ -38,9 +37,8 @@ void *kpi_napi;
 // whose handler never runs was a driver whose transmitter was never switched
 // on, and the symptom was frames accepted, mapped, and silently not sent.
 //
-// Calling the handler from the loop is safe in a way that it would not be in a
-// kernel: a handler's first act is to read its device's cause register, and a
-// device with no cause pending returns IRQ_NONE and does nothing.
+// With IRQ delivery the loop handles the kernel's notification. With timed
+// polling it can call the handler directly, which checks the device's cause.
 static int (*kpi_irq_fn)(int irq, void *dev);
 static void *kpi_irq_dev;
 static int   kpi_irq_no;
@@ -55,7 +53,7 @@ kpi_request_irq(unsigned int irq, void *handler, void *thread_fn,
   kpi_irq_fn = (int (*)(int, void *))handler;
   kpi_irq_dev = dev;
   kpi_log("kpi: the driver asked for irq "); kpi_lognum((int)irq);
-  kpi_log("; it will be called from the poll loop\n");
+  kpi_log("\n");
   return 0;
 }
 
@@ -68,6 +66,17 @@ kpi_free_irq(unsigned int irq, void *dev)
 }
 
 // Returns 1 if the handler said it was ours, which the loop counts as work.
+int
+kpi_irq_start(void)
+{
+  if (kpi_irq_fn && ioctl(kpi.pcifd, PCIIOC_IRQ, &kpi.index) == 0) {
+    kpi_log("kpi: interrupt delivery enabled\n");
+    return 1;
+  }
+  kpi_log("kpi: using timed interrupt polling\n");
+  return 0;
+}
+
 int
 kpi_irq_poll(void)
 {
@@ -134,6 +143,18 @@ kpi_find(const char *name)
   for (i = 0; i < kpi_base_count; i++)
     if (eq(kpi_base_table[i].name, name))
       return kpi_base_table[i].fn;
+  for (i = 0; i < kpi_sched_count; i++)
+    if (eq(kpi_sched_table[i].name, name))
+      return kpi_sched_table[i].fn;
+  for (i = 0; i < kpi_virtio_count; i++)
+    if (eq(kpi_virtio_table[i].name, name))
+      return kpi_virtio_table[i].fn;
+  for (i = 0; i < kpi_lib_count; i++)
+    if (eq(kpi_lib_table[i].name, name))
+      return kpi_lib_table[i].fn;
+  for (i = 0; i < kpi_fence_count; i++)
+    if (eq(kpi_fence_table[i].name, name))
+      return kpi_fence_table[i].fn;
   for (i = 0; i < kpi_count; i++)
     if (eq(kpi_table[i].name, name))
       return kpi_table[i].fn;
@@ -149,6 +170,44 @@ kpi_find(const char *name)
 // allocator to serve a program that will be killed to restart it is work spent
 // on the wrong problem.
 
+// What each allocation's size was, for ksize(): an open-addressed table keyed
+// by address. Linux's ksize may answer more than was asked for, so the page-
+// rounded size is the honest answer -- that much is usable.
+#define KPI_SIZES 65536
+static struct { unsigned long p, n; } kpi_sizes[KPI_SIZES];
+static int kpi_sizes_lock;
+
+static void
+kpi_size_note(void *p, unsigned long n)
+{
+  unsigned long h = ((unsigned long)p >> 12) % KPI_SIZES;
+  while (__atomic_exchange_n(&kpi_sizes_lock, 1, __ATOMIC_ACQUIRE))
+    __builtin_ia32_pause();
+  for (unsigned long i = 0; i < KPI_SIZES; i++) {
+    unsigned long k = (h + i) % KPI_SIZES;
+    if (kpi_sizes[k].p == 0 || kpi_sizes[k].p == (unsigned long)p) {
+      kpi_sizes[k].p = (unsigned long)p;
+      kpi_sizes[k].n = n;
+      break;
+    }
+  }
+  __atomic_store_n(&kpi_sizes_lock, 0, __ATOMIC_RELEASE);
+}
+
+unsigned long
+kpi_alloc_size(const void *p)
+{
+  unsigned long h = ((unsigned long)p >> 12) % KPI_SIZES;
+  for (unsigned long i = 0; i < KPI_SIZES; i++) {
+    unsigned long k = (h + i) % KPI_SIZES;
+    if (kpi_sizes[k].p == (unsigned long)p)
+      return (kpi_sizes[k].n + 4095) & ~4095UL;
+    if (kpi_sizes[k].p == 0)
+      return 0;
+  }
+  return 0;
+}
+
 static void *
 kpi_alloc(unsigned long n)
 {
@@ -158,6 +217,7 @@ kpi_alloc(unsigned long n)
   p = mmap(0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (p == 0 || (long)p == -1)
     return 0;
+  kpi_size_note(p, n);
   return p;                      // mmap gives zeroed pages, which kzalloc wants
 }
 
@@ -246,7 +306,7 @@ kpi_dma_alloc_attrs(void *dev, unsigned long size, unsigned long long *handle,
 // back into a bus address. Nothing is freed, like everything else here.
 
 #define KPI_DMA_CHUNK   (1024 * 1024)
-#define KPI_DMA_CHUNKS  8
+#define KPI_DMA_CHUNKS  16
 
 static struct {
   unsigned long long uaddr, paddr, size, used;
@@ -294,6 +354,59 @@ kpi_dma_heap(unsigned long n, unsigned long align)
   kpi_log("kpi: out of DMA heap for "); kpi_lognum(n); kpi_log(" bytes\n");
   return 0;
 }
+
+// A block of the arena someone else allocated (GEM memory, ldls/kpi/lib.c),
+// made known so that kpi_phys_of answers for it. Marked full, so the heap
+// never hands any of it out.
+int
+kpi_dma_note(void *uaddr, unsigned long long paddr, unsigned long long size)
+{
+  if (kpi_nchunk >= KPI_DMA_CHUNKS)
+    return -1;
+  kpi_chunk[kpi_nchunk].uaddr = (unsigned long long)(unsigned long)uaddr;
+  kpi_chunk[kpi_nchunk].paddr = paddr;
+  kpi_chunk[kpi_nchunk].size  = size;
+  kpi_chunk[kpi_nchunk].used  = size;
+  kpi_nchunk++;
+  return 0;
+}
+
+// --- spinlocks -------------------------------------------------------------------
+//
+// The low byte of the lock word is "locked", as in Linux's qspinlock, so that
+// assert_spin_locked() and spin_is_locked(), which are inline and read it, see
+// the truth. They used to be no-ops: the driver gate already keeps two
+// callbacks from running at once, and the DRM's assert_spin_locked() then
+// failed every time.
+//
+// A holder never sleeps with a spinlock held, so a waiter spins. Should that
+// ever not be so, waiting for ever would hang the driver; after about 100 ms
+// the waiter says which lock and from where, and goes on.
+
+extern unsigned long long kpi_ktime_get(void);
+
+void
+kpi_spin_lock(unsigned char *l)
+{
+  if (!__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE))
+    return;
+  unsigned long long end = kpi_ktime_get() + 100000000ULL;
+  while (__atomic_load_n(l, __ATOMIC_RELAXED) || __atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE)) {
+    __builtin_ia32_pause();
+    if (kpi_ktime_get() > end) {
+      kpi_log("kpi: a spinlock was held for 100 ms; taking it anyway, caller 0x");
+      kpi_loghex((unsigned long long)(unsigned long)__builtin_return_address(0), 12);
+      kpi_log("\n");
+      __atomic_store_n(l, 1, __ATOMIC_RELEASE);
+      return;
+    }
+  }
+}
+
+void kpi_spin_unlock(unsigned char *l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
+int  kpi_spin_trylock(unsigned char *l) { return !__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE); }
+unsigned long kpi_spin_lock_irqsave(unsigned char *l) { kpi_spin_lock(l); return 0x200; }
+void kpi_spin_unlock_irqrestore(unsigned char *l, unsigned long f) { (void)f; kpi_spin_unlock(l); }
 
 // The bus address of something the heap handed out, or 0.
 unsigned long long
@@ -649,6 +762,16 @@ const struct kpi_sym kpi_table[] = {
   { "cancel_delayed_work_sync",(void *)kpi_cancel_delayed_work_sync },
   { "cancel_delayed_work",     (void *)kpi_cancel_delayed_work },
   { "flush_work",              (void *)kpi_flush_work },
+  { "complete",                (void *)kpi_complete },
+  { "complete_all",            (void *)kpi_complete_all },
+  { "completion_done",         (void *)kpi_completion_done },
+  { "try_wait_for_completion", (void *)kpi_try_wait_for_completion },
+  { "wait_for_completion",     (void *)kpi_wait_for_completion },
+  { "wait_for_completion_interruptible", (void *)kpi_wait_for_completion_interruptible },
+  { "wait_for_completion_killable", (void *)kpi_wait_for_completion_interruptible },
+  { "wait_for_completion_timeout", (void *)kpi_wait_for_completion_timeout },
+  { "wait_for_completion_interruptible_timeout", (void *)kpi_wait_for_completion_interruptible_timeout },
+  { "wait_for_completion_killable_timeout", (void *)kpi_wait_for_completion_interruptible_timeout },
   { "dma_map_page_attrs",      (void *)kpi_dma_map_page },
   { "dma_unmap_page_attrs",    (void *)kpi_dma_unmap_page },
   { "__dma_sync_single_for_cpu",    (void *)kpi_dma_sync },
@@ -760,17 +883,15 @@ const struct kpi_sym kpi_table[] = {
   // Things a driver calls at probe that need only to return sensibly. Each is
   // here because 8139too calls it and because doing nothing is the right
   // answer in one process -- see the note above kpi_nop().
-  { "mutex_lock",              (void *)kpi_nop },
-  { "mutex_unlock",            (void *)kpi_nop },
-  { "__mutex_init",            (void *)kpi_nop },
-  { "_raw_spin_lock",          (void *)kpi_nop },
-  { "_raw_spin_unlock",        (void *)kpi_nop },
-  { "_raw_spin_lock_irq",      (void *)kpi_nop },
-  { "_raw_spin_unlock_irq",    (void *)kpi_nop },
-  { "_raw_spin_lock_bh",       (void *)kpi_nop },
-  { "_raw_spin_unlock_bh",     (void *)kpi_nop },
-  { "_raw_spin_lock_irqsave",  (void *)kpi_zero },
-  { "_raw_spin_unlock_irqrestore", (void *)kpi_nop },
+  { "_raw_spin_lock",          (void *)kpi_spin_lock },
+  { "_raw_spin_unlock",        (void *)kpi_spin_unlock },
+  { "_raw_spin_lock_irq",      (void *)kpi_spin_lock },
+  { "_raw_spin_unlock_irq",    (void *)kpi_spin_unlock },
+  { "_raw_spin_lock_bh",       (void *)kpi_spin_lock },
+  { "_raw_spin_unlock_bh",     (void *)kpi_spin_unlock },
+  { "_raw_spin_lock_irqsave",  (void *)kpi_spin_lock_irqsave },
+  { "_raw_spin_unlock_irqrestore", (void *)kpi_spin_unlock_irqrestore },
+  { "_raw_spin_trylock",       (void *)kpi_spin_trylock },
   { "timer_init_key",          (void *)kpi_nop },
   { "netif_napi_add_weight_locked", (void *)kpi_nop },
   { "__const_udelay",          (void *)kpi_nop },

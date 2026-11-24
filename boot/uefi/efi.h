@@ -37,6 +37,7 @@ typedef UINT64             EFI_VIRTUAL_ADDRESS;
 
 #define EFI_SUCCESS               0
 #define EFI_BUFFER_TOO_SMALL      ((EFI_STATUS)(0x8000000000000000ULL | 5))
+#define EFI_NOT_FOUND             ((EFI_STATUS)(0x8000000000000000ULL | 14))
 #define EFI_ERROR(s)              (((INTN)(s)) < 0)
 
 typedef struct {
@@ -265,6 +266,46 @@ typedef struct {
 // Only ever asked whether a handle *has* one: a protocol installed by a real
 // device's driver sits on a handle with a path to that device, and a virtual
 // one -- the console splitter's GOP -- sits on a handle with none.
+
+// Block I/O (UEFI 2.x, 13.9): only Media is read, and of it only whether the
+// disk is removable and whether it is a partition, at their spec offsets.
+#define EFI_BLOCK_IO_PROTOCOL_GUID \
+    { 0x964e5b21, 0x6459, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
+typedef struct {
+    UINT32  MediaId;
+    BOOLEAN RemovableMedia;
+    BOOLEAN MediaPresent;
+    BOOLEAN LogicalPartition;
+    BOOLEAN ReadOnly;
+} EFI_BLOCK_IO_MEDIA_HEAD;
+typedef struct {
+    UINT64 Revision;
+    EFI_BLOCK_IO_MEDIA_HEAD *Media;
+} EFI_BLOCK_IO_PROTOCOL_HEAD;
+
+// The whole of it, for reading and writing a swap area: finding a hibernation
+// image, reading it back, and marking it used (boot/uefi/resume.inc).
+typedef struct {
+    UINT32  MediaId;
+    BOOLEAN RemovableMedia;
+    BOOLEAN MediaPresent;
+    BOOLEAN LogicalPartition;
+    BOOLEAN ReadOnly;
+    BOOLEAN WriteCaching;
+    UINT32  BlockSize;
+    UINT32  IoAlign;
+    UINT64  LastBlock;
+} EFI_BLOCK_IO_MEDIA;
+typedef struct EFI_BLOCK_IO_PROTOCOL {
+    UINT64 Revision;
+    EFI_BLOCK_IO_MEDIA *Media;
+    EFI_STATUS (*Reset)(struct EFI_BLOCK_IO_PROTOCOL *This, BOOLEAN Extended);
+    EFI_STATUS (*ReadBlocks)(struct EFI_BLOCK_IO_PROTOCOL *This, UINT32 MediaId,
+                             UINT64 Lba, UINTN BufferSize, void *Buffer);
+    EFI_STATUS (*WriteBlocks)(struct EFI_BLOCK_IO_PROTOCOL *This, UINT32 MediaId,
+                              UINT64 Lba, UINTN BufferSize, void *Buffer);
+    EFI_STATUS (*FlushBlocks)(struct EFI_BLOCK_IO_PROTOCOL *This);
+} EFI_BLOCK_IO_PROTOCOL;
 
 #define EFI_DEVICE_PATH_PROTOCOL_GUID \
     { 0x09576E91, 0x6D3F, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }

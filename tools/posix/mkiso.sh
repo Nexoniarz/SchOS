@@ -34,11 +34,9 @@
 #
 # --- Booting from a USB stick -----------------------------------------------
 #
-# -isohybrid-gpt-basdat adds a GPT that marks the FAT image as a basic data
-# partition, so writing this .iso to a stick with dd produces something UEFI
-# will boot. That was already the only arrangement that worked from a stick:
-# the firmware presents the medium as a hard disk, while the BIOS loader read
-# the kernel back over ATAPI, so it never booted this way even when it existed.
+# xorriso appends the FAT image as an MBR EFI system partition. Firmware that
+# treats a USB stick as a disk can find that partition without reading the
+# El Torito entry. The mkisofs fallback produces the optical layout only.
 #
 # --- Rock Ridge and Joliet --------------------------------------------------
 #
@@ -153,7 +151,6 @@ fi
 # package for Windows in scoop, where this is developed, but cdrtools provides
 # mkisofs.exe.
 if command -v xorriso >/dev/null 2>&1; then
-    MKISOFS="xorriso -as mkisofs"
     # The same FAT image again, as a partition of its own in an MBR.
     #
     # This used to be -isohybrid-gpt-basdat, which does nothing without an
@@ -164,15 +161,16 @@ if command -v xorriso >/dev/null 2>&1; then
     # disk, finds none, and lists the stick under Legacy only. A partition
     # of type 0xEF is what every UEFI firmware looks for on a removable
     # disk, MBR rather than GPT because the oldest ones read that best.
-    HYBRID="-append_partition 2 0xef $EFI_IMG"
+    set -- xorriso -as mkisofs -append_partition 2 0xef "$EFI_IMG"
+    usb_boot=1
     # El Torito keeps its own copy of the image in the tree, the layout real
     # machines have booted. Pointing it into the partition instead
     # (--interval:appended_partition_2:all::, as Arch does) saves a copy, and
     # an ASUS laptop stopped listing the stick the day that was tried. With
     # the root compressed (SCFF) the copy is only the kernel's size.
 elif command -v mkisofs >/dev/null 2>&1; then
-    MKISOFS="mkisofs"
-    HYBRID=""
+    set -- mkisofs
+    usb_boot=0
 else
     echo "mkiso: need xorriso or mkisofs on PATH" >&2
     echo "       Windows: scoop install cdrtools" >&2
@@ -180,8 +178,7 @@ else
     exit 1
 fi
 
-# shellcheck disable=SC2086  # EFI_ARGS is a deliberate word list
-$MKISOFS \
+"$@" \
     -quiet \
     -V SCHOS \
     -A "SchOS" \
@@ -189,10 +186,13 @@ $MKISOFS \
     -cache-inodes \
     -e boot/efiboot.img \
     -no-emul-boot \
-    $HYBRID \
     -o "$OUT" \
     "$STAGING"
 
 echo "==> $OUT ($(wc -c < "$OUT") bytes)"
-echo "    UEFI: qemu-system-x86_64 -bios OVMF_CODE.fd -cdrom $OUT"
-echo "    USB:  dd if=$OUT of=/dev/sdX bs=4M"
+echo "    UEFI: make qemu-iso QEMU_ISO=\"$OUT\""
+if [ "$usb_boot" -eq 1 ]; then
+    echo "    USB:  dd if=$OUT of=/dev/sdX bs=4M"
+else
+    echo "    USB:  rebuild with xorriso to include an EFI system partition"
+fi

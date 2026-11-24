@@ -1,4 +1,6 @@
 #include "core/types.h"
+#include "net/route.h"
+#include "core/types.h"
 #include "core/defs.h"
 #include "core/param.h"
 #include "uapi/stat.h"
@@ -17,13 +19,17 @@
 #include "uapi/errno.h"
 #include "uapi/inotify.h"
 #include "fs/schfs.h"      /* SCHFS_BLKSIZE, SCHFS_NAME_MAX — statfs reports them */
+#include "uapi/schfs.h"    /* snapshots and scrub on a mounted volume */
 #include "gfx/gfx.h"        /* gfx_cols/gfx_rows — TIOCGWINSZ reports them */
 #include "dev/vt.h"         /* the terminals the TIOC and VT_ ioctls act on */
 #include "dev/pty.h"
+#include "dev/usbdev.h"
 #include "dev/pciuser.h"
+#include "dev/input.h"
 #include "dev/keymap.h"    /* KB_*LAYOUT — the keyboard layout catalogue */
 #include "net/netuser.h"
 #include "fs/fat.h"
+#include "fs/blkdev.h"
 
 // -----------------------------------------------------------------------
 // Linux-ABI-compatible struct stat (x86_64 "struct stat" from
@@ -89,6 +95,10 @@ linux_tty_rdev(uint32 major, uint32 minor)
     if (major == PTMX_MAJOR)                       return linux_makedev(5, 2);
     if (major == PTS_MAJOR)                        return linux_makedev(136, minor);
     if (major == PTM_MAJOR)                        return linux_makedev(128, minor);
+    // usbfs: Linux's usb_device major. See include/dev/usbdev.h.
+    if (major == USBDEV_MAJOR)                    return linux_makedev(USBDEV_LINUX_MAJOR, minor);
+    // DRM: card0 is (226, 0), what libdrm checks before it calls anything a DRM device.
+    if (major == DRM_MAJOR)                       return linux_makedev(226, minor);
     return linux_makedev(major, minor);
 }
 
@@ -113,7 +123,8 @@ stati_linux(struct inode *ip, struct linux_stat *st)
     uint32 type_bits, perm_bits;
     switch (ip->type) {
     case T_DIR:     type_bits = LINUX_S_IFDIR; perm_bits = 0755; break;
-    case T_DEV:     type_bits = LINUX_S_IFCHR; perm_bits = 0666; break;
+    case T_DEV:     type_bits = ip->blockdev ? LINUX_S_IFBLK : LINUX_S_IFCHR;
+                    perm_bits = 0666; break;
     case T_SYMLINK: type_bits = LINUX_S_IFLNK; perm_bits = 0777; break;
     case T_SOCK:    type_bits = LINUX_S_IFSOCK; perm_bits = 0755; break;
     default:        type_bits = LINUX_S_IFREG; perm_bits = (ip->rwmode & 2) ? 0755 : 0555; break;
@@ -132,7 +143,9 @@ stati_linux(struct inode *ip, struct linux_stat *st)
     if (ip->type == T_DEV)
         st->st_rdev = linux_tty_rdev(ip->major, ip->minor);
 
-    st->st_atime = ip->atime; st->st_mtime = ip->mtime; st->st_ctime = ip->ctime;
+    st->st_atime = ip->atime.tv_sec; st->st_atime_nsec = ip->atime.tv_nsec;
+    st->st_mtime = ip->mtime.tv_sec; st->st_mtime_nsec = ip->mtime.tv_nsec;
+    st->st_ctime = ip->ctime.tv_sec; st->st_ctime_nsec = ip->ctime.tv_nsec;
 }
 
 // The number stat() reports for a device node, split back into major and
@@ -311,6 +324,15 @@ linux_arg_mode(int n)
 static int
 dir_may_modify(struct inode *dp, struct inode *victim)
 {
+    // chattr's flags, as Linux applies them: nothing changes in an immutable
+    // directory, nothing leaves an append-only one, and an immutable or
+    // append-only file cannot be removed or renamed. Checked before the
+    // permission bits because root is held to them too.
+    if (dp->iflags & FS_IMMUTABLE_FL)
+        return -EPERM;
+    if (victim && ((dp->iflags & FS_APPEND_FL) ||
+                   (victim->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL))))
+        return -EPERM;
     int r = inode_permission(dp, 3, 0);
     if (r < 0)
         return r;
@@ -322,7 +344,7 @@ dir_may_modify(struct inode *dp, struct inode *victim)
 }
 
 static struct inode*
-createat_x(int dirfd, char *path, short type, short major, short minor,
+createat_x(int dirfd, char *path, short type, uint major, uint minor,
            int *err, int mode)
 {
     struct inode *ip, *dp;
@@ -380,7 +402,11 @@ createat_x(int dirfd, char *path, short type, short major, short minor,
         return 0;
     }
     ilock(ip);
-    ip->major = major; ip->minor = minor; ip->nlink = 1;
+    // A directory starts at two links -- its name and its own "." -- as on
+    // Linux, which is what mkschfs, SchFS's FUSE driver and its format
+    // specification say. It used to start at one, so every directory SchOS
+    // made disagreed with schfs_fsck by one, and its parent's count did too.
+    ip->major = major; ip->minor = minor; ip->nlink = type == T_DIR ? 2 : 1;
     ip->showmode = 1;
     // Owned by whoever made it. A directory with the setgid bit hands its
     // group on, which is how a shared directory keeps one group.
@@ -390,11 +416,16 @@ createat_x(int dirfd, char *path, short type, short major, short minor,
     // The permission bits asked for, less the umask -- or, from a caller that
     // has none to give, what open() and mkdir() would ask for. A symlink's
     // are 0777 on Linux whatever the umask, and nothing reads them.
+    // A directory with a default ACL hands it on instead of the umask
+    // applying (kernel/fs/acl.c).
     if (type == T_SYMLINK)
         ip->mode = 0777;
-    else
-        ip->mode = (uint)(mode >= 0 ? mode : type == T_DIR ? 0777 : 0666)
-                   & 07777 & ~myproc()->umask;
+    else {
+        uint want = (uint)(mode >= 0 ? mode : type == T_DIR ? 0777 : 0666) & 07777;
+        ip->mode = myproc() ? acl_inherit(dp, ip, want) : want;
+        if (ip->mode == 0)
+            ip->mode = 01000000;
+    }
     iupdate(ip);
     // A directory's "." and ".." are the filesystem's business: SchFS and FAT
     // answer them from their own structures. (This used to write v1 directory
@@ -437,7 +468,7 @@ path_identity(char *path, int follow, int onlydir, uint *dev, uint64 *inum)
 }
 
 static struct inode*
-create(char *path, short type, short major, short minor)
+create(char *path, short type, uint major, uint minor)
 {
     return createat_x(AT_FDCWD, path, type, major, minor, 0, -1);
 }
@@ -534,15 +565,17 @@ sys_fcntl(void)
         else if (f->writable)           flags = O_WRONLY;
         // else O_RDONLY = 0
         if (f->nonblock) flags |= O_NONBLOCK;
+        if (f->append) flags |= O_APPEND;
         return flags;
     }
     // O_NONBLOCK is the only settable flag that means anything here, and it
     // has to actually be stored: the usual sequence is F_GETFL then
     // F_SETFL(flags | O_NONBLOCK), and a no-op F_SETFL turns that into a
     // program that believes its reads will return immediately and then blocks
-    // on the first one. The rest (O_APPEND, O_ASYNC, O_DIRECT) are ignored.
+    // on the first one. O_APPEND is stored too; O_ASYNC and O_DIRECT are ignored.
     case F_SETFL:
         f->nonblock = (arg & O_NONBLOCK) != 0;
+        f->append = (arg & O_APPEND) != 0;
         return 0;
     case F_ADD_SEALS:
     case F_GET_SEALS:
@@ -570,13 +603,14 @@ addr_t sys_read(void)
 {
     struct file *f;
     int n;
-    char *p;
+    addr_t p;
     // The errnos POSIX names. These were a bare -1, which musl reports as
     // EPERM: a read into memory the process may not touch said "operation not
     // permitted" instead of "bad address".
     if (argfd(0, 0, &f) < 0) return -EBADF;
     if (argint(2, &n) < 0 || n < 0) return -EINVAL;
-    if (argptr(1, &p, n) < 0) return -EFAULT;
+    argaddr(1, &p);
+    if (n && !access_ok(p, (uint64)n)) return -EFAULT;
     return fileread(f, p, n);
 }
 
@@ -585,8 +619,11 @@ addr_t sys_write(void)
     struct file *f;
     int n;
     uint64 p;
-    if (argfd(0, 0, &f) < 0 || argint(2, &n) < 0 || argaddr(1, &p) < 0) return -1;
-    return filewrite(f, (char*)p, n);
+    if (argfd(0, 0, &f) < 0) return -EBADF;
+    if (argint(2, &n) < 0 || n < 0) return -EINVAL;
+    argaddr(1, &p);
+    if (n && !access_ok(p, (uint64)n)) return -EFAULT;
+    return filewrite(f, p, n);
 }
 
 addr_t sys_readv(void)
@@ -602,9 +639,8 @@ addr_t sys_readv(void)
         if (copy_from_user(&iov, iov_addr + i * sizeof(iov), sizeof(iov)) < 0)
             return -EFAULT;
         if (!iov.iov_len) continue;
-        char *buf = user_ptr((addr_t)iov.iov_base, iov.iov_len);
-        if (!buf) return -EFAULT;
-        int r = fileread(f, buf, (int)iov.iov_len);
+        if (!access_ok((addr_t)iov.iov_base, iov.iov_len)) return total > 0 ? total : -EFAULT;
+        int r = fileread(f, (addr_t)iov.iov_base, (int)iov.iov_len);
         if (r <= 0) return total > 0 ? total : r;
         total += r;
     }
@@ -624,9 +660,8 @@ addr_t sys_writev(void)
         if (copy_from_user(&iov, iov_addr + i * sizeof(iov), sizeof(iov)) < 0)
             return -EFAULT;
         if (!iov.iov_len) continue;
-        char *buf = user_ptr((addr_t)iov.iov_base, iov.iov_len);
-        if (!buf) return -EFAULT;
-        int r = filewrite(f, buf, (int)iov.iov_len);
+        if (!access_ok((addr_t)iov.iov_base, iov.iov_len)) return total > 0 ? total : -EFAULT;
+        int r = filewrite(f, (addr_t)iov.iov_base, (int)iov.iov_len);
         if (r < 0) return total > 0 ? total : r;
         total += r;
     }
@@ -644,6 +679,14 @@ addr_t sys_lseek(void)
     // SEEK_END needs the length, and a memfd's length is not in an inode.
     int64 end = (f->type == FD_MEMFD) ? (int64)memfd_size(f->memfd_seg)
                                       : (int64)f->ip->size;
+    // A disk's end is its size, as on Linux: mkswap, mkfs and blkid find how
+    // big a device is by seeking there.
+    if (f->type == FD_INODE && f->ip->type == T_DEV && f->ip->major == 8 &&
+        f->ip->minor >= BLKDEV_FIRST) {
+        uint32 ss = 0;
+        uint64 nsec = blkdev_sectors((uint)f->ip->minor, &ss);
+        end = (int64)(nsec * ss);
+    }
     switch (whence) {
     case 0: newoff = off; break;
     case 1: newoff = (int64)f->off + off; break;
@@ -666,16 +709,22 @@ addr_t sys_lseek(void)
 
 addr_t sys_pipe(void)
 {
-    int *fd;
+    addr_t fdp;
     struct file *rf, *wf;
     int fd0 = -1, fd1;
-    if (argptr(0, (void*)&fd, 2*sizeof(fd[0])) < 0 || pipealloc(&rf, &wf) < 0) return -1;
+    argaddr(0, &fdp);
+    if (!access_ok(fdp, 2 * sizeof(int)) || pipealloc(&rf, &wf) < 0) return -1;
     if ((fd0 = fdalloc(rf)) < 0 || (fd1 = fdalloc(wf)) < 0) {
         if (fd0 >= 0) myproc()->files->ofile[fd0] = 0;
         fileclose(rf); fileclose(wf);
         return -1;
     }
-    fd[0] = fd0; fd[1] = fd1;
+    int fds[2] = { fd0, fd1 };
+    if (copy_to_user(fdp, fds, sizeof fds) < 0) {
+        myproc()->files->ofile[fd0] = myproc()->files->ofile[fd1] = 0;
+        fileclose(rf); fileclose(wf);
+        return -EFAULT;
+    }
     return 0;
 }
 
@@ -689,8 +738,7 @@ addr_t sys_pipe2(void)
     int fd0, fd1, flags;
     if (argaddr(0, &fdarray) < 0) return -1;
     argint(1, &flags);
-    int *fds = (int*)user_ptr(fdarray, 2 * sizeof(int));
-    if (!fds || pipealloc(&rf, &wf) < 0) return -1;
+    if (!access_ok(fdarray, 2 * sizeof(int)) || pipealloc(&rf, &wf) < 0) return -1;
     fd0 = fd1 = -1;
     if ((fd0 = fdalloc(rf)) < 0 || (fd1 = fdalloc(wf)) < 0) {
         if (fd0 >= 0) myproc()->files->ofile[fd0] = 0;
@@ -702,7 +750,12 @@ addr_t sys_pipe2(void)
         myproc()->files->flags[fd0] |= FD_CLOEXEC;
         myproc()->files->flags[fd1] |= FD_CLOEXEC;
     }
-    fds[0] = fd0; fds[1] = fd1;
+    int fds[2] = { fd0, fd1 };
+    if (copy_to_user(fdarray, fds, sizeof fds) < 0) {
+        myproc()->files->ofile[fd0] = myproc()->files->ofile[fd1] = 0;
+        fileclose(rf); fileclose(wf);
+        return -EFAULT;
+    }
     return 0;
 }
 
@@ -750,6 +803,16 @@ open_perm(struct inode *ip, int omode)
         mask |= 4;
     if (acc == O_WRONLY || acc == O_RDWR || (omode & O_TRUNC))
         mask |= 2;
+    // An immutable file cannot be opened for writing at all, and an
+    // append-only one only for appending, and never truncated -- by root
+    // included, which is what makes the flags worth setting.
+    if (mask & 2) {
+        if (ip->iflags & FS_IMMUTABLE_FL)
+            return -EPERM;
+        if ((ip->iflags & FS_APPEND_FL) &&
+            ((omode & O_TRUNC) || (acc != O_RDONLY && !(omode & O_APPEND))))
+            return -EPERM;
+    }
     return inode_permission(ip, mask, 0);
 }
 
@@ -808,6 +871,7 @@ addr_t sys_open(void)
     f->type = FD_INODE; f->ip = ip;
     file_setpath(f, AT_FDCWD, path);
     f->off = (omode & O_APPEND) ? ip->size : 0;
+    f->append = (omode & O_APPEND) != 0;
     f->readable = !(omode & O_WRONLY);
     f->writable  = (omode & O_WRONLY) || (omode & O_RDWR);
     f->nonblock  = (omode & O_NONBLOCK) != 0;
@@ -816,6 +880,9 @@ addr_t sys_open(void)
     if (ip->type == T_DEV && ip->major >= 0 && ip->major < NDEV &&
         devsw[ip->major].open)
         devsw[ip->major].open(ip);
+    // An input device is read from "now", by this descriptor alone.
+    if (ip->type == T_DEV && ip->major == INPUT_MAJOR)
+        f->off = input_cursor_now(ip->minor);
     return fd;
 }
 
@@ -872,6 +939,7 @@ addr_t sys_openat(void)
     uint64 start = (omode & O_APPEND) ? ip->size : 0;
     iunlock(ip);
     f->type = FD_INODE; f->ip = ip; f->off = start;
+    f->append = (omode & O_APPEND) != 0;
     file_setpath(f, dirfd, path);
     f->readable = !(omode & O_WRONLY);
     f->writable  = (omode & O_WRONLY) || (omode & O_RDWR);
@@ -881,15 +949,40 @@ addr_t sys_openat(void)
     if (ip->type == T_DEV && ip->major >= 0 && ip->major < NDEV &&
         devsw[ip->major].open)
         devsw[ip->major].open(ip);
+    // An input device is read from "now", by this descriptor alone.
+    if (ip->type == T_DEV && ip->major == INPUT_MAJOR)
+        f->off = input_cursor_now(ip->minor);
     return fd;
 }
+
+// Where a stat result is built before it is copied out: either layout.
+union kstat { struct linux_stat l; struct stat s; };
+
+static int
+stat_size(void)
+{
+    return myproc()->syscall_map ? (int)sizeof(struct linux_stat) : (int)sizeof(struct stat);
+}
+
+static addr_t fstat_into(struct file *f, char *st);
 
 addr_t sys_fstat(void)
 {
     struct file *f;
-    char *st;
-    int size = myproc()->syscall_map ? sizeof(struct linux_stat) : sizeof(struct stat);
-    if (argfd(0, 0, &f) < 0 || argptr(1, &st, size) < 0) return -EFAULT;
+    addr_t ust;
+    union kstat k;
+    if (argfd(0, 0, &f) < 0) return -EBADF;
+    argaddr(1, &ust);
+    addr_t r = fstat_into(f, (char *)&k);
+    if ((long)r < 0)
+        return r;
+    return copy_to_user(ust, &k, (uint64)stat_size());
+}
+
+// fstat's answer for `f`, into the kernel buffer `st`.
+static addr_t
+fstat_into(struct file *f, char *st)
+{
     // A memfd has no inode, and its size is the one field with an answer --
     // which is the field a caller is asking for when it fstat()s a buffer.
     // This used to refuse anything that was not FD_INODE, so filestat()'s own
@@ -953,20 +1046,28 @@ do_stat(int dirfd, char *path, char *st, int follow)
 
 addr_t sys_stat(void)
 {
-    char *path, *st;
-    int size = myproc()->syscall_map ? sizeof(struct linux_stat) : sizeof(struct stat);
+    char *path;
+    addr_t ust;
+    union kstat k;
     if (argstr(0, &path) < 0) return -EFAULT;
-    if (argptr(1, &st, size) < 0) return -EFAULT;
-    return do_stat(AT_FDCWD, path, st, 1);
+    argaddr(1, &ust);
+    addr_t r = do_stat(AT_FDCWD, path, (char *)&k, 1);
+    if ((long)r < 0)
+        return r;
+    return copy_to_user(ust, &k, (uint64)stat_size());
 }
 
 addr_t sys_lstat(void)
 {
-    char *path, *st;
-    int size = myproc()->syscall_map ? sizeof(struct linux_stat) : sizeof(struct stat);
+    char *path;
+    addr_t ust;
+    union kstat k;
     if (argstr(0, &path) < 0) return -EFAULT;
-    if (argptr(1, &st, size) < 0) return -EFAULT;
-    return do_stat(AT_FDCWD, path, st, 0);
+    argaddr(1, &ust);
+    addr_t r = do_stat(AT_FDCWD, path, (char *)&k, 0);
+    if ((long)r < 0)
+        return r;
+    return copy_to_user(ust, &k, (uint64)stat_size());
 }
 
 // access(2) and friends: may the caller (by real ids, unless AT_EACCESS) do
@@ -1112,9 +1213,13 @@ do_mknod(int dirfd, char *path, uint32 mode, uint64 dev)
     struct inode *ex = at_namei(dirfd, path);
     if (ex) { iput(ex); return -EEXIST; }
     int cerr = 0;
-    struct inode *ip = createat_x(dirfd, path, type, (short)major,
-                                  (short)minor, &cerr, (int)(mode & 07777));
+    struct inode *ip = createat_x(dirfd, path, type, (uint)major,
+                                  (uint)minor, &cerr, (int)(mode & 07777));
     if (!ip) { return cerr ? -cerr : -EEXIST; }
+    if (type == T_DEV && (mode & LINUX_S_IFMT) == LINUX_S_IFBLK) {
+        ip->blockdev = 1;
+        iupdate(ip);
+    }
     iunlockput(ip);
     return 0;
 }
@@ -1169,10 +1274,11 @@ addr_t sys_link(void)
     ilock(ip);
     // The one place EPERM is right: POSIX names it for a directory.
     if (ip->type == T_DIR) { iunlockput(ip); return -EPERM; }
-    ip->nlink++; iupdate(ip); iunlock(ip);
+    if (ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL)) { iunlockput(ip); return -EPERM; }
+    ip->nlink++; itouch(ip, IT_CTIME); iunlock(ip);
     if (!(dp = nameiparent(new, name))) { err = ENOENT; goto bad_link; }
     ilock(dp);
-    if (dir_may_modify(dp, 0) < 0) { iunlockput(dp); err = EACCES; goto bad_link; }
+    if ((err = -dir_may_modify(dp, 0)) != 0) { iunlockput(dp); goto bad_link; }
     if (dp->dev != ip->dev) { iunlockput(dp); err = EXDEV; goto bad_link; }
     if (dp->ops->no_hardlinks) { iunlockput(dp); err = EPERM; goto bad_link; }
     if (dirlink(dp, name, ip->inum) < 0) { iunlockput(dp); err = EEXIST; goto bad_link; }
@@ -1242,7 +1348,9 @@ unlink_path(char *path)
     if (dirunlink(dp, name, off) < 0) { iunlockput(ip); err = EIO; goto bad; }
     if (ip->type == T_DIR) { dp->nlink--; iupdate(dp); }
     inotify_unlinked(dp, ip, name);
-    iunlockput(dp); ip->nlink--; iupdate(ip); iunlockput(ip);
+    // A directory's "." goes with its name: rmdir leaves no links at all.
+    iunlockput(dp); ip->nlink = ip->type == T_DIR ? 0 : ip->nlink - 1;
+    itouch(ip, IT_CTIME); iunlockput(ip);
     return 0;
 bad:
     iunlockput(dp);
@@ -1294,6 +1402,10 @@ addr_t sys_ftruncate(void)
                            : -EBADF;
     if (f->type != FD_INODE || !f->writable) return -EINVAL;
     ilock(f->ip);
+    if (f->ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL)) {
+        iunlock(f->ip);
+        return -EPERM;
+    }
     itrunc_to(f->ip, (uint64)length);
     iunlock(f->ip);
     inotify_file(f, IN_MODIFY);
@@ -1311,6 +1423,7 @@ addr_t sys_truncate(void)
     if (!(ip = at_nameif(AT_FDCWD, path, &err))) { return -err; }
     ilock(ip);
     if ((err = inode_permission(ip, 2, 0)) < 0) { iunlockput(ip); return err; }
+    if (ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL)) { iunlockput(ip); return -EPERM; }
     itrunc_to(ip, (uint64)length);
     inotify_event(ip->dev, ip->inum, IN_MODIFY, 0, 0);
     iunlockput(ip);
@@ -1346,6 +1459,49 @@ addr_t sys_truncate(void)
 // renameat() is this with directory fds. It used to be a copy of the old
 // rename, both faults included, and apk -- which renames every file it
 // installs and its database -- met them both.
+//
+// **Directories** were refused outright (EISDIR), so `mv dir newname` failed
+// everywhere and Files could not rename a folder. They move like files, plus
+// three things a file does not need:
+//
+//  - not into themselves: the new parent may not be the directory or below it,
+//    or the subtree would hang from itself, unreachable from the root (EINVAL);
+//  - each parent's link count follows the ".." that moved between them;
+//  - an existing destination is replaced only by a directory, and only when it
+//    is empty (ENOTEMPTY), as rmdir would require.
+//
+// The new ".." itself is the filesystem's: SchFS answers it from the parent
+// field, which its dirlink sets. A filesystem that stores ".." as an entry
+// does not say dir_parent_in_inode, and a move across parents there is EXDEV.
+
+// Whether `inner` is `dir` or somewhere below it, by walking ".." up from
+// `inner` to the root. Nothing may be locked by the caller.
+static int
+dir_within(struct inode *inner, struct inode *dir)
+{
+    struct inode *cur = idup(inner);
+    for (int depth = 0; depth < 4096; depth++) {
+        if (cur->dev == dir->dev && cur->inum == dir->inum) {
+            iput(cur);
+            return 1;
+        }
+        uint off;
+        ilock(cur);
+        struct inode *up = dirlookup(cur, "..", &off);
+        iunlock(cur);
+        if (!up || up->inum == cur->inum || up->dev != cur->dev) {
+            if (up)
+                iput(up);
+            iput(cur);
+            return 0;                    // the root: its ".." is itself
+        }
+        iput(cur);
+        cur = up;
+    }
+    iput(cur);
+    return 1;                            // deeper than any real tree: refuse
+}
+
 static addr_t
 do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
 {
@@ -1355,9 +1511,7 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
     int err = EPERM;
     if (!(ip = at_namei(olddirfd, oldpath))) { return -ENOENT; }
     ilock(ip);
-    // Renaming a directory needs the ".." fixup and the loop check that are
-    // not written here. EISDIR names what is missing; EPERM did not.
-    if (ip->type == T_DIR) { iunlockput(ip); return -EISDIR; }
+    int isdir = ip->type == T_DIR;
     ip->nlink++; iupdate(ip); iunlock(ip);
     dp_old = at_nameiparent(olddirfd, oldpath, oldname);
     dp_new = at_nameiparent(newdirfd, newpath, newname);
@@ -1369,6 +1523,17 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
     }
     uint new_dev = dp_new->dev;          // for inotify, after dp_new is put
     uint64 new_inum = dp_new->inum;
+    int moved_dir = isdir && dp_old->inum != dp_new->inum;
+    if (moved_dir) {
+        if (!dp_new->ops->dir_parent_in_inode) {
+            iput(dp_old); iput(dp_new);
+            err = EXDEV; goto bad_rename;
+        }
+        if (dir_within(dp_new, ip)) {
+            iput(dp_old); iput(dp_new);
+            err = EINVAL; goto bad_rename;
+        }
+    }
 
     // Both directories are checked before anything changes: a refusal after
     // the new name is in place would leave the file with two.
@@ -1377,14 +1542,14 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
     iunlock(dp_old);
     if (perm < 0) {
         iput(dp_old); iput(dp_new);
-        err = EACCES; goto bad_rename;
+        err = -perm; goto bad_rename;
     }
 
     // Clear the destination, if anything is there.
     ilock(dp_new);
-    if (dir_may_modify(dp_new, 0) < 0) {
+    if ((perm = dir_may_modify(dp_new, 0)) < 0) {
         iunlockput(dp_new); iput(dp_old);
-        err = EACCES; goto bad_rename;
+        err = -perm; goto bad_rename;
     }
     if ((ip_dst = dirlookup(dp_new, newname, &dstoff)) != 0) {
         // Both names already reach the same file. POSIX: succeed and do
@@ -1397,24 +1562,45 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
             return 0;
         }
         ilock(ip_dst);
-        // Replacing a directory would need it to be empty and would need the
-        // parent's link count fixed up. Refusing is honest; the directory case
-        // of rename is unimplemented as a whole.
-        if (ip_dst->type == T_DIR) {
+        // A directory replaces only a directory, and only an empty one; a file
+        // never replaces a directory.
+        if (ip_dst->type == T_DIR && !isdir) {
             iunlockput(ip_dst); iunlockput(dp_new); iput(dp_old);
             err = EISDIR; goto bad_rename;
+        }
+        if (ip_dst->type != T_DIR && isdir) {
+            iunlockput(ip_dst); iunlockput(dp_new); iput(dp_old);
+            err = ENOTDIR; goto bad_rename;
+        }
+        if (ip_dst->type == T_DIR && dirempty(ip_dst) != 1) {
+            iunlockput(ip_dst); iunlockput(dp_new); iput(dp_old);
+            err = ENOTEMPTY; goto bad_rename;
+        }
+        // Replacing is removing: an immutable or append-only target stays.
+        if (dir_may_modify(dp_new, ip_dst) < 0) {
+            iunlockput(ip_dst); iunlockput(dp_new); iput(dp_old);
+            err = EPERM; goto bad_rename;
         }
         if (dirunlink(dp_new, newname, dstoff) < 0) {
             iunlockput(ip_dst); iunlockput(dp_new); iput(dp_old);
             err = EIO; goto bad_rename;
         }
-        if (ip_dst->nlink <= 1)
+        if (ip_dst->nlink <= 1 || ip_dst->type == T_DIR)
             inotify_event(ip_dst->dev, ip_dst->inum, IN_DELETE_SELF, 0, 0);
-        ip_dst->nlink--; iupdate(ip_dst); iunlockput(ip_dst);
+        if (ip_dst->type == T_DIR) {
+            dp_new->nlink--;             // the replaced directory's ".." is gone
+            iupdate(dp_new);
+        }
+        ip_dst->nlink = ip_dst->type == T_DIR ? 0 : ip_dst->nlink - 1;
+        itouch(ip_dst, IT_CTIME); iunlockput(ip_dst);
     }
 
     if (dirlink(dp_new, newname, ip->inum) < 0) {
         iunlockput(dp_new); iput(dp_old); err = EEXIST; goto bad_rename;
+    }
+    if (moved_dir) {
+        dp_new->nlink++;                 // the moved directory's ".." now counts here
+        iupdate(dp_new);
     }
     iunlockput(dp_new);
     ilock(dp_old);
@@ -1427,14 +1613,20 @@ do_rename(int olddirfd, char *oldpath, int newdirfd, char *newpath)
     if (dirunlink(dp_old, oldname, off) < 0) {
         iunlockput(dp_old); err = EIO; goto bad_rename;
     }
+    if (moved_dir) {
+        dp_old->nlink--;                 // ...and no longer here
+        iupdate(dp_old);
+    }
     {
         uint32 cookie = inotify_cookie();
-        inotify_event(dp_old->dev, dp_old->inum, IN_MOVED_FROM, oldname, cookie);
-        inotify_event(new_dev, new_inum, IN_MOVED_TO, newname, cookie);
+        uint dirbit = isdir ? IN_ISDIR : 0;
+        inotify_event(dp_old->dev, dp_old->inum, IN_MOVED_FROM | dirbit, oldname, cookie);
+        inotify_event(new_dev, new_inum, IN_MOVED_TO | dirbit, newname, cookie);
         inotify_event(ip->dev, ip->inum, IN_MOVE_SELF, 0, 0);
     }
     iunlockput(dp_old);
-    ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip);
+    // A rename changes the moved inode's ctime, as Linux's does.
+    ilock(ip); ip->nlink--; itouch(ip, IT_CTIME); iunlockput(ip);
     return 0;
 bad_rename:
     ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip); return -err;
@@ -1497,11 +1689,12 @@ addr_t sys_symlink(void)
 
 addr_t sys_readlink(void)
 {
-    char *path, *buf;
+    char *path;
+    addr_t buf;
     int bufsiz;
     if (argstr(0, &path) < 0) return -EFAULT;
     if (argint(2, &bufsiz) < 0 || bufsiz <= 0) return -EINVAL;
-    if (argptr(1, &buf, bufsiz) < 0) return -EFAULT;
+    argaddr(1, &buf);
     struct inode *ip;
     if (!(ip = namei(path))) return -ENOENT;
     ilock(ip);
@@ -1510,7 +1703,7 @@ addr_t sys_readlink(void)
     // over -- so its size is not trusted: the read says how long it is.
     int proc = ip->dev == PROCFS_DEV;
     int n = (proc || (int)ip->size > bufsiz) ? bufsiz : (int)ip->size;
-    int got = readi(ip, 0, (uint64)buf, 0, n);
+    int got = readi(ip, 1, buf, 0, n);
     if (got < 0 || (!proc && got != n)) { iunlockput(ip); return -EIO; }
     iunlockput(ip);
     return got;
@@ -1530,22 +1723,30 @@ sys_getdents64(void)
         return -1;
     if (f->type != FD_INODE) return -EBADF;
     if (count <= 0) return -EINVAL;
-    // Validate the whole output window once; records are then written through
-    // the raw user VA, which is safe across page boundaries.
-    char *out = (char*)user_ptr(ubuf, (uint64)count);
-    if (!out) return -EFAULT;
+    // Records are built in a kernel page and copied out: a page at most per
+    // call, which getdents may always return less than. No record is near a
+    // page long -- a name is 255 bytes at most.
+    char *out = kalloc();
+    if (!out) return -ENOMEM;
+    if (count > PGSIZE) count = PGSIZE;
 
     struct inode *ip = f->ip;
     ilock(ip);
-    if (ip->type != T_DIR) { iunlock(ip); return -ENOTDIR; }
+    if (ip->type != T_DIR) { iunlock(ip); kfree(out); return -ENOTDIR; }
     // How a directory is laid out is the filesystem's business, and the two
     // here could hardly differ more: v1 is a hash table of fixed 16-byte slots
     // capped at 14-character names, SchFS is a range of B-tree keys holding
     // names up to 255 bytes. Both produce the same record stream, and f->off is
     // whatever position each one needs in order to resume.
+    uint64 was = f->off;
     int written = getdents(ip, out, count, &f->off);
     iunlock(ip);
-    return written < 0 ? -EIO : written;
+    if (written > 0 && copy_to_user(ubuf, out, (uint64)written) < 0) {
+        f->off = was;               // nothing was delivered
+        written = -EFAULT;
+    }
+    kfree(out);
+    return written == -EFAULT ? -EFAULT : written < 0 ? -EIO : written;
 }
 
 // -----------------------------------------------------------------------
@@ -1561,10 +1762,98 @@ addr_t sys_vga_sync(void)
 
 addr_t sys_getmouse(void)
 {
-    struct mouse_data *m;
-    if (argptr(0, (void*)&m, sizeof(*m)) < 0) return -1;
-    m->x = get_mouse_x(); m->y = get_mouse_y(); m->buttons = get_mouse_buttons();
-    return 0;
+    addr_t mp;
+    struct mouse_data m;
+    argaddr(0, &mp);
+    m.x = get_mouse_x(); m.y = get_mouse_y(); m.buttons = get_mouse_buttons();
+    return copy_to_user(mp, &m, sizeof m) < 0 ? -1 : 0;
+}
+
+// SchFS's own ioctls: snapshots taken and dropped on a mounted volume, and
+// scrub (include/uapi/schfs.h). The same numbers reach SchFS's FUSE driver on
+// Linux, so one `schfs` command works on both. Staged through a page: the
+// snapshot list is larger than half the kernel stack.
+static int
+schfs_ioc_err(int r)
+{
+    switch (r) {
+    case -1: return -ENOENT;
+    case -3: return -ENOSPC;
+    case -6: return -EROFS;
+    case -7: return -EINVAL;
+    case -8: return -EEXIST;
+    case -9: return -EBUSY;
+    default: return -EIO;
+    }
+}
+
+static addr_t
+schfs_ioctl(struct file *f, uint32 req, addr_t argp)
+{
+    if (f->type != FD_INODE || !f->ip || !SCHFS_IS_ANY_DEV(f->ip->dev))
+        return -ENOTTY;
+    uint dev = f->ip->dev;
+    char *page = kalloc();
+    if (!page)
+        return -ENOMEM;
+    addr_t r = 0;
+    int e;
+
+    switch (req) {
+    case SCHFS_IOC_SNAP_CREATE:
+    case SCHFS_IOC_SNAP_DELETE: {
+        struct schfs_ioc_snap *sn = (struct schfs_ioc_snap *)page;
+        if (!capable()) { r = -EPERM; break; }
+        if (SCHFS_IS_SNAP_DEV(dev)) { r = -EROFS; break; }
+        if (copy_from_user(sn, argp, sizeof(*sn)) < 0) { r = -EFAULT; break; }
+        sn->name[SCHFS_SNAPNAME_MAX - 1] = 0;
+        unsigned n = (unsigned)strlen(sn->name);
+        if (req == SCHFS_IOC_SNAP_CREATE) {
+            uint64 id = 0, gen = 0;
+            e = schfs_ksnap_create(dev, sn->name, n, &id, &gen);
+            if (e) { r = schfs_ioc_err(e); break; }
+            sn->id = id;
+            sn->created = gen;
+            if (copy_to_user(argp, sn, sizeof(*sn)) < 0)
+                r = -EFAULT;
+        } else {
+            e = schfs_ksnap_delete(dev, sn->name, n);
+            if (e) r = schfs_ioc_err(e);
+        }
+        break;
+    }
+    case SCHFS_IOC_SNAP_LIST: {
+        struct schfs_ioc_snaplist *l = (struct schfs_ioc_snaplist *)page;
+        if (copy_from_user(l, argp, sizeof(*l)) < 0) { r = -EFAULT; break; }
+        e = schfs_ksnap_list(dev, l);
+        if (e) { r = schfs_ioc_err(e); break; }
+        if (copy_to_user(argp, l, sizeof(*l)) < 0)
+            r = -EFAULT;
+        break;
+    }
+    case SCHFS_IOC_SCRUB: {
+        struct schfs_ioc_scrub *sc = (struct schfs_ioc_scrub *)page;
+        if (!capable()) { r = -EPERM; break; }
+        if (copy_from_user(sc, argp, sizeof(*sc)) < 0) { r = -EFAULT; break; }
+        e = schfs_kscrub(dev, sc);
+        if (e < 0) { r = schfs_ioc_err(e); break; }
+        if (copy_to_user(argp, sc, sizeof(*sc)) < 0)
+            r = -EFAULT;
+        break;
+    }
+    case SCHFS_IOC_INFO: {
+        struct schfs_ioc_info *in = (struct schfs_ioc_info *)page;
+        e = schfs_kvolinfo(dev, in);
+        if (e) { r = schfs_ioc_err(e); break; }
+        if (copy_to_user(argp, in, sizeof(*in)) < 0)
+            r = -EFAULT;
+        break;
+    }
+    default:
+        r = -ENOTTY;
+    }
+    kfree(page);
+    return r;
 }
 
 addr_t sys_ioctl(void)
@@ -1614,6 +1903,51 @@ addr_t sys_ioctl(void)
         return 0;
     }
 
+    if ((((uint32)request >> 8) & 0xff) == SCHFS_IOC_MAGIC)
+        return schfs_ioctl(f, (uint32)request, argp);
+
+    // FS_IOC_GETFLAGS / FS_IOC_SETFLAGS: the inode flags chattr and lsattr
+    // work with -- immutable, append-only, no-dump, no-atime, sync. The values
+    // are Linux's FS_*_FL, which is also what SchFS stores, so nothing is
+    // translated. The argument is a pointer to an int, as on Linux (whose
+    // ioctl number says long; every caller passes an int).
+    // musl declares ioctl's request an int, so these arrive sign-extended:
+    // compared as the 32-bit numbers they are.
+    if ((uint32)request == 0x80086601u || (uint32)request == 0x40086602u) {
+        if (f->type != FD_INODE || !f->ip)
+            return -ENOTTY;
+        if (!SCHFS_IS_ANY_DEV(f->ip->dev))
+            return -ENOTTY;
+        if ((uint32)request == 0x80086601u) {
+            int flags = (int)f->ip->iflags;
+            return copy_to_user(argp, &flags, sizeof(flags)) < 0 ? -EFAULT : 0;
+        }
+        int want;
+        if (copy_from_user(&want, argp, sizeof(want)) < 0)
+            return -EFAULT;
+        const uint settable = 0x08 | 0x10 | 0x20 | 0x40 | 0x80 | 0x10000;
+        if ((uint)want & ~settable)
+            return -EOPNOTSUPP;
+        ilock(f->ip);
+        int r = 0;
+        if (fs_readonly(f->ip->dev) || SCHFS_IS_SNAP_DEV(f->ip->dev))
+            r = -EROFS;
+        else if (myproc()->euid != 0 && myproc()->euid != f->ip->uid)
+            r = -EPERM;
+        // Setting or clearing immutable or append-only is root's, as on Linux:
+        // otherwise the owner of a log could simply unprotect it.
+        else if (((uint)want ^ f->ip->iflags) & (FS_IMMUTABLE_FL | FS_APPEND_FL)
+                 && !capable())
+            r = -EPERM;
+        if (r == 0) {
+            f->ip->iflags = (uint)want;
+            itouch(f->ip, IT_CTIME);
+            inotify_event(f->ip->dev, f->ip->inum, IN_ATTRIB, 0, 0);
+        }
+        iunlock(f->ip);
+        return r;
+    }
+
     // The four that apply to any descriptor at all. Rust's standard library
     // sets close-on-exec with FIOCLEX and non-blocking with FIONBIO rather
     // than with fcntl, and on a pipe or a socket those fell through to the
@@ -1635,8 +1969,15 @@ addr_t sys_ioctl(void)
     }
     if (request == 0x5452)                               // FIOASYNC
         return 0;
-    if (request == FIONREAD && (f->type == FD_EVENT || f->type == FD_PIPE)) {
-        int n = f->type == FD_PIPE ? pipe_avail(f->pipe) : ev_fionread(f->ev);
+    // route(8): add or delete a route, on any socket. kernel/net/route.c.
+    if (f->type == FD_SOCKET && (request == SIOCADDRT || request == SIOCDELRT ||
+                                 request == SIOCGIFINDEX || request == SIOCGIFNAME))
+        return route_ioctl(request, (void *)argp);
+    if (request == FIONREAD && (f->type == FD_EVENT || f->type == FD_PIPE ||
+                                f->type == FD_SOCKET)) {
+        extern int sock_inq(struct socket *s);
+        int n = f->type == FD_PIPE ? pipe_avail(f->pipe) :
+                f->type == FD_SOCKET ? sock_inq(f->sock) : ev_fionread(f->ev);
         if (n < 0)
             return n;
         return put_user(n, argp) < 0 ? -EFAULT : 0;
@@ -1649,6 +1990,10 @@ addr_t sys_ioctl(void)
     // driver bug rather than a missing one.
     if (is_dev && f->ip->major == 2)
         return fb_ioctl((int)request, argp);
+    if (is_dev && f->ip->major == DRM_MAJOR) {
+        extern int drm_ioctl(struct file *f, uint request, addr_t arg);
+        return drm_ioctl(f, (uint)request, argp);
+    }
     if (is_dev && f->ip->major == INPUT_MAJOR)
         return input_ioctl(f->ip, (int)request, argp);
     if (is_dev && f->ip->major == PCIUSER_MAJOR)
@@ -1658,8 +2003,32 @@ addr_t sys_ioctl(void)
     if (is_dev && f->ip->major == AUDIO_MAJOR)
         return dsp_ioctl((int)request, argp);
 
+    // Disks: their size, their sector size, and reading the partition table
+    // again -- what an installer asks. Linux's numbers.
+    if (is_dev && f->ip->major == 8) {
+        uint dev = (uint)f->ip->minor;
+        uint32 ss = 0;
+        uint64 nsec = dev >= BLKDEV_FIRST ? blkdev_sectors(dev, &ss) : 0;
+        if ((uint32)request == 0x80081272u) {           // BLKGETSIZE64
+            if (!nsec) return -ENOTTY;
+            uint64 bytes = nsec * ss;
+            return copy_to_user(argp, &bytes, sizeof bytes);
+        }
+        if ((uint32)request == 0x1268u) {               // BLKSSZGET
+            if (!nsec) return -ENOTTY;
+            int s32 = (int)ss;
+            return copy_to_user(argp, &s32, sizeof s32);
+        }
+        if ((uint32)request == 0x125Fu) {               // BLKRRPART
+            if (!capable()) return -EACCES;
+            return blkdev_rescan(dev);
+        }
+    }
+
     if (is_dev && (f->ip->major == PTM_MAJOR || f->ip->major == PTS_MAJOR))
         return pty_ioctl(f->ip, (uint)request, argp);
+    if (is_dev && f->ip->major == USBDEV_MAJOR)
+        return usbdev_ioctl(f->ip, request, argp);
 
     int is_tty = (is_dev && f->ip->major == 1);
     if (!is_tty) {
@@ -1674,21 +2043,19 @@ addr_t sys_ioctl(void)
         return -ENOTTY;
     }
     if (request == TCGETS) {
-        struct termios *tp = (struct termios*)user_ptr(argp, sizeof(*tp));
-        if (!tp) return -EFAULT;
+        struct termios tpbuf, *tp = &tpbuf;
         // The real thing, not a hardcoded snapshot: whatever was last set.
         cons_get_termios(f->ip->minor, tp);
-        return 0;
+        return copy_to_user(argp, tp, sizeof(*tp));
     }
     if (request == TCSETS || request == TCSETSW || request == TCSETSF) {
-        struct termios *tp = (struct termios*)user_ptr(argp, sizeof(*tp));
-        if (!tp) return -EFAULT;
+        struct termios tpbuf, *tp = &tpbuf;
+        if (copy_from_user(tp, argp, sizeof(*tp)) < 0) return -EFAULT;
         cons_set_termios(f->ip->minor, tp);
         return 0;
     }
     if (request == TIOCGWINSZ) {
-        struct winsize *ws = (struct winsize*)user_ptr(argp, sizeof(*ws));
-        if (!ws) return -EFAULT;
+        struct winsize wsbuf, *ws = &wsbuf;
         // The terminal's own grid, and nothing else.
         //
         // This used to answer 24x80 unconditionally -- the size of a terminal
@@ -1707,7 +2074,7 @@ addr_t sys_ioctl(void)
         ws->ws_row = (uint16)v->rows;
         ws->ws_xpixel = (uint16)(v->cols * gfx_char_w());
         ws->ws_ypixel = (uint16)(v->rows * gfx_char_h());
-        return 0;
+        return copy_to_user(argp, ws, sizeof(*ws));
     }
     // The console's size is a property of the framebuffer, so a request to
     // change it cannot be honoured -- but it is not an error either: programs
@@ -1794,8 +2161,7 @@ addr_t sys_ioctl(void)
     }
 
     if (request == VT_GETSTATE) {
-        struct vt_stat *st = (struct vt_stat*)user_ptr(argp, sizeof(*st));
-        if (!st) return -EFAULT;
+        struct vt_stat stbuf, *st = &stbuf;
         st->v_active = (uint16)(vt_active + 1);
         st->v_signal = 0;
         // Bit n set means terminal n is in use. Bit 0 is unused because
@@ -1804,15 +2170,15 @@ addr_t sys_ioctl(void)
         for (int i = 0; i < NVT; i++)
             if (vt_get(i)->opened > 0)
                 st->v_state |= (uint16)(1u << (i + 1));
-        return 0;
+        return copy_to_user(argp, st, sizeof(*st));
     }
 
     if (request == VT_OPENQRY) {
-        int *out = (int*)user_ptr(argp, sizeof(int));
-        if (!out) return -EFAULT;
+        int outbuf, *out = &outbuf;
         for (int i = 0; i < NVT; i++)
-            if (vt_get(i)->opened == 0) { *out = i + 1; return 0; }
+            if (vt_get(i)->opened == 0) { *out = i + 1; return copy_to_user(argp, out, sizeof(int)); }
         *out = -1;
+        copy_to_user(argp, out, sizeof(int));
         return -ENFILE;
     }
 
@@ -1823,8 +2189,8 @@ addr_t sys_ioctl(void)
     // taking it. VT_PROCESS now genuinely stops the kernel switching, so an
     // application that wants Ctrl+Alt+Shift+F2 can have it.
     if (request == VT_SETMODE) {
-        struct vt_mode *m = (struct vt_mode*)user_ptr(argp, sizeof(*m));
-        if (!m) return -EFAULT;
+        struct vt_mode mbuf, *m = &mbuf;
+        if (copy_from_user(m, argp, sizeof(*m)) < 0) return -EFAULT;
         if (m->mode != VT_AUTO && m->mode != VT_PROCESS) return -EINVAL;
         vt_set_process(vt_for_minor(f->ip->minor), m->mode, m->relsig,
                        m->acqsig);
@@ -1833,8 +2199,8 @@ addr_t sys_ioctl(void)
     // Which chord the kernel switches on. SchOS's own ioctl -- see the long
     // comment in include/dev/kbd.h for why this has to be settable at all.
     if (request == VT_SETCHORD) {
-        struct vt_chord *c = (struct vt_chord*)user_ptr(argp, sizeof(*c));
-        if (!c) return -EFAULT;
+        struct vt_chord cbuf, *c = &cbuf;
+        if (copy_from_user(c, argp, sizeof(*c)) < 0) return -EFAULT;
         // Only real modifier bits, and a base that leaves room for NVT keys
         // below the release flag. A base of 0 with no modifiers is the
         // documented way to turn the chord off, so it is not an error.
@@ -1847,27 +2213,26 @@ addr_t sys_ioctl(void)
         return 0;
     }
     if (request == VT_GETCHORD) {
-        struct vt_chord *c = (struct vt_chord*)user_ptr(argp, sizeof(*c));
-        if (!c) return -EFAULT;
+        struct vt_chord cbuf, *c = &cbuf;
         c->mods = (uint16)vt_chord_mods;
         c->base = (uint16)vt_chord_base;
-        return 0;
+        return copy_to_user(argp, c, sizeof(*c));
     }
 
     // Which keyboard layout the console uses. One layout for the machine, not
     // one per terminal: there is one keyboard, and a user who switches to
     // tty3 has not changed which keys their fingers are on.
     if (request == KB_SETLAYOUT) {
-        struct kb_layout *k = (struct kb_layout*)user_ptr(argp, sizeof(*k));
-        if (!k) return -EFAULT;
+        struct kb_layout kbuf, *k = &kbuf;
+        if (copy_from_user(k, argp, sizeof(*k)) < 0) return -EFAULT;
         k->name[sizeof(k->name) - 1] = 0;
         if (keymap_set(k->name) < 0)
             return -EINVAL;
         return 0;
     }
     if (request == KB_GETLAYOUT || request == KB_LISTLAYOUT) {
-        struct kb_layout *k = (struct kb_layout*)user_ptr(argp, sizeof(*k));
-        if (!k) return -EFAULT;
+        struct kb_layout kbuf, *k = &kbuf;
+        if (copy_from_user(k, argp, sizeof(*k)) < 0) return -EFAULT;
         const struct keylayout *l;
         if (request == KB_GETLAYOUT) {
             l = keymap_active();
@@ -1877,18 +2242,17 @@ addr_t sys_ioctl(void)
         }
         safestrcpy(k->name, l->name, sizeof(k->name));
         safestrcpy(k->desc, l->desc, sizeof(k->desc));
-        return 0;
+        return copy_to_user(argp, k, sizeof(*k));
     }
 
     if (request == VT_GETMODE) {
-        struct vt_mode *m = (struct vt_mode*)user_ptr(argp, sizeof(*m));
-        if (!m) return -EFAULT;
+        struct vt_mode mbuf, *m = &mbuf;
         memset(m, 0, sizeof(*m));
         struct vt *v = vt_for_minor(f->ip->minor);
         m->mode = (char)v->mode;
         m->relsig = (short)v->relsig;
         m->acqsig = (short)v->acqsig;
-        return 0;
+        return copy_to_user(argp, m, sizeof(*m));
     }
 
     // The display server's half of a switch; see vt_switch(). By value.
@@ -1905,10 +2269,9 @@ addr_t sys_ioctl(void)
         return 0;
     }
     if (request == KDGETMODE) {
-        int *out = (int*)user_ptr(argp, sizeof(int));
-        if (!out) return -EFAULT;
+        int outbuf, *out = &outbuf;
         *out = vt_for_minor(f->ip->minor)->kdmode;
-        return 0;
+        return copy_to_user(argp, out, sizeof(int));
     }
     if (request == KDSKBMODE) {
         if (argp > K_OFF) return -EINVAL;
@@ -1916,23 +2279,20 @@ addr_t sys_ioctl(void)
         return 0;
     }
     if (request == KDGKBMODE) {
-        int *out = (int*)user_ptr(argp, sizeof(int));
-        if (!out) return -EFAULT;
+        int outbuf, *out = &outbuf;
         *out = vt_for_minor(f->ip->minor)->kbmode;
-        return 0;
+        return copy_to_user(argp, out, sizeof(int));
     }
     if (request == KDGKBTYPE) {
-        char *out = (char*)user_ptr(argp, 1);
-        if (!out) return -EFAULT;
+        char outbuf[1], *out = outbuf;
         *out = KB_101;
-        return 0;
+        return copy_to_user(argp, out, 1);
     }
     // LEDs and the bell: nothing to light and no speaker on this path.
     if (request == KDGETLED || request == KDGKBLED) {
-        char *out = (char*)user_ptr(argp, 1);
-        if (!out) return -EFAULT;
+        char outbuf[1], *out = outbuf;
         *out = 0;
-        return 0;
+        return copy_to_user(argp, out, 1);
     }
     if (request == KDSETLED || request == KDSKBLED ||
         request == KIOCSOUND || request == KDMKTONE)
@@ -1957,6 +2317,10 @@ chmod_inode(struct inode *ip, int mode)
     if (fs_readonly(ip->dev))
         return -EROFS;
     ilock(ip);
+    if (ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL)) {
+        iunlock(ip);
+        return -EPERM;
+    }
     // The owner may change the mode, and so may root. Setting the group id bit
     // on a file whose group you are not in is quietly dropped, as on Linux.
     if (myproc()->euid != 0 && myproc()->euid != ip->uid) {
@@ -1968,7 +2332,8 @@ chmod_inode(struct inode *ip, int mode)
         ip->mode &= ~02000u;
     if (ip->mode == 0)
         ip->mode = 01000000;    // "no bits", as distinct from "never set"
-    iupdate(ip);
+    acl_chmod(ip);
+    itouch(ip, IT_CTIME);
     inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
     iunlock(ip);
     return 0;
@@ -2010,6 +2375,10 @@ chown_inode(struct inode *ip, int uid, int gid)
     if (fs_readonly(ip->dev))
         return -EROFS;
     ilock(ip);
+    if (ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL)) {
+        iunlock(ip);
+        return -EPERM;
+    }
     if (!root) {
         if (myproc()->euid != ip->uid ||
             (uid != -1 && nu != ip->uid) ||
@@ -2030,7 +2399,7 @@ chown_inode(struct inode *ip, int uid, int gid)
                 ip->mode = 01000000;
         }
     }
-    iupdate(ip);
+    itouch(ip, IT_CTIME);
     inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
     iunlock(ip);
     return 0;
@@ -2114,6 +2483,12 @@ addr_t sys_fsync(void)
     // the drive's own cache.
     if (f->type == FD_INODE && f->ip && FAT_IS_DEV(f->ip->dev))
         fat_ksync_all(0);
+    // A raw disk (/dev/sata0p2): its writes went straight to the device, so
+    // what is left is the drive's write cache. mkschfs writing a partition in
+    // an installer is the caller this is for.
+    if (f->type == FD_INODE && f->ip && f->ip->type == T_DEV && f->ip->major == 8 &&
+        f->ip->minor >= BLKDEV_FIRST)
+        return blkdev_flush((uint)f->ip->minor) < 0 ? -EIO : 0;
     return 0;
 }
 
@@ -2144,8 +2519,41 @@ rw_at(struct file *f, uint64 uaddr, int n, uint64 off, int writing)
         return -ESPIPE;                 // a pipe or a socket has no offset
     if (f->ip->type == T_DIR)
         return -EISDIR;
-    if (f->ip->type == T_DEV)
-        return -ESPIPE;
+    if (f->ip->type == T_DEV) {
+        // A disk has offsets like a file does -- what an installer reading and
+        // writing a partition table at both ends of a disk uses. Every other
+        // device is a stream.
+        if (f->ip->major != 8)
+            return -ESPIPE;
+        if (writing ? !f->writable : !f->readable)
+            return -EBADF;
+        char *pg = kalloc();
+        if (!pg)
+            return -ENOMEM;
+        int done = 0;
+        while (done < n) {
+            int want = n - done > PGSIZE ? PGSIZE : n - done;
+            int got;
+            if (writing) {
+                if (copy_from_user(pg, uaddr + done, want) < 0) { got = -EFAULT; goto dev_out; }
+                got = diskwrite(f->ip, off + done, pg, want);
+            } else {
+                got = diskread(f->ip, off + done, pg, want);
+                if (got > 0 && copy_to_user(uaddr + done, pg, got) < 0) { got = -EFAULT; goto dev_out; }
+            }
+        dev_out:
+            if (got <= 0) {
+                if (!done)
+                    done = got;
+                break;
+            }
+            done += got;
+            if (got < want)
+                break;
+        }
+        kfree(pg);
+        return done;
+    }
     if (n == 0)
         return 0;
     ilock(f->ip);
@@ -2238,10 +2646,22 @@ addr_t sys_pwritev(void) { return rwv_at(1, 0); }
 static addr_t
 times_apply(struct inode *ip, struct timespec *ts)
 {
-    uint64 now = 0, us = 0;
-    wallclock(&now, &us);
+    struct timespec64 now;
+    inode_now(&now);
     ilock(ip);
     if (fs_readonly(ip->dev)) { iunlockput(ip); return -EROFS; }
+    // Immutable: no times at all. Append-only: "now" only, as on Linux.
+    {
+        int explicit_t = 0;
+        for (int i = 0; ts && i < 2; i++)
+            if (ts[i].tv_nsec != UTIME_OMIT && ts[i].tv_nsec != UTIME_NOW)
+                explicit_t = 1;
+        if ((ip->iflags & FS_IMMUTABLE_FL) ||
+            ((ip->iflags & FS_APPEND_FL) && explicit_t)) {
+            iunlockput(ip);
+            return -EPERM;
+        }
+    }
     // Setting the times to "now" takes write access or ownership; setting them
     // to anything else takes ownership.
     if (myproc()->euid != 0 && myproc()->euid != ip->uid) {
@@ -2252,14 +2672,23 @@ times_apply(struct inode *ip, struct timespec *ts)
         int pr = explicit_t ? -EPERM : inode_permission(ip, 2, 0);
         if (pr < 0) { iunlockput(ip); return pr; }
     }
+    for (int i = 0; ts && i < 2; i++)
+        if (ts[i].tv_nsec != UTIME_OMIT && ts[i].tv_nsec != UTIME_NOW &&
+            (ts[i].tv_nsec < 0 || ts[i].tv_nsec >= 1000000000L)) {
+            iunlockput(ip);
+            return -EINVAL;
+        }
     for (int i = 0; i < 2; i++) {
-        long sec = ts ? ts[i].tv_sec : (long)now;
         if (ts && ts[i].tv_nsec == UTIME_OMIT) continue;
-        if (ts && ts[i].tv_nsec == UTIME_NOW)  sec = (long)now;
-        if (i == 0) ip->atime = (uint)sec;
-        else        ip->mtime = (uint)sec;
+        struct timespec64 t = now;
+        if (ts && ts[i].tv_nsec != UTIME_NOW) {
+            t.tv_sec  = ts[i].tv_sec;
+            t.tv_nsec = ts[i].tv_nsec;
+        }
+        if (i == 0) ip->atime = t;
+        else        ip->mtime = t;
     }
-    ip->ctime = (uint)now;
+    ip->ctime = now;
     iupdate(ip);
     inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
     iunlockput(ip);
@@ -2372,6 +2801,7 @@ addr_t sys_fallocate(void)
     if (mode & FALLOC_FL_KEEP_SIZE) return 0;
     ilock(f->ip);
     if (fs_readonly(f->ip->dev)) { iunlock(f->ip); return -EROFS; }
+    if (f->ip->iflags & FS_IMMUTABLE_FL) { iunlock(f->ip); return -EPERM; }
     if (off + len > f->ip->size)
         itrunc_to(f->ip, off + len);
     int grew = f->ip->size >= off + len;
@@ -2389,17 +2819,19 @@ addr_t sys_fallocate(void)
 // The numbers are real now, and which ones you get depends on which filesystem
 // the path landed on.
 static void fill_statfs(struct statfs *sf, uint dev) {
-    uint64 total = 0, freeb = 0, objects = 0;
+    uint64 total = 0, freeb = 0, objects = 0, avail = 0;
 
     memset(sf, 0, sizeof(*sf));
     sf->f_type    = 0x534b4658; // 'SKFX'
 
-    if (schfs_kstatfs(dev, &total, &freeb, &objects) == 0) {
+    if (schfs_kstatfs(dev, &total, &freeb, &objects, &avail) == 0) {
         sf->f_bsize   = SCHFS_BLKSIZE;
         sf->f_frsize  = SCHFS_BLKSIZE;
         sf->f_blocks  = (int64)total;
         sf->f_bfree   = (int64)freeb;
-        sf->f_bavail  = (int64)freeb;   // no reserve, so nothing held back
+        // Free less the metadata reserve and each data block's own metadata:
+        // what a writer can actually fill (schfs_space_avail).
+        sf->f_bavail  = (int64)avail;
         // Both zero, deliberately. There is no inode table to run out of and
         // the object id space is 2^64, so there is no honest pair of numbers
         // here -- and df computes a "% inodes used" from them, which against a
@@ -2425,6 +2857,14 @@ static void fill_statfs(struct statfs *sf, uint dev) {
         return;
     }
 
+    // The synthetic filesystems answer with Linux's magic numbers for them,
+    // because programs ask. libusb decides whether sysfs exists by statfs("/sys")
+    // and f_type == SYSFS_MAGIC, and with 'SKFX' it concluded sysfs was not
+    // mounted, enumerated nothing, and lsusb printed no devices at all.
+    if (dev == SYSFS_DEV)  sf->f_type = 0x62656572;   // SYSFS_MAGIC
+    if (dev == PROCFS_DEV) sf->f_type = 0x9fa0;       // PROC_SUPER_MAGIC
+    if (dev == DEVFS_DEV)  sf->f_type = 0x01021994;   // TMPFS_MAGIC: devtmpfs
+
     // v1, /proc, or anything else: the old shape, but at least with a block
     // size that matches the one the buffer cache actually uses.
     sf->f_bsize   = BSIZE;
@@ -2437,8 +2877,7 @@ addr_t sys_statfs(void)
     char *path;
     addr_t bufp;
     if (argstr(0, &path) < 0 || argaddr(1, &bufp) < 0) return -1;
-    struct statfs *sf = (struct statfs*)user_ptr(bufp, sizeof(*sf));
-    if (!sf) return -EFAULT;
+    struct statfs sfb, *sf = &sfb;
 
     // Resolve the path: which filesystem it lands on is the whole question,
     // and mount crossing happens during resolution.
@@ -2449,7 +2888,7 @@ addr_t sys_statfs(void)
     iput(ip);
 
     fill_statfs(sf, dev);
-    return 0;
+    return copy_to_user(bufp, sf, sizeof(*sf));
 }
 
 addr_t sys_fstatfs(void)
@@ -2457,11 +2896,10 @@ addr_t sys_fstatfs(void)
     struct file *f;
     addr_t bufp;
     if (argfd(0, 0, &f) < 0 || argaddr(1, &bufp) < 0) return -1;
-    struct statfs *sf = (struct statfs*)user_ptr(bufp, sizeof(*sf));
-    if (!sf) return -EFAULT;
+    struct statfs sfb, *sf = &sfb;
     if (f->type != FD_INODE || !f->ip) return -EBADF;
     fill_statfs(sf, f->ip->dev);
-    return 0;
+    return copy_to_user(bufp, sf, sizeof(*sf));
 }
 
 // chroot: not supported.
@@ -2541,13 +2979,18 @@ addr_t sys_unlinkat(void)
     if (!(ip = dirlookup(dp, name, &off))) { err = ENOENT; goto bad; }
     ilock(ip);
     if (ip->nlink < 1) panic("unlinkat: nlink < 1");
+    // The permission check unlink() has always made. unlinkat did without
+    // it, and busybox's and coreutils' rm both call unlinkat: anyone could
+    // remove anything from any directory they could name.
+    if ((err = -dir_may_modify(dp, ip)) != 0) goto badip;
     if (ip->type == T_DIR && !(flags & AT_REMOVEDIR)) { err = EISDIR; goto badip; }
     if (ip->type != T_DIR && (flags & AT_REMOVEDIR)) { err = ENOTDIR; goto badip; }
     if (ip->type == T_DIR && dirempty(ip) != 1) { err = ENOTEMPTY; goto badip; }
     if (dirunlink(dp, name, off) < 0) { err = EIO; goto badip; }
     if (ip->type == T_DIR) { dp->nlink--; iupdate(dp); }
     inotify_unlinked(dp, ip, name);
-    iunlockput(dp); ip->nlink--; iupdate(ip); iunlockput(ip);
+    iunlockput(dp); ip->nlink = ip->type == T_DIR ? 0 : ip->nlink - 1;
+    itouch(ip, IT_CTIME); iunlockput(ip);
     return 0;
 badip:
     iunlockput(ip);
@@ -2577,12 +3020,17 @@ addr_t sys_linkat(void)
     argint(0, &olddirfd); argstr(1, &old);
     argint(2, &newdirfd); argstr(3, &new);
     argint(4, &(int){0}); // flags
-    if (!(ip = at_namei(olddirfd, old))) { return -1; }
+    if (!(ip = at_namei(olddirfd, old))) { return -ENOENT; }
     ilock(ip);
-    if (ip->type == T_DIR) { iunlockput(ip); return -1; }
-    ip->nlink++; iupdate(ip); iunlock(ip);
+    if (ip->type == T_DIR) { iunlockput(ip); return -EPERM; }
+    if (ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL)) { iunlockput(ip); return -EPERM; }
+    ip->nlink++; itouch(ip, IT_CTIME); iunlock(ip);
+    // The same checks and the same answers as link(), which this had none of.
+    int err = ENOENT;
     if (!(dp = at_nameiparent(newdirfd, new, name))) goto bad_linkat;
     ilock(dp);
+    if ((err = -dir_may_modify(dp, 0)) != 0) { iunlockput(dp); goto bad_linkat; }
+    err = dp->dev != ip->dev ? EXDEV : dp->ops->no_hardlinks ? EPERM : EEXIST;
     if (dp->dev != ip->dev || dp->ops->no_hardlinks ||
         dirlink(dp, name, ip->inum) < 0) {
         iunlockput(dp); goto bad_linkat;
@@ -2593,7 +3041,7 @@ addr_t sys_linkat(void)
     return 0;
 bad_linkat:
     ilock(ip); ip->nlink--; iupdate(ip); iunlockput(ip);
-    return -1;
+    return -err;
 }
 
 addr_t sys_symlinkat(void)
@@ -2609,12 +3057,13 @@ addr_t sys_symlinkat(void)
 addr_t sys_readlinkat(void)
 {
     int dirfd;
-    char *path, *buf;
+    char *path;
+    addr_t buf;
     int bufsiz;
     argint(0, &dirfd);
     if (argstr(1, &path) < 0) return -EFAULT;
     if (argint(3, &bufsiz) < 0 || bufsiz <= 0) return -EINVAL;
-    if (argptr(2, &buf, bufsiz) < 0) return -EFAULT;
+    argaddr(2, &buf);
     struct inode *ip;
     if (!(ip = at_namei(dirfd, path))) return -ENOENT;
     ilock(ip);
@@ -2623,7 +3072,7 @@ addr_t sys_readlinkat(void)
     // over -- so its size is not trusted: the read says how long it is.
     int proc = ip->dev == PROCFS_DEV;
     int n = (proc || (int)ip->size > bufsiz) ? bufsiz : (int)ip->size;
-    int got = readi(ip, 0, (uint64)buf, 0, n);
+    int got = readi(ip, 1, buf, 0, n);
     if (got < 0 || (!proc && got != n)) { iunlockput(ip); return -EIO; }
     iunlockput(ip);
     return got;
@@ -2702,11 +3151,12 @@ addr_t sys_fstatat(void)
 {
     int dirfd, flags;
     char *path;
-    char *st;
-    int size = myproc()->syscall_map ? sizeof(struct linux_stat) : sizeof(struct stat);
+    addr_t ust;
+    union kstat k;
+    char *st = (char *)&k;
     argint(0, &dirfd);
     if (argstr(1, &path) < 0) return -1;
-    if (argptr(2, &st, size) < 0) return -1;
+    argaddr(2, &ust);
     argint(3, &flags);
 
     // AT_EMPTY_PATH: if path is empty, fstat the dirfd itself.
@@ -2718,10 +3168,116 @@ addr_t sys_fstatat(void)
         if (myproc()->syscall_map) stati_linux(f->ip, (struct linux_stat*)st);
         else stati(f->ip, (struct stat*)st);
         iunlock(f->ip);
-        return 0;
+        return copy_to_user(ust, st, (uint64)stat_size());
     }
 
-    return do_stat(dirfd, path, st, !(flags & AT_SYMLINK_NOFOLLOW));
+    addr_t r = do_stat(dirfd, path, st, !(flags & AT_SYMLINK_NOFOLLOW));
+    if ((long)r < 0)
+        return r;
+    return copy_to_user(ust, st, (uint64)stat_size());
+}
+
+// statx: stat with the fields stat has no room for -- the birth time and the
+// inode attributes -- and a mask saying which fields are real. Coreutils' ls
+// and stat ask for it first and fall back only on ENOSYS.
+struct statx_timestamp {
+    int64  tv_sec;
+    uint32 tv_nsec;
+    int32  __reserved;
+};
+
+struct linux_statx {
+    uint32 stx_mask;
+    uint32 stx_blksize;
+    uint64 stx_attributes;
+    uint32 stx_nlink;
+    uint32 stx_uid;
+    uint32 stx_gid;
+    uint16 stx_mode;
+    uint16 __spare0;
+    uint64 stx_ino;
+    uint64 stx_size;
+    uint64 stx_blocks;
+    uint64 stx_attributes_mask;
+    struct statx_timestamp stx_atime, stx_btime, stx_ctime, stx_mtime;
+    uint32 stx_rdev_major, stx_rdev_minor;
+    uint32 stx_dev_major, stx_dev_minor;
+    uint64 stx_mnt_id;
+    uint32 stx_dio_mem_align, stx_dio_offset_align;
+    uint64 __spare3[12];
+};
+
+_Static_assert(sizeof(struct linux_statx) == 256, "statx is 256 bytes");
+
+#define STATX_BASIC_STATS 0x07ffu
+#define STATX_BTIME       0x0800u
+
+static struct statx_timestamp
+statx_ts(const struct timespec64 *t)
+{
+    struct statx_timestamp r = { t->tv_sec, (uint32)t->tv_nsec, 0 };
+    return r;
+}
+
+addr_t sys_statx(void)
+{
+    int dirfd, flags;
+    uint mask;
+    char *path;
+    addr_t ubuf;
+    argint(0, &dirfd);
+    if (argstr(1, &path) < 0) return -EFAULT;
+    argint(2, &flags);
+    argint(3, (int *)&mask);
+    if (argaddr(4, &ubuf) < 0) return -EFAULT;
+    (void)mask;   // everything known is filled in; the mask out says what
+
+    struct inode *ip;
+    if ((flags & AT_EMPTY_PATH) && path[0] == '\0') {
+        struct file *f;
+        if (dirfd < 0 || dirfd >= NOFILE || !(f = myproc()->files->ofile[dirfd]))
+            return -EBADF;
+        if (f->type != FD_INODE || !f->ip) return -EOPNOTSUPP;
+        ip = idup(f->ip);
+    } else {
+        int err = ENOENT;
+        ip = (flags & AT_SYMLINK_NOFOLLOW) ? at_namei(dirfd, path)
+                                           : at_nameif(dirfd, path, &err);
+        if (!ip) return -err;
+    }
+
+    struct linux_stat ls;
+    struct linux_statx sx;
+    memset(&sx, 0, sizeof(sx));
+    ilock(ip);
+    stati_linux(ip, &ls);
+    sx.stx_mask    = STATX_BASIC_STATS;
+    sx.stx_blksize = (uint32)ls.st_blksize;
+    sx.stx_nlink   = (uint32)ls.st_nlink;
+    sx.stx_uid     = ls.st_uid;
+    sx.stx_gid     = ls.st_gid;
+    sx.stx_mode    = (uint16)ls.st_mode;
+    sx.stx_ino     = ls.st_ino;
+    sx.stx_size    = (uint64)ls.st_size;
+    sx.stx_blocks  = (uint64)ls.st_blocks;
+    sx.stx_atime   = statx_ts(&ip->atime);
+    sx.stx_mtime   = statx_ts(&ip->mtime);
+    sx.stx_ctime   = statx_ts(&ip->ctime);
+    if (ip->btime.tv_sec || ip->btime.tv_nsec) {
+        sx.stx_btime = statx_ts(&ip->btime);
+        sx.stx_mask |= STATX_BTIME;
+    }
+    // STATX_ATTR_IMMUTABLE, APPEND and NODUMP are the FS_*_FL bits.
+    sx.stx_attributes      = ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL | 0x40);
+    sx.stx_attributes_mask = SCHFS_IS_ANY_DEV(ip->dev)
+                           ? (FS_IMMUTABLE_FL | FS_APPEND_FL | 0x40) : 0;
+    uint64 r = ls.st_rdev, d = ls.st_dev;
+    sx.stx_rdev_major = (uint32)(((r >> 8) & 0xfff) | ((r >> 32) & ~0xfffull));
+    sx.stx_rdev_minor = (uint32)((r & 0xff) | ((r >> 12) & ~0xffull));
+    sx.stx_dev_major  = (uint32)(((d >> 8) & 0xfff) | ((d >> 32) & ~0xfffull));
+    sx.stx_dev_minor  = (uint32)((d & 0xff) | ((d >> 12) & ~0xffull));
+    iunlockput(ip);
+    return copy_to_user(ubuf, &sx, sizeof(sx)) < 0 ? -EFAULT : 0;
 }
 
 // -----------------------------------------------------------------------
@@ -2971,95 +3527,309 @@ addr_t sys_umount2(void)
 // instead of walking it, which is the whole point of building the index.
 // -----------------------------------------------------------------------
 
-// Resolve a path to a SchFS inode, and refuse anything that is not one.
-// Attributes live in the tree, so there is nowhere to put them on v1 or /proc.
+// The whole xattr family, Linux's twelve calls: path (following a final
+// symlink), l* (not following it) and f* (an open descriptor), for set, get,
+// list and remove. They share everything but how the inode is found.
+//
+// Values up to SCHFS_ATTR_VALUE_MAX (64 KiB, XATTR_SIZE_MAX) are staged
+// through separate pages: there is no 64 KiB of contiguous kernel memory to
+// be had, and the copy to or from user memory happens before the filesystem
+// is entered, never while it holds its lock.
+// -----------------------------------------------------------------------
+
+#define XATTR_CREATE   1
+#define XATTR_REPLACE  2
+#define XATTR_PAGES    (SCHFS_ATTR_VALUE_MAX / PGSIZE)
+
+enum { XA_PATH, XA_LPATH, XA_FD };
+
+// The inode a call names, by the argument 0 of its kind. SchFS volumes and
+// their snapshots carry attributes; anything else has nowhere to put them,
+// which Linux reports as EOPNOTSUPP.
 static int
-xattr_inode(char *path, struct inode **ip)
+xattr_target(int kind, struct inode **out)
 {
-    struct inode *p = namei(path);
-    if (!p) { return -ENOENT; }
-    if (!SCHFS_IS_VOL_DEV(p->dev)) { iput(p); return -EOPNOTSUPP; }
-    *ip = p;
+    struct inode *p;
+    if (kind == XA_FD) {
+        struct file *f;
+        if (argfd(0, 0, &f) < 0) return -EBADF;
+        if (f->type != FD_INODE || !f->ip) return -EOPNOTSUPP;
+        p = idup(f->ip);
+    } else {
+        char *path;
+        if (argstr(0, &path) < 0) return -EFAULT;
+        int err = ENOENT;
+        p = kind == XA_LPATH ? at_namei(AT_FDCWD, path)
+                             : at_nameif(AT_FDCWD, path, &err);
+        if (!p) return -err;
+    }
+    if (!SCHFS_IS_VOL_DEV(p->dev) && !SCHFS_IS_SNAP_DEV(p->dev)) {
+        iput(p);
+        return -EOPNOTSUPP;
+    }
+    *out = p;
     return 0;
 }
 
-addr_t sys_setxattr(void)
+// Linux's namespace rules, checked with the inode locked. user.* is for
+// regular files and directories and follows the file's permission bits;
+// trusted.* is root's alone and invisible to anyone else; security.* and
+// system.* can be read by anyone and written by root. A name in no namespace
+// is refused, as Linux refuses it.
+static int
+xattr_allowed(struct inode *ip, const char *name, int namelen, int writing)
 {
-    char *path, *name;
+    if (namelen <= 0 || namelen > SCHFS_ATTR_NAME_MAX) return -ERANGE;
+    if (strncmp(name, "user.", 5) == 0) {
+        if (namelen == 5) return -EINVAL;
+        if (ip->type != T_FILE && ip->type != T_DIR)
+            return writing ? -EPERM : -ENODATA;
+        return inode_permission(ip, writing ? 2 : 4, 0);
+    }
+    if (strncmp(name, "trusted.", 8) == 0)
+        return capable() ? 0 : (writing ? -EPERM : -ENODATA);
+    // ACLs are the owner's to set, as Linux's inode_owner_or_capable says.
+    if (strncmp(name, "system.posix_acl_", 17) == 0) {
+        if (!writing) return 0;
+        return (capable() || myproc()->euid == ip->uid) ? 0 : -EPERM;
+    }
+    if (strncmp(name, "security.", 9) == 0 || strncmp(name, "system.", 7) == 0)
+        return (writing && !capable()) ? -EPERM : 0;
+    return -EOPNOTSUPP;
+}
+
+// The attribute name into kernel memory. argstr hands back the user's own
+// pointer, and the filesystem must not read user memory while it holds its
+// lock: a fault there would wait on the same volume.
+static int
+xattr_name(int n, char *kname)
+{
+    char *uname;
+    if (argstr(n, &uname) < 0) return -EFAULT;
+    int len = strlen(uname);
+    if (len <= 0 || len > SCHFS_ATTR_NAME_MAX) return -ERANGE;
+    if (copy_from_user(kname, (addr_t)uname, (uint64)len + 1) < 0) return -EFAULT;
+    kname[len] = 0;
+    return len;
+}
+
+static void
+xattr_pages_free(char **pg)
+{
+    for (int i = 0; i < XATTR_PAGES; i++)
+        if (pg[i]) { kfree(pg[i]); pg[i] = 0; }
+}
+
+static int
+xattr_pages_get(char **pg, unsigned len)
+{
+    for (unsigned i = 0; i * PGSIZE < len; i++)
+        if (!(pg[i] = kalloc())) { xattr_pages_free(pg); return -ENOMEM; }
+    return 0;
+}
+
+static addr_t
+do_setxattr(int kind)
+{
+    char name[SCHFS_ATTR_NAME_MAX + 1];
     addr_t uval;
     int size, flags;
-
-    if (argstr(0, &path) < 0 || argstr(1, &name) < 0) return -EFAULT;
+    int namelen = xattr_name(1, name);
+    if (namelen < 0) return namelen;
     if (argaddr(2, &uval) < 0 || argint(3, &size) < 0) return -EFAULT;
-    argint(4, &flags);                       /* XATTR_CREATE/REPLACE: unused */
-
+    argint(4, &flags);
+    if (flags & ~(XATTR_CREATE | XATTR_REPLACE)) return -EINVAL;
     if (size < 0 || size > SCHFS_ATTR_VALUE_MAX) return -E2BIG;
-    int namelen = strlen(name);
-    if (namelen <= 0 || namelen > SCHFS_ATTR_NAME_MAX) return -ERANGE;
 
-    char val[SCHFS_ATTR_VALUE_MAX];
-    if (size > 0 && copy_from_user(val, uval, (uint64)size) < 0) return -EFAULT;
+
+    char *pg[XATTR_PAGES] = { 0 };
+    if (xattr_pages_get(pg, (unsigned)size) < 0) return -ENOMEM;
+    for (int off = 0; off < size; off += PGSIZE) {
+        int n = size - off < PGSIZE ? size - off : PGSIZE;
+        if (copy_from_user(pg[off / PGSIZE], uval + (uint64)off, (uint64)n) < 0) {
+            xattr_pages_free(pg);
+            return -EFAULT;
+        }
+    }
 
     struct inode *ip;
-    int r = xattr_inode(path, &ip);
-    if (r < 0) return r;
-
-    // Stored as a string: nothing here knows the caller's intent, and a string
-    // is the type whose equality comparison is the one a query wants.
-    r = schfs_kattr_set(ip->dev, ip->inum, name, (unsigned)namelen,
-                        val, (unsigned)size, SCHFS_ATTR_STRING);
-    iput(ip);
-    return r == 0 ? 0 : -EIO;
+    int r = xattr_target(kind, &ip);
+    if (r < 0) { xattr_pages_free(pg); return r; }
+    ilock(ip);
+    r = xattr_allowed(ip, name, namelen, 1);
+    if (r == 0 && (fs_readonly(ip->dev) || SCHFS_IS_SNAP_DEV(ip->dev))) r = -EROFS;
+    if (r == 0 && (ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL))) r = -EPERM;
+    if (r == 0 && flags) {
+        unsigned have = 0;
+        int e = schfs_kattr_getv(ip->dev, ip->inum, name, (unsigned)namelen,
+                                 pg, 0, &have);
+        if ((flags & XATTR_CREATE) && e == 1)  r = -EEXIST;
+        if ((flags & XATTR_REPLACE) && e == 0) r = -ENODATA;
+    }
+    int absorbed = 0;
+    if (r == 0 && strncmp(name, "system.posix_acl_", 17) == 0) {
+        // Small enough to sit in the first page; a longer value is not an ACL.
+        if (size > PGSIZE) r = -EINVAL;
+        else {
+            int h = acl_set_hook(ip, name, pg[0], size);
+            if (h < 0) r = h;
+            absorbed = h == 1;
+        }
+    }
+    if (r == 0) {
+        // Stored as a string: nothing here knows the caller's intent, and a
+        // string is the type whose equality is the one a query wants.
+        int e = absorbed ? 0
+              : schfs_kattr_setv(ip->dev, ip->inum, name, (unsigned)namelen,
+                                 pg, (unsigned)size, SCHFS_ATTR_STRING);
+        r = e == 0 ? 0 : e == -3 ? -ENOSPC : -EIO;
+        if (r == 0) {
+            itouch(ip, IT_CTIME);
+            inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
+        }
+    }
+    iunlockput(ip);
+    xattr_pages_free(pg);
+    return r;
 }
 
-addr_t sys_getxattr(void)
+static addr_t
+do_getxattr(int kind)
 {
-    char *path, *name;
+    char name[SCHFS_ATTR_NAME_MAX + 1];
     addr_t uval;
     int size;
-
-    if (argstr(0, &path) < 0 || argstr(1, &name) < 0) return -EFAULT;
+    int namelen = xattr_name(1, name);
+    if (namelen < 0) return namelen;
     if (argaddr(2, &uval) < 0 || argint(3, &size) < 0) return -EFAULT;
+    if (size < 0) return -EINVAL;
 
-    int namelen = strlen(name);
-    if (namelen <= 0 || namelen > SCHFS_ATTR_NAME_MAX) return -ERANGE;
 
     struct inode *ip;
-    int r = xattr_inode(path, &ip);
+    int r = xattr_target(kind, &ip);
     if (r < 0) return r;
-
-    char val[SCHFS_ATTR_VALUE_MAX];
+    ilock(ip);
+    r = xattr_allowed(ip, name, namelen, 0);
+    char *pg[XATTR_PAGES] = { 0 };
     unsigned vallen = 0;
-    // A zero size means "how big is it?", which is how every caller sizes its
-    // buffer before asking again.
-    r = schfs_kattr_get(ip->dev, ip->inum, name, (unsigned)namelen,
-                        size > 0 ? val : 0, (unsigned)(size > 0 ? size : 0),
-                        &vallen);
-    iput(ip);
-
-    if (r == 0)  return -ENODATA;
-    if (r == -3) return -ERANGE;
-    if (r != 1)  return -EIO;
-    if (size == 0) return (addr_t)vallen;
-    if (copy_to_user(uval, val, vallen) < 0) return -EFAULT;
-    return (addr_t)vallen;
+    if (r == 0) {
+        // A zero size asks how big the value is, which is how every caller
+        // sizes its buffer before asking again.
+        int e = schfs_kattr_getv(ip->dev, ip->inum, name, (unsigned)namelen,
+                                 pg, 0, &vallen);
+        if (e == 0)      r = -ENODATA;
+        else if (e != 1) r = -EIO;
+        else if (size && vallen > (unsigned)size) r = -ERANGE;
+        else if (size && vallen) {
+            r = xattr_pages_get(pg, vallen);
+            if (r == 0) {
+                e = schfs_kattr_getv(ip->dev, ip->inum, name, (unsigned)namelen,
+                                     pg, vallen, &vallen);
+                if (e != 1) r = e == 0 ? -ENODATA : -EIO;
+            }
+        }
+    }
+    iunlockput(ip);
+    if (r == 0 && size) {
+        for (unsigned off = 0; off < vallen; off += PGSIZE) {
+            unsigned n = vallen - off < PGSIZE ? vallen - off : PGSIZE;
+            if (copy_to_user(uval + off, pg[off / PGSIZE], n) < 0) {
+                r = -EFAULT;
+                break;
+            }
+        }
+    }
+    xattr_pages_free(pg);
+    return r < 0 ? (addr_t)r : (addr_t)vallen;
 }
 
-addr_t sys_removexattr(void)
+// Names, NUL-terminated and back to back, up to XATTR_LIST_MAX (64 KiB).
+// trusted.* is left out for anyone but root, as on Linux.
+static addr_t
+do_listxattr(int kind)
 {
-    char *path, *name;
-    if (argstr(0, &path) < 0 || argstr(1, &name) < 0) return -EFAULT;
-
-    int namelen = strlen(name);
-    if (namelen <= 0 || namelen > SCHFS_ATTR_NAME_MAX) return -ERANGE;
+    addr_t ulist;
+    int size;
+    if (argaddr(1, &ulist) < 0 || argint(2, &size) < 0) return -EFAULT;
+    if (size < 0) return -EINVAL;
 
     struct inode *ip;
-    int r = xattr_inode(path, &ip);
+    int r = xattr_target(kind, &ip);
     if (r < 0) return r;
-    r = schfs_kattr_del(ip->dev, ip->inum, name, (unsigned)namelen);
-    iput(ip);
-    return r == 0 ? 0 : -EIO;
+    int hide = !capable();
+    char *pg[XATTR_PAGES] = { 0 };
+    ilock(ip);
+    int need = schfs_kattr_listv(ip->dev, ip->inum, 0, 0, hide);
+    if (need >= 0 && need > SCHFS_ATTR_VALUE_MAX) need = -E2BIG;
+    else if (need > 0 && size) {
+        if (need > size) need = -ERANGE;
+        else if (xattr_pages_get(pg, (unsigned)need) < 0) need = -ENOMEM;
+        else {
+            int got = schfs_kattr_listv(ip->dev, ip->inum, pg, (unsigned)need, hide);
+            // The list changed between the two calls: say so as Linux would.
+            if (got != need) need = got == -3 ? -ERANGE : -EIO;
+        }
+    } else if (need < 0 && need != -E2BIG) need = -EIO;
+    iunlockput(ip);
+
+    if (need > 0 && size) {
+        for (int off = 0; off < need; off += PGSIZE) {
+            int n = need - off < PGSIZE ? need - off : PGSIZE;
+            if (copy_to_user(ulist + (uint64)off, pg[off / PGSIZE], (uint64)n) < 0) {
+                need = -EFAULT;
+                break;
+            }
+        }
+    }
+    xattr_pages_free(pg);
+    return (addr_t)need;
 }
+
+static addr_t
+do_removexattr(int kind)
+{
+    char name[SCHFS_ATTR_NAME_MAX + 1];
+    int namelen = xattr_name(1, name);
+    if (namelen < 0) return namelen;
+
+
+    struct inode *ip;
+    int r = xattr_target(kind, &ip);
+    if (r < 0) return r;
+    ilock(ip);
+    r = xattr_allowed(ip, name, namelen, 1);
+    if (r == 0 && (fs_readonly(ip->dev) || SCHFS_IS_SNAP_DEV(ip->dev))) r = -EROFS;
+    if (r == 0 && (ip->iflags & (FS_IMMUTABLE_FL | FS_APPEND_FL))) r = -EPERM;
+    if (r == 0) {
+        char *none = 0;
+        unsigned have = 0;
+        if (schfs_kattr_getv(ip->dev, ip->inum, name, (unsigned)namelen,
+                             &none, 0, &have) != 1)
+            r = -ENODATA;
+        else if (schfs_kattr_del(ip->dev, ip->inum, name, (unsigned)namelen) != 0)
+            r = -EIO;
+        else {
+            acl_remove_hook(ip, name);
+            itouch(ip, IT_CTIME);
+            inotify_event(ip->dev, ip->inum, IN_ATTRIB, 0, 0);
+        }
+    }
+    iunlockput(ip);
+    return r;
+}
+
+addr_t sys_setxattr(void)     { return do_setxattr(XA_PATH); }
+addr_t sys_lsetxattr(void)    { return do_setxattr(XA_LPATH); }
+addr_t sys_fsetxattr(void)    { return do_setxattr(XA_FD); }
+addr_t sys_getxattr(void)     { return do_getxattr(XA_PATH); }
+addr_t sys_lgetxattr(void)    { return do_getxattr(XA_LPATH); }
+addr_t sys_fgetxattr(void)    { return do_getxattr(XA_FD); }
+addr_t sys_listxattr(void)    { return do_listxattr(XA_PATH); }
+addr_t sys_llistxattr(void)   { return do_listxattr(XA_LPATH); }
+addr_t sys_flistxattr(void)   { return do_listxattr(XA_FD); }
+addr_t sys_removexattr(void)  { return do_removexattr(XA_PATH); }
+addr_t sys_lremovexattr(void) { return do_removexattr(XA_LPATH); }
+addr_t sys_fremovexattr(void) { return do_removexattr(XA_FD); }
 
 // Declare an index on an attribute name. Covers values written afterwards.
 addr_t sys_schfs_index(void)
@@ -3088,7 +3858,7 @@ addr_t sys_schfs_query(void)
 
     int namelen = strlen(name), vallen = strlen(value);
     if (namelen <= 0 || namelen > SCHFS_ATTR_NAME_MAX) return -ERANGE;
-    if (vallen > SCHFS_ATTR_VALUE_MAX) return -E2BIG;
+    if (vallen > SCHFS_INDEX_VALUE_MAX) return -E2BIG;
 
     uint64 ids[64];
     if (cap > (int)(sizeof(ids) / sizeof(ids[0])))

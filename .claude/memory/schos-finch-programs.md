@@ -11,7 +11,7 @@ binary via `finch build --target x86_64-unknown-linux-musl` with FINCH_CC pointi
 `build/ports/musl/prefix` (`-nostdlibinc`, not `-nostdinc`). `make finch` bootstraps the compiler from
 FINCH_SRC (default `../Projects/Finch_IDE/Finch-main`, a zip download, **not a git repo**). `make
 finch-test` runs the test blocks on the host. Described in docs/architecture/finch.md; what is left in
-docs/plan/finch.md.
+docs/architecture/finch.md (open items in docs/plan/roadmap.md §4b).
 
 **Why:** the kernel stays C; Finch is for userspace programs that parse untrusted input first.
 

@@ -2,6 +2,7 @@
 #include "core/defs.h"
 #include "dev/vt.h"
 #include "gfx/gfx.h"
+#include "gfx/theme.h"
 #include "core/param.h"
 #include "arch/memlayout.h"
 #include "arch/mmu.h"
@@ -18,7 +19,7 @@
 
 static void *klog_base;   // the persistent log, just above the kernel image
 
-static void startothers(void);
+void startothers(void);
 static void mpmain(void)  __attribute__((noreturn));
 extern char end[]; // first address after kernel loaded from ELF file
 
@@ -26,6 +27,13 @@ extern char end[]; // first address after kernel loaded from ELF file
 // user picks "Boot SchOS (verbose)" from the F8 boot menu; read once here,
 // before anything else, so subsystem init can log its own steps.
 int boot_verbose;
+// The boot processor's stack: kmain, and then its scheduler, for as long as the
+// machine runs. Here rather than in low memory so that it is in a hibernation
+// image with the rest of the kernel (kernel/arch/x86_64/entry.S).
+__attribute__((aligned(4096))) char bsp_stack[65536];
+char *const bsp_stack_top = bsp_stack + sizeof bsp_stack;
+int boot_cpu;                 // the processor kmain runs on; resumes come back on it
+uint64 hib_tsc_delta;         // added to each processor's TSC after a resume
 
 // Remote debugging, chosen at the boot menu. See SCHBOOT_DEBUG_FLAG.
 //
@@ -85,7 +93,7 @@ kmain(uint64 fb_addr)
       volatile uint32 *px = (volatile uint32 *)P2V(pa);
       for (uint32 y = 0; y < 8; y++)
         for (uint32 x = 0; x < w; x++)
-          px[y * (st / 4) + x] = 0x7C5CFF;   /* SCH_ACCENT */
+          px[y * (st / 4) + x] = SCH_ACCENT;
     }
   }
 
@@ -168,8 +176,12 @@ kmain(uint64 fb_addr)
       // and columns there are. The font is in the kernel image, so this needs
       // nothing that does not exist yet -- no allocator, no filesystem.
       vt_init();
-      gfx_clear(0x0C0E13);          /* SCH_BG; theme.h is not included here */
-      cons_serial_only = 0;
+      // A quiet boot keeps the loader's splash (kernel/dev/bootsplash.c);
+      // a verbose one shows the log from here.
+      if (!bootsplash_begin()) {
+        gfx_clear(SCH_BG);
+        cons_serial_only = 0;
+      }
     }
     fb_info_early = bi;
   }
@@ -234,7 +246,7 @@ kmain(uint64 fb_addr)
       fb_info_early.ptr = (volatile uchar *)va;
       gfx_attach_scanout(&fb_info_early);
       vt_init();
-      gfx_clear(0x0C0E13);        /* SCH_BG */
+      gfx_clear(SCH_BG);
       cons_serial_only = 0;
       kinfo("gfx: framebuffer at %p is above the direct map; mapped at %p\n",
             (void *)fb_early, va);
@@ -255,6 +267,7 @@ kmain(uint64 fb_addr)
     mpinit();
   if (boot_verbose) cprintf("verbose boot: cpu enumeration done\n");
   lapicinit();
+  boot_cpu = cpunum();
   if (boot_verbose) cprintf("verbose boot: lapicinit done\n");
   tvinit();
   // Once, on the boot processor. mpmain() runs on every CPU, and registering
@@ -390,6 +403,7 @@ kmain(uint64 fb_addr)
   // For the same reason: a kernel thread. See irq_poll_thread() for the
   // lines it is there for, which on real hardware is most PCI INTx.
   irq_poll_start();
+  bootsplash_start_thread();
   // After the poller, which is what keeps a USB controller whose INTx
   // never arrives working, and after the scheduler, which it sleeps in.
   usb_hotplug_start();
@@ -430,6 +444,11 @@ void lapic_park(uchar apicid);
 void
 mpenter(void)
 {
+  // After a resume the boot processor set its TSC back to where it was when
+  // the image was taken; this one follows by the same amount, and since they
+  // all left reset together, they agree again (kernel/core/hibernate.c).
+  if (hib_tsc_delta)
+    wrmsr(0x10, rdtsc() + hib_tsc_delta);
   // Before anything reads the APIC -- seginit() and lapicinit() both do. An
   // AP keeps whatever mode the firmware left its APIC in across INIT, so the
   // boot processor having switched itself back says nothing about this one.
@@ -442,24 +461,21 @@ mpenter(void)
 }
 
 // Enable SSE/FXSAVE so user binaries can use XMM registers.
-static void
+void
 enable_sse(void)
 {
   uint64 cr0, cr4;
   asm volatile("mov %%cr0, %0" : "=r"(cr0));
   cr0 &= ~(1UL << 2);  // clear CR0.EM (no FP emulation)
   cr0 |=  (1UL << 1);  // set   CR0.MP (monitor coprocessor)
-  // Clear CR0.WP, so the kernel may write to a user page that user code may
-  // only read. Syscalls write to user memory through the user's own address
-  // once access_ok() has checked the page is there (uaccess.c); with WP set, a
-  // read-only page -- which mprotect() makes, and a read-only memfd mapping
-  // always was -- turned read(fd, buf) into a kernel page fault, and a kernel
-  // page fault is a panic. Linux keeps WP and recovers through an exception
-  // table; that is the better answer and is not written. What WP protected on
-  // the kernel's side was nothing: every kernel mapping is writable.
-  // The cost: a syscall told to write into read-only memory does, where Linux
-  // says EFAULT. User code writing there still faults, which is the point.
-  cr0 &= ~(1UL << 16);
+  // Set CR0.WP: the kernel's stores obey a page's write bit too. It was clear,
+  // so that a syscall writing into read-only memory would not fault -- and so
+  // any syscall could write into any page a process had mapped, which made a
+  // page shared between processes (the page cache's) writable by every one of
+  // them. A store into a read-only user page now faults, and the fault handler
+  // decides: a shared page is swapped for a private copy first, and the page is
+  // writable for the rest of the syscall (kernel_write_fixup in sys_mem.c).
+  cr0 |= (1UL << 16);
   asm volatile("mov %0, %%cr0" :: "r"(cr0));
   asm volatile("mov %%cr4, %0" : "=r"(cr4));
   cr4 |= (1UL << 9);   // CR4.OSFXSR    — OS handles FXSAVE/FXRSTOR
@@ -511,7 +527,21 @@ __attribute__((aligned(PGSIZE)))
 static char apstacks[NCPU][KSTACKSIZE];
 
 // Start the non-boot (AP) processors.
-static void
+// Start the other processors again after a resume: they came out of the power
+// cycle sitting in the firmware, and their old state is gone with it.
+void
+smp_restart(void)
+{
+  for (struct cpu *c = cpus; c < cpus + ncpu; c++)
+    if (c != cpus + boot_cpu) {
+      c->started = 0;
+      c->parked = 0;
+    }
+  ncpu_online = 1;
+  startothers();
+}
+
+void
 startothers(void)
 {
   extern uchar _binary_entryother_start[], _binary_entryother_size[];

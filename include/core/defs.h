@@ -54,6 +54,7 @@ int             proc_wedge(const char *name);
 void            pciuser_init(void);
 int             pciuser_ioctl(uint64 request, uint64 argp);
 int             pciuser_read(struct inode*, uint64, char*, int);
+int             pciuser_ready(struct inode*);
 int             pciuser_write(struct inode*, uint64, char*, int);
 int             pciuser_mmio_ok(uint64 phys, uint64 len);
 void            pciuser_release_all(struct proc*);
@@ -85,6 +86,8 @@ void            proc_exec_done(void);
 void            thread_reaper_start(void);
 void            vm_defer_tick(void);
 void            mm_release_shared(struct mm*);
+void            mm_flush_shared(struct mm*);
+int             mm_users(struct mm*);
 void            proc_stop(int);
 int             sig_attention(struct proc*);
 int             sig_blocking_check(void);
@@ -155,10 +158,10 @@ int             ev_write(struct file *, char *addr, int n);
 void            fileclose(struct file*);
 struct file*    filedup(struct file*);
 void            fileinit(void);
-int             fileread(struct file*, char*, int n);
+int             fileread(struct file*, addr_t uaddr, int n);   // uaddr: user memory
 int             file_poll(struct file*, int events);
 int             filestat(struct file*, struct stat*);
-int             filewrite(struct file*, char*, int n);
+int             filewrite(struct file*, addr_t uaddr, int n);  // uaddr: user memory
 
 // inode.c -- the VFS core
 int             dirlink(struct inode*, char*, uint64);
@@ -197,6 +200,15 @@ void            iput(struct inode*);
 void            iunlock(struct inode*);
 void            iunlockput(struct inode*);
 void            iupdate(struct inode*);
+struct timespec64;
+void            inode_now(struct timespec64*);
+void            itouch(struct inode*, int what);
+// acl.c
+int             acl_permission(struct inode*, int mask, uint who, int real);
+int             acl_set_hook(struct inode*, const char *name, const void *val, int len);
+void            acl_remove_hook(struct inode*, const char *name);
+void            acl_chmod(struct inode*);
+uint            acl_inherit(struct inode *dp, struct inode *ip, uint mode);
 int             namecmp(const char*, const char*);
 struct inode*   namei(char*);
 struct inode*   nameiparent(char*, char*);
@@ -276,7 +288,7 @@ int             schfs_kreaddir_dev(uint dev, uint64 dir,
                     void *arg);
 // Resume a directory walk at a tree key. The callback gets each entry's hash,
 // which is what getdents hands back to userland as its position.
-int             schfs_kreaddir_from_dev(uint dev, uint64 dir, uint64 start_hash,
+int             schfs_kreaddir_from_dev(uint dev, uint64 dir, uint64 start_index,
                     int (*fn)(uint64, unsigned short, const char *,
                               unsigned, uint64, void *),
                     void *arg);
@@ -300,6 +312,14 @@ int             schfs_ksync_all(void);
 int             schfs_kreflink(uint dev, uint64 src, uint64 dst);
 
 // Attributes, and the index over them. See kernel/fs/schfs/attr.c.
+int             schfs_kattr_setv(uint dev, uint64 ino, const char *name,
+                                 unsigned namelen, char *const *pages,
+                                 unsigned vallen, unsigned short type);
+int             schfs_kattr_getv(uint dev, uint64 ino, const char *name,
+                                 unsigned namelen, char *const *pages,
+                                 unsigned cap, unsigned *vallen);
+int             schfs_kattr_listv(uint dev, uint64 ino, char *const *pages,
+                                  unsigned cap, int hide_trusted);
 int             schfs_kattr_set(uint dev, uint64 ino, const char *name,
                     unsigned namelen, const void *val, unsigned vallen,
                     unsigned short type);
@@ -325,7 +345,7 @@ int             schfs_ktx_close(uint dev);
 // Volume counts for statfs. 0 if `dev` is a mounted SchFS volume (live or
 // snapshot) and the counts are filled in, -1 if it is not.
 int             schfs_kstatfs(uint dev, uint64 *total, uint64 *freeblocks,
-                    uint64 *objects);
+                    uint64 *objects, uint64 *avail);
 
 // Pieces the VFS layer (fs/schfs/vfs.c) needs, where a directory entry and the
 // object it names are separate operations. The VFS keeps the link count.
@@ -346,6 +366,20 @@ int             schfs_kfree(uint dev, uint64 ino);
 int             schfs_ksnap_mount(uint dev, const char *name, unsigned namelen);
 void            schfs_ksnap_unmount(uint dev);
 uint64          schfs_ksnap_root(uint dev);
+// Snapshots taken and dropped on a mounted volume, and scrub: the ioctls in
+// include/uapi/schfs.h. Errors are kernel/fs/schfs/maint.c's, plus -9 for a
+// snapshot that is mounted.
+struct schfs_ioc_snaplist;
+struct schfs_ioc_scrub;
+struct schfs_ioc_info;
+int             schfs_ksnap_create(uint dev, const char *name, unsigned namelen,
+                    uint64 *id, uint64 *created);
+int             schfs_ksnap_delete(uint dev, const char *name, unsigned namelen);
+int             schfs_ksnap_list(uint dev, struct schfs_ioc_snaplist *out);
+int             schfs_kscrub(uint dev, struct schfs_ioc_scrub *s);
+int             schfs_kvolinfo(uint dev, struct schfs_ioc_info *out);
+int             schfs_bdev_busy(uint bdev);
+int             fat_bdev_busy(uint bdev);
 
 // ramdisk.c
 uint            uptime(void);
@@ -431,7 +465,11 @@ int             klog_read(uint64 off, char *dst, int n);
 uint64          klog_len(void);
 uint64          klog_prev_bytes(void);
 int             klog_recovered(void);
-int             klog_render_syslog(char *dst, int cap);
+int             klog_render_syslog(addr_t udst, int cap);
+// kernel/dev/cdev.c: the random number generator (ChaCha20).
+void            random_bytes(void *buf, int n);
+// kernel/sys/sys_mem.c: does the running process's mapping allow a write at va?
+int             user_may_write(uint64 va);
 
 // ksym.c -- naming a kernel address. See docs/architecture/debugging.md, D0.
 int             ksym_ready(void);
@@ -469,6 +507,7 @@ void            cmostime(struct rtcdate *r);
 // time.c -- wall-clock time, from the RTC read once at boot plus uptime.
 void            time_init(void);
 void            wallclock(uint64 *sec, uint64 *usec);
+void            wallclock_ns(uint64 *sec, uint64 *nsec);
 void            wallclock_set(uint64 sec, uint64 usec);
 // The clock a Linux clockid names: the wall clock for the realtime ones,
 // time since boot for the rest. Never "wall clock minus boot_epoch", which
@@ -581,6 +620,14 @@ void            exit(int status);
 // Start a kernel thread: a process that runs `fn` in kernel mode forever. It
 // has no files, no cwd and no parent, and must never return. Returns the pid.
 int             kthread_create(void (*fn)(void), const char *name);
+// kernel/dev/bootsplash.c
+int             bootsplash_begin(void);
+void            bootsplash_start_thread(void);
+int             bootsplash_active(void);
+void            bootsplash_request_end(int console);
+void            bootsplash_end(int console);
+void            bootsplash_panic(void);
+void            bootsplash_redraw(void);
 int             fork(void);
 int             growproc(int64);
 int             kill(int);
@@ -630,6 +677,7 @@ void            swtch(struct context**, struct context*);
 
 // spinlock.c
 void            acquire(struct spinlock*);
+int             try_acquire(struct spinlock*);
 void            getcallerpcs(void*, addr_t*);
 void            getstackpcs(addr_t*, addr_t*);
 int             holding(struct spinlock*);
@@ -660,7 +708,6 @@ void            syscall(struct trapframe *);
 void            syscallinit(void);
 void            deliver_signals(struct trapframe *);
 int             argint(int, int*);
-int             argptr(int, char**, int);
 int             argstr(int, char**);
 int             argaddr(int, addr_t*);
 int             fetchaddr(addr_t, addr_t*);
@@ -830,6 +877,12 @@ uint            kbd_lock_state(void);
 void            hid_leds_want(int bits);
 void            lapic_send_ipi(int apicid, int vector);
 pte_t*          walkpte(pml4e_t *pgdir, const void *va);
+pte_t*          walkpte_skip(pml4e_t *pgdir, uint64 *va);   // 0, and *va past the hole, where no table is
+char*           uva2ka_w(pml4e_t*, char*);
+int             cache_page_private(pml4e_t*, uint64);
+int             kernel_write_fixup(uint64);
+void            tlb_after_unmap(pml4e_t*);
+void            kernel_write_restore(void);
 int             path_identity(char *path, int follow, int onlydir, uint *dev, uint64 *inum);
 int             memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing);
 void            shm_detach(int id);

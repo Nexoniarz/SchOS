@@ -23,6 +23,7 @@
 #include "fs/buf.h"
 #include "fs/fsstat.h"
 #include "fs/file.h"
+#include "fs/pagecache.h"
 #include "fs/fat.h"
 #include "uapi/errno.h"
 #include "core/kmem.h"
@@ -203,6 +204,11 @@ inode_permission(struct inode *ip, int mask, int real)
       return -EACCES;
     return 0;
   }
+  if (ip->acl & I_ACL_ACCESS) {
+    int r = acl_permission(ip, mask, who, real);
+    if (r != 1)
+      return r;
+  }
   if (who == ip->uid)
     m >>= 6;
   else if (in_group(ip->gid, real))
@@ -324,6 +330,8 @@ ilock(struct inode *ip)
   if (ip->valid == 0) {
     ip->mode = 0;
     ip->uid = ip->gid = 0;
+    ip->blockdev = 0;            // only filesystems that keep it set it
+    ip->acl = 0;
     ip->ops->iload(ip);
   }
 }
@@ -345,6 +353,8 @@ iput(struct inode *ip)
     acquiresleep(&ip->lock);
     release(&itable.lock);
 
+    // Its cached pages go with it; one still mapped is freed when unmapped.
+    pagecache_forget(ip->dev, ip->inum);
     ip->ops->ifree(ip);
     ip->valid = 0;
 
@@ -386,9 +396,11 @@ stati(struct inode *ip, struct stat *st)
   kst.rwmode    = ip->rwmode;
   kst.supermode = ip->supermode;
   kst.showmode  = ip->showmode;
-  kst.atime     = ip->atime;
-  kst.mtime     = ip->mtime;
-  kst.ctime     = ip->ctime;
+  // The native stat carries seconds; Linux programs get the nanoseconds
+  // through stati_linux and statx.
+  kst.atime     = (uint)ip->atime.tv_sec;
+  kst.mtime     = (uint)ip->mtime.tv_sec;
+  kst.ctime     = (uint)ip->ctime.tv_sec;
 
   for (int i = 0; i < NDIRECT + 3; i++)
     kst.addrs[i] = ip->addrs[i];
@@ -900,28 +912,121 @@ iupdate(struct inode *ip)
   ip->ops->istore(ip);
 }
 
+// The current time, as the VFS stamps it: the TSC-derived wall clock, to the
+// nanosecond.
+void
+inode_now(struct timespec64 *ts)
+{
+  uint64 sec = 0, nsec = 0;
+  wallclock_ns(&sec, &nsec);
+  ts->tv_sec  = (int64)sec;
+  ts->tv_nsec = (long)nsec;
+}
+
+// Stamp the times `what` names with now and write the inode back, as Linux's
+// file_update_time and inode_set_ctime_current do. The caller holds the lock.
+// Nothing on a read-only mount: a snapshot's times are its own.
+void
+itouch(struct inode *ip, int what)
+{
+  if (fs_readonly(ip->dev))
+    return;
+  struct timespec64 now;
+  inode_now(&now);
+  if (what & IT_ATIME) ip->atime = now;
+  if (what & IT_MTIME) ip->mtime = now;
+  if (what & IT_CTIME) ip->ctime = now;
+  iupdate(ip);
+}
+
+static int
+ts_le(const struct timespec64 *a, const struct timespec64 *b)
+{
+  return a->tv_sec < b->tv_sec ||
+         (a->tv_sec == b->tv_sec && a->tv_nsec <= b->tv_nsec);
+}
+
+// relatime, Linux's default since 2.6.30: a read moves atime only when it is
+// not already newer than the last change, or is a day old. Every read writing
+// metadata would make reading as costly as writing -- on a copy-on-write
+// filesystem, a new path to the root per read -- and the cases that actually
+// look at atime (mail readers, tmpreaper) only ask "read since modified?".
+static void
+iaccess(struct inode *ip)
+{
+  if ((ip->iflags & FS_NOATIME_FL) || fs_readonly(ip->dev))
+    return;
+  struct timespec64 now;
+  inode_now(&now);
+  if (ts_le(&ip->atime, &ip->mtime) || ts_le(&ip->atime, &ip->ctime) ||
+      now.tv_sec - ip->atime.tv_sec >= 24 * 60 * 60)
+    itouch(ip, IT_ATIME);
+}
+
+// Reads and writes meet the page cache (kernel/fs/pagecache.c) at these two
+// points: stores through a shared mapping reach the file first, and writes
+// refresh any cached pages they touch.
+static int
+readi_data(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
+{
+  int cached = pagecache_read(ip, user_dst, dst, off, n);
+  if (cached < 0 || (uint)cached == n || (cached && off + cached == ip->size))
+    return cached;
+
+  int error = pagecache_before_io(ip, off + cached, n - cached);
+  if (error)
+    return cached ? cached : error;
+  int rest = ip->ops->read(ip, user_dst, dst + cached, off + cached, n - cached);
+  return rest < 0 ? (cached ? cached : rest) : cached + rest;
+}
+
 int
 readi(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
 {
-  return ip->ops->read(ip, user_dst, dst, off, n);
+  if (ip->type != T_FILE)
+    return ip->ops->read(ip, user_dst, dst, off, n);
+  int r = readi_data(ip, user_dst, dst, off, n);
+  // Only reads a program asked for: the kernel reading an ELF header or a
+  // script's first line is not somebody reading the file.
+  if (r > 0 && user_dst)
+    iaccess(ip);
+  return r;
 }
 
 int
 writei(struct inode *ip, int user_src, uint64 src, uint64 off, uint n)
 {
-  return ip->ops->write(ip, user_src, src, off, n);
+  if (ip->type == T_FILE) {
+    int error = pagecache_before_io(ip, off, n);
+    if (error)
+      return error;
+  }
+  int r = ip->ops->write(ip, user_src, src, off, n);
+  if (ip->type == T_FILE && r > 0) {
+    pagecache_after_write(ip, off, (uint)r);
+    itouch(ip, IT_MTIME | IT_CTIME);
+  }
+  return r;
 }
 
 void
 itrunc(struct inode *ip)
 {
+  if (ip->type == T_FILE)
+    pagecache_truncate(ip, 0);
   ip->ops->truncate(ip, 0);
+  if (ip->type == T_FILE)
+    itouch(ip, IT_MTIME | IT_CTIME);
 }
 
 void
 itrunc_to(struct inode *ip, uint64 newsize)
 {
+  if (ip->type == T_FILE)
+    pagecache_truncate(ip, newsize);
   ip->ops->truncate(ip, newsize);
+  if (ip->type == T_FILE)
+    itouch(ip, IT_MTIME | IT_CTIME);
 }
 
 struct inode *
@@ -930,16 +1035,25 @@ dirlookup(struct inode *dp, char *name, uint *poff)
   return dp->ops->dirlookup(dp, name, poff);
 }
 
+// A directory whose entries change has changed: both of its times move, as
+// POSIX requires of link, unlink, rename, mkdir and rmdir. The object the
+// entry names gets its ctime from the caller, which holds it.
 int
 dirlink(struct inode *dp, char *name, uint64 inum)
 {
-  return dp->ops->dirlink(dp, name, inum);
+  int r = dp->ops->dirlink(dp, name, inum);
+  if (r == 0)
+    itouch(dp, IT_MTIME | IT_CTIME);
+  return r;
 }
 
 int
 dirunlink(struct inode *dp, char *name, uint off)
 {
-  return dp->ops->dirunlink(dp, name, off);
+  int r = dp->ops->dirunlink(dp, name, off);
+  if (r == 0)
+    itouch(dp, IT_MTIME | IT_CTIME);
+  return r;
 }
 
 int

@@ -352,6 +352,142 @@ gfx_putc(int c, uint32 color)
 // gfx_draw_char paints its background from the file-static gfx_bg, which is
 // right for a console that has one background and wrong for a terminal where
 // every cell carries its own.
+// Box drawing and blocks, drawn rather than taken from the font.
+//
+// A font's line-drawing glyphs are drawn to its em, and the console's cell is
+// taller than that by the line spacing, so a column of │ came out as dashes
+// with a gap at every row -- every dialog border, mc's panels, htop's meters.
+// Every terminal that cares (kitty, foot, alacritty) draws these itself, to
+// the cell, and so does this. Each character is four arms from the cell's
+// centre -- up, down, left, right -- each none, light, heavy or double.
+// Returns 0 for anything that is not one of them.
+
+enum { BX_N, BX_L, BX_H, BX_D };
+#define BX(u, d, l, r) ((u) | (d) << 2 | (l) << 4 | (r) << 6)
+
+static int
+box_arms(uint32 cp)
+{
+  switch (cp) {
+  case 0x2500: return BX(0, 0, BX_L, BX_L);         // ─
+  case 0x2501: return BX(0, 0, BX_H, BX_H);         // ━
+  case 0x2502: return BX(BX_L, BX_L, 0, 0);         // │
+  case 0x2503: return BX(BX_H, BX_H, 0, 0);         // ┃
+  case 0x250C: case 0x256D: return BX(0, BX_L, 0, BX_L);   // ┌ ╭
+  case 0x250F: return BX(0, BX_H, 0, BX_H);
+  case 0x2510: case 0x256E: return BX(0, BX_L, BX_L, 0);   // ┐ ╮
+  case 0x2513: return BX(0, BX_H, BX_H, 0);
+  case 0x2514: case 0x2570: return BX(BX_L, 0, 0, BX_L);   // └ ╰
+  case 0x2517: return BX(BX_H, 0, 0, BX_H);
+  case 0x2518: case 0x256F: return BX(BX_L, 0, BX_L, 0);   // ┘ ╯
+  case 0x251B: return BX(BX_H, 0, BX_H, 0);
+  case 0x251C: return BX(BX_L, BX_L, 0, BX_L);      // ├
+  case 0x2523: return BX(BX_H, BX_H, 0, BX_H);
+  case 0x2524: return BX(BX_L, BX_L, BX_L, 0);      // ┤
+  case 0x252B: return BX(BX_H, BX_H, BX_H, 0);
+  case 0x252C: return BX(0, BX_L, BX_L, BX_L);      // ┬
+  case 0x2533: return BX(0, BX_H, BX_H, BX_H);
+  case 0x2534: return BX(BX_L, 0, BX_L, BX_L);      // ┴
+  case 0x253B: return BX(BX_H, 0, BX_H, BX_H);
+  case 0x253C: return BX(BX_L, BX_L, BX_L, BX_L);   // ┼
+  case 0x254B: return BX(BX_H, BX_H, BX_H, BX_H);
+  case 0x2550: return BX(0, 0, BX_D, BX_D);         // ═
+  case 0x2551: return BX(BX_D, BX_D, 0, 0);         // ║
+  case 0x2554: return BX(0, BX_D, 0, BX_D);         // ╔
+  case 0x2557: return BX(0, BX_D, BX_D, 0);         // ╗
+  case 0x255A: return BX(BX_D, 0, 0, BX_D);         // ╚
+  case 0x255D: return BX(BX_D, 0, BX_D, 0);         // ╝
+  case 0x2560: return BX(BX_D, BX_D, 0, BX_D);      // ╠
+  case 0x2563: return BX(BX_D, BX_D, BX_D, 0);      // ╣
+  case 0x2566: return BX(0, BX_D, BX_D, BX_D);      // ╦
+  case 0x2569: return BX(BX_D, 0, BX_D, BX_D);      // ╩
+  case 0x256C: return BX(BX_D, BX_D, BX_D, BX_D);   // ╬
+  default:     return 0;
+  }
+}
+
+static void
+box_rect(int x0, int y0, int x1, int y1, uint32 c)   // inclusive-exclusive
+{
+  for (int y = y0; y < y1; y++)
+    for (int x = x0; x < x1; x++)
+      gfx_draw_pixel(x, y, c);
+}
+
+static int
+draw_special(int x, int y, uint32 cp, uint32 fg, uint32 bg)
+{
+  int w = cell_w, h = cell_h;
+
+  // Blocks and shades. The shades are a blend, not a dither: at this size a
+  // dot pattern is noise, and a flat tone is what ░ is used to mean.
+  switch (cp) {
+  case 0x2588: box_rect(x, y, x + w, y + h, fg); return 1;              // █
+  case 0x2580: box_rect(x, y, x + w, y + h / 2, fg); return 1;          // ▀
+  case 0x2584: box_rect(x, y + h / 2, x + w, y + h, fg); return 1;      // ▄
+  case 0x258C: box_rect(x, y, x + w / 2, y + h, fg); return 1;          // ▌
+  case 0x2590: box_rect(x + w / 2, y, x + w, y + h, fg); return 1;      // ▐
+  case 0x2591: box_rect(x, y, x + w, y + h, blend(bg, fg, 64)); return 1;
+  case 0x2592: box_rect(x, y, x + w, y + h, blend(bg, fg, 128)); return 1;
+  case 0x2593: box_rect(x, y, x + w, y + h, blend(bg, fg, 192)); return 1;
+  }
+
+  int a = box_arms(cp);
+  if (a == 0)
+    return 0;
+
+  int t = w / 9 > 1 ? w / 9 : 1;          // a light stroke
+  int hv = t * 2;                         // a heavy one
+  int g = t;                              // the space inside a double line
+  int cx = x + (w - t) / 2, cy = y + (h - t) / 2;
+
+  for (int dir = 0; dir < 4; dir++) {
+    int k = (a >> (dir * 2)) & 3;
+    if (k == BX_N)
+      continue;
+    // A heavy stroke is twice a light one, centred on where the light one
+    // would be.
+    int s = k == BX_H ? hv : t;
+    int off = (s - t) / 2;
+    if (k != BX_D) {
+      switch (dir) {
+      case 0: box_rect(cx - off, y, cx - off + s, cy + t + off, fg); break;
+      case 1: box_rect(cx - off, cy - off, cx - off + s, y + h, fg); break;
+      case 2: box_rect(x, cy - off, cx + t + off, cy - off + s, fg); break;
+      case 3: box_rect(cx - off, cy - off, x + w, cy - off + s, fg); break;
+      }
+      continue;
+    }
+    // Double: two strokes, g either side of the centre. Where two double
+    // arms meet, the strokes on the outside of the turn run to the outer
+    // corner and the ones inside stop at the inner one, so ╔ reads as one
+    // shape and ╬ as four corners.
+    int up = (a & 3) == BX_D, dn = ((a >> 2) & 3) == BX_D;
+    int lf = ((a >> 4) & 3) == BX_D, rt = ((a >> 6) & 3) == BX_D;
+    int vl = cx - g, vr = cx + g;       // the vertical strokes' left edges
+    int ht = cy - g, hb = cy + g;       // the horizontal strokes' top edges
+    switch (dir) {
+    case 0:
+      box_rect(vl, y, vl + t, (lf ? ht : hb) + t, fg);
+      box_rect(vr, y, vr + t, (rt ? ht : hb) + t, fg);
+      break;
+    case 1:
+      box_rect(vl, lf ? hb : ht, vl + t, y + h, fg);
+      box_rect(vr, rt ? hb : ht, vr + t, y + h, fg);
+      break;
+    case 2:
+      box_rect(x, ht, (up ? vl : vr) + t, ht + t, fg);
+      box_rect(x, hb, (dn ? vl : vr) + t, hb + t, fg);
+      break;
+    case 3:
+      box_rect(up ? vr : vl, ht, x + w, ht + t, fg);
+      box_rect(dn ? vr : vl, hb, x + w, hb + t, fg);
+      break;
+    }
+  }
+  return 1;
+}
+
 // One glyph, at a pixel position, in a cell-sized box.
 //
 // Both the console grid and the pixel-positioned text in the crash screen come
@@ -398,6 +534,8 @@ draw_glyph_px(int x, int y, uint32 cp, uint32 fg, uint32 bg)
   dirty(x, y, x + cell_w - 1, y + cell_h - 1);
   if (cp == ' ')
     return;                      // nothing to draw over the background
+  if (draw_special(x, y, cp, fg, bg))
+    return;
 
   // The cell as a surface of its own, so the renderer's own bounds check is
   // what stops a tall glyph bleeding into the line above or below. The pen is
@@ -463,15 +601,20 @@ gfx_font_init(void)
     }
   }
 
-  // The size follows the screen: about 45 rows whatever the resolution, and
-  // never under 16 pixels per em, the bitmap's height. A fixed 16 was right
+  // The size follows the screen: 60 ems to its height, which is about 45 rows
+  // once line spacing is added, whatever the resolution. A fixed 16 was right
   // on 1024x768 and unreadable on a 1440p monitor -- and asking for a smaller
   // mode to get bigger text is no answer, because firmware on real machines
   // often "sets" a smaller mode by leaving the panel at its native size and
   // misreporting the row length, which is the sheared, repeated screen.
-  int em = scanout.height / 45;
-  if (em < 16) em = 16;
-  if (em > 40) em = 40;
+  //
+  // It was 45 ems, about 34 rows: large enough that a full-screen program
+  // such as the installer had little room, and larger than a console needs.
+  // 13 is the floor, where JetBrains Mono's hinting-free outlines still read
+  // cleanly; a 768-line screen sits on it.
+  int em = scanout.height / 60;
+  if (em < 13) em = 13;
+  if (em > 32) em = 32;
   if (ttf_open(&consttf, data, len, em) != 0) {
     // A bad file on the ESP must not cost the console its font. Nothing has
     // been changed yet at this point, so the built-in one is still there to
@@ -659,8 +802,14 @@ gfx_accelerate(void)
   shadow_bytes = bytes;
   fb = (volatile uchar *)shadow;
 
-  gfx_clear(gfx_bg);
-  vt_repaint(vt_current());
+  // The copy starts as what is on screen should be: the boot splash, while
+  // there is one, or the console.
+  if (bootsplash_active()) {
+    bootsplash_redraw();
+  } else {
+    gfx_clear(gfx_bg);
+    vt_repaint(vt_current());
+  }
   gfx_flush();
   kinfo("gfx: %d KB copy of the screen in RAM, %s\n", (int)(bytes / 1024),
         wc ? "write-combined to the card" : "copied out uncached");

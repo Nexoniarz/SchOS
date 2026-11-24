@@ -1,0 +1,11 @@
+# Swap areas on, at boot: /etc/swapon-all. Hibernation writes into them
+# (docs/architecture/power.md); without one, it is not offered.
+
+Label     = os.schos.swap
+Program   = /bin/sh
+Args      = sh /etc/swapon-all
+RunAtLoad = yes
+KeepAlive = no
+
+StandardOut   = /dev/null
+StandardError = /dev/null

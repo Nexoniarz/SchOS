@@ -1,0 +1,70 @@
+/* Icyus materials. Geometry and elevation use their own scales. */
+:root {
+  --nv-blur-sm: 3px;
+  --nv-blur-md: 11px;
+  --nv-blur-lg: 14px;
+  --nv-blur-xl: 20px;
+  --nv-backdrop-saturate: 115%;
+
+  --nv-frost-strength: 1;
+  --nv-glass-frost: 0.5;
+  --nv-glaze-blur-max: var(--nv-blur-xl);
+  --nv-glaze-tint-min: 68%;
+  --nv-glaze-tint-max: 92%;
+  --nv-glaze-rim-width: 1.5px;
+  --nv-glaze-rim-reach: 7rem;
+  --nv-glaze-proximity: 96; /* Pointer activation distance, in CSS pixels. */
+
+  --nv-ice-clear-opacity: 68%;
+  --nv-ice-frost-opacity: 84%;
+  --nv-ice-deep-opacity: 94%;
+  --nv-edge-highlight: 100%;
+  --nv-shadow-depth: 1;
+
+  --_ice-effects: 0;
+  --_ice-backdrop-on: initial;
+}
+
+:root,
+[data-nv-brand] {
+  --nv-sheen-raised: linear-gradient(var(--nv-color-sheen-top), var(--nv-color-sheen-bottom));
+  --nv-sheen-filled: linear-gradient(var(--nv-color-sheen-strong-top), var(--nv-color-sheen-strong-bottom));
+  --nv-sheen-surface: linear-gradient(150deg, var(--nv-color-sheen-top), transparent 6rem);
+  --nv-sheen-knob: linear-gradient(150deg, var(--nv-color-highlight-strong), transparent 55%, var(--nv-color-knob-shade));
+
+  --nv-material-solid-bg: var(--nv-color-surface);
+  --nv-material-solid-border: var(--nv-color-border);
+  --nv-material-solid-shadow: var(--nv-elevation-0);
+
+  --nv-material-elevated-bg: var(--nv-color-surface-elevated);
+  --nv-material-elevated-border: var(--nv-color-border);
+  --nv-material-elevated-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
+
+  --nv-material-inset-bg: var(--nv-color-surface-inset);
+  --nv-material-inset-border: var(--nv-color-border);
+  --nv-material-inset-shadow: var(--nv-elevation-inset-md), var(--nv-ledge);
+
+  --nv-material-frosted-border: var(--nv-color-material-border);
+  --nv-material-frosted-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
+  --nv-material-glass-border: var(--nv-color-material-border);
+  --nv-material-glass-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-2);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --_ice-effects: 1;
+    --_ice-backdrop-on: ;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root {
+    --_ice-effects: 0;
+    --_ice-backdrop-on: initial;
+  }
+}
+
+[data-effects="reduced"] {
+  --_ice-effects: 0;
+  --_ice-backdrop-on: initial;
+}

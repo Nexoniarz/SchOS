@@ -74,8 +74,8 @@ a filesystem carried by the kernel binary, not code linked with it.
 
 ## 3. NetBSD in particular
 
-`src-trunk/` is a NetBSD checkout kept as reference material and a parts bin
-(see [plan/schapi.md](plan/schapi.md) §5). NetBSD is **not
+`src-trunk/` is a NetBSD checkout kept as reference material and a parts bin.
+NetBSD is **not
 uniformly licensed**, and the difference matters per file:
 
 | Template | Status |
@@ -239,7 +239,7 @@ failed once here:
   built by `make`.
 - `RAMDISK_EXCLUDE` in the root `Makefile` — paths kept out of the ramdisk root.
   This one matters more than it looks: the ramdisk image is linked *into the
-  kernel binary*, so anything sitting in `sysroot/` when that image is built
+  kernel binary*, so anything sitting in `packaging/staging/` when that image is built
   becomes part of a distributable artifact. A GPL-2.0 or non-redistributable
   file staged there does not merely ride along, it makes the kernel itself
   undistributable.
@@ -274,7 +274,7 @@ distribution boundary: written when SchOS was Apache-2.0, it said a GPL-2.0-only
 shipped and so SchOS would ship the layer and never the modules. **That no longer holds.** SchOS is
 GPL-2.0-or-later, GPL-2.0-only code combines with it, and the owner has decided that Linux code and
 firmware blobs are shipped. The ISO carries Linux's **r8169 set** — `mdio-bus`, `libphy`,
-`mdio_devres`, the Realtek PHY driver and `r8169`, unmodified — and the RTL8168 PHY firmware.
+`mdio_devres`, the Realtek PHY driver and `r8169`, unmodified — and the RTL8168 and RTL8125 firmware.
 
 ### What shipping them asks of us
 

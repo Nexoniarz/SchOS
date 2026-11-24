@@ -19,6 +19,7 @@
 #include "fs/fs.h"
 #include "fs/file.h"
 #include "dev/input.h"
+#include "dev/power.h"
 #include "dev/kbd.h"
 #include "core/uaccess.h"
 #include "gfx/gfx.h"
@@ -60,6 +61,7 @@ struct input_dev {
   uchar caps[EV_MAX + 1][(KEY_MAX + 1) / 8];
   uchar keys[(KEY_MAX + 1) / 8];
   int32 abs[2];
+  uchar sw[8];                  // switches that are on: EVIOCGSW
 };
 
 static struct input_dev idev[NINPUTDEV];
@@ -90,6 +92,14 @@ inputinit(void)
   m->caps[EV_REL][0] = (1 << REL_X) | (1 << REL_Y);
   m->caps[EV_REL][REL_WHEEL / 8] |= 1 << (REL_WHEEL % 8);
 
+  // ACPI's buttons and the lid, as Linux's acpi button driver presents them.
+  struct input_dev *pw = &idev[INPUT_POWER], *lid = &idev[INPUT_LID];
+  pw->caps[0][0] = (1 << EV_SYN) | (1 << EV_KEY);
+  pw->caps[EV_KEY][KEY_POWER / 8] |= 1 << (KEY_POWER % 8);
+  pw->caps[EV_KEY][KEY_SLEEP / 8] |= 1 << (KEY_SLEEP % 8);
+  lid->caps[0][0] = (1 << EV_SYN) | (1 << EV_SW);
+  lid->caps[EV_SW][0] = 1 << SW_LID;
+
   // Producers run from interrupt handlers and can fire before this point in
   // boot. Until the locks exist, an event has nowhere safe to go.
   __sync_synchronize();
@@ -119,7 +129,25 @@ input_report(int dev, int type, int code, int value)
     }
     if(type == EV_ABS && code < 2)
       d->abs[code] = value;
+    if(type == EV_SW && code < 64){
+      if(value)
+        d->sw[code / 8] |= 1 << (code % 8);
+      else
+        d->sw[code / 8] &= ~(1 << (code % 8));
+    }
   }
+
+  // A key pressed during the boot splash shows the log, as Esc does under
+  // Plymouth (kernel/dev/bootsplash.c).
+  if(dev == INPUT_KBD && type == EV_KEY && value == 1)
+    bootsplash_request_end(1);
+
+  // A key or the mouse wakes a sleeping machine (kernel/core/power.c): a
+  // press, not a release, and not the buttons' own devices, which wake it
+  // through ACPI.
+  if(power_frozen && dev <= INPUT_MOUSE && type != EV_SYN &&
+     !(type == EV_KEY && value == 0))
+    power_wake(WAKE_INPUT);
 
   // Nobody is listening, so there is nowhere for this to go. Linux does the
   // same: an evdev device with no clients does not accumulate.
@@ -137,8 +165,16 @@ input_report(int dev, int type, int code, int value)
     d->r++;
 
   e = &d->ev[d->w % NEVENT];
-  e->time.tv_sec  = ticks / HZ;
-  e->time.tv_usec = (ticks % HZ) * USEC_PER_TICK;
+  // CLOCK_MONOTONIC, the clock clock_gettime() reads and libinput compares
+  // against. It was the tick count, which runs behind the TSC-calibrated
+  // monotonic clock: libinput saw every key arrive 0.7 s "late", said the
+  // system was too slow, and key repeat and double-click times were off.
+  {
+    uint64 sec, usec;
+    monotonic(&sec, &usec);
+    e->time.tv_sec  = (long)sec;
+    e->time.tv_usec = (long)usec;
+  }
   e->type  = (uint16)type;
   e->code  = (uint16)code;
   e->value = (int32)value;
@@ -266,10 +302,8 @@ evioc_out(addr_t arg, uint cap, const void *src, uint n)
 {
   if(n > cap)
     n = cap;
-  void *dst = user_ptr(arg, n ? n : 1);
-  if(!dst)
+  if(copy_to_user(arg, src, n) < 0)
     return -EFAULT;
-  memmove(dst, src, n);
   return (int)n;
 }
 
@@ -300,29 +334,22 @@ input_ioctl(struct inode *ip, int request, addr_t arg)
     // that has an effect.
     return input_grab(dev, 0);
   case EVIOCGVERSION: {
-    int *v = user_ptr(arg, sizeof *v);
-    if(!v)
-      return -EFAULT;
-    *v = 0x010001;
-    return 0;
+    int v = 0x010001;
+    return copy_to_user(arg, &v, sizeof v);
   }
   case EVIOCGID: {
-    struct input_id *id = user_ptr(arg, sizeof *id);
-    if(!id)
-      return -EFAULT;
-    id->bustype = BUS_I8042;
+    struct input_id idv, *id = &idv;
+    id->bustype = dev >= INPUT_POWER ? BUS_HOST : BUS_I8042;
     id->vendor  = 0x0001;
-    id->product = dev == INPUT_KBD ? 0x0001 : 0x0002;
+    id->product = (uint16)(dev + 1);
     id->version = 0x0100;
-    return 0;
+    return copy_to_user(arg, id, sizeof *id);
   }
   case EVIOCGREP: {
-    uint *rep = user_ptr(arg, 2 * sizeof *rep);
-    if(!rep)
-      return -EFAULT;
+    uint rep[2];
     rep[0] = 250;                       // delay, ms
     rep[1] = 33;                        // period, ms
-    return 0;
+    return copy_to_user(arg, rep, sizeof rep);
   }
   case EVIOCSREP:
   case EVIOCSCLOCKID:
@@ -339,10 +366,8 @@ input_ioctl(struct inode *ip, int request, addr_t arg)
   int got;
 
   if(nr >= EVIOCNR_GABS && nr < EVIOCNR_GABS + ABS_MAX + 1){
-    struct input_absinfo *a = user_ptr(arg, sizeof *a);
+    struct input_absinfo av, *a = &av;
     uint axis = nr - EVIOCNR_GABS;
-    if(!a)
-      return -EFAULT;
     memset(a, 0, sizeof *a);
     // Absolute positions arrive already in pixels; see mouse_set_abs().
     if(axis < 2){
@@ -351,7 +376,7 @@ input_ioctl(struct inode *ip, int request, addr_t arg)
       if(a->maximum < 1)
         a->maximum = axis == 0 ? 799 : 599;
     }
-    return 0;
+    return copy_to_user(arg, a, sizeof *a);
   }
 
   acquire(&d->lock);
@@ -378,11 +403,14 @@ input_ioctl(struct inode *ip, int request, addr_t arg)
 
   switch(nr){
   case EVIOCNR_GNAME:
-    return evioc_str(arg, cap, dev == INPUT_KBD ? "SchOS keyboard"
-                                                : "SchOS pointer");
+    return evioc_str(arg, cap, dev == INPUT_KBD ? "SchOS keyboard" :
+                               dev == INPUT_MOUSE ? "SchOS pointer" :
+                               dev == INPUT_POWER ? "Power Button" : "Lid Switch");
   case EVIOCNR_GPHYS:
-    return evioc_str(arg, cap, dev == INPUT_KBD ? "isa0060/serio0/input0"
-                                                : "isa0060/serio1/input0");
+    return evioc_str(arg, cap, dev == INPUT_KBD ? "isa0060/serio0/input0" :
+                               dev == INPUT_MOUSE ? "isa0060/serio1/input0" :
+                               dev == INPUT_POWER ? "LNXPWRBN/button/input0"
+                                                  : "PNP0C0D/button/input0");
   case EVIOCNR_GUNIQ:
     return evioc_str(arg, cap, "");
   case EVIOCNR_GPROP: {
@@ -391,9 +419,15 @@ input_ioctl(struct inode *ip, int request, addr_t arg)
       prop[0] = 1 << INPUT_PROP_POINTER;
     return evioc_out(arg, cap, prop, sizeof prop);
   }
-  case EVIOCNR_GLED:
-  case EVIOCNR_GSND:
   case EVIOCNR_GSW: {
+    uchar sw[8];
+    acquire(&d->lock);
+    memmove(sw, d->sw, sizeof sw);
+    release(&d->lock);
+    return evioc_out(arg, cap, sw, sizeof sw);
+  }
+  case EVIOCNR_GLED:
+  case EVIOCNR_GSND: {
     // None of these exist here: all off.
     uchar zero[8] = { 0 };
     got = evioc_out(arg, cap, zero, sizeof zero);
@@ -433,6 +467,80 @@ inputread(struct inode *ip, uint64 off, char *dst, int n)
     d->r++;
     got += sizeof(struct input_event);
   }
+  release(&d->lock);
+  return got;
+}
+
+// --- a position per open file -----------------------------------------------
+//
+// Every descriptor reads the stream from its own position, as every Linux
+// evdev client has its own queue: libinput in a compositor and the power daemon
+// both reading the power button each see every press. The device had one read
+// position for everyone, and two readers took turns at its events.
+//
+// The position is the file's offset, in bytes: event number times the size of
+// one. Set to "now" when the device is opened (input_cursor_now), moved on by
+// each read, and up to the oldest event still held if the reader fell more
+// than a ring behind -- what overflow costs a Linux client too.
+
+#define EVSZ ((uint64)sizeof(struct input_event))
+
+uint64
+input_cursor_now(int dev)
+{
+  if(!input_up || dev < 0 || dev >= NINPUTDEV)
+    return 0;
+  return (uint64)idev[dev].w * EVSZ;
+}
+
+static uint
+cursor_of(struct input_dev *d, uint64 off)
+{
+  uint c = (uint)(off / EVSZ);
+  if(d->w - c > NEVENT)                 // fell behind: the oldest still held
+    c = d->w - NEVENT;
+  return c;
+}
+
+int
+input_ready_at(int dev, uint64 off)
+{
+  if(!input_up || dev < 0 || dev >= NINPUTDEV)
+    return 0;
+  struct input_dev *d = &idev[dev];
+  acquire(&d->lock);
+  int n = cursor_of(d, off) != d->w;
+  release(&d->lock);
+  return n;
+}
+
+// Whole events from position *off, blocking until there is one.
+int
+input_read_at(int dev, uint64 *off, char *dst, int n)
+{
+  if(dev < 0 || dev >= NINPUTDEV)
+    return -ENODEV;
+  if(n < (int)EVSZ)
+    return -EINVAL;
+  struct input_dev *d = &idev[dev];
+  int got = 0;
+
+  acquire(&d->lock);
+  uint c = cursor_of(d, *off);
+  while(c == d->w){
+    if(myproc()->killed){
+      release(&d->lock);
+      return -EINTR;
+    }
+    sleep(d, &d->lock);
+    c = cursor_of(d, *off);
+  }
+  while(c != d->w && got + (int)EVSZ <= n){
+    memmove(dst + got, &d->ev[c % NEVENT], EVSZ);
+    c++;
+    got += EVSZ;
+  }
+  *off = (uint64)c * EVSZ;
   release(&d->lock);
   return got;
 }
@@ -601,4 +709,10 @@ input_mouse(int dx, int dy, int buttons)
   last = buttons;
 
   input_sync(INPUT_MOUSE);
+}
+
+int
+input_has_reader(int dev)
+{
+  return input_up && dev >= 0 && dev < NINPUTDEV && idev[dev].opens > 0;
 }

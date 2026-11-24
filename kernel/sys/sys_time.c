@@ -45,17 +45,19 @@ sys_alarm(void)
 addr_t
 sys_gettimeofday(void)
 {
-    struct timeval *tv;
-    if (argptr(0, (char**)&tv, sizeof(*tv)) < 0)
-        return -1;
-    if (tv) {
+    // A null pointer is allowed, as on Linux (the timezone half is unused).
+    addr_t tvaddr;
+    argaddr(0, &tvaddr);
+    if (tvaddr) {
         // Real time, from the hardware clock read at boot plus uptime -- not
         // uptime alone, which is what this used to return and why every machine
         // thought it was 1970. See kernel/core/time.c.
+        struct timeval tv;
         uint64 sec, usec;
         wallclock(&sec, &usec);
-        tv->tv_sec  = (long)sec;
-        tv->tv_usec = (long)usec;
+        tv.tv_sec  = (long)sec;
+        tv.tv_usec = (long)usec;
+        return copy_to_user(tvaddr, &tv, sizeof(tv));
     }
     return 0;
 }
@@ -125,20 +127,29 @@ addr_t
 sys_clock_gettime(void)
 {
     int clkid;
-    struct timespec *tp;
+    addr_t tpaddr;
+    struct timespec tsv, *tp = &tsv;
     argint(0, &clkid);
-    if (argptr(1, (char**)&tp, sizeof(*tp)) < 0)
-        return -1;
+    argaddr(1, &tpaddr);
     // The realtime clocks count from the epoch and the rest from boot; see
     // clock_read(). Returning boot-relative values for CLOCK_REALTIME is what
     // once made timestamps land in 1970. Linux's clockids stop at 11.
     if (clkid < 0 || clkid > 11)
         return -EINVAL;
     uint64 sec, usec;
+    // The realtime clock to the nanosecond, so a timestamp taken here and
+    // one a file got from the same clock can be compared exactly.
+    if (clock_is_realtime(clkid)) {
+        uint64 nsec;
+        wallclock_ns(&sec, &nsec);
+        tp->tv_sec  = (long)sec;
+        tp->tv_nsec = (long)nsec;
+        return copy_to_user(tpaddr, tp, sizeof(*tp));
+    }
     clock_read(clkid, &sec, &usec);
     tp->tv_sec  = (long)sec;
     tp->tv_nsec = (long)(usec * 1000);
-    return 0;
+    return copy_to_user(tpaddr, tp, sizeof(*tp));
 }
 
 // Setting the clock: `date -s`, an NTP client, `hwclock -s`. These did not
@@ -252,10 +263,12 @@ sys_time(void)
 addr_t
 sys_clock_getres(void)
 {
-    struct timespec *tp;
-    if (argptr(1, (char**)&tp, sizeof(*tp)) < 0) return 0;
-    if (tp) { tp->tv_sec = 0; tp->tv_nsec = 10000000L; } // 10ms resolution
-    return 0;
+    addr_t tpaddr;
+    argaddr(1, &tpaddr);
+    if (!tpaddr)
+        return 0;
+    struct timespec tp = { 0, 10000000L };      // 10ms resolution
+    return copy_to_user(tpaddr, &tp, sizeof(tp));
 }
 
 addr_t

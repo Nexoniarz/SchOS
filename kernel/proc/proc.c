@@ -178,18 +178,18 @@ vma_dump(struct sbuf *out, const char *arg)
       continue;
     if (!p->mm || (p->tgid && p->tgid != p->pid))
       continue;                 // a thread: its leader lists the mappings
-    for (int i = 0; i < NVMA; i++) {
-      if (!p->mm->vma[i].used)
+    for (int i = 0; i < vma_end(p->mm); i++) {
+      if (!VMA(p->mm, i).used)
         continue;
       any = 1;
       sb_putu_pad(out, p->pid, 5);
       sb_putu_pad(out, i, 6);
       sb_puts(out, "  0x");
-      sb_puthex(out, p->mm->vma[i].addr, 16);
-      sb_putu_pad(out, p->mm->vma[i].length, 12);
-      sb_puts(out, p->mm->vma[i].no_free ? "  yes    " : "  no     ");
-      if (p->mm->vma[i].shmid >= 0)
-        sb_putu_pad(out, p->mm->vma[i].shmid, 5);
+      sb_puthex(out, VMA(p->mm, i).addr, 16);
+      sb_putu_pad(out, VMA(p->mm, i).length, 12);
+      sb_puts(out, VMA(p->mm, i).no_free ? "  yes    " : "  no     ");
+      if (VMA(p->mm, i).shmid >= 0)
+        sb_putu_pad(out, VMA(p->mm, i).shmid, 5);
       else
         sb_puts(out, "    -");
       sb_puts(out, "  ");
@@ -242,16 +242,16 @@ maphit(void *ctx, uint64 va, uint64 pa, uint64 pte)
   // how the DMA blocks used to look, which is why exit() freed them twice.
   {
     int i, found = 0;
-    for (i = 0; i < NVMA; i++) {
-      if (!m->p->mm->vma[i].used)
+    for (i = 0; i < vma_end(m->p->mm); i++) {
+      if (!VMA(m->p->mm, i).used)
         continue;
-      if (va < m->p->mm->vma[i].addr ||
-          va >= m->p->mm->vma[i].addr + m->p->mm->vma[i].length)
+      if (va < VMA(m->p->mm, i).addr ||
+          va >= VMA(m->p->mm, i).addr + VMA(m->p->mm, i).length)
         continue;
       found = 1;
       sb_puts(m->out, "  vma[");
       sb_putu(m->out, i);
-      sb_puts(m->out, m->p->mm->vma[i].no_free ? "] no_free" : "]");
+      sb_puts(m->out, VMA(m->p->mm, i).no_free ? "] no_free" : "]");
       break;
     }
     if (!found) {
@@ -300,9 +300,10 @@ mm_alloc(void)
   acquire(&objlock);
   for (struct mm *m = mmtab; m < &mmtab[NPROC]; m++)
     if (m->ref == 0) {
-      memset(m, 0, sizeof(*m));
-      for (int i = 0; i < NVMA; i++)
-        m->vma[i].shmid = -1;
+      memset(m, 0, sizeof(*m));         // pages of records were freed by mm_put
+      m->vma_end = NVMA_INLINE;
+      for (int i = 0; i < vma_end(m); i++)
+        VMA(m, i).shmid = -1;
       m->ref = 1;
       release(&objlock);
       return m;
@@ -322,6 +323,16 @@ mm_get(struct mm *m)
 // Drop a reference. The last one releases shared segments and frees the page
 // tables, which nobody can be running on any more: a thread's reference is
 // only dropped once it is off the CPU for good.
+// How many threads share m. For mm_flush_shared(), which acts only for the last.
+int
+mm_users(struct mm *m)
+{
+  acquire(&objlock);
+  int n = m->ref;
+  release(&objlock);
+  return n;
+}
+
 void
 mm_put(struct mm *m)
 {
@@ -340,6 +351,7 @@ mm_put(struct mm *m)
   if (m->pgdir)
     freevm(m->pgdir);
   m->pgdir = 0;
+  vma_pages_free(m);
   acquire(&objlock);
   m->ref = 0;
   release(&objlock);
@@ -724,19 +736,29 @@ fork(void)
   // from whichever process last occupied this ptable slot) pointing at
   // memory that isn't actually mapped in np->pgdir. Reset and rebuild it
   // from the parent's real, current mappings.
-  memset(np->mm->vma, 0, sizeof(np->mm->vma));
-  for(i = 0; i < NVMA; i++){
-    if(!myproc()->mm->vma[i].used)
+  memset(np->mm->vma_inline, 0, sizeof(np->mm->vma_inline));
+  for(i = 0; i < vma_end(myproc()->mm); i++){
+    if(!VMA(myproc()->mm, i).used)
       continue;
-    if(copy_vma_range(np->pgdir, myproc()->pgdir, myproc()->mm->vma[i].addr,
-                       myproc()->mm->vma[i].length, myproc()->mm->vma[i].no_free) < 0){
+    if(copy_vma_range(np->pgdir, myproc()->pgdir, VMA(myproc()->mm, i).addr,
+                       VMA(myproc()->mm, i).length, VMA(myproc()->mm, i).no_free) < 0){
       mm_unlock(pm);
       fork_undo(np);
       return -1;
     }
-    np->mm->vma[i] = myproc()->mm->vma[i];
-    if(np->mm->vma[i].shmid >= 0)
-      shm_ref(np->mm->vma[i].shmid);
+    struct vma *cv = vma_slot(np->mm, i);   // the child's page of records, made
+    if(!cv){
+      mm_unlock(pm);
+      fork_undo(np);
+      return -1;
+    }
+    *cv = VMA(myproc()->mm, i);
+    if(VMA(np->mm, i).shmid >= 0)
+      shm_ref(VMA(np->mm, i).shmid);
+    // A file mapping's pages not touched yet are read from the file in the
+    // child too, so it holds the file as well.
+    if(VMA(np->mm, i).ip)
+      idup(VMA(np->mm, i).ip);
   }
   np->mm->mmap_next = myproc()->mm->mmap_next;
   // What mprotect() made of the parent's memory, the child's is too: the PTEs
@@ -1025,7 +1047,7 @@ clear_tid(struct proc *p)
 {
   if (p->clear_child_tid == 0 || p->pgdir == 0)
     return;
-  int *k = (int*)uva2ka(p->pgdir, (char*)p->clear_child_tid);
+  int *k = (int*)uva2ka_w(p->pgdir, (char*)p->clear_child_tid);
   if (k && ((addr_t)k & 3) == 0) {
     *k = 0;
     futex_wake_key(k, 1);
@@ -1444,6 +1466,10 @@ exit(int status)
 
   myproc()->xstate = status;
 
+  // What writable shared file mappings hold reaches the files now, while
+  // this process can still sleep on a disk (kernel/fs/pagecache.c).
+  mm_flush_shared(myproc()->mm);
+
   // Shared with other threads, the table lives on; the last one closes it.
   (void)fd;
   files_put(myproc()->files);
@@ -1559,8 +1585,12 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
         if (ut) *ut = p->utime + p->cutime;
         if (st) *st = p->stime + p->cstime;
         p->kstack = 0;   // the slot keeps its stack; see kstacks[]
-        // The address space goes with its last user. See mm_put().
-        mm_put(p->mm);
+        // The address space goes with its last user (see mm_put()) -- after the
+        // table's lock is released, below. Dropping it lets go of the files its
+        // mappings held, and the last reference to a file deleted while mapped
+        // frees it on the disk, which sleeps: under this spinlock that was a
+        // panic ("acquire"), the first time WebKit's web process exited.
+        struct mm *dead_mm = p->mm;
         p->mm = 0;
         p->pgdir = 0;
         sighand_put(p->sighand);
@@ -1577,6 +1607,7 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
         p->group_status_set = 0;
         p->state = UNUSED;
         release(&ptable.lock);
+        mm_put(dead_mm);
         if (status) *status = rstatus;
         return rpid;
       }
@@ -1973,7 +2004,7 @@ sched_enqueue(struct proc *p)
 // The runnable process with the smallest vruntime, and a count of how many
 // were in the running. ptable.lock must be held.
 static struct proc *
-pick_next(int *nrunnable)
+pick_next(int *nrunnable, int cpu)
 {
   struct proc *p, *best = 0;
   int n = 0;
@@ -1983,6 +2014,8 @@ pick_next(int *nrunnable)
     // owns its descriptors and still appears in every listing -- which is
     // the point: it looks exactly like a process that is merely busy.
     if (p->state != RUNNABLE || p->wedged)
+      continue;
+    if (p->pin_cpu1 && p->pin_cpu1 - 1 != cpu)
       continue;
     n++;
     if (best == 0 || p->vruntime < best->vruntime)
@@ -2040,6 +2073,60 @@ cpu_idle(void)
   }
 }
 
+// --- hibernation's hooks -----------------------------------------------------
+
+volatile int cpus_park;      // set: every processor but the boot one stops
+volatile uint hib_epoch;     // non-zero while hibernation watches who runs
+
+// A processor told to stop: between processes, with interrupts off, until
+// told to go on (an aborted hibernation) or until the machine is off.
+void
+cpu_park(void)
+{
+  struct cpu *c = mycpu();
+  if (c - cpus == boot_cpu)
+    return;
+  pushcli();
+  __atomic_store_n(&c->parked, 1, __ATOMIC_RELEASE);
+  while (__atomic_load_n(&cpus_park, __ATOMIC_ACQUIRE))
+    __builtin_ia32_pause();
+  __atomic_store_n(&c->parked, 0, __ATOMIC_RELEASE);
+  popcli();
+}
+
+// Move the calling process onto processor `cpu` and keep it there; -1 lets it
+// go anywhere again.
+void
+proc_pin(int cpu)
+{
+  struct proc *p = myproc();
+  p->pin_cpu1 = cpu + 1;
+  if (cpu < 0)
+    return;
+  for (int i = 0; i < 1000; i++) {
+    pushcli();
+    int here = (int)(mycpu() - cpus);
+    popcli();
+    if (here == cpu)
+      return;
+    yield();
+  }
+}
+
+// Every live process's page table, with whether it has run since hibernation
+// pass `epoch` began. Under the table's lock: fn must not sleep.
+void
+proc_foreach_user(void (*fn)(void *ctx, pml4e_t *pgdir, int ran), void *ctx, uint epoch)
+{
+  acquire(&ptable.lock);
+  for (struct proc *p = ptable.proc; p < &ptable.proc[NPROC]; p++) {
+    if (p->state == UNUSED || p->kfn || !p->pgdir)
+      continue;
+    fn(ctx, p->pgdir, p->hib_ran == epoch || p == myproc());
+  }
+  release(&ptable.lock);
+}
+
 void
 scheduler(void)
 {
@@ -2047,10 +2134,14 @@ scheduler(void)
   int nrunnable;
 
   for(;;){
+    // Hibernation is stopping every processor but the boot one, between
+    // processes and holding nothing.
+    if (cpus_park)
+      cpu_park();
     sti();
 
     acquire(&ptable.lock);
-    p = pick_next(&nrunnable);
+    p = pick_next(&nrunnable, (int)(mycpu() - cpus));
     if (p == 0) {
       // Nothing to run. Drop the lock before halting -- holding it through a
       // hlt() would stop every other CPU from scheduling until an interrupt
@@ -2070,6 +2161,8 @@ scheduler(void)
     p->slice_used = 0;
     p->ran_at = rdtsc();
 
+    if (hib_epoch && !p->kfn)
+      p->hib_ran = hib_epoch;
     proc_set(p);
     switchuvm(p);
     fxrstor(p->fpu);

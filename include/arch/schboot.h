@@ -176,6 +176,12 @@
 // /sys/firmware/efi existing means on Linux.
 #define SCHBOOT_EFI_FLAG      (SCHBOOT_BASE + 0x640)   /* uint32           */
 #define SCHBOOT_EFI_MAGIC     0x21494645u              /* "EFI!"           */
+// The firmware's own memory -- runtime services, ACPI tables and NVS, MMIO --
+// summed by the loader (fw_map_sum in boot/uefi/main.c). A hibernation image
+// records it, and the loader resumes one only when it is still the same: a
+// firmware update or a change in the setup screen moves these, and the image's
+// kernel would then be pointing at ACPI tables that are not there.
+#define SCHBOOT_FW_SUM        (SCHBOOT_BASE + 0x648)   /* uint64           */
 
 #ifndef __ASSEMBLER__
 

@@ -1,0 +1,74 @@
+/* ==========================================================================
+   Icyus — a tactile, adaptive interface language.
+   Made by Nexoniarz.
+   --------------------------------------------------------------------------
+   The single entry point. An application links this file and nothing else:
+
+     <link rel="stylesheet" href="icyus/icyus.css">
+     <script src="icyus/icyus.js"></script>   — optional, see below
+     <html data-theme="dark">        — or omit data-theme to follow the system
+
+   CSS supplies the full material and component styling. The optional script
+   wires interactive enhancements such as picker controls, selection motion,
+   and Glaze's pointer lighting.
+
+   Everything ships inside the `icyus` cascade layer, so unlayered application
+   styles always win without needing !important or selector escalation. The
+   sub-layers are ordered below; that statement is what fixes their precedence,
+   independently of the order the files happen to load in.
+   ========================================================================== */
+
+@layer icyus.tokens, icyus.theme, icyus.base, icyus.continuity,
+  icyus.components, icyus.utilities;
+
+/* --- Fonts: the faces Icyus ships, so it reads the same everywhere ---------- */
+@import url("fonts.css");
+
+/* --- Tokens: the values, appearance-agnostic ------------------------------- */
+@import url("tokens/color.css") layer(icyus.tokens);
+@import url("tokens/typography.css") layer(icyus.tokens);
+@import url("tokens/spacing.css") layer(icyus.tokens);
+@import url("tokens/radius.css") layer(icyus.tokens);
+@import url("tokens/elevation.css") layer(icyus.tokens);
+@import url("tokens/motion.css") layer(icyus.tokens);
+@import url("tokens/materials.css") layer(icyus.tokens);
+
+/* --- Themes: what those values become in each appearance -------------------- */
+@import url("themes/light.css") layer(icyus.theme);
+@import url("themes/dark.css") layer(icyus.theme);
+
+/* --- Base: elements, before any component ----------------------------------- */
+@import url("base.css") layer(icyus.base);
+
+/* --- Continuity: how one state becomes the next ----------------------------- */
+@import url("continuity.css") layer(icyus.continuity);
+
+/* --- Components -------------------------------------------------------------- */
+@import url("components/button.css") layer(icyus.components);
+@import url("components/input.css") layer(icyus.components);
+@import url("components/slider.css") layer(icyus.components);
+@import url("components/card.css") layer(icyus.components);
+@import url("components/dialog.css") layer(icyus.components);
+@import url("components/navigation.css") layer(icyus.components);
+@import url("components/menu.css") layer(icyus.components);
+@import url("components/tooltip.css") layer(icyus.components);
+@import url("components/picker.css") layer(icyus.components);
+@import url("components/calendar.css") layer(icyus.components);
+@import url("components/timepicker.css") layer(icyus.components);
+@import url("components/disclosure.css") layer(icyus.components);
+@import url("components/scroller.css") layer(icyus.components);
+@import url("components/bed.css") layer(icyus.components);
+@import url("components/badge.css") layer(icyus.components);
+@import url("components/table.css") layer(icyus.components);
+@import url("components/window.css") layer(icyus.components);
+@import url("components/tile.css") layer(icyus.components);
+@import url("components/avatar.css") layer(icyus.components);
+@import url("components/stat.css") layer(icyus.components);
+@import url("components/steps.css") layer(icyus.components);
+@import url("components/deck.css") layer(icyus.components);
+@import url("components/skeleton.css") layer(icyus.components);
+
+@import url("components/surface.css") layer(icyus.components);
+
+/* --- Utilities ----------------------------------------------------------------- */
+@import url("utilities.css") layer(icyus.utilities);

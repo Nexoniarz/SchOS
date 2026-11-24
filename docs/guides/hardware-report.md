@@ -15,6 +15,12 @@ hwreport /mnt       # into a directory of your choosing
 3. Pull the stick out once it says so, and send the folder from another
    computer. Zip it first if your mail or chat client prefers one file.
 
+For a boot failure, record whether the USB image appeared in the firmware
+menu, which image you used and whether the screen went blank before or after
+`startx`. If it reached the loader, record the selected resolution and the
+last visible screen. If the issue appears in X, include `Xorg.0.log` from
+`/var/log/` or `~/.local/share/xorg/` when present.
+
 It also prints `summary.txt` on the screen. On a machine where even the USB
 port is not working, a photo of that screen is the next best thing.
 

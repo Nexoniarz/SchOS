@@ -1,0 +1,8 @@
+Label     = os.schos.resolvconf
+Program   = /bin/resolvconf
+Args      = resolvconf -w
+RunAtLoad = yes
+KeepAlive = yes
+
+StandardOut   = /dev/tty1
+StandardError = /dev/tty1

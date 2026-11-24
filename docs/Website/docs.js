@@ -19,7 +19,6 @@
   var DOCS = [
     { group: "Start here", items: [
       ["README.md",                   "Overview"],
-      ["plan/1.0.md",                 "The 1.0 definition"],
       ["licensing.md",                "Licensing"]
     ]},
     { group: "Architecture", items: [
@@ -30,6 +29,7 @@
       ["architecture/syscalls.md",    "Syscalls"],
       ["architecture/filesystem.md",  "The VFS"],
       ["architecture/schfs.md",       "SchFS"],
+      ["architecture/schfs-format.md", "SchFS on-disk format"],
       ["architecture/scff.md",        "SCFF"],
       ["architecture/fat.md",         "FAT"],
       ["architecture/terminals.md",   "Virtual terminals"],
@@ -43,6 +43,8 @@
       ["architecture/init.md",        "init"],
       ["architecture/packages.md",    "Packages (apk)"],
       ["architecture/desktop.md",     "The desktop (Xorg)"],
+      ["architecture/bundles.md",     "Applications and bundles"],
+      ["architecture/finch.md",        "Finch programs"],
       ["architecture/ldls.md",        "Linux drivers (LDLS)"],
       ["architecture/debugging.md",   "Debugging"]
     ]},
@@ -56,9 +58,7 @@
     { group: "Plan", items: [
       ["plan/README.md",              "What plan/ is for"],
       ["plan/roadmap.md",             "Roadmap"],
-      ["plan/gpu.md",                 "The GPU"],
-      ["plan/finch.md",               "Finch"],
-      ["plan/schapi.md",              "SchAPI"]
+      ["plan/gpu.md",                 "The GPU"]
     ]},
     { group: "History", items: [
       ["history/README.md",           "Why history/ exists"],
@@ -67,7 +67,15 @@
       ["history/moving-to-linux.md",  "Moving to Linux"]
     ]},
     { group: "Branding", items: [
-      ["branding/README.md",          "Shift, and the wallpapers"]
+      ["branding/README.md",          "Block S, and the wallpapers"]
+    ]},
+    { group: "Icyus", items: [
+      ["icyus/README.md",             "Design system overview"],
+      ["icyus/GUIDELINES.md",         "Design guidelines"],
+      ["icyus/REFERENCE.md",          "Component reference"]
+    ]},
+    { group: "Website", items: [
+      ["Website/README.md",           "Maintaining the site"]
     ]}
   ];
 
@@ -84,7 +92,7 @@
     var parts = href.split("/");
     for (var i = 0; i < parts.length; i++) {
       if (parts[i] === "." || parts[i] === "") continue;
-      if (parts[i] === "..") base.pop();
+      if (parts[i] === ".." && base.length && base[base.length - 1] !== "..") base.pop();
       else base.push(parts[i]);
     }
     return base.join("/");
@@ -97,7 +105,17 @@
   }
 
   function slug(s) {
-    return s.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-");
+    return s.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s/g, "-");
+  }
+
+  function indexed(path) {
+    return DOCS.some(function (g) {
+      return g.items.some(function (it) { return it[0] === path; });
+    });
+  }
+
+  function attribute(s) {
+    return s.replace(/"/g, "&quot;");
   }
 
   /* ---- inline marks --------------------------------------------------- */
@@ -119,7 +137,8 @@
     s = esc(s);
 
     s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, function (_, alt, src) {
-      return '<img src="' + encodeURI(src) + '" alt="' + alt + '">';
+      if (!/^https?:/.test(src)) src = "../" + resolve(from, src);
+      return '<img src="' + encodeURI(src) + '" alt="' + attribute(alt) + '">';
     });
 
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, function (_, text, href) {
@@ -127,15 +146,16 @@
         return '<a href="' + encodeURI(href) + '" target="_blank" rel="noopener">' + text + "</a>";
       if (href.charAt(0) === "#")
         return '<a href="' + encodeURI(href) + '">' + text + "</a>";
-      if (/\.md($|#)/.test(href)) {
-        var cut  = href.indexOf("#");
-        var hash = cut >= 0 ? href.slice(cut) : "";
-        var path = cut >= 0 ? href.slice(0, cut) : href;
-        return '<a href="' + docHref(resolve(from, path)) + hash + '">' + text + "</a>";
-      }
+      var cut = href.indexOf("#");
+      var hash = cut >= 0 ? href.slice(cut) : "";
+      var relative = cut >= 0 ? href.slice(0, cut) : href;
+      var path = resolve(from, relative);
+      var doc = /\/$/.test(relative) ? (path ? path + "/" : "") + "README.md" : path;
+      if (indexed(doc))
+        return '<a href="' + docHref(doc) + encodeURI(hash) + '">' + text + "</a>";
       /* Anything else is a file in the repo rather than a document. Link at it
          relative to docs/, which is where this page's ../ points. */
-      return '<a href="../' + encodeURI(resolve(from, href)) + '">' + text + "</a>";
+      return '<a href="../' + encodeURI(path + (/\/$/.test(relative) && path ? "/" : "") + hash) + '">' + text + "</a>";
     });
 
     s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -363,7 +383,7 @@
     function key(d, dir) {
       return '<a class="nv-card nv-card--interactive docpager__key docpager__key--' + dir +
              '" href="' + docHref(d.path) + '">' +
-             '<span class="nv-overline nv-text-tertiary">' + (dir === "prev" ? "← Previous" : "Next →") + "</span>" +
+             '<span class="nv-overline nv-text-tertiary">' + (dir === "prev" ? "Previous" : "Next") + "</span>" +
              '<span class="nv-title">' + esc(d.title) + "</span>" +
              '<span class="nv-caption nv-text-tertiary">' + esc(d.group) + "</span></a>";
     }
@@ -401,7 +421,10 @@
     tocEl.hidden = true;
   }
 
+  var currentLoad = 0;
+
   function load(path) {
+    var request = ++currentLoad;
     markCurrent(path);
     document.title = "Docs — SchOS";
     article.setAttribute("aria-busy", "true");
@@ -410,6 +433,7 @@
       if (!r.ok) throw new Error(r.status + " " + r.statusText);
       return r.text();
     }).then(function (text) {
+      if (request !== currentLoad) return;
       var headings = [];
       article.innerHTML = header(path, text) + render(text, path, headings) + pager(path);
       buildToc(headings);
@@ -419,8 +443,9 @@
       var hash = location.hash.slice(1);
       var target = hash && document.getElementById(hash);
       if (target) target.scrollIntoView();
-      else window.scrollTo(0, 0);
+      else window.scrollTo({ top: 0, behavior: "instant" });
     }).catch(function (e) {
+      if (request !== currentLoad) return;
       article.removeAttribute("aria-busy");
       /* The common case, and worth naming precisely: browsers refuse fetch()
          on file:// for the same reason they refuse it cross-origin, so this
@@ -443,13 +468,9 @@
   }
 
   function pathFromUrl() {
-    var m = /[?&]doc=([^&#]+)/.exec(location.search);
-    var p = m ? decodeURIComponent(m[1]) : "README.md";
+    var p = new URLSearchParams(location.search).get("doc");
     /* Only ever load something that is in the index above. */
-    var known = DOCS.some(function (g) {
-      return g.items.some(function (it) { return it[0] === p; });
-    });
-    return known ? p : "README.md";
+    return indexed(p) ? p : "README.md";
   }
 
   buildNav();
@@ -459,7 +480,7 @@
      document there -- the choice is made, and the document is what was asked
      for. */
   var fold = document.getElementById("docindex");
-  var narrow = window.matchMedia && window.matchMedia("(max-width: 64rem)");
+  var narrow = window.matchMedia && window.matchMedia("(width < 64rem)");
   if (fold && narrow && narrow.matches) fold.open = false;
   nav.addEventListener("click", function () {
     if (fold && narrow && narrow.matches) fold.open = false;

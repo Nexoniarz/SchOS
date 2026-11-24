@@ -22,18 +22,25 @@
 // framebuffer actually is.
 
 // --- the product ---------------------------------------------------------
-// Near-black with a slight blue cast rather than pure #000: pure black on an
-// LCD reads as "the machine is off", and every serious platform sits a few
-// points above it.
-#define SCH_BG          0x0C0E13
-#define SCH_FG          0xE6E8EC   // primary text
-#define SCH_DIM         0x707784   // secondary text, hints, version strings
-#define SCH_ACCENT      0x7C5CFF   // the one accent: violet, keeping the
-                                   // project's purple lineage without the
-                                   // eye-searing chroma of the old splash
-#define SCH_ACCENT_DIM  0x2A2440   // unused track behind a progress bar
-#define SCH_OK          0x4ADE80   // reserved: success states
-#define SCH_WARN        0xFBBF24   // reserved: warnings that are not panics
+// Icyus, the design system (docs/Website/icyus), in its dark appearance: a
+// blue-black canvas, slate surfaces, one ice accent. The values are Icyus's
+// own, computed from its brand colour #80C0DF through the OKLCH formulas in
+// icyus/themes/dark.css, so the boot screens, the console and the desktop
+// are one material. lib/IcyusKit/IcyusKit.h has the full set.
+//
+// The console sits a step below Icyus's canvas: text is read on it for hours,
+// and a terminal is the one surface that is better darker than the rest.
+#define SCH_BG          0x07131A   // the console and the terminal: deeper than the canvas
+#define SCH_CANVAS      0x091D25   // Icyus's background: boot screens
+#define SCH_SURFACE     0x132C37
+#define SCH_ELEVATED    0x1C3947
+#define SCH_FG          0xDCE9F0   // primary text
+#define SCH_DIM         0x7E99A8   // secondary text, hints, version strings
+#define SCH_ACCENT      0x81C1E0   // ice: Icyus's accent
+#define SCH_ACCENT_TEXT 0xAEE8FF   // the accent as text
+#define SCH_ACCENT_DIM  0x163644   // unused track behind a progress bar
+#define SCH_OK          0x4CC38A   // success
+#define SCH_WARN        0xE8B65A   // warnings that are not panics
 
 // --- failure -------------------------------------------------------------
 // PSOGM. Deliberately unlike anything above, because its whole job is to be

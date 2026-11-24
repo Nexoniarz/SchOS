@@ -34,6 +34,7 @@
 #define PCI_CMD_IO          0x0001
 #define PCI_CMD_MEMORY      0x0002
 #define PCI_CMD_BUS_MASTER  0x0004
+#define PCI_CMD_INTX_DISABLE 0x0400
 
 // Base classes worth naming. The full list is long and mostly irrelevant here.
 #define PCI_CLASS_STORAGE   0x01
@@ -95,6 +96,7 @@ struct pci_dev {
 // driver says it can take it, because some parts change how they report
 // interrupt causes once MSI-X is on (the 82574's IVAR, for one).
 #define PCI_IRQF_MSIX 0x1
+#define PCI_IRQF_NO_INTX 0x2
 
 // One row of a driver's match table. Terminate the table with a row whose
 // vendor is 0.
@@ -162,6 +164,13 @@ struct pci_driver {
     // implement it keeps its device: refusing is always safe, and for anything
     // on the path to a shell it is also correct.
     int (*release)(struct pci_dev *);
+    // Back from hibernation (kernel/core/hibernate.c): the device has been
+    // powered off and reset, and its configuration space is already as it
+    // was (pci_restore_all). Put the device back the way the driver had it,
+    // keeping every structure the rest of the kernel holds -- a disk keeps its
+    // block device and everything mounted from it. Optional; a driver without
+    // it has its device left off after a resume, and said so.
+    int (*resume)(struct pci_dev *);
     // Put one last frame on a device this driver was told to let go of.
     //
     // Called from panic(), and only from there: interrupts are off, no other

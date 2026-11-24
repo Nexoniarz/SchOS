@@ -58,6 +58,7 @@
 #include "fs/buf.h"
 
 #include "fs/file.h"   /* SCHFS_DEV, SCHFS_SNAP_DEV */
+#include "arch/mmu.h"  /* PGSIZE: xattr values are staged a page at a time */
 #include "uapi/errno.h"  /* mounting reports why it failed, not just that it did */
 #include "arch/x86.h"
 #include "fs/fsstat.h"
@@ -173,12 +174,16 @@ static char             *ksnapdatablk[SCHFS_SNAP_SLOTS];
 // wallclock() is the one source (kernel/core/time.c), so this cannot disagree
 // with gettimeofday about what time it is -- which was the whole reason that
 // function exists.
-static uint64_t
+static struct schfs_timespec
 know(void)
 {
-  uint64 sec;
-  wallclock(&sec, 0);
-  return (uint64_t)sec;
+  struct timespec64 now;
+  inode_now(&now);
+  struct schfs_timespec t;
+  t.sec  = now.tv_sec;
+  t.nsec = (uint32_t)now.tv_nsec;
+  t.pad  = 0;
+  return t;
 }
 
 // Explicit transaction brackets.
@@ -357,6 +362,8 @@ schfs_ktx_close(uint dev)
 static int
 kcommit_locked(struct schfs_mount *m)
 {
+  if (m->vol.tree.write_failed)
+    return -2;
   if (!m->dirty || m->vol.readonly)
     return 0;
   int r = schfs_vol_commit(&m->vol);
@@ -448,12 +455,17 @@ kshrink_locked(uint dev, uint64_t ino, uint64_t size)
 
   schfs_cursor_init(&c, &v->tree, curblk_for(dev));
   int r = schfs_inode_get(v, &c, ino, &in);
-  if (r != 0 || in.type != SCHFS_T_FILE)
+  if (r != 0 || schfs_itype(&in) != SCHFS_T_FILE)
     return r;
-  uint64_t at = in.size;
-  while (r == 0 && at > size + SCHFS_FREE_STEP) {
-    at -= SCHFS_FREE_STEP;
-    r = schfs_file_truncate(v, ino, at, datablk_for(dev));
+  // Each step from wherever the data now ends, not from the size: stepping
+  // down from the size of a sparse file eight exabytes long is 2^41 steps
+  // over holes (xfstests generic/564 found it on Linux).
+  for (;;) {
+    schfs_cursor_init(&c, &v->tree, curblk_for(dev));
+    uint64_t end = schfs_file_data_end(v, &c, ino);
+    if (r != 0 || end <= size + SCHFS_FREE_STEP)
+      break;
+    r = schfs_file_truncate(v, ino, end - SCHFS_FREE_STEP, datablk_for(dev));
     if (r == 0 && !tx_mine(m))
       r = kdirty_locked(m);
   }
@@ -672,6 +684,12 @@ kmount_slot(int slot, uint bdev)
     return -EIO;
   }
 
+  // A device that refuses writes is mounted read-only, whatever was asked:
+  // the first commit would otherwise be a write it fails, and a failed
+  // block write panics (blkdev_rw).
+  if (bdev >= BLKDEV_FIRST && blkdev_readonly(bdev))
+    m->vol.readonly = 1;
+
   m->mounted = 1;
 
   // Free what was unlinked while open and never closed: the space scan above
@@ -715,6 +733,17 @@ schfs_kmount(uint bdev)
 
 // Mount another SchFS disk into a free slot. Returns its filesystem device
 // number, or a negative errno.
+// Is block device `bdev` under a mounted SchFS volume? A partition table may
+// not be read again from under one (blkdev_rescan).
+int
+schfs_bdev_busy(uint bdev)
+{
+  for (int i = 0; i < SCHFS_VOL_SLOTS; i++)
+    if (kmnt[i].mounted && kmnt[i].kdev.dev == bdev)
+      return 1;
+  return 0;
+}
+
 int
 schfs_kmount_dev(uint bdev)
 {
@@ -924,11 +953,11 @@ schfs_klookup_at_dev(uint dev, uint64_t dir, const char *name, unsigned len)
   return r == 0 ? ino : 0;
 }
 
-// Walk a directory from a given hash. What getdents resumes with: seeking
+// Walk a directory from a given index. What getdents resumes with: seeking
 // straight to where the last call stopped is the difference between a listing
 // that costs one descent per call and one that re-walks everything before it.
 int
-schfs_kreaddir_from_dev(uint dev, uint64_t dir, uint64_t start_hash,
+schfs_kreaddir_from_dev(uint dev, uint64_t dir, uint64_t start_index,
                         schfs_dir_fn fn, void *arg)
 {
   if (!mounted_for(dev))
@@ -937,7 +966,7 @@ schfs_kreaddir_from_dev(uint dev, uint64_t dir, uint64_t start_hash,
   struct schfs_cursor c;
   fsstat.descents++;
   schfs_cursor_init(&c, &vol_for(dev)->tree, curblk_for(dev));
-  int r = schfs_dir_iterate_from(vol_for(dev), &c, dir, start_hash, fn, arg);
+  int r = schfs_dir_iterate_from(vol_for(dev), &c, dir, start_index, fn, arg);
   kunlock(dev);
   return r;
 }
@@ -1103,10 +1132,9 @@ schfs_kalloc_object(uint dev, uint16_t type, uint32_t mode, uint64_t *out)
   uint64_t ino = schfs_alloc_objectid(v);
   struct schfs_inode in;
   memset(&in, 0, sizeof(in));
-  in.type  = type;
-  in.mode  = mode;
+  in.mode  = SCHFS_MODE(type, mode);
   in.nlink = 0;
-  in.atime = in.mtime = in.ctime = know();
+  in.atime = in.mtime = in.ctime = in.btime = know();
   in.gen   = v->tree.generation;
 
   int r = schfs_inode_put(v, ino, &in);
@@ -1183,29 +1211,149 @@ schfs_kreflink(uint dev, uint64_t src, uint64_t dst)
 /* Attributes, and the index over them                                 */
 /* ------------------------------------------------------------------ */
 
+// A value up to SCHFS_ATTR_VALUE_MAX arrives as up to 16 separate pages,
+// because there is no allocator for 64 KiB of contiguous kernel memory -- and
+// the caller has already copied it in, because faulting in user memory while
+// holding the volume lock deadlocks against a mapped file on the same volume.
 int
-schfs_kattr_set(uint dev, uint64_t ino, const char *name, unsigned namelen,
-                const void *val, unsigned vallen, uint16_t type)
+schfs_kattr_setv(uint dev, uint64_t ino, const char *name, unsigned namelen,
+                 char *const *pages, unsigned vallen, uint16_t type)
 {
   if (!writable_for(dev))
     return -1;
   ktx_begin(dev);
   if (klow(dev))
     return ktx_end(dev, 0, -3);
-  int r = schfs_attr_set(vol_for(dev), ino, name, namelen, val, vallen, type);
+  struct schfs_vol *v = vol_for(dev);
+  int r;
+  if (vallen <= SCHFS_ATTR_INLINE_MAX) {
+    r = schfs_attr_set(v, ino, name, namelen, vallen ? pages[0] : "", vallen,
+                       type, 0);
+  } else {
+    uint64_t obj = 0;
+    r = schfs_xvalue_new(v, ino, &obj);
+    for (unsigned off = 0; r == 0 && off < vallen; off += PGSIZE) {
+      unsigned n = vallen - off < PGSIZE ? vallen - off : PGSIZE;
+      long w = schfs_file_write(v, obj, off, pages[off / PGSIZE], n,
+                                datablk_for(dev));
+      if (w != (long)n)
+        r = w < 0 ? (int)w : -3;
+    }
+    if (r == 0)
+      r = schfs_attr_set_object(v, ino, name, namelen, obj, vallen, type);
+    // A failure leaves nothing to roll back to -- the tree in memory is what
+    // the next commit publishes -- so the half-written value goes now.
+    if (r != 0 && obj)
+      schfs_object_free(v, obj);
+  }
   return ktx_end(dev, 1, r);
+}
+
+// Kept for callers with one small value in a kernel buffer.
+int
+schfs_kattr_set(uint dev, uint64_t ino, const char *name, unsigned namelen,
+                const void *val, unsigned vallen, uint16_t type)
+{
+  if (vallen > PGSIZE)
+    return -1;
+  char *page = (char *)val;
+  return schfs_kattr_setv(dev, ino, name, namelen, &page, vallen, type);
+}
+
+// The value into up to 16 pages. Returns 1 and sets *vallen, 0 if absent, -3
+// if it is longer than `cap` (*vallen still set), negative on error. A `cap`
+// of 0 asks only for the length.
+int
+schfs_kattr_getv(uint dev, uint64_t ino, const char *name, unsigned namelen,
+                 char *const *pages, unsigned cap, unsigned *vallen)
+{
+  if (!mounted_for(dev))
+    return -1;
+  klock(dev);
+  struct schfs_vol *v = vol_for(dev);
+  unsigned vl = 0;
+  int r = schfs_attr_get(v, ino, name, namelen, 0, 0, &vl, 0);
+  if (r == 1) {
+    *vallen = vl;
+    if (cap && vl > cap) {
+      r = -3;
+    } else if (cap) {
+      for (unsigned off = 0; off < vl; off += PGSIZE) {
+        unsigned n = vl - off < PGSIZE ? vl - off : PGSIZE;
+        int got = schfs_attr_read(v, ino, name, namelen, off,
+                                  pages[off / PGSIZE], n);
+        if (got != (int)n) {
+          r = got < 0 ? got : -2;
+          break;
+        }
+      }
+    }
+  }
+  kunlock(dev);
+  return r;
 }
 
 int
 schfs_kattr_get(uint dev, uint64_t ino, const char *name, unsigned namelen,
                 void *out, unsigned cap, unsigned *vallen)
 {
+  char *page = out;
+  unsigned vl = 0;
+  int r = schfs_kattr_getv(dev, ino, name, namelen, &page,
+                           cap > PGSIZE ? PGSIZE : (cap ? cap : 0), &vl);
+  if (vallen)
+    *vallen = vl;
+  // The old contract: a NULL `out` asks only for the length.
+  return r;
+}
+
+// Every attribute name on an object, as listxattr(2) lays them out: each
+// NUL-terminated, back to back, across up to 16 pages (XATTR_LIST_MAX is
+// 64 KiB). Returns the bytes the list takes; fills `pages` only when it fits
+// in `cap`, else -3. `hide_trusted` leaves trusted.* out, as Linux does for
+// anyone but root. A NULL `pages` only measures.
+struct klist_ctx {
+  char *const *pages;
+  unsigned     cap;
+  unsigned     need;
+  int          hide_trusted;
+};
+
+static int
+klist_one(const char *name, unsigned namelen, const void *val, unsigned vallen,
+          uint16_t type, void *arg)
+{
+  struct klist_ctx *k = arg;
+  (void)val; (void)vallen; (void)type;
+  if (k->hide_trusted && namelen >= 8 && memcmp(name, "trusted.", 8) == 0)
+    return 0;
+  if (k->pages && k->need + namelen + 1 <= k->cap) {
+    for (unsigned i = 0; i <= namelen; i++) {
+      unsigned at = k->need + i;
+      k->pages[at / PGSIZE][at % PGSIZE] = i < namelen ? name[i] : 0;
+    }
+  }
+  k->need += namelen + 1;
+  return 0;
+}
+
+int
+schfs_kattr_listv(uint dev, uint64_t ino, char *const *pages, unsigned cap,
+                  int hide_trusted)
+{
   if (!mounted_for(dev))
     return -1;
   klock(dev);
-  int r = schfs_attr_get(vol_for(dev), ino, name, namelen, out, cap, vallen, 0);
+  struct klist_ctx k = { pages, cap, 0, hide_trusted };
+  struct schfs_cursor c;
+  schfs_cursor_init(&c, &vol_for(dev)->tree, curblk_for(dev));
+  int r = schfs_attr_iterate(vol_for(dev), &c, ino, klist_one, &k);
   kunlock(dev);
-  return r;
+  if (r < 0)
+    return r;
+  if (pages && k.need > cap)
+    return -3;
+  return (int)k.need;
 }
 
 int
@@ -1255,7 +1403,8 @@ schfs_kquery(uint dev, const char *name, unsigned namelen,
 // the truth -- there is one pool of blocks and the snapshot is a second view of
 // it, not a second filesystem with room of its own.
 int
-schfs_kstatfs(uint dev, uint64 *total, uint64 *freeblocks, uint64 *objects)
+schfs_kstatfs(uint dev, uint64 *total, uint64 *freeblocks, uint64 *objects,
+              uint64 *avail)
 {
   if (!mounted_for(dev))
     return -1;
@@ -1267,8 +1416,11 @@ schfs_kstatfs(uint dev, uint64 *total, uint64 *freeblocks, uint64 *objects)
   // filesystem with room of its own.
   struct schfs_vol *live = &mnt_for(dev)->vol;
   if (total)      *total      = v->total_blocks;
-  if (freeblocks) *freeblocks = live->space.nblocks ? live->space.free_blocks
-                                                    : live->free_blocks;
+  uint64 fb = live->space.nblocks ? live->space.free_blocks : live->free_blocks;
+  if (freeblocks) *freeblocks = fb;
+  // Writable only on the live volume; a snapshot has nothing to give.
+  if (avail)      *avail      = SCHFS_IS_SNAP_DEV(dev) || live->readonly ? 0
+                              : schfs_space_avail(&live->space, fb);
   // Object ids are handed out and never reused, so this is "ids consumed",
   // which is the closest honest answer to "how many files". There is no inode
   // table to be full of, and no number of free ones to report.
@@ -1408,4 +1560,156 @@ schfs_kinfo(char *buf, int cap)
   if (!any)
     kp_puts(buf, cap, &len, "no SchFS volume mounted\n");
   return len;
+}
+
+/* ------------------------------------------------------------------ */
+/* Snapshots and scrub on a mounted volume                             */
+/*                                                                     */
+/* What `schfs snapshot` and `schfs scrub` reach through the ioctls in  */
+/* include/uapi/schfs.h. The work is lib/schfs/maint.c's; this     */
+/* adds the lock, the commits around it and the mounted-snapshot check. */
+/* ------------------------------------------------------------------ */
+
+// Commit whatever is open, even an empty group. Lock held.
+static int
+kcommit_now_locked(struct schfs_mount *m)
+{
+  m->dirty = 1;
+  return kcommit_locked(m);
+}
+
+int
+schfs_ksnap_create(uint dev, const char *name, unsigned namelen, uint64 *id,
+                   uint64 *created)
+{
+  if (!SCHFS_IS_VOL_DEV(dev) || !mounted_for(dev))
+    return -7;
+  if (!writable_for(dev))
+    return -6;
+  struct schfs_mount *m = mnt_for(dev);
+  klock(dev);
+  if (tx_mine(m)) {               // a bracket's group is not ours to commit
+    kunlock(dev);
+    return -7;
+  }
+  // The snapshot holds the committed tree, so what is written so far goes
+  // into it first.
+  int r = kcommit_now_locked(m);
+  if (r == 0)
+    r = schfs_snap_take(&m->vol, name, namelen, id);
+  if (r == 0) {
+    *created = m->vol.tree.generation;
+    r = kcommit_now_locked(m);
+  }
+  kunlock(dev);
+  return r;
+}
+
+int
+schfs_ksnap_delete(uint dev, const char *name, unsigned namelen)
+{
+  if (!SCHFS_IS_VOL_DEV(dev) || !mounted_for(dev))
+    return -7;
+  if (!writable_for(dev))
+    return -6;
+  struct schfs_mount *m = mnt_for(dev);
+  int slot = dev - SCHFS_DEV;
+  klock(dev);
+  if (tx_mine(m)) {
+    kunlock(dev);
+    return -7;
+  }
+  struct schfs_cursor c;
+  struct schfs_snap sn;
+  schfs_cursor_init(&c, &m->vol.tree, m->curblk);
+  int r = schfs_snap_lookup(&m->vol, &c, name, namelen, 0, &sn);
+  if (r != 0) {
+    kunlock(dev);
+    return r;
+  }
+  // A mounted snapshot reads blocks the deletion is about to free.
+  for (int i = 0; i < SCHFS_SNAP_SLOTS; i++)
+    if (ksnap_mounted[i] && ksnap_home[i] == slot &&
+        ksnapvol[i].tree.root == sn.root) {
+      kunlock(dev);
+      return -9;
+    }
+  r = kcommit_now_locked(m);
+  if (r == 0)
+    r = schfs_snap_remove(&m->vol, name, namelen);
+  if (r == 0)
+    r = kcommit_now_locked(m);
+  // What only that snapshot held is free now rather than at the next mount.
+  if (r == 0)
+    r = schfs_vol_rederive(&m->vol);
+  kunlock(dev);
+  return r;
+}
+
+struct ksnaplist_ctx { struct schfs_ioc_snaplist *out; };
+
+static int
+ksnaplist_one(uint64_t id, const struct schfs_snap *sn, void *arg)
+{
+  struct schfs_ioc_snaplist *l = ((struct ksnaplist_ctx *)arg)->out;
+  if (l->count >= SCHFS_IOC_SNAPS_PER_CALL) {
+    l->more = 1;
+    return 1;
+  }
+  struct schfs_ioc_snap *e = &l->snap[l->count++];
+  e->id = id;
+  e->created = sn->created;
+  memmove(e->name, sn->name, SCHFS_SNAP_NAME_MAX);
+  e->name[SCHFS_SNAPNAME_MAX - 1] = 0;
+  return 0;
+}
+
+int
+schfs_ksnap_list(uint dev, struct schfs_ioc_snaplist *out)
+{
+  if (SCHFS_IS_SNAP_DEV(dev))
+    dev = SCHFS_DEV + ksnap_home[dev - SCHFS_SNAP_DEV];
+  if (!SCHFS_IS_VOL_DEV(dev) || !mounted_for(dev))
+    return -7;
+  struct schfs_mount *m = mnt_for(dev);
+  uint64 after = out->after;
+  memset(out, 0, sizeof(*out));
+  out->after = after;
+  struct ksnaplist_ctx k = { out };
+  klock(dev);
+  struct schfs_cursor c;
+  schfs_cursor_init(&c, &m->vol.tree, m->curblk);
+  int r = schfs_snap_iterate(&m->vol, &c, after, ksnaplist_one, &k);
+  kunlock(dev);
+  return r < 0 ? r : 0;
+}
+
+// One step of a scrub: a few hundred block reads, then the lock goes back,
+// so a scrub of a large volume never holds it for long.
+int
+schfs_kscrub(uint dev, struct schfs_ioc_scrub *s)
+{
+  if (SCHFS_IS_SNAP_DEV(dev))
+    dev = SCHFS_DEV + ksnap_home[dev - SCHFS_SNAP_DEV];
+  if (!SCHFS_IS_VOL_DEV(dev) || !mounted_for(dev))
+    return -7;
+  struct schfs_mount *m = mnt_for(dev);
+  klock(dev);
+  int r = schfs_scrub_step(&m->vol, s, 256, m->curblk, m->datablk);
+  kunlock(dev);
+  return r;
+}
+
+int
+schfs_kvolinfo(uint dev, struct schfs_ioc_info *out)
+{
+  if (SCHFS_IS_SNAP_DEV(dev))
+    dev = SCHFS_DEV + ksnap_home[dev - SCHFS_SNAP_DEV];
+  if (!SCHFS_IS_VOL_DEV(dev) || !mounted_for(dev))
+    return -7;
+  struct schfs_mount *m = mnt_for(dev);
+  klock(dev);
+  schfs_vol_info(&m->vol, out);
+  kunlock(dev);
+  return 0;
 }

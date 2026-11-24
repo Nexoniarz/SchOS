@@ -5,36 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Download — SchOS</title>
 <meta name="description" content="Get SchOS: a bootable ISO for a USB stick, what it needs, what it does on first boot, and how to build one yourself.">
-<link rel="icon" href="Assets/shift.svg" type="image/svg+xml">
+<link rel="icon" href="Assets/schos-mark.svg" type="image/svg+xml">
 
-<link rel="stylesheet" href="niveus/dist/niveus.css">
-<script src="niveus/niveus/niveus.js" defer></script>
+<script src="app.js"></script>
+<link rel="stylesheet" href="icyus/dist/icyus.css">
 <link rel="stylesheet" href="app.css">
-
-<script>
-  try {
-    var saved = localStorage.getItem("schos-theme");
-    if (saved === "system") document.documentElement.removeAttribute("data-theme");
-    else if (saved) document.documentElement.setAttribute("data-theme", saved);
-  } catch (e) { /* storage unavailable — keep the default */ }
-</script>
-
-<style>
-  :root { --nv-brand: #7C5CFF; }
-</style>
+<script src="icyus/icyus/icyus.js" defer></script>
 </head>
 
 <body>
 
-<nav class="nv-nav" aria-label="Main" style="--nv-selection-name: nv-schos-nav">
-  <a class="nv-nav__brand" href="index.html">
-    <img class="nv-nav__icon" src="Assets/shift.svg" alt="">
-    SchOS
+<nav class="nv-nav site-nav" aria-label="Main">
+  <a class="nv-nav__brand" href="index.html" aria-label="SchOS home">
+    <img class="site-mark" src="Assets/schos-mark.svg" width="32" height="32" alt="">
+    <span>SchOS</span>
   </a>
 
   <ul class="nv-nav__list">
-    <li><a class="nv-nav__item" href="index.html">Home</a></li>
-    <li><a class="nv-nav__item" href="download.html" aria-current="page">Download</a></li>
+    <li><a class="nv-nav__item" href="philosophy.html">Philosophy</a></li>
+    <li><a class="nv-nav__item" href="index.html#tour">Tour</a></li>
+    <li><a class="nv-nav__item" href="index.html#inside">Inside</a></li>
     <li><a class="nv-nav__item" href="docs.html">Docs</a></li>
   </ul>
 
@@ -48,100 +38,95 @@
   <div class="nv-button-group appearance" role="group" aria-label="Appearance">
     <button class="nv-button nv-button--sm" data-nv-theme="light" aria-pressed="false">Light</button>
     <button class="nv-button nv-button--sm" data-nv-theme="dark" aria-pressed="true">Dark</button>
-    <button class="nv-button nv-button--sm" data-nv-theme="system" aria-pressed="false">Auto</button>
+    <button class="nv-button nv-button--sm" data-nv-theme="system" aria-pressed="false">System</button>
   </div>
+  <a class="nv-button nv-button--primary nv-button--sm" href="download.html" aria-current="page">Download</a>
 </nav>
 
 <main id="top">
 
 <!-- ====================================================================== -->
-<header class="shell hero">
-  <div class="hero__copy">
-    <p class="nv-overline nv-text-accent">Download</p>
+<header class="page-hero nv-bed nv-bed--flush">
+  <div class="shell hero">
+    <div class="hero__copy">
+      <h1 class="nv-display hero__title">Download SchOS</h1>
 
-    <h1 class="nv-display hero__title">
-      <img class="hero__mark" src="Assets/usb.svg" alt="">Put it on a stick
-    </h1>
+      <p class="nv-prose">
+        Download the v0.1.0 preview ISO or build the current source below.
+        The live system runs from RAM on x86-64 UEFI machines. The current
+        source includes a FAT32 USB image for older firmware boot menus.
+      </p>
 
-    <p class="nv-prose">
-      SchOS ships as one bootable ISO. It boots on UEFI, runs entirely from
-      RAM, and touches nothing on the machine unless you tell it to — there is
-      no installer yet, and that is the point of trying it this way. It comes up with
-      Xorg, Window Maker and Alpine's package manager.
-    </p>
-
-    <div class="nv-cluster">
-      <a class="nv-button nv-button--primary nv-button--lg" href="https://pandor.pl/git/nexoniarz/SchOS/releases/download/v0.1.0/schos-v0.1.0.iso" download>Download the ISO</a>
-      <a class="nv-button nv-button--lg" href="#build">Build it yourself</a>
-    </div>
-
-    <p class="nv-caption">
-      <code class="nv-code">schos.iso</code> · v0.1.0 · a few hundred MB · UEFI x86-64 ·
-      nothing is written to your disks
-    </p>
-  </div>
-
-  <!-- The support table. Deliberately not a compatibility list: three machines
-       are the entire bare-metal record, and a longer table would be fiction. -->
-  <article class="nv-card nv-card--elevated">
-    <div class="nv-card__header">
-      <div>
-        <p class="nv-overline nv-text-tertiary">Before you do</p>
-        <h2 class="nv-card__title">This has booted on three real machines</h2>
+      <div class="nv-cluster">
+        <a class="nv-button nv-button--primary nv-button--lg" href="https://pandor.pl/git/nexoniarz/SchOS/releases/download/v0.1.0/schos-v0.1.0.iso" download>Download the ISO</a>
+        <a class="nv-button nv-button--lg" href="#build">Build it yourself</a>
       </div>
-    </div>
-    <div class="nv-card__body nv-text-secondary">
-      Everything below QEMU is honest reporting rather than a compatibility
-      list. SchOS drives real hardware, and it has been run on a very small
-      number of it — from a USB stick, each time.
-    </div>
-    <div class="nv-card__body">
-      <div class="nv-table-frame">
-        <table class="nv-table nv-table--compact">
-          <tbody>
-            <tr>
-              <td>QEMU / OVMF</td>
-              <td class="nv-table__actions"><span class="nv-badge nv-badge--success">boots</span></td>
-            </tr>
-            <tr>
-              <td>AMD B550 desktop <span class="nv-text-tertiary">Ryzen 5 4600G</span></td>
-              <td class="nv-table__actions"><span class="nv-badge nv-badge--success">boots</span></td>
-            </tr>
-            <tr>
-              <td>ASUS TUF A15 laptop <span class="nv-text-tertiary">Ryzen, RTL8168H</span></td>
-              <td class="nv-table__actions"><span class="nv-badge nv-badge--warning">boots, network under test</span></td>
-            </tr>
-            <tr>
-              <td>HP all-in-one <span class="nv-text-tertiary">Ivy Bridge, 2012</span></td>
-              <td class="nv-table__actions"><span class="nv-badge nv-badge--success">boots</span></td>
-            </tr>
-            <tr>
-              <td>Anything else</td>
-              <td class="nv-table__actions"><span class="nv-badge">unknown</span></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="nv-card__footer nv-card__footer--plain">
-      <p class="nv-caption nv-text-tertiary">
-        If it does not boot, the kernel log is on the screen from its first line
-        — that is deliberate, and it is there because of this machine. A photo of
-        where it stops is a genuinely useful bug report.
+
+      <p class="nv-caption">
+        <code class="nv-code">schos-v0.1.0.iso</code> · Preview · 317 MiB · x86-64 UEFI
       </p>
     </div>
-  </article>
+
+    <!-- The support table. Deliberately not a compatibility list: three machines
+         are the entire bare-metal record, and a longer table would be fiction. -->
+    <article class="nv-card nv-card--elevated nv-crystal-edge">
+      <div class="nv-card__header">
+        <div>
+          <h2 class="nv-card__title">Boots observed in testing</h2>
+        </div>
+      </div>
+      <div class="nv-card__body nv-text-secondary">
+        QEMU/OVMF is the regular test environment. The physical machines
+        below have booted earlier builds from USB.
+      </div>
+      <div class="nv-card__body">
+        <div class="nv-table-frame">
+          <table class="nv-table nv-table--compact">
+            <tbody>
+              <tr>
+                <td>QEMU / OVMF</td>
+                <td class="nv-table__actions"><span class="nv-badge nv-badge--success">boots</span></td>
+              </tr>
+              <tr>
+                <td>AMD B550 desktop <span class="nv-text-tertiary">Ryzen 5 4600G</span></td>
+                <td class="nv-table__actions"><span class="nv-badge nv-badge--success">boots</span></td>
+              </tr>
+              <tr>
+                <td>ASUS TUF A15 laptop <span class="nv-text-tertiary">Ryzen, RTL8168H</span></td>
+                <td class="nv-table__actions"><span class="nv-badge nv-badge--warning">boots, network under test</span></td>
+              </tr>
+              <tr>
+                <td>HP all-in-one <span class="nv-text-tertiary">Ivy Bridge, Windows 8 era</span></td>
+                <td class="nv-table__actions"><span class="nv-badge nv-badge--success">boots</span></td>
+              </tr>
+              <tr>
+                <td>Anything else</td>
+                <td class="nv-table__actions"><span class="nv-badge">unknown</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="nv-card__footer nv-card__footer--plain">
+        <p class="nv-caption nv-text-tertiary">
+          If the stick is missing from the firmware menu, try the FAT32 image
+          below. If the loader or kernel stops, photograph the last visible
+          screen. The <a href="docs.html?doc=guides/hardware-report.md">hardware report guide</a>
+          covers other details to capture.
+        </p>
+      </div>
+    </article>
+  </div>
 </header>
 
 <!-- ====================================================================== -->
-<section id="write" class="shell section" data-reveal>
+<section id="write" class="shell section">
   <div class="section__head">
     <p class="nv-overline nv-text-accent">Writing it</p>
-    <h2 class="nv-heading">Two ways onto a stick</h2>
+    <h2 class="nv-heading">Boot from a USB drive</h2>
     <p class="nv-prose nv-text-secondary">
-      Ventoy first, because it is the one that does not cost you the stick. An
-      ISO copied onto a Ventoy drive sits next to every other ISO on it, and the
-      drive stays an ordinary drive.
+      Copy the ISO to an existing Ventoy drive, or build and write the raw
+      FAT32 image for a direct UEFI boot.
     </p>
   </div>
 
@@ -149,7 +134,7 @@
     <article class="nv-card">
       <div class="nv-card__header">
         <h3 class="nv-card__title">Ventoy</h3>
-        <span class="nv-badge nv-badge--success">recommended</span>
+
       </div>
       <div class="nv-card__body nv-text-secondary">
         Copy the file. That is the whole procedure — Ventoy finds it and offers
@@ -161,34 +146,29 @@
       </div>
       <div class="nv-card__footer nv-card__footer--plain">
         <p class="nv-caption nv-text-tertiary">
-          This is how SchOS is actually tested on hardware. No optical drive has
-          been involved at any point.
+          Replace <code class="nv-code">schos.iso</code> with the downloaded file name.
         </p>
       </div>
     </article>
 
     <article class="nv-card">
       <div class="nv-card__header">
-        <h3 class="nv-card__title"><code class="nv-code">dd</code></h3>
-        <span class="nv-badge nv-badge--danger">destructive</span>
+        <h3 class="nv-card__title">Direct FAT32 boot</h3>
       </div>
       <div class="nv-card__body nv-text-secondary">
-        Writes the image over the whole device. <b>Check the device name
-        twice</b> — there is no confirmation and no undo, and the wrong letter
-        takes a disk with it.
+        Use this on firmware that omits the hybrid ISO from its boot menu.
+        The write replaces the contents of the selected USB device.
       </div>
       <div class="nv-card__body">
-<!-- Split across two lines on purpose: it was one long line first, and the
-     card clipped it at conv=. A destructive command that can scroll half of
-     itself out of view is a good way to take somebody's disk. -->
-<pre class="nv-code cmd"><span class="nv-text-tertiary">$</span> lsblk
-<span class="nv-text-tertiary">$</span> sudo dd if=schos.iso of=/dev/<span class="nv-text-accent">sdX</span> \
-       bs=4M status=progress conv=fsync</pre>
+<pre class="nv-code cmd"><span class="nv-text-tertiary">$</span> make usb
+<span class="nv-text-tertiary">$</span> lsblk
+<span class="nv-text-tertiary">$</span> ./write.sh <span class="nv-text-accent">sdX</span> build/schos-usb.img</pre>
       </div>
       <div class="nv-card__footer nv-card__footer--plain">
         <p class="nv-caption nv-text-tertiary">
-          <code class="nv-code">of=</code> is the whole device, not a partition —
-          <code class="nv-code">sdX</code> and never <code class="nv-code">sdX1</code>.
+          On Linux, give <code class="nv-code">write.sh</code> the whole device name
+          shown by <code class="nv-code">lsblk</code>, such as <code class="nv-code">sdX</code>.
+          See the <a href="docs.html?doc=guides/building.md">build guide</a> for image tools.
         </p>
       </div>
     </article>
@@ -196,7 +176,7 @@
 </section>
 
 <!-- ====================================================================== -->
-<section id="firstboot" class="shell section" data-reveal>
+<section id="firstboot" class="shell section">
   <div class="section__head">
     <p class="nv-overline nv-text-accent">First boot</p>
     <h2 class="nv-heading">What actually happens</h2>
@@ -240,10 +220,8 @@
       <span class="nv-overline nv-text-tertiary">Step three</span>
         <h3 class="nv-steps__title">A shell</h3>
         <p class="nv-steps__text">
-        <code class="nv-code">schinit</code> starts one on the console and one on
-        each of the next five terminals. <code class="nv-code">zsh</code> is the login shell,
-        <code class="nv-code">/bin/sh</code> is busybox's, and <code class="nv-code">mksh</code> is
-        the static one recovery uses. Type <code class="nv-code">startx</code> for the desktop.
+        The current build starts login prompts on tty1–tty6 and tty8–tty12.
+        Log in and type <code class="nv-code">startx</code> for the desktop on tty7.
         </p>
       </div>
     </li>
@@ -262,15 +240,13 @@
   </ol>
 
   <p class="nv-body nv-text-tertiary section__note">
-    <b>Nothing is written to your disks and nothing persists.</b> The root
-    filesystem is in RAM; the machine is exactly as you left it after a reboot,
-    including the parts of it you were hoping to keep. There is no installer —
-    <a href="docs.html?doc=plan/1.0.md">1.0</a> is where that starts.
+    The live root is in RAM, so files and packages added to it disappear on
+    reboot. See the <a href="docs.html?doc=plan/roadmap.md#the-installer-and-sip">installer plan</a>.
   </p>
 </section>
 
 <!-- ====================================================================== -->
-<section id="build" class="shell section" data-reveal>
+<section id="build" class="shell section">
   <div class="section__head">
     <p class="nv-overline nv-text-accent">Or build it</p>
     <h2 class="nv-heading">Clone it, build it, boot it</h2>
@@ -283,27 +259,111 @@
 
   <div class="nv-card nv-card--inset">
     <div class="nv-card__body">
-<pre class="nv-code cmd"><span class="nv-text-tertiary">$</span> git clone &lt;the repository&gt; schos &amp;&amp; cd schos
-<span class="nv-text-tertiary">$</span> nix-shell            <span class="nv-text-tertiary"># NixOS only; elsewhere see the build guide</span>
+<pre class="nv-code cmd"><span class="nv-text-tertiary">$</span> git clone https://pandor.pl/git/nexoniarz/SchOS.git
+<span class="nv-text-tertiary">$</span> cd SchOS
+<span class="nv-text-tertiary">$</span> nix-shell            <span class="nv-text-tertiary"># optional on a host with Nix</span>
 <span class="nv-text-tertiary">$</span> make iso             <span class="nv-text-tertiary"># produces schos.iso</span>
 <span class="nv-text-tertiary">$</span> make qemu            <span class="nv-text-tertiary"># or just run it, without a stick</span></pre>
     </div>
   </div>
 
   <p class="nv-body nv-text-tertiary section__note">
-    <code class="nv-code">make qemu</code> is the one to reach for first.
-    Everything on this page works there, it takes seconds rather than a reboot,
-    and a serial console beats a photograph of a screen.
+    <code class="nv-code">make qemu</code> boots the current source in QEMU
+    with a serial console for collecting logs.
   </p>
+</section>
+
+<section id="wallpapers" class="shell section">
+  <div class="section__head">
+    <h2 class="nv-heading">Wallpapers</h2>
+    <p class="nv-prose nv-text-secondary">
+      Four 3840×2160 Glacial wallpapers in JPEG and SVG. Each carries the
+      SchOS wordmark near the lower-right edge.
+    </p>
+  </div>
+
+  <div class="walls">
+    <figure class="nv-card wall">
+      <img class="wall__img" src="../branding/wallpapers/graphite.jpg" alt="Graphite: Smoky ice with silver seams on a blue-black ground." loading="lazy" width="3840" height="2160">
+      <figcaption class="wall__caption">
+        <span class="nv-title">Graphite</span>
+        <span class="nv-body nv-text-secondary">Smoky ice with silver seams on a blue-black ground. The default.</span>
+        <span class="nv-cluster">
+          <a class="nv-button nv-button--sm" href="../branding/wallpapers/graphite.jpg" download>4K JPEG</a>
+          <a class="nv-button nv-button--sm" href="../branding/wallpapers/graphite.svg" download>SVG</a>
+        </span>
+      </figcaption>
+    </figure>
+    <figure class="nv-card wall">
+      <img class="wall__img" src="../branding/wallpapers/strata.jpg" alt="Strata: Layered ice with fine, luminous fractures." loading="lazy" width="3840" height="2160">
+      <figcaption class="wall__caption">
+        <span class="nv-title">Strata</span>
+        <span class="nv-body nv-text-secondary">Layered ice with fine, luminous fractures.</span>
+        <span class="nv-cluster">
+          <a class="nv-button nv-button--sm" href="../branding/wallpapers/strata.jpg" download>4K JPEG</a>
+          <a class="nv-button nv-button--sm" href="../branding/wallpapers/strata.svg" download>SVG</a>
+        </span>
+      </figcaption>
+    </figure>
+    <figure class="nv-card wall">
+      <img class="wall__img" src="../branding/wallpapers/porcelain.jpg" alt="Porcelain: Pale ice folds in silver and lilac." loading="lazy" width="3840" height="2160">
+      <figcaption class="wall__caption">
+        <span class="nv-title">Porcelain</span>
+        <span class="nv-body nv-text-secondary">Pale ice folds in silver and lilac.</span>
+        <span class="nv-cluster">
+          <a class="nv-button nv-button--sm" href="../branding/wallpapers/porcelain.jpg" download>4K JPEG</a>
+          <a class="nv-button nv-button--sm" href="../branding/wallpapers/porcelain.svg" download>SVG</a>
+        </span>
+      </figcaption>
+    </figure>
+    <figure class="nv-card wall">
+      <img class="wall__img" src="../branding/wallpapers/dial.jpg" alt="Dial: The original SchFS Uberblock layout in Glacial glass." loading="lazy" width="3840" height="2160">
+      <figcaption class="wall__caption">
+        <span class="nv-title">Dial</span>
+        <span class="nv-body nv-text-secondary">The original SchFS Uberblock layout in Glacial glass.</span>
+        <span class="nv-cluster">
+          <a class="nv-button nv-button--sm" href="../branding/wallpapers/dial.jpg" download>4K JPEG</a>
+          <a class="nv-button nv-button--sm" href="../branding/wallpapers/dial.svg" download>SVG</a>
+        </span>
+      </figcaption>
+    </figure>
+  </div>
 </section>
 
 </main>
 
 <footer class="shell site-footer">
   <div class="nv-divider"></div>
-  <div class="site-footer__row">
-    <span class="nv-body">SchOS — kernel <b>SchIFT</b>, filesystem <b>SchFS</b>.</span>
-    <span class="nv-code nv-text-tertiary">GPL-2.0-or-later, with the xv6-derived core under MIT.</span>
+  <div class="footer-cols">
+    <div class="nv-stack nv-stack--tight">
+      <a class="nv-nav__brand footer-brand" href="index.html" aria-label="SchOS home">
+        <img class="site-mark" src="Assets/schos-mark.svg" width="32" height="32" alt="">
+        <span>SchOS</span>
+      </a>
+      <p class="nv-caption nv-text-tertiary">
+        Kernel <b>SchIFT</b>, filesystem <b>SchFS</b>.<br>
+        GPL-2.0-or-later; the xv6-derived core under MIT.
+      </p>
+    </div>
+    <nav class="nv-stack nv-stack--tight" aria-label="About">
+      <p class="nv-overline">About</p>
+      <a class="nv-body" href="philosophy.html">Philosophy</a>
+      <a class="nv-body" href="index.html#tour">Tour</a>
+      <a class="nv-body" href="index.html#inside">Inside</a>
+    </nav>
+    <nav class="nv-stack nv-stack--tight" aria-label="Get">
+      <p class="nv-overline">Get</p>
+      <a class="nv-body" href="download.html">Download</a>
+      <a class="nv-body" href="download.html#wallpapers">Wallpapers</a>
+      <a class="nv-body" href="https://pandor.pl/git/nexoniarz/SchOS">Source code</a>
+    </nav>
+    <nav class="nv-stack nv-stack--tight" aria-label="Learn">
+      <p class="nv-overline">Learn</p>
+      <a class="nv-body" href="docs.html">Documentation</a>
+      <a class="nv-body" href="docs.html?doc=architecture/bundles.md">Bundles</a>
+      <a class="nv-body" href="icyus/index.html">Icyus design system</a>
+      <a class="nv-body" href="docs.html?doc=plan/roadmap.md">Roadmap</a>
+    </nav>
   </div>
 
   <p class="nv-body nv-text-secondary pride-note" id="pride-note">
@@ -316,14 +376,11 @@
     <b class="nv-text-primary">On AI.</b>
     Parts of SchOS were written with AI assistance, and that is not the measure
     of anything. A project is good when the people building it understand what
-    was built, and bad when nobody does — whoever, or whatever, typed it. Vibe
-    your way through and you get something no one can fix. Stay in the loop and
-    you get a system you can explain line by line. The bug writeups in
-    <a href="docs.html?doc=history/kernel.md">history/</a> are where that gets
-    checked, including the wrong turns.
+    was built, and bad when nobody does — whoever, or whatever, typed it. The
+    bug write-ups in <a href="docs.html?doc=history/kernel.md">history/</a> are
+    where that gets checked, including the wrong turns.
   </p>
 </footer>
 
-<script src="app.js"></script>
 </body>
 </html>

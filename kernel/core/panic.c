@@ -459,10 +459,13 @@ paint(char *reason, addr_t *pcs, int npcs)
 
   // Left-aligned, not centred. Centred text reads as a poster; this is a
   // report, and a report is read down the left edge.
-  text_at(left, y, "SchOS ran into a problem and needs to restart.",
+  // What happened and what it costs, without promising more than is true. It
+  // said "needs to restart" on a machine that halts and then powers off, and
+  // "nothing on your disks was touched" when a write in flight is lost.
+  text_at(left, y, "SchOS ran into a problem and stopped.",
               PSOGM_FG);
   y += ch + ch / 2;
-  text_at(left, y, "Nothing on your disks was touched by this.",
+  text_at(left, y, "Anything not yet saved to disk may be lost.",
               PSOGM_DIM);
 
   // A rule in the boot splash's accent, the same width as the one under the
@@ -512,7 +515,7 @@ paint(char *reason, addr_t *pcs, int npcs)
   foot_y = sh - ch * 5 - 4;
   foot_step = ch + 4;
   text_at(left, foot_y,
-              "This report is in /proc/kmsg after a restart.", PSOGM_DIM);
+              "After a restart, dmesg shows this report.", PSOGM_DIM);
   text_at(left, foot_y + foot_step,
               boot_verbose ? "schdbg, or Ctrl-G on the console, asks more."
                            : "The machine powers itself off in 3 minutes.",
@@ -529,7 +532,7 @@ report_serial(char *reason, addr_t *pcs, int npcs)
 {
   cprintf("\n");
   cprintf("  :(\n\n");
-  cprintf("  SchOS ran into a problem and needs to restart.\n");
+  cprintf("  SchOS ran into a problem and stopped.\n");
   cprintf("  PSOGM -- Purple Screen of Guru Meditation\n\n");
 
   for (int i = 0; i < nfields; i++) {
@@ -550,20 +553,22 @@ report_serial(char *reason, addr_t *pcs, int npcs)
     cprintf("      #%d  %p  %s\n", i, pcs[i], name);
   }
 
-  if (!ksym_ready())
-    cprintf("\n    Resolve with: addr2line -e build/kernel/kernel <address>\n");
-  else
-    cprintf("\n    For a line number: addr2line -e build/kernel/kernel <address>\n");
-
   // Where to go next. Worth printing even though the machine is about to stop,
   // because this text is also what ends up in the log -- and the log is the
-  // thing being pointed at.
-  cprintf("    This report is in /proc/kmsg after a restart.\n");
-  cprintf("    Then: schdbg whose <addr> -- who owns a page\n");
-  cprintf("          schdbg watch <addr> -- who writes to one\n");
-  cprintf("          Ctrl-G on the console -- every view, no shell needed\n");
-  cprintf("    Reason: %s\n", reason);
-  cprintf("    System halted.\n");
+  // thing being pointed at. The reason is already a field above; it was
+  // printed a second time here. The tools are a developer's, so they are
+  // named on a verbose boot only, and addr2line says where its kernel is: the
+  // build tree, which exists on the machine that built it and nowhere else.
+  (void)reason;
+  cprintf("\n    After a restart, dmesg shows this report.\n");
+  if (boot_verbose) {
+    cprintf("    Line numbers, on the machine that built this kernel:\n");
+    cprintf("          addr2line -e build/kernel/kernel <address>\n");
+    cprintf("    More:  schdbg whose <addr> -- who owns a page\n");
+    cprintf("           schdbg watch <addr> -- who writes to one\n");
+    cprintf("           Ctrl-G on the console -- every view, no shell needed\n");
+  }
+  cprintf("    The machine has stopped.\n");
 }
 
 static void panic_blink(void) __attribute__((noreturn));

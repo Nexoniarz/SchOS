@@ -9,6 +9,8 @@
 //
 //   shmtest        run every check
 //
+// Also the page cache: a writable shared mapping of a file is the file.
+//
 // Prints one line per check, and a final verdict a script can grep for.
 
 #include "core/types.h"
@@ -106,12 +108,99 @@ main(void)
         check(0, "mmap of a file returns the file, not zeros");
     }
 
-    // MAP_SHARED + PROT_WRITE on a file cannot be honoured without a page
-    // cache, and is refused rather than quietly downgraded to a private copy.
+    // --- the page cache ----------------------------------------------------
+    // A writable MAP_SHARED mapping of a file is the file's own pages
+    // (kernel/fs/pagecache.c): stores reach the file, another process mapping
+    // it sees them at once, and write() shows through an existing mapping.
     fd = open("/tmp/shmtest.dat", O_RDWR);
     if (fd >= 0) {
+        char *m = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        check((long)m > 0, "writable MAP_SHARED on a file is allowed");
+        if ((long)m > 0) {
+            m[0] = 'S'; m[1] = 'H';
+            // A second process, its own mapping of the same file.
+            int pid = fork();
+            if (pid == 0) {
+                int cfd = open("/tmp/shmtest.dat", O_RDWR);
+                char *cm = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, cfd, 0);
+                // Answers through the mapping: '!' only if it saw ours.
+                if ((long)cm > 0 && cm[0] == 'S' && cm[1] == 'H')
+                    cm[2] = '!';
+                exit();
+            }
+            wait();
+            check(m[2] == '!', "another process's mapping sees our stores, and we see its");
+
+            // write() through the descriptor shows in the mapping.
+            lseek(fd, 3, 0);
+            write(fd, "W", 1);
+            check(m[3] == 'W', "write() shows through an existing mapping");
+
+            munmap(m, 4096);
+            char buf[8] = {0};
+            lseek(fd, 0, 0);
+            read(fd, buf, 4);
+            check(buf[0] == 'S' && buf[1] == 'H' && buf[2] == '!' && buf[3] == 'W',
+                  "after munmap, read() returns what the mapping stored");
+        }
+
+        // A private mapping's stores are its own.
+        char *pm = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+        if ((long)pm > 0) {
+            pm[0] = 'p';
+            munmap(pm, 4096);
+        }
+        char c = 0;
+        lseek(fd, 0, 0);
+        read(fd, &c, 1);
+        check((long)pm > 0 && c == 'S', "a private mapping's stores stay private");
+        close(fd);
+    }
+
+    // read() into a mapping the program made read-only is a bad address, as on
+    // Linux -- it used to go through, into a private copy -- and the shared
+    // page, the mapping and the file are all left as they were.
+    fd = open("/tmp/shmtest.dat", O_RDONLY);
+    int src = open("/tmp/shmtest.src", O_CREATE | O_RDWR);
+    if (fd >= 0 && src >= 0) {
+        write(src, "XXXX", 4);
+        lseek(src, 0, 0);
+        char *ro = mmap(0, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+        char first = (long)ro > 0 ? ro[0] : 0;      // faulted in: the cached page
+        int n = (long)ro > 0 ? read(src, ro, 4) : -1;
+        check(first == 'S' && n == -14 && ro[0] == 'S',
+              "read() into a read-only mapping is EFAULT, and writes nothing");
+        char *again = mmap(0, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+        check((long)again > 0 && again[0] == 'S',
+              "and the page every process shares is untouched");
+        char c = 0;
+        lseek(fd, 0, 0);
+        read(fd, &c, 1);
+        check(c == 'S', "and not into the file");
+        close(src);
+        close(fd);
+    }
+
+    // And a structure a syscall fills -- fstat's -- in read-only memory: EFAULT
+    // too, not a write the program forbade.
+    {
+        char *rop = mmap(0, 4096, PROT_READ, MAP_PRIVATE | 0x20 /* MAP_ANONYMOUS */, -1, 0);
+        int sfd = open("/tmp/shmtest.dat", O_RDONLY);
+        int r = ((long)rop > 0 && sfd >= 0) ? fstat(sfd, (void *)rop) : -1;
+        check(r == -14, "fstat() into read-only memory is EFAULT");
+        // And into memory that is writable, still fine.
+        char *rwp = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | 0x20, -1, 0);
+        int r2 = ((long)rwp > 0 && sfd >= 0) ? fstat(sfd, (void *)rwp) : -1;
+        check(r2 == 0, "fstat() into writable memory still works");
+        if (sfd >= 0)
+            close(sfd);
+    }
+
+    // Read-only, the descriptor cannot be mapped for writing, shared.
+    fd = open("/tmp/shmtest.dat", O_RDONLY);
+    if (fd >= 0) {
         void *m = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        check((long)m < 0, "writable MAP_SHARED on a file is refused, not faked");
+        check((long)m < 0, "writable MAP_SHARED through a read-only descriptor is refused");
         close(fd);
     }
 

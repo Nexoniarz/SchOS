@@ -51,7 +51,8 @@ type_to_vfs(uint16_t t)
 {
   switch (t) {
   case SCHFS_T_DIR:     return T_DIR;
-  case SCHFS_T_DEV:     return T_DEV;
+  case SCHFS_T_CHR:
+  case SCHFS_T_BLK:     return T_DEV;
   case SCHFS_T_SYMLINK: return T_SYMLINK;
   case SCHFS_T_SOCK:    return T_SOCK;
   default:              return T_FILE;
@@ -68,6 +69,25 @@ type_from_vfs(short t)
   case T_SOCK:    return SCHFS_T_SOCK;
   default:        return SCHFS_T_FILE;
   }
+}
+
+static struct timespec64
+ts_from_disk(const struct schfs_timespec *t)
+{
+  struct timespec64 r;
+  r.tv_sec  = t->sec;
+  r.tv_nsec = t->nsec < 1000000000u ? (long)t->nsec : 0;
+  return r;
+}
+
+static struct schfs_timespec
+ts_to_disk(const struct timespec64 *t)
+{
+  struct schfs_timespec r;
+  r.sec  = t->tv_sec;
+  r.nsec = (uint32_t)t->tv_nsec;
+  r.pad  = 0;
+  return r;
 }
 
 /* ------------------------------------------------------------------ */
@@ -91,9 +111,10 @@ schfs_vfs_iload(struct inode *ip)
     return;
   }
 
-  ip->type      = type_to_vfs(in.type);
-  ip->major     = (short)in.rdev_major;
-  ip->minor     = (short)in.rdev_minor;
+  ip->type      = type_to_vfs(schfs_itype(&in));
+  ip->blockdev  = schfs_itype(&in) == SCHFS_T_BLK;
+  ip->major     = in.rdev_major;
+  ip->minor     = in.rdev_minor;
   // Clamped, not cast. The on-disk count is a uint32 and the VFS's is a signed
   // int, so the top half of the range has nowhere to go; saturating keeps it
   // positive, and a file with two billion names is not going to lose one here.
@@ -105,9 +126,13 @@ schfs_vfs_iload(struct inode *ip)
   ip->gid       = in.gid;
   ip->supermode = 0;
   ip->showmode  = 1;
-  ip->atime     = (uint)in.atime;
-  ip->mtime     = (uint)in.mtime;
-  ip->ctime     = (uint)in.ctime;
+  ip->atime     = ts_from_disk(&in.atime);
+  ip->mtime     = ts_from_disk(&in.mtime);
+  ip->ctime     = ts_from_disk(&in.ctime);
+  ip->btime     = ts_from_disk(&in.btime);
+  ip->iflags    = in.flags & SCHFS_I_USER_MASK;
+  ip->acl       = ((in.flags & SCHFS_I_ACL_ACCESS)  ? I_ACL_ACCESS  : 0) |
+                  ((in.flags & SCHFS_I_ACL_DEFAULT) ? I_ACL_DEFAULT : 0);
   memset(ip->addrs, 0, sizeof(ip->addrs));
   ip->valid = 1;
 }
@@ -137,18 +162,27 @@ schfs_vfs_istore(struct inode *ip)
     in.mode = ip->type == T_DIR ? 0755 : 0644;
   }
 
-  if (ip->mode)
-    in.mode = ip->mode & 07777;
+  // The VFS has one T_DEV for both kinds of device; blockdev says which.
+  uint16_t t = type_from_vfs(ip->type);
+  if (ip->type == T_DEV)
+    t = ip->blockdev ? SCHFS_T_BLK : SCHFS_T_CHR;
+  uint32_t perm = ip->mode ? ip->mode & 07777 : in.mode & 07777;
+  in.mode       = SCHFS_MODE(t, perm);
   in.uid        = ip->uid;
   in.gid        = ip->gid;
-  in.type       = type_from_vfs(ip->type);
-  in.rdev_major = (uint16_t)ip->major;
-  in.rdev_minor = (uint16_t)ip->minor;
+  in.rdev_major = ip->major;
+  in.rdev_minor = ip->minor;
   in.nlink      = (uint32_t)ip->nlink;
   in.size       = ip->size;
-  in.atime      = ip->atime;
-  in.mtime      = ip->mtime;
-  in.ctime      = ip->ctime;
+  in.atime      = ts_to_disk(&ip->atime);
+  in.mtime      = ts_to_disk(&ip->mtime);
+  in.ctime      = ts_to_disk(&ip->ctime);
+  in.btime      = ts_to_disk(&ip->btime);
+  in.flags      = (in.flags & ~(SCHFS_I_USER_MASK | SCHFS_I_ACL_ACCESS |
+                                SCHFS_I_ACL_DEFAULT))
+                | (ip->iflags & SCHFS_I_USER_MASK)
+                | ((ip->acl & I_ACL_ACCESS)  ? SCHFS_I_ACL_ACCESS  : 0)
+                | ((ip->acl & I_ACL_DEFAULT) ? SCHFS_I_ACL_DEFAULT : 0);
 
   schfs_ksetattr(ip->dev, ip->inum, &in);
 }
@@ -189,6 +223,14 @@ schfs_vfs_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
   uint64 t0 = rdtsc();
   fsstat.read_calls++;
 
+  if (!user_dst) {
+    long got = schfs_kread_dev(ip->dev, ip->inum, off, (void *)dst, n);
+    if (got > 0)
+      fsstat.read_bytes += (uint)got;
+    fsstat.read_cycles += rdtsc() - t0;
+    return (int)got;
+  }
+
   char *tmp = kalloc();
   if (tmp == 0)
     return -1;
@@ -203,12 +245,8 @@ schfs_vfs_read(struct inode *ip, int user_dst, uint64 dst, uint64 off, uint n)
     if (got < 0) { kfree(tmp); return done ? (int)done : -1; }
     if (got == 0) break;                 /* end of file */
 
-    if (user_dst) {
-      if (copyout(myproc()->pgdir, dst + done, tmp, (uint)got) < 0)
-        break;
-    } else {
-      memmove((char *)(dst + done), tmp, (uint)got);
-    }
+    if (copyout(myproc()->pgdir, dst + done, tmp, (uint)got) < 0)
+      break;
     done += (uint)got;
     if ((uint)got < want)
       break;                             /* short read: end of file */
@@ -340,14 +378,14 @@ schfs_vfs_dirlink(struct inode *dp, char *name, uint64 inum)
   if (schfs_kstat_dev(dp->dev, inum, &in) != 0)
     return -1;
 
-  int r = schfs_kdiradd(dp->dev, dp->inum, name, namelen, inum, in.type);
+  int r = schfs_kdiradd(dp->dev, dp->inum, name, namelen, inum, schfs_itype(&in));
   if (r != 0)
     return -1;
 
   // A subdirectory's ".." is synthesised from its parent field, so moving or
   // creating one has to set that field or the new directory reports the wrong
   // parent -- and every ".." walk out of it lands somewhere else entirely.
-  if (in.type == SCHFS_T_DIR && in.parent != dp->inum) {
+  if (schfs_itype(&in) == SCHFS_T_DIR && in.parent != dp->inum) {
     in.parent = dp->inum;
     schfs_ksetattr(dp->dev, inum, &in);
   }
@@ -392,49 +430,29 @@ schfs_vfs_ialloc(uint dev, short type)
 /* getdents64                                                          */
 /* ------------------------------------------------------------------ */
 
-// One record's worth of state for the callback below.
-//
-// ---------------------------------------------------------------------------
-// The resume cookie, and why it is a key rather than a count
+// The resume cookie.
 //
 // getdents is called repeatedly until it returns nothing, and each call has to
-// carry on where the last stopped. `*poff` is the only state there is, so
-// whatever goes in it must be enough to find that place again.
+// carry on where the last stopped; `*poff` is the only state there is. It is
+// the directory index to continue from: 0 and 1 are the synthesised "." and
+// "..", and every real entry has an index of its own that never changes while
+// it exists (SCHFS_KEY_DIRINDEX). Each record's d_off is the index after it,
+// so a reader that stops anywhere -- mid-buffer, or by telldir -- resumes at
+// exactly the next entry in one descent, whatever was added or removed in
+// between.
 //
-// It used to be an ordinal -- "entry N of the walk" -- and resuming meant
-// walking from the first entry and skipping N. That is quadratic in the size of
-// the directory, and measurably so: listing /bin, 243 entries, walked 914
-// entries across five calls, because each call started over. A larger directory
-// gets worse faster than it gets bigger.
-//
-// It is now the tree key to seek to. Entries are keyed (dir, DIRENT, hash), so
-// the cookie is a hash and resuming is one descent to that hash. The three
-// values below `SCHFS_DIRENT_FIRST` are reserved for the synthesised "." and
-// "..", which are not records and would otherwise have no position at all.
-//
-// One consequence worth stating: a whole hash bucket is emitted or none of it
-// is. Buckets hold colliding names, at most SCHFS_MAX_INLINE packed, which is
-// under 3 KB of output records -- so any caller with a 4 KB buffer never
-// notices. A caller whose buffer cannot hold one bucket gets EINVAL, which is
-// what Linux does when a buffer cannot hold a single record.
-#define GD_DOT       0            /* emit "." next */
-#define GD_DOTDOT    1            /* emit ".." next */
-#define GD_ENTRIES   2            /* emit real entries, from hash (cookie - 2) */
-
+// v1 resumed from a name hash, which had to emit a whole collision bucket at
+// a time and could not promise a stable position; the index needs neither.
 struct gd_ctx {
   char   *out;
   int     cap;
   int     written;
-  uint64  from;             // hash to resume at
-  uint64  next;             // hash the *following* call should resume at
+  uint64  next;             // index the following call resumes at
   int     full;             // buffer filled; stop the walk
-  int     toobig;           // a single bucket did not fit in an empty buffer
-  uint64  bucket;           // hash of the bucket being emitted
-  int     bucket_started;
 };
 
 static int
-gd_emit(struct gd_ctx *g, uint64 ino, unsigned short type,
+gd_emit(struct gd_ctx *g, uint64 ino, unsigned type, uint64 doff,
         const char *name, unsigned namelen)
 {
   if (namelen > 255)
@@ -447,52 +465,27 @@ gd_emit(struct gd_ctx *g, uint64 ino, unsigned short type,
   char *k = g->out + g->written;
   uint64 *p64 = (uint64 *)k;
   p64[0] = ino;
-  p64[1] = g->next;
+  p64[1] = doff;
   *(uint16 *)(k + 16) = (uint16)reclen;
-  *(uint8  *)(k + 18) = type == SCHFS_T_DIR     ? 4    /* DT_DIR  */
-                      : type == SCHFS_T_DEV     ? 2    /* DT_CHR  */
-                      : type == SCHFS_T_SYMLINK ? 10   /* DT_LNK  */
-                      : type == SCHFS_T_SOCK    ? 12   /* DT_SOCK */
-                      :                           8;   /* DT_REG  */
+  // SCHFS_T_* values are Linux's DT_* values (include/fs/schfs.h).
+  *(uint8  *)(k + 18) = (uint8)type;
   memmove(k + 19, name, namelen);
   memset(k + 19 + namelen, 0, reclen - 19 - namelen);
   g->written += reclen;
-  fsstat.getdents_walked++;   // entries emitted; no longer entries re-walked
+  fsstat.getdents_walked++;
   return 0;
 }
 
 static int
 gd_entry(uint64 ino, unsigned short type, const char *name, unsigned namelen,
-         uint64 hash, void *arg)
+         uint64 index, void *arg)
 {
   struct gd_ctx *g = arg;
-
-  if (g->full)
-    return 1;
-
-  // A new bucket. Everything emitted so far is safe to keep, because the
-  // cookie already points past the previous bucket.
-  if (!g->bucket_started || hash != g->bucket) {
-    g->bucket = hash;
-    g->bucket_started = 1;
-    g->next = hash + GD_ENTRIES;      // resume *at* this bucket if we stop here
-  }
-
-  // The cookie the emitted records carry has to be "past this bucket", or a
-  // caller that stops reading mid-buffer would come back and get the bucket
-  // again. Setting it before the emit is what makes that true.
-  uint64 saved = g->next;
-  g->next = hash + 1 + GD_ENTRIES;
-
-  if (gd_emit(g, ino, type, name, namelen) < 0) {
-    // Did not fit. Roll back to the start of this bucket so the whole thing is
-    // re-read next time, and stop.
-    g->next = saved;
+  if (gd_emit(g, ino, type, index + 1, name, namelen) < 0) {
     g->full = 1;
-    if (g->written == 0)
-      g->toobig = 1;
     return 1;
   }
+  g->next = index + 1;
   return 0;
 }
 
@@ -503,49 +496,31 @@ schfs_vfs_getdents(struct inode *dp, char *out, int cap, uint64 *poff)
   fsstat.getdents_calls++;
 
   struct gd_ctx g;
-  g.out            = out;
-  g.cap            = cap;
-  g.written        = 0;
-  g.from           = *poff;
-  g.next           = *poff;
-  g.full           = 0;
-  g.toobig         = 0;
-  g.bucket         = 0;
-  g.bucket_started = 0;
+  g.out     = out;
+  g.cap     = cap;
+  g.written = 0;
+  g.next    = *poff;
+  g.full    = 0;
 
   // "." and ".." are synthesised: they are not records, so a walk would never
   // produce them, and every readdir caller expects both.
-  if (g.from <= GD_DOTDOT) {
-    static const char *dots[2] = { ".", ".." };
-    for (int i = (int)g.from; i < 2; i++) {
-      g.next = (uint64)i + 1;
-      if (gd_emit(&g, dp->inum, SCHFS_T_DIR, dots[i], (unsigned)(i + 1)) < 0) {
-        if (g.written == 0)
-          return -EINVAL;
-        *poff = g.next;
-        return g.written;
-      }
+  static const char *dots[2] = { ".", ".." };
+  for (uint64 i = g.next; i < SCHFS_DIRINDEX_FIRST; i++) {
+    if (gd_emit(&g, dp->inum, SCHFS_T_DIR, i + 1, dots[i], (unsigned)(i + 1)) < 0) {
+      if (g.written == 0)
+        return -EINVAL;
+      *poff = g.next;
+      return g.written;
     }
-    g.next = GD_ENTRIES;              // real entries start at hash 0
-    g.from = GD_ENTRIES;
+    g.next = i + 1;
   }
 
-  uint64 start_hash = g.from - GD_ENTRIES;
-
-  if (schfs_kreaddir_from_dev(dp->dev, dp->inum, start_hash, gd_entry, &g) != 0
-      && g.written == 0)
-    return -1;
-
-  if (g.toobig)
+  int r = schfs_kreaddir_from_dev(dp->dev, dp->inum, g.next, gd_entry, &g);
+  if (r != 0 && r != 1 && g.written == 0)
+    return -EIO;
+  // A buffer that cannot hold even one record: what Linux answers too.
+  if (g.full && g.written == 0)
     return -EINVAL;
-
-  // Nothing emitted and the walk ran to the end: this is the end of the
-  // directory, and the cookie must not move or the caller loops.
-  if (!g.full && g.written == 0) {
-    *poff = g.next;
-    fsstat.getdents_cycles += rdtsc() - t0;
-    return 0;
-  }
 
   *poff = g.next;
   fsstat.getdents_cycles += rdtsc() - t0;
@@ -572,4 +547,5 @@ const struct fs_ops schfs_ops = {
   .dirempty  = schfs_vfs_dirempty,
   .ialloc    = schfs_vfs_ialloc,
   .getdents  = schfs_vfs_getdents,
+  .dir_parent_in_inode = 1,   // dirlink sets it: see schfs_vfs_dirlink
 };

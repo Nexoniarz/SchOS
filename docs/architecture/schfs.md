@@ -9,9 +9,11 @@ read-only mount, the write path and transaction groups, the commit barrier and
 uberblock fallback, extent refcounts and reflink, and attributes with an index
 and a query.
 
-The phases themselves, and the bugs they produced, are in
-[../history/schfs.md](../history/schfs.md). The VFS it plugs into is
-[filesystem.md](filesystem.md).
+The on-disk format, version 2, is specified on its own in
+[schfs-format.md](schfs-format.md), precisely enough to write a second
+implementation from — which is what a Linux driver will be. The phases, and the
+bugs they produced, are in [../history/schfs.md](../history/schfs.md). The VFS
+it plugs into is [filesystem.md](filesystem.md).
 
 ---
 
@@ -71,13 +73,15 @@ end to end.
 +--------------------+  blocks 1..N    uberblock array (128 slots, rotated)
 +--------------------+
 |  CoW B-tree        |  one tree, many key types:
-|                    |    (ino, INODE,  0)      -> inode record
-|                    |    (ino, DIRENT, hash)   -> directory entry
-|                    |    (ino, EXTENT, offset) -> extent mapping
-|                    |    (ino, ATTR,   nameid) -> extended attribute
-|                    |    (idx, INDEX,  key)    -> attribute index entry
+|                    |    (ino, INODE,    0)     -> inode record
+|                    |    (dir, DIRENT,   hash)  -> entries, for lookup
+|                    |    (dir, DIRINDEX, index) -> entries, for readdir
+|                    |    (ino, EXTENT,   block) -> extent mapping
+|                    |    (ino, ATTR,     hash)  -> extended attributes
+|                    |    (idx, INDEX,    hash)  -> attribute index entry
+|                    |    data checksums, snapshots, shared-extent counts
 +--------------------+
-|  free space        |  extent-based, tracked as tree keys, not a bitmap
+|  file data         |  anywhere; free space is derived, never stored
 +--------------------+
 ```
 
@@ -95,18 +99,26 @@ every child pointer, that child's CRC32c. A block that is read is verified
 against the pointer that led to it. v1 already chose CRC32c and already has
 checksum fields in `dinode` and `superblock` — same algorithm, better placement.
 
-### Widths — every v1 limit that has to die
+### Format 2: what Linux needs
 
-| v1 | limit | v2 |
+Version 2 replaced the first format outright — nothing outside development ever
+held a version 1 volume, so there is no upgrade path and none was needed. What
+it added is exactly what a Linux implementation would otherwise have to fake:
+
+| | Version 1 | Version 2 |
 |---|---|---|
-| `dirent.inum` is `ushort` | 65,535 files, total | `uint64` object ids |
-| `dinode.size` is `uint` | 4 GB max file | `uint64` |
-| `uint` block numbers, BSIZE 1024 | 4 TB volume | `uint64` blocks, 4096-byte |
-| `DIRSIZ` 14 | 14-char filenames | variable, up to 255 |
-| fixed hash table per dir | every dir ≥113 KB, capped at 119 KB | B+tree, pay per entry |
-| `addrs[NDIRECT+3]` | block-at-a-time | extents with refcounts |
+| Times | whole seconds, no creation time | seconds and nanoseconds, signed, plus a birth time (`statx`) |
+| Type | a separate SchFS type field | the whole `st_mode`; the type values are Linux's `DT_*` |
+| Device numbers | 16-bit major and minor | 32-bit each, for Linux's 12/20-bit split; block and character kept apart |
+| Inode flags | none | Linux's `FS_*_FL`: immutable, append-only, no-dump, no-atime, sync |
+| Readdir position | the name hash, which a collision could share | a per-directory index that never changes while the entry exists |
+| Name hash | FNV-1a, unkeyed | SipHash-2-4 under a per-volume seed |
+| Extended attributes | names to 63 bytes, values to 255 | Linux's limits: names to 255, values to 64 KiB |
+| Deleting a file | left its attributes and index entries behind | removes them, large values included |
 
-Block size moves 1024 → 4096 to match modern media and make extents worthwhile.
+Readdir order is now creation order, and `d_off` is the entry's index, so a
+listing resumed by `telldir`/`seekdir` or by NFS continues at exactly the next
+entry whatever was added or removed in between.
 
 ## Attributes, indexes, and the query
 
@@ -125,8 +137,11 @@ that already exists. That is the whole reason the tree was built the btrfs way:
 the "database filesystem" feature becomes a few hundred lines on top of
 machinery already written and debugged, rather than a separate engine.
 
-A concrete `query()` syscall and a `find`-like tool come after that, and are
-small by comparison.
+The `schfs_index` and `schfs_query` syscalls support exact matches on an
+indexed value. `schattr index NAME` declares the index, `schattr set FILE NAME
+VALUE` writes a value, and `schattr find NAME VALUE` reports matching object
+IDs. Declare the index before writing the indexed values. Existing data is
+not backfilled automatically.
 
 ## Limits
 
@@ -158,13 +173,17 @@ Directory *depth* is unbounded on disk; path resolution is what limits it.
 |---|---|---|
 | Volume, mounted | **64 TiB** | the in-RAM allocation bitmap: `SCHFS_SPACE_DIRS` (1024) pointer pages × 512 bitmap pages × 32768 blocks |
 | Volumes mounted at once | **16** | `SCHFS_VOL_SLOTS`; slot 0 is the root |
+| Snapshots per volume | **64** | `SCHFS_SNAPS_MAX`: the mount follows this many snapshot roots |
 | Snapshots mounted at once | **8** | `SCHFS_SNAP_SLOTS` |
 | RAM per mount | **32 KiB per GiB** of volume | one bit per block, plus a page per 128 MiB that has seen a free since the last commit; 32 MiB for 1 TiB |
 | Metadata reserve | **1%** of the volume, 1–64 MiB | data and new names stop there with `ENOSPC`; see below |
 | Changes lost in a crash | at most **5 s** of them | `SCHFS_COMMIT_TICKS`; `sync` and `fsync` commit at once |
 | Inline value in a leaf | **1016 bytes** | `SCHFS_MAX_INLINE` = a quarter of a node |
-| Colliding names in one directory | ~**60**, sharing a hash | the packed list for one hash must fit in one inline value |
-| Directory entries at 8-byte names | ~**42** per key, unlimited keys | as above |
+| Names sharing one hash | ~**40** at 8-byte names | the packed list for one hash must fit in one inline value; with a seeded 64-bit SipHash nobody can make two names collide on purpose |
+| Attribute name / value | **255 bytes / 64 KiB** | Linux's `XATTR_NAME_MAX` / `XATTR_SIZE_MAX`; values over 512 bytes live in a value object |
+| Attribute names listed at once | **64 KiB** | Linux's `XATTR_LIST_MAX`; past that `listxattr` says `E2BIG` |
+| ACL entries | **32** | `kernel/fs/acl.c` reads an ACL onto the stack; Linux allows more, nothing written by hand comes near |
+| Indexed attribute value | **255 bytes** | an index entry stores the value it matches |
 | Records per leaf / children per node | **127 / 84** | 4 KiB minus a 32-byte header |
 | Mount time | one pass over the metadata | the allocation map is derived, not stored |
 
@@ -262,15 +281,13 @@ Choosing the class is the whole design decision, and the test is one question:
 Nothing → `compat`. Something on disk goes stale → `ro_compat`. Something
 becomes unreadable → `incompat`.
 
-The flags occupy what was `reserved0`, so every field after them keeps its
-offset and existing images — which have zeros there — read identically.
-`schfs_vol_commit` memsets the uberblock before filling it in, which is why
-volumes written before the field existed already say "no features". **That trick
-is available exactly once**; the next addition costs a version bump.
+All three words are zero in version 2. Version 2 itself was a replacement, not
+an upgrade (see *Format 2* above): from here on, an addition is a feature bit
+and a format change is a version bump with a converter beside it.
 
-Four `_Static_assert`s pin the uberblock to one block and pin `version`,
-the feature words and the field after them to fixed offsets, because those are
-on-disk facts rather than C conveniences.
+Five `_Static_assert`s pin the uberblock to one block and pin `version`, the
+feature words, the field after them and the hash seed to fixed offsets, because
+those are on-disk facts rather than C conveniences.
 
 ### Refusing is not falling back
 
@@ -320,8 +337,9 @@ nothing.
 
 ## One source, two compilers
 
-Everything except `kmount.c` is compiled **both** into the kernel and into the
-host tools.
+Everything in `lib/schfs/` is compiled into the kernel, into the host tools
+and into SchFS's Linux driver; `kernel/fs/schfs/` holds only what joins it to
+SchOS.
 
 > The writer and the reader cannot drift apart, because there is one
 > implementation of the format and nothing to disagree with.
@@ -334,43 +352,63 @@ format bugs are found on the host where a test takes a second instead of a boot.
 ## The source
 
 ```
-include/fs/schfs.h              on-disk format + compile-time layout assertions
-kernel/fs/schfs/btree.{c,h}  the copy-on-write B-tree and its cursor
-kernel/fs/schfs/schfs_int.h  volume + object layer interface
-kernel/fs/schfs/space.c      allocation bitmap, derived from the tree at mount
-kernel/fs/schfs/vol.c        uberblock ring: open, format, commit
-kernel/fs/schfs/obj.c        read side: inodes, dirents, extents, path lookup
-kernel/fs/schfs/objw.c       write side: create, link, unlink, rename, write
-kernel/fs/schfs/kmount.c     kernel: block device, mount slots, transaction bracket
+include/fs/schfs.h           on-disk format + compile-time layout assertions
+include/uapi/schfs.h         the ioctls: snapshots, scrub, volume facts
+lib/schfs/                   the format, compiled into the kernel, the host
+                             tools and the Linux driver alike:
+  btree.{c,h}                  the copy-on-write B-tree and its cursor
+  schfs_int.h                  volume + object layer interface
+  space.c                      allocation bitmap, derived from the tree at mount
+  vol.c                        uberblock ring: open, format, commit
+  obj.c                        read side: inodes, dirents, extents, path lookup
+  objw.c                       write side: create, link, unlink, rename, write
+  attr.c                       attributes, their index, the query
+  maint.c                      snapshots by name, live reclaim, scrub
+kernel/fs/schfs/kmount.c     kernel: block device, mount slots, transaction
+                             bracket, the snapshot and scrub entry points
 kernel/fs/schfs/vfs.c        the fs_ops table: SchFS behind open/read/write
-tools/mkschfs.c              build an image from a directory tree
+cmd/schfs/main.c             `schfs`: snapshots, scrub and info, on SchOS and Linux
+tools/mkschfs.c              build an image from a directory tree, or a volume
+                             on a device (--random-seed for a disk people will
+                             write to; --keep-owners, --one-file-system and
+                             --progress for the installer, which runs a SchOS
+                             build of it from /). Identical files share their
+                             blocks as reflinks; each keeps its own inode.
 tools/schfs_fsck.c           verify, list, extract
-include/fs/fsstat.h             counters behind /proc/fsstat: where the time goes
+tools/schfs_repair.c         --repair, and the consistency half of --check
+include/fs/fsstat.h          counters behind /proc/fsstat: where the time goes
 tools/schfs_test.c           B-tree torture harness
-tools/schfs_objtest.c        object layer: files, directories, space accounting
+tools/schfs_objtest.c        object layer: files, directories, space, snapshots, scrub
+tools/schfs_damage.c         breaks an image one precise way, for the repair test
+tools/schfs_fuzz.c           feeds damaged images to the mount
 tools/posix/schfs_roundtrip.sh     end-to-end filesystem test
+tools/posix/schfs_repair_test.sh   damage, repair, check
+tools/posix/schfs_fuzz.sh          the fuzzer's base image and run
 tools/posix/mutate.sh              mutation-tests the suites themselves
 tools/windows/bootcheck.ps1          boots under QEMU and drives the shell
 ```
 
-Everything except `kmount.c` is compiled *both* into the kernel and into the
-host tools, so the writer and the reader cannot drift apart: there is one
-implementation of the format and nothing to disagree with.
+Everything in `lib/schfs` is compiled into the kernel, into the host tools and
+into the Linux driver, so the writer and the reader cannot drift apart: there
+is one implementation of the format and nothing to disagree with.
 
 ### The test suites
 
 ```
-make schfs-check         all three suites
+make schfs-check         all four suites
 make schfs-test          B-tree only
 make schfs-objtest       object layer only
 make schfs-image-test    round-trip only
+make schfs-repair-test   damage, repair, check
+make schfs-fuzz          damaged images fed to the mount
 ```
 
-`make schfs-check` after touching anything under `kernel/fs/schfs`.
+`make schfs-check` after touching anything under `lib/schfs` or `kernel/fs/schfs`.
 
 The round-trip's oracle is the host's own filesystem: an image is built from a
 directory tree, extracted with a separate program, and `diff -r`'d against the
-original. It also asserts hard-link counts (which `diff` cannot see), checks
+original. It also asserts that duplicate content was stored once, as separate
+files sharing blocks rather than hard links (which `diff` cannot see), checks
 that rebuilding produces byte-identical output, and runs the whole thing a
 second time with the name hash cut to 6 bits so the packed-dirent collision path
 — which a 64-bit hash would never reach — is actually exercised.
@@ -392,8 +430,8 @@ just wrote, which no real failure does. It runs the same transaction 119 times,
 cutting the power one write later each time, and after every one the volume must
 mount, check out structurally, and still hold the data committed before it.
 
-`tools/posix/mutate.sh` injects six deliberate bugs and fails if any of them goes
-undetected. It is how the suites are kept honest; see [../history/schfs.md](../history/schfs.md).
+`tools/posix/mutate.sh` injects fourteen deliberate bugs — five of them in what
+format 2 added — and fails if any of them goes undetected. It is how the suites are kept honest; see [../history/schfs.md](../history/schfs.md).
 
 ### Verifying on real hardware
 
@@ -403,29 +441,152 @@ make build/schfs.img
 make qemu-schfs          then, at the shell:  cat /proc/schfs
 ```
 
-`.\run.ps1 -SchFS` does the same on Windows, and `tools\bootcheck.ps1 -SchFS`
+`.\run.ps1 -SchFS` does the same on Windows, and `tools/windows/bootcheck.ps1 -SchFS`
 does it unattended and asserts on the transcript.
 
 ---
 
+## Snapshots and sparse files
+
+A snapshot is the committed tree, kept under a name. On a mounted volume:
+
+```
+schfs snapshot create before-upgrade     # commit, record, commit
+schfs snapshot list
+mount -t schfs @before-upgrade /mnt      # SchOS: read-only, beside the live tree
+schfs-fuse -o snapshot=before-upgrade DEV DIR   # Linux: the same
+schfs snapshot delete before-upgrade     # refused while it is mounted
+```
+
+Taking one costs one record and two commits: the open group is committed first,
+because a snapshot of a tree still being built would name blocks the group may
+yet rewrite in place. Deleting one gives back what only it held at once -- the
+free map is derived again from the committed tree, as a mount derives it --
+rather than at the next mount. A volume holds at most 64; `mkschfs --snapshot
+NAME` makes one when the image is built.
+
+The calls are ioctls on any descriptor on the volume (`include/uapi/schfs.h`),
+answered by SchOS's kernel and by the FUSE driver alike, so `schfs` is one
+program on both systems. Creating and deleting need root, or on Linux the user
+who mounted the volume.
+
+Writing past EOF can leave a sparse hole. The missing blocks read as zeros;
+existing extents are still checked and refcounted. The host object tests
+cover holes, reflinks and indexed file attributes.
+
+## Checksums, and what they cost
+
+Every tree node is checksummed when it comes off the medium and when it is
+written, and a node already proven is not proven again: the volume keeps a
+table of (block, checksum) pairs it has verified or written itself
+(`struct schfs_vnode`, "Verified nodes" in `btree.c`), and a block rewritten as
+file data is dropped from it. Before the table, a cursor re-checksummed a node
+every time it looked at it, and writing 128 MiB checksummed about 3 GB: 98% of
+the write path's time, measured with gprof. CRC32c is computed slicing-by-8, in
+plain C so the kernel can use it. Together they took the library's write path
+from 17 MB/s to 240 MB/s on the build host.
+
+## On Linux
+
+`projects/schfs-linux` mounts SchFS on Linux through FUSE, compiled from these
+same sources, with `mkfs.schfs` to make a volume and `schfs_fsck` to check one.
+`projects/schfs-linux/test/vm.nix` runs it beside ext4, btrfs and XFS in a VM:
+semantics, `fsx`, `fsstress`, xfstests' `generic/quick` group, performance and
+space. See [its README](../../projects/schfs-linux/README.md).
+
+## Scrub
+
+`schfs scrub [PATH]` re-reads every block a mounted volume holds -- every node
+of the live tree and of every snapshot, and every data block a checksum record
+names -- and checks each against its checksum -- and each node against the range
+its parent files it under -- without the table of nodes already proven, which
+would otherwise answer from memory. On Linux it reads
+the device, not the driver's block cache. A node that fails is reported and
+what lies below it skipped; the walk carries on. Damaged data is traced to the
+object and byte offset that hold it.
+
+It runs in steps of a few hundred reads, each one ioctl, with the position
+carried in the caller's struct, so a scrub of a large volume never holds the
+volume's lock for long and the kernel keeps no scrub state. The position is a
+key, which stays meaningful in a tree that changes between steps.
+
+Scrub detects; it does not mend. A single disk holds one copy of everything,
+and there is nothing to repair a bad block from. That is `--repair`'s job
+offline, where it can be.
+
+## Repair
+
+`schfs_fsck DEV --repair` mends a volume that is not mounted. Exit status is
+fsck's: 0 clean, 1 fixed, 4 left with damage it could not fix.
+
+Copy-on-write means a crash never needs it -- the newest uberblock whose tree
+reads back is consistent. What it is for is damage: blocks a disk lost or
+garbled, and records a bug wrote wrong. It works in tiers:
+
+1. **Open as a mount would**, stepping over damaged newest trees to the newest
+   whole one. If the newest damaged tree still holds more records than that
+   whole one -- on a young volume, the whole one may be nearly empty -- the
+   newest is salvaged instead.
+2. **A damaged snapshot** whose tree stops every root from opening is dropped,
+   and the live tree kept.
+3. **Salvage.** When no live tree reads whole, every record in every leaf that
+   still reads is copied into a fresh tree beside the data, which never moves.
+   The same happens to a tree whose nodes read but sit out of order between
+   them, which lookups would then miss.
+
+Then the records are made to agree, in passes until one finds nothing: records
+filed where no lookup looks are removed; directories whose halves disagree are
+rebuilt from what both say; a directory with two names keeps the one its inode
+names; loops are broken; objects nothing names go to `/lost+found` as `#ID`
+(or, if they were unlinked and never closed, are freed); link counts, parents
+and block counts are recounted; extents that overlap, run off the volume, lie
+past the end of the file or over the tree's own blocks are dropped; a run two
+files share gets the reference count that stops one freeing the other's data;
+checksum records are added for data that has none and removed where no data is.
+
+Data that fails its checksum is reported with the object and byte range, and
+left: rewriting its checksum would bless whatever the disk returned.
+
+`--check` runs the same logic without writing -- its writes go to memory --
+so it reports exactly what `--repair` would mend. `make schfs-repair-test`
+breaks an image eleven different ways and holds each repair to a clean check
+and to every file the damage did not touch reading back byte for byte.
+
+## Fuzzing the mount
+
+A damaged volume may be refused; it must never crash, hang or corrupt memory.
+`make schfs-fuzz` damages the metadata of an image -- counts, levels, item
+offsets and sizes, keys, child pointers, the values themselves, the
+uberblock -- and re-seals every checksum above the damage, so what meets it is
+the structure checks rather than the first checksum. Each image is mounted,
+walked, read, written, committed, snapshotted, scrubbed and mounted again under
+ASan and UBSan, and every fourth goes through `--check` and `--repair`.
+
+What it found, and what each now does instead:
+
+| Damage | Was | Now |
+|---|---|---|
+| Leaf item offsets past the block, checksum valid | `leaf_compact` wrote 600 MB past a buffer | `node_read` checks a node's layout once, before it is trusted |
+| A child pointer back into an earlier subtree | iteration went round for ever | a cursor step that does not move strictly forward is damage |
+| An extent claiming 2^64 blocks | the mount marked it one bit at a time | marking is clamped to the volume |
+| Records filed at the wrong offset, a DIRINDEX whose index disagrees with its key | `--repair` left them, `--check` failed after it | they are removed or refiled |
+| An exabyte-sized sparse file | `--check` read every hole | it reads as far as the last extent |
+
 ## What it does not do
 
-- **No snapshots.** The B-tree is copy-on-write, which is most of the
-  machinery — nothing takes or names a snapshot. This is the missing feature the
-  existing design already pays for.
-- **No journal replay** beyond what copy-on-write gives for free.
-- **No sparse files.** A hole is not representable; writing at a large offset
-  allocates everything before it.
-- **No online `fsck`.** `schfs_fsck` is a host tool and the volume must not be
-  mounted.
-- **No upgrade path.** The version policy below refuses a volume it is too old
-  for; nothing converts one format to another, because there is only one format.
-  The first bump is when that has to be written.
-- **No Linux driver.** FUSE first, then possibly a kernel module, and not before
-  the format is pinned.
+- **No redundancy.** One copy of every block: scrub and `--check` find damage,
+  and `--repair` can rebuild metadata around it, but data a disk lost is lost.
+  Mirrored or duplicated metadata would be a new incompat feature.
+- **No online repair.** `--repair` needs the volume unmounted; scrub, which is
+  online, only reports.
+- **No compression or encryption.** Both were asked for in the feature list of
+  2026-08-10 and neither is designed yet; each is a format feature, with a
+  feature bit, when it comes.
+- **No upgrade path**, because there is one format. The [version
+  policy](#format-version-and-what-a-bump-means) refuses a volume it is too old
+  for; the next format change brings its converter with it.
+- **No Linux kernel module.** Linux has the FUSE driver above; a module comes
+  once it passes xfstests.
 - **No deduplication**, deliberately — ZFS's is famous for needing more RAM than
   anyone expects, and extent refcounts give the reflink and snapshot benefits
   without it.
-- **No multi-disk anything** — no pools, no RAID-Z, no vdevs.
-- **No rebalancing or online format conversion**, deliberately: enormous
-  complexity, and historically the source of btrfs's worst bugs.

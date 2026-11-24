@@ -20,7 +20,7 @@
 // free at mount time, and those blocks are pages taken from kalloc the first
 // time each is written -- a block nobody has written reads as zeros and costs
 // nothing. SchFS grows the volume to the device's size when it mounts (see
-// grow_to in kernel/fs/schfs/vol.c), so `apk add` on a live system has as
+// grow_to in lib/schfs/vol.c), so `apk add` on a live system has as
 // much room as the machine has memory to give, rather than whatever empty
 // space was built into the ISO. The ISO used to carry 60 MB of zeros for it.
 //
@@ -47,6 +47,7 @@
 #include "fs/fs.h"
 #include "fs/buf.h"
 #include "fs/scff.h"
+#include "fs/blkdev.h"
 #include "../scff/scff_zstd.h"
 
 #ifdef RAMDISK_ROOT
@@ -68,6 +69,7 @@ static struct sleeplock rd_zlock;
 static uchar rd_chunk[SCFF_CHUNK_MAX] __attribute__((aligned(PGSIZE)));
 static uchar rd_zero[BSIZE] __attribute__((aligned(PGSIZE)));
 static uint64 rd_unpacked;  // chunks decompressed
+static int64 rd_chunk_id = -1;  // which chunk rd_chunk holds; -1 none
 
 // rd_dir[i] is a page of pointers, entry j the page holding block
 // rd_first + i*RD_PTRS + j, or 0 for one never written. 32768 pages of
@@ -79,6 +81,8 @@ static uchar **rd_dir[RD_DIRS];
 static uint64 rd_total;     // blocks, image and the rest; 0 until sized
 static uint64 rd_pages;     // pages taken for blocks past the image
 static struct spinlock rd_lock;
+
+static void liveimg_register(void);
 
 void
 ramdiskinit(void)
@@ -126,6 +130,8 @@ ramdiskinit(void)
   if(!rd_scff)
     kinfo("ramdisk: %u blocks (%u KB) at %p\n",
             rd_blocks, (uint)(rd_size / 1024), rd_base);
+  else
+    liveimg_register();
 #else
   rd_base   = 0;
   rd_size   = 0;
@@ -214,6 +220,7 @@ rd_unpack(uint c)
     if (got != (long)want)
       panic("ramdisk: an SCFF chunk does not decompress");
     rd_unpacked++;
+    rd_chunk_id = c;
   }
 
   for (uint k = 0; k < n; k++) {
@@ -288,4 +295,89 @@ ramdiskrw(struct buf *b)
     memmove(b->data, p, BSIZE);
   }
   b->flags |= B_VALID;
+}
+
+// --- /dev/liveimg: the image as it was built ------------------------------
+//
+// The live root is written to as soon as it is mounted, so the ramdisk is no
+// longer the system as built. The SCFF blob it was unpacked from is: the
+// kernel holds it, unchanged, for the life of the boot. This serves it again,
+// read-only, as a block device of its own, and the installer mounts it and
+// copies SchOS from there (cmd/schinst).
+//
+// It used to carry a second copy of the system for that, as a .sip package
+// inside the live root -- 140 MB that doubled the kernel and the memory a live
+// boot took, to hold files the kernel already had.
+//
+// Reads decompress the chunk they fall in into rd_chunk, under rd_zlock, and
+// leave it there: an installer reads the volume more or less in order, so
+// each chunk is decompressed about once. rd_unpack shares the buffer and says
+// when it has replaced what was in it.
+
+#define LI_SECSIZE 512
+
+static int
+liveimg_rw(void *priv, uint64 lba, uint32 count, void *buf, int write)
+{
+  (void)priv;
+  if (write || !rd_scff)
+    return -1;
+  uint64 off = lba * LI_SECSIZE, len = (uint64)count * LI_SECSIZE;
+  if (off + len > (uint64)rd_blocks * BSIZE)
+    return -1;
+  uchar *dst = buf;
+  acquiresleep(&rd_zlock);
+  while (len > 0) {
+    uint64 c = off / rd_scff->chunk_bytes, in = off % rd_scff->chunk_bytes;
+    uint64 n = rd_scff->chunk_bytes - in;
+    if (n > len)
+      n = len;
+    uint64 first = c * rd_scff->chunk_bytes;
+    uint64 want = (uint64)rd_blocks * BSIZE - first;
+    if (want > rd_scff->chunk_bytes)
+      want = rd_scff->chunk_bytes;
+    uint64 stored = rd_index[c + 1] - rd_index[c];
+    if (stored == 0) {
+      memset(dst, 0, n);
+    } else if (stored == want) {
+      memmove(dst, rd_base + rd_index[c] + in, n);
+    } else {
+      if (rd_chunk_id != (int64)c) {
+        long got = scff_zstd_decompress(rd_chunk, sizeof(rd_chunk),
+                                        rd_base + rd_index[c], stored);
+        if (got != (long)want) {
+          rd_chunk_id = -1;
+          releasesleep(&rd_zlock);
+          return -1;
+        }
+        rd_chunk_id = (int64)c;
+      }
+      memmove(dst, rd_chunk + in, n);
+    }
+    dst += n;
+    off += n;
+    len -= n;
+  }
+  releasesleep(&rd_zlock);
+  return 0;
+}
+
+static int
+liveimg_flush(void *priv)
+{
+  (void)priv;
+  return 0;
+}
+
+static const struct blkdev_ops liveimg_ops = { liveimg_rw, liveimg_flush };
+
+static void
+liveimg_register(void)
+{
+  int dev = blkdev_register("liveimg", &liveimg_ops, 0,
+                            (uint64)rd_blocks * (BSIZE / LI_SECSIZE), LI_SECSIZE);
+  if (dev < 0)
+    return;
+  blkdev_set_readonly(dev);
+  kinfo("ramdisk: the image as built is /dev/liveimg, read-only\n");
 }

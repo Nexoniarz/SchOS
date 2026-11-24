@@ -60,15 +60,25 @@
 
    The fix is to capture the labels too and order the groups explicitly. The
    marker travels below; the items ride above it, exactly as they do at rest.
-   niveus.js assigns each item its name — they have to be unique per document,
-   which no stylesheet can guarantee — and items it has not named simply stay in
-   the page snapshot.
+   niveus.js names the items of the group that is changing, and only while it
+   changes — names have to be unique per document, which no stylesheet can
+   guarantee — and every other item simply stays in the page snapshot.
 
    Because the layering is now correct, the marker needs no trick to stay out of
    the way: it travels at full opacity, like the solid object it is. */
 
 ::view-transition-group(.nv-travelling) {
   z-index: 0;
+}
+
+/* The marker changes shape as it travels — a short label's pill becomes a
+   long one's. By default the browser scales each snapshot to the group's
+   width and keeps its aspect ratio, so mid-way a 40×26 pill stretched to
+   80px wide is drawn 52px tall, hanging out below its strip. The marker is a
+   plain surface, so its snapshots fill the box instead. */
+::view-transition-old(.nv-travelling),
+::view-transition-new(.nv-travelling) {
+  block-size: 100%;
 }
 
 ::view-transition-group(.nv-carried) {
@@ -101,40 +111,56 @@
    Moving forward and moving back should not look the same. The application
    sets data-nv-direction on the root for the length of the transition; content
    then leaves towards where the user came from and enters from where they are
-   going. Without a direction, content simply rises into place. */
+   going. Without a direction, content simply rises into place.
 
-::view-transition-old(nv-content) {
-  animation: nv-fade-out var(--nv-duration-quick) var(--nv-ease-exit) both;
+   Content hands over; it does not cross-fade. Two blocks of text at half
+   opacity on top of each other read as a rendering fault, not as motion, so
+   the outgoing content is gone (fast) before the incoming arrives (delayed by
+   that same beat). The box itself never empties for longer than a blink.
+
+   Any element whose content changes in place takes part by carrying the
+   nv-content class: .nv-continuous and .nv-tab-panel both do.
+
+   The box clips what it holds. When a tall panel gives way to a short one,
+   the page around it has already reflowed to the new height, so unclipped
+   outgoing content would spill out below its own card. */
+
+::view-transition-group(.nv-content) {
+  overflow: clip;
 }
 
-::view-transition-new(nv-content) {
-  animation:
-    nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) both,
-    nv-rise var(--nv-duration-normal) var(--nv-ease-entrance) both;
+::view-transition-old(.nv-content) {
+  animation: nv-fade-out var(--nv-duration-fast) var(--nv-ease-exit) both;
 }
 
-:root[data-nv-direction="forward"]::view-transition-old(nv-content) {
+::view-transition-new(.nv-content) {
   animation:
-    nv-fade-out var(--nv-duration-quick) var(--nv-ease-exit) both,
-    nv-exit-to-start var(--nv-duration-normal) var(--nv-ease-emphasized) both;
+    nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) var(--nv-duration-fast) both,
+    nv-rise var(--nv-duration-normal) var(--nv-ease-entrance) var(--nv-duration-fast) both;
 }
 
-:root[data-nv-direction="forward"]::view-transition-new(nv-content) {
+:root[data-nv-direction="forward"]::view-transition-old(.nv-content) {
   animation:
-    nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) both,
-    nv-enter-from-end var(--nv-duration-normal) var(--nv-ease-emphasized) both;
+    nv-fade-out var(--nv-duration-fast) var(--nv-ease-exit) both,
+    nv-exit-to-start var(--nv-duration-fast) var(--nv-ease-exit) both;
 }
 
-:root[data-nv-direction="backward"]::view-transition-old(nv-content) {
+:root[data-nv-direction="forward"]::view-transition-new(.nv-content) {
   animation:
-    nv-fade-out var(--nv-duration-quick) var(--nv-ease-exit) both,
-    nv-exit-to-end var(--nv-duration-normal) var(--nv-ease-emphasized) both;
+    nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) var(--nv-duration-fast) both,
+    nv-enter-from-end var(--nv-duration-normal) var(--nv-ease-emphasized) var(--nv-duration-fast) both;
 }
 
-:root[data-nv-direction="backward"]::view-transition-new(nv-content) {
+:root[data-nv-direction="backward"]::view-transition-old(.nv-content) {
   animation:
-    nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) both,
-    nv-enter-from-start var(--nv-duration-normal) var(--nv-ease-emphasized) both;
+    nv-fade-out var(--nv-duration-fast) var(--nv-ease-exit) both,
+    nv-exit-to-end var(--nv-duration-fast) var(--nv-ease-exit) both;
+}
+
+:root[data-nv-direction="backward"]::view-transition-new(.nv-content) {
+  animation:
+    nv-fade-in var(--nv-duration-normal) var(--nv-ease-entrance) var(--nv-duration-fast) both,
+    nv-enter-from-start var(--nv-duration-normal) var(--nv-ease-emphasized) var(--nv-duration-fast) both;
 }
 
 @keyframes nv-fade-in {
@@ -171,6 +197,34 @@
 
 .nv-continuous {
   view-transition-name: var(--nv-content-name, nv-content);
+  view-transition-class: nv-content;
+}
+
+/* --- Reveal ------------------------------------------------------------------------
+   Content arriving as it scrolls into view: it rises a short way and fades in,
+   once, so a long page is read in the order it was written instead of all at
+   once. .nv-reveal-group does the same for its children one after another,
+   --nv-stagger apart.
+
+   niveus.js marks what is waiting. Without the script, and under reduced
+   motion, nothing is ever marked — so nothing is ever hidden. */
+
+.nv-reveal[data-nv-reveal="pending"],
+.nv-reveal-group > [data-nv-reveal="pending"] {
+  opacity: 0;
+}
+
+.nv-reveal[data-nv-reveal="shown"],
+.nv-reveal-group > [data-nv-reveal="shown"] {
+  animation: nv-arrive var(--nv-duration-slower) var(--nv-ease-entrance)
+    calc(var(--nv-reveal-index, 0) * var(--nv-stagger)) both;
+}
+
+@keyframes nv-arrive {
+  from {
+    opacity: 0;
+    translate: 0 var(--nv-travel-lg);
+  }
 }
 
 /* Collapsible region for markup that is not a <details>. The 0fr -> 1fr grid

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>org.windowmaker.WPrefs</string>
+    <key>CFBundleName</key>
+    <string>WPrefs</string>
+    <key>CFBundleDisplayName</key>
+    <string>Window Maker Preferences</string>
+    <key>CFBundleExecutable</key>
+    <string>WPrefs</string>
+    <key>CFBundleIconFile</key>
+    <string>WPrefs.tiff</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>0.1</string>
+    <key>SchOSRequiredPackages</key>
+    <array>
+        <string>windowmaker</string>
+    </array>
+    <!-- The desktop entries this bundle stands in for: lsregister makes no
+         Linux bundle for them (docs/architecture/bundles.md). -->
+    <key>SchOSReplaces</key>
+    <array>
+        <string>WPrefs</string>
+    </array>
+</dict>
+</plist>

@@ -1,0 +1,22 @@
+# What a graphical file browser does not show at the top of the disk: the Unix
+# half (docs/architecture/bundles.md). One name per line, relative to /. A
+# shell sees everything; this is a list for browsers, not a permission.
+bin
+boot
+dev
+etc
+home
+lib
+lost+found
+media
+mnt
+opt
+proc
+root
+run
+sbin
+srv
+sys
+tmp
+usr
+var

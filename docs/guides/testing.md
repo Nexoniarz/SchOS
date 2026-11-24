@@ -12,7 +12,7 @@ reporting that it started.
 
 | | What it runs | What it proves |
 |---|---|---|
-| `make schfs-check`, `make kmem-test`, `ldls-inspect`/`ldls-run` | Host-native unit suites and the Linux-module loader run on the build machine | The filesystem's logic, the slab allocator's bookkeeping, and a `.ko`'s layout, in about a second |
+| `make schfs-check`, `make kmem-test`, `make ldls-check` | Host-native unit suites and the Linux-module loader run on the build machine | The filesystem's logic, the slab allocator's bookkeeping, and a `.ko`'s layout, in about a second |
 | `tools/windows/bootcheck.ps1` | A real boot, driven over the serial console | That the system answers correctly |
 | `make crashqr` | A boot, then pixel assertions from the host | That the *screen* is right |
 
@@ -28,16 +28,45 @@ Run this first and run it often. It is host-native, so a test takes a second
 instead of a boot.
 
 ```sh
-make schfs-check          # B-tree, object and image suites
+make schfs-check          # all four suites below
 make schfs-test           # the B-tree alone
-make schfs-objtest        # the object layer alone
+make schfs-objtest        # the object layer, snapshots and scrub
 make schfs-image-test     # build an image with mkschfs, check it with fsck
+make schfs-repair-test    # break an image eleven ways, repair it, check it
+make schfs-fuzz           # damaged images fed to the mount (FUZZ_ITER=5000 for more)
 ```
+
+`schfs-fuzz` damages an image's metadata and re-seals every checksum above the
+damage, so what meets it is the structure checks rather than the first
+checksum. Each image is mounted, walked, read, written, committed and mounted
+again in a child under ASan and UBSan with a 20-second alarm, and every fourth
+goes through `schfs_fsck --check` and `--repair`; a repair that reports success
+must leave an image `--check` passes. A failure prints its seed and keeps the
+image in `build/fuzz-failures/`.
+
+SchFS on Linux has its own harness, `projects/schfs-linux/test/vm.nix`: a NixOS
+VM running semantics tests, `fsx`, `fsstress` and xfstests' `generic/quick` on
+SchFS through FUSE beside ext4, btrfs and XFS (`ONLY=schfs` for SchFS alone).
 
 This works because **the kernel and the host tools compile the same SchFS
 source**. `mkschfs` cannot disagree with the kernel about the on-disk format,
 because there is only one implementation — so format bugs are findable on the
 host, where the loop is fast.
+
+## Graphics, USB and LDLS checks
+
+Boot the live build in QEMU and run `startx`. From a terminal in X, run
+`glxinfo -B` to check llvmpipe and `vkcube` to check Vulkan presentation
+through lavapipe. Run `vulkaninfo --summary` to inspect the Vulkan device.
+
+Use `make usb` to build the FAT32 image and attach `build/schos-usb.img`
+as a raw disk under OVMF. The host harness's `-Iso` switch exercises the
+optical image instead.
+
+`make ldls-check` exercises the loader and Linux kernel API implementations on
+the host. [GPU staging](../plan/gpu.md#order) documents the separate DRM module
+inspection test. A successful inspection verifies relocations and reports
+missing imports.
 
 ## `bootcheck` — the boot suite
 
@@ -76,6 +105,36 @@ dropped every byte would pass any check made from one side alone.
 
 Under QEMU's user-mode networking the host is `10.0.2.2` seen from inside, and
 SLIRP connects to the host's loopback — so the listener binds there.
+
+## `make sip-check` — installation packages
+
+Part of `make schfs-check`. It packages a tree with every kind of entry (hard
+link, symlink, setuid file, empty file, identical files, FIFO), then:
+
+- verifies the package;
+- extracts it with `sip` and diffs the result against the tree;
+- builds a SchFS volume from it with `mkschfs --sip`, checks the volume, and
+  diffs its contents against the tree;
+- damages a copy, and expects `sip verify` and `mkschfs` both to refuse it
+  (`tools/posix/sip_test.sh`).
+
+## `make install-check` — the installer, end to end
+
+```sh
+make iso && make install-check
+```
+
+Boots `schos.iso` with a blank 8 GB SATA disk, picks Shell on the welcome
+screen, installs with `schinst --auto` from the ISO's installation package (and
+checks that is what it used) over the serial line, then boots the
+disk alone -- no ISO -- logs in as the account the install made, and checks the
+host name, that `/` is the installed partition, that the account has its own
+group and is in `wheel`, and that `su` takes root's password. About three
+minutes with KVM (`tools/python/install_check.py`).
+
+The interactive screens are not in it. They were walked by keystroke when they
+were written, with screenshots (docs/guides/installing.md has the pages);
+`--auto` runs the same install code underneath.
 
 ## Test programs that run on SchOS
 
@@ -161,9 +220,8 @@ leak.
   checked; nothing hunts for races.
 - **Nothing asserts the desktop by pixel.** `xready` checks the calls Xorg makes; whether Window Maker
   and an `xterm` appear on a real screen is looked at in screenshots, not asserted.
-- **No fuzzing anywhere**, and no `fsx`/`xfstests` against SchFS. Getting SchFS
-  under those is the main argument for the FUSE implementation in
-  [../plan/roadmap.md](../plan/roadmap.md).
+- **Only SchFS is fuzzed.** Nothing else in the tree -- the ELF loader, the
+  network stack, the syscall layer -- has a fuzzer.
 - **The SchFS round-trip test needs symlinks and hard links**, so it skips on a
   Git Bash host and only runs on Unix.
 - **`make ports` does not work on Windows.** musl, toybox, mksh and the rest must be built

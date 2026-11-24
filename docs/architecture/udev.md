@@ -1,10 +1,9 @@
 # udev
 
 Alpine's `eudev` runs on SchOS as an ordinary process, started by `schinit`
-(`etc/schinit/udevd.job`, with `udev-trigger.job` replaying the devices that
-were there first). It is what lets Xorg *find* its keyboard and mouse instead of
-being told, and the road to a Wayland compositor starts here: libinput and
-libseat both ask udev what exists.
+(`packaging/base/root/etc/schinit/udevd.job`, with `udev-trigger.job` replaying devices already
+present at startup). It supplies device information to clients such as libinput
+and libseat.
 
 The kernel's half is three pieces, all small, none of them specific to udev.
 
@@ -91,12 +90,11 @@ and regular files in `/dev` are refused.
 
 ## libinput and libseat
 
-`libinput` (Alpine) reads the evdev nodes udev tagged and `xf86-input-libinput`
-gives Xorg the same library; `libinput list-devices` as an ordinary user shows
-`SchOS keyboard` and `SchOS pointer`. Xorg's `40-libinput.conf` now claims both,
-and the log says `Using input driver 'libinput'`.
+`libinput` (Alpine) reads the evdev nodes udev tagged. `libinput list-devices`
+can list `SchOS keyboard` and `SchOS pointer` as an ordinary user. Xorg uses its
+evdev driver with [the desktop's input configuration](desktop.md#the-files).
 
-`seatd` (job `etc/schinit/seatd.job`, socket `/run/seatd.sock`, group `video`)
+`seatd` (job `packaging/base/root/etc/schinit/seatd.job`, socket `/run/seatd.sock`, group `video`)
 and `libseat` let a program that is not root take devices from the system. The
 client asks seatd for `seat0`; seatd takes the VT (`VT_SETMODE`, `KDSETMODE`,
 `KDSKBMODE`, all there already), opens the device as root and passes the
@@ -115,18 +113,123 @@ Getting there found two kernel bugs, both in descriptor passing:
   zeroed array with one descriptor at the front; Linux treats a following header
   too short to be one as the end. `sendmsg` now does too.
 
+## usbfs and `lsusb`
+
+`/dev/bus/usb/BBB/DDD` exists for every USB device and each bus's root hub (as
+`001`), made by devfs the way devtmpfs makes them, with Linux's major 189 and
+minor `(bus - 1) * 128 + (devnum - 1)`. Device numbers are Linux's too: the
+root hub is 1 and devices count from 2 (they were the xHCI slot, so the first
+device collided with the root hub and libusb dropped one). Each device's
+`uevent` carries `MAJOR`, `MINOR` and `DEVNAME`, `/sys/dev/char/189:N` links to
+it, and its directory has `dev`, `descriptors` (the raw device and
+configuration descriptors) and, when the device has them, `manufacturer`,
+`product` and `serial`, read once at attach.
+
+What libusb needed, in the order it failed:
+
+1. **`statfs("/sys")` must say `SYSFS_MAGIC`.** libusb checks the filesystem
+   type before using sysfs; with SchOS's generic `f_type` it decided sysfs was
+   not mounted and listed nothing. `/proc` and `/dev` now report Linux's
+   magic numbers as well.
+2. **`descriptors`** in each device's sysfs directory, which is what it lists
+   devices from without opening them.
+3. **URBs, not `USBDEVFS_CONTROL`.** Every libusb transfer is an URB:
+   `SUBMITURB`, `poll()` for `POLLOUT`, `REAPURBNDELAY`.
+
+`lsusb` names devices from udev's hardware database: Alpine's `eudev-hwids`
+supplies the sources and its trigger compiles `/etc/udev/hwdb.bin` while the
+image is built. A hub's `maxchild` is its port count, and a root hub's the
+controller's.
+
+### Driving a device from userspace
+
+usbfs is Linux's, ioctl for ioctl (the list is in
+[`include/dev/usbdev.h`](../../include/dev/usbdev.h)), so a libusb program that
+drives a device itself -- a scanner, a flasher, a game controller, a
+userspace mass-storage driver -- runs unchanged:
+
+- **Claiming.** `CLAIMINTERFACE` fails with `EBUSY` while a kernel driver has
+  the interface. `USBDEVFS_IOCTL`/`DISCONNECT` (libusb's
+  `libusb_detach_kernel_driver`) takes it from the driver -- `usb-hid`,
+  `usb-storage` and `usb-hub` all let go -- and `CONNECT` offers it to the
+  drivers again, after clearing any halt the program left on its endpoints.
+  `DISCONNECT_CLAIM` does both steps with Linux's driver-name conditions.
+  Closing the file releases what it claimed.
+- **Transfers.** Control, bulk and interrupt URBs. A control URB completes
+  during `SUBMITURB`; bulk and interrupt URBs go to four kernel worker threads
+  (`usbfs`), one URB per endpoint at a time in submission order, so
+  `SUBMITURB` returns at once as libusb expects. Data is copied into a DMA
+  buffer of the URB's own at submit and out of it at reap, in the owning
+  process. URBs are at most 16 KB; libusb splits bulk transfers to that size
+  because `GET_CAPABILITIES` does not offer more.
+- **Ending a transfer.** `DISCARDURB` stops one: still queued, it completes as
+  cancelled at once; on the wire, the controller is sent Stop Endpoint and Set
+  TR Dequeue. A stall completes the URB with `-EPIPE` and leaves the endpoint
+  halted until `CLEAR_HALT`, as on Linux. Closing the file cancels what it
+  still had in flight.
+- **Unplug.** URBs in flight complete with `-ENODEV`, `poll()` reports
+  `POLLERR | POLLHUP`, and they can still be reaped -- how libusb learns a
+  device it has open is gone. The device is not freed until the workers have
+  let go of it.
+- **Host-to-device control** follows Linux's claim rules: a request to an
+  interface or endpoint claims it for the caller if it is free. Raw
+  `SET_ADDRESS`, `SET_CONFIGURATION` and `SET_INTERFACE` are refused; the
+  last goes through `SETINTERFACE`, which reconfigures the endpoints of the new
+  alternate setting on the controller.
+- **Isochronous URBs** (USB audio, webcams): up to 128 packets and 192 KB per
+  URB, one xHCI TD per packet started as soon as possible, and a result per
+  packet -- length and status, `-EXDEV` for a missed service interval -- as
+  Linux reports them. A packet that crosses a 64 KB boundary in the buffer is
+  a TD of two chained TRBs. SuperSpeed endpoints are configured from their
+  companion descriptor (burst, mult, bytes per interval).
+- **`SETCONFIGURATION`**: every configuration is read at attach (and is in
+  sysfs `descriptors`, where libusb looks for one that is not active).
+  Switching needs every interface released and free of kernel drivers, as on
+  Linux; the old endpoints are dropped, the device told, and the new
+  configuration's interfaces offered to the kernel drivers.
+- **`RESET`**: what is in flight ends with `-ENOENT`; kernel drivers let go and
+  are offered their interfaces again afterwards; the port is reset (a root
+  port through `PORTSC`, a hub's through the hub), the slot taken through Reset
+  Device and Address Device, the same device checked for, every open endpoint
+  configured again on an empty ring, and the configuration and usbfs's
+  alternate settings put back. Claims survive. A hub is refused (`EBUSY`).
+
+The xHCI driver grew what this needed: endpoints a caller drives (interrupt
+ones as well as bulk, interrupt OUT included), Stop Endpoint and Set TR
+Dequeue for cancelling, Reset Endpoint for halts, dropping an endpoint for an
+alternate setting, thirty endpoints per device where it had four, and -- found
+on the way -- recovery of a bulk endpoint after a stall, which used to leave
+the next transfer asleep for ever. Two more were found by the tests: the
+configuration set at attach was taken from a scratch buffer the string reads
+had already overwritten, so devices were sent a string's byte (usually 0,
+"unconfigured") -- QEMU did not mind, real hardware would; and a hub's driver
+letting go left the devices behind it attached, so binding it again addressed
+them twice. Unbinding a hub now detaches what is behind it, as on Linux.
+
+`usbtest` (`cmd/usbtest`) checks all of it against QEMU's devices:
+
+| | QEMU device | what it does |
+|---|---|---|
+| `storage` | `usb-storage` | takes the stick from `usb-storage`, SCSI INQUIRY and a 16 KB READ(10) in bulk URBs, a stall and its recovery, gives it back |
+| `hid` | `usb-kbd` | takes the keyboard from `usb-hid`, waits for a key on the interrupt endpoint (send one with the monitor's `sendkey`), cancels, closes with an URB pending |
+| `unplug` | `usb-kbd` | waits on an URB while the device is pulled (`device_del`) |
+| `iso` | `usb-audio` | selects the streaming setting and streams 30 isochronous URBs of 16 packets, every packet checked; cancels one |
+| `config` | `usb-net` | switches between its two configurations, with `GET_CONFIGURATION` to confirm |
+| `reset` | `usb-storage` | resets with the driver bound and while claimed; INQUIRY after each |
+| `hub` | `usb-hub` | reset refused; driver let go and bound again, its devices found again |
+
+## Power supply changes
+
+The AC and battery devices expose their current values under
+`/sys/class/power_supply`. The kernel sends a `change` uevent when the
+observed state changes, so monitors can update after the initial scan.
+AC and battery changes have been checked in QEMU.
+
 ## What is not there
 
-- `/dev/bus/usb` nodes (usbfs). `lsusb -t` works because it reads sysfs; plain
-  `lsusb` goes through libusb, which wants usbfs to open devices. (It also
-  refused to start while `uname -r` said `0.1.0`; it is `4.19.0-schift-0.1.0` now.)
-- A hub's port count (`maxchild` reads 0), and string descriptors
-  (`manufacturer`, `product`, `serial`).
+- Resetting a hub through usbfs.
 - A USB keyboard works because every keyboard is `event0`; udev knows the
   interface arrived but the input device does not hang below it.
-- `hwdb` (`/etc/udev/hwdb.bin`): `udevadm hwdb --update` has not been run in the
-  image, so `60-input-id` logs "returned non-zero" for the hwdb import. The
-  properties that matter come from `input_id`.
 - Block device partitions, `by-id` / `by-uuid` links, and a `/sys/block`.
 - A compositor. libinput and libseat are in place, DRM is not; see [../plan/roadmap.md](../plan/roadmap.md).
 
@@ -135,4 +238,5 @@ Getting there found two kernel bugs, both in descriptor passing:
 Boot the ISO and run `udevd --debug &`, then `udevadm trigger; udevadm settle`.
 `/run/udev/data/c7:0` should contain
 `ID_INPUT_KEYBOARD=1`, and `udevadm info /dev/input/event0` should print the
-device. Under X, `/var/log/Xorg.0.log` says `config/udev: Adding input device`.
+device. Xorg opens the persistent keyboard and pointer nodes through its own
+configuration ([desktop.md](desktop.md#the-files)).

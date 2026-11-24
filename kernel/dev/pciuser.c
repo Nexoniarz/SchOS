@@ -66,13 +66,24 @@ static struct spinlock pciuser_lock;
 // is the property that makes a count better than a flag.
 struct irqdev {
   struct proc *proc;        // who reads, 0 when unused
-  int    index;             // pci_get() index
+  struct pci_dev *device;
   int    irq;               // the line
   uint64 count;             // interrupts taken
   uint64 seen;              // what the reader has consumed
   int    masked;
+  struct irqdev *next;
 };
-static struct irqdev irqdev;
+static struct irqdev irq_slots[NPCI];
+static struct irqdev *irq_active;
+
+static struct irqdev *
+irq_for(struct proc *p)
+{
+  for (struct irqdev *irq = irq_active; irq; irq = irq->next)
+    if (irq->proc == p)
+      return irq;
+  return 0;
+}
 
 // DMA buffers handed out, so they can be taken back.
 //
@@ -101,13 +112,20 @@ static struct dmablk dmablk[PCIUSER_MAXDMA];
 static void
 pciuser_irq_handler(void *arg)
 {
-  (void)arg;
-  irqdev.count++;
-  if (!irqdev.masked) {
-    ioapicmask(irqdev.irq);
-    irqdev.masked = 1;
+  struct irqdev *irq = arg;
+  acquire(&pciuser_lock);
+  if (!irq->proc) {
+    release(&pciuser_lock);
+    return;
   }
-  wakeup(&irqdev);
+  irq->count++;
+  if (irq->device->irq_kind == PCI_IRQ_INTX && !irq->masked) {
+    ioapicmask(irq->irq);
+    irq->masked = 1;
+  }
+  wakeup(irq);
+  release(&pciuser_lock);
+  poll_kick();
 }
 
 // The pid holding a device, or 0. For kernel/dev/pci.c's `pci` view, which
@@ -231,19 +249,22 @@ pciuser_dump(struct sbuf *out, const char *arg)
   }
 
   sb_puts(out, "\ninterrupts\n");
-  if (!irqdev.proc) {
+  if (!irq_active)
     sb_puts(out, "  (no line is delivered to userspace)\n");
-  } else {
+  for (struct irqdev *irq = irq_active; irq; irq = irq->next) {
     sb_puts(out, "  irq ");
-    sb_putu(out, irqdev.irq);
+    sb_putu(out, irq->irq);
+    sb_puts(out, " (");
+    sb_puts(out, pci_irq_kind(irq->device));
+    sb_puts(out, ")");
     sb_puts(out, "  pid ");
-    sb_putu(out, irqdev.proc->pid);
+    sb_putu(out, irq->proc->pid);
     sb_puts(out, "  taken ");
-    sb_putu(out, irqdev.count);
+    sb_putu(out, irq->count);
     sb_puts(out, ", seen ");
-    sb_putu(out, irqdev.seen);
-    sb_puts(out, irqdev.masked ? ", MASKED" : ", unmasked");
-    if (irqdev.count != irqdev.seen)
+    sb_putu(out, irq->seen);
+    sb_puts(out, irq->masked ? ", MASKED" : ", unmasked");
+    if (irq->count != irq->seen)
       sb_puts(out, "  -- the driver is behind");
     sb_putc(out, '\n');
   }
@@ -273,7 +294,7 @@ pciuser_init(void)
 int
 pciuser_mmio_ok(uint64 phys, uint64 len)
 {
-  struct proc *p = myproc();
+  struct proc *p = proc_leader(myproc());
   int n = pci_count();
 
   if (len == 0)
@@ -335,11 +356,23 @@ pciuser_mmio_ok(uint64 phys, uint64 len)
 // is worth writing down -- it is a display showing another program's memory, or
 // a NIC writing packets into a buffer a different driver is using.
 static void
-pciuser_stop(int idx)
+release_device(int idx)
 {
-  const struct pci_dev *d = pci_get(idx);
-  if (d)
-    pci_disable((struct pci_dev *)d, PCI_CMD_BUS_MASTER);
+  struct pci_dev *d = (struct pci_dev *)pci_get(idx);
+  pci_enable(d, PCI_CMD_INTX_DISABLE);
+  pci_disable(d, PCI_CMD_BUS_MASTER);
+  struct irqdev *irq = &irq_slots[idx];
+  if (irq->proc) {
+    pci_irq_detach(d, pciuser_irq_handler, irq);
+    struct irqdev **next = &irq_active;
+    while (*next != irq)
+      next = &(*next)->next;
+    *next = irq->next;
+    irq->proc = 0;
+    wakeup(irq);
+  }
+  panicfb[idx].paddr = 0;
+  owner[idx] = 0;
 }
 
 // Release everything a process held. Called when it exits, because a driver
@@ -348,41 +381,16 @@ pciuser_stop(int idx)
 void
 pciuser_release_all(struct proc *p)
 {
-  // Devices first, and outside the lock, because stopping one is a config-space
-  // write and the ordering against the DMA free below is the whole point.
-  for (int i = 0; i < NPCI; i++) {
-    int mine;
-    acquire(&pciuser_lock);
-    mine = (owner[i] == p);
-    if (mine)
-      owner[i] = 0;
-    release(&pciuser_lock);
-    if (mine) {
-      panicfb[i].paddr = 0;
-      pciuser_stop(i);
-    }
-  }
-
+  acquire(&pciuser_lock);
   // And its ports. The bitmap itself is closed by the next switchuvm() on each
   // CPU; see ioperm_revoke_all().
   ioperm_revoke_all(p);
 
-  acquire(&pciuser_lock);
+  // Disable bus mastering and interrupts before returning the DMA buffers.
+  for (int i = 0; i < NPCI; i++)
+    if (owner[i] == p)
+      release_device(i);
 
-  // And its interrupt line -- unregistered, and left MASKED.
-  //
-  // The instinct is to unmask on the way out, so the device is not left dead.
-  // That is exactly wrong, and for the reason running through this whole file:
-  // the driver died, so nobody cleared the cause at the device, so the line is
-  // very likely still asserted. Unmasking it with no handler attached means
-  // every EOI re-enters an empty dispatch, for ever -- a crashed driver taking
-  // the machine down with it, which is the precise opposite of what running
-  // drivers in processes is for.
-  //
-  // Masked is safe and it is not permanent: PCIIOC_IRQ arms the line when the
-  // next driver claims the device.
-  // Its DMA buffers. The process's page tables are torn down by exit() either
-  // way; what needs saying here is that the *arena* gets its pages back.
   for (int i = 0; i < PCIUSER_MAXDMA; i++) {
     if (dmablk[i].proc != p)
       continue;
@@ -393,12 +401,6 @@ pciuser_release_all(struct proc *p)
     dmablk[i].size = 0;
   }
 
-  if (irqdev.proc == p) {
-    irq_unregister(irqdev.irq, pciuser_irq_handler, 0);
-    ioapicmask(irqdev.irq);
-    irqdev.masked = 1;
-    irqdev.proc = 0;
-  }
   release(&pciuser_lock);
 }
 
@@ -415,8 +417,8 @@ copy_name(char *dst, const char *src, int cap)
 static int
 do_info(uint64 argp)
 {
-  struct pciuser_info *ui = (struct pciuser_info *)user_ptr(argp, sizeof(*ui));
-  if (!ui)
+  struct pciuser_info uiv, *ui = &uiv;
+  if (copy_from_user(ui, argp, sizeof(*ui)) < 0)
     return -EFAULT;
 
   unsigned int idx = ui->index;
@@ -457,7 +459,7 @@ do_info(uint64 argp)
         ui->bar[b].flags |= PCIUSER_BAR_PREFETCH;
     }
   }
-  return 0;
+  return copy_to_user(argp, ui, sizeof(*ui));
 }
 
 static int
@@ -495,43 +497,16 @@ do_claim(uint64 argp)
   }
 
   acquire(&pciuser_lock);
-  if (owner[idx] && owner[idx] != myproc()) {
+  if (owner[idx]) {
+    int result = owner[idx] == proc_leader(myproc()) ? 0 : -EBUSY;
     release(&pciuser_lock);
-    return -EBUSY;
+    return result;
   }
-  owner[idx] = myproc();
-  release(&pciuser_lock);
-
-  // Bus mastering and memory space, because a driver that has to ask for this
-  // separately will forget, and the symptom -- DMA that silently does nothing
-  // -- costs a day to find.
-  //
-  // This is also what makes a device usable again after the driver holding it
-  // died: release clears bus mastering to stop the device, so claim has to put
-  // it back. The two are a pair, and the second driver to run is the one that
-  // finds out if they are not.
-  pci_enable((struct pci_dev *)d, PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER);
-
-  // And its interrupt line: masked.
-  //
-  // The kernel driver that just let go had a handler on this line and no
-  // longer does, but the device is about to be brought up by a driver in a
-  // process and *will* assert it. With nothing to acknowledge the cause at the
-  // device, every EOI re-enters an empty dispatch immediately:
-  //
-  //   irq 11: 449905 interrupts/second -- a device on this line is not
-  //           acknowledging it.
-  //
-  // which is the machine spending all of its time noticing. The line comes
-  // back when the process asks for it with PCIIOC_IRQ, which is the same
-  // arrangement pciuser_release_all() leaves behind and for the same reason.
-  if (d->irq != 0xFF && d->irq < 24) {
-    ioapicmask(d->irq);
-    acquire(&pciuser_lock);
-    if (irqdev.proc == 0)
-      irqdev.masked = 1;
-    release(&pciuser_lock);
-  }
+  owner[idx] = proc_leader(myproc());
+  // Silence this device while it is being set up. Other devices may still
+  // be using the same INTx line.
+  pci_enable((struct pci_dev *)d, PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER |
+                                  PCI_CMD_INTX_DISABLE);
 
   // And the ports, if it has any.
   //
@@ -561,6 +536,7 @@ do_claim(uint64 argp)
       popcli();
     }
   }
+  release(&pciuser_lock);
   return 0;
 }
 
@@ -574,10 +550,10 @@ do_release(uint64 argp)
     return -ENODEV;
 
   acquire(&pciuser_lock);
-  int mine = (owner[idx] == myproc());
+  int mine = (owner[idx] == proc_leader(myproc()));
   if (mine) {
-    owner[idx] = 0;
-    panicfb[idx].paddr = 0;
+    ioperm_revoke_all(myproc());
+    release_device(idx);
   }
   release(&pciuser_lock);
 
@@ -586,12 +562,10 @@ do_release(uint64 argp)
   // property the kernel can check, and the cost of being sure is one config
   // write.
   if (mine) {
-    pciuser_stop(idx);
     // Ports go back too. Coarse on purpose: this drops *every* range the
     // process had rather than only this device's, and the next claim puts
     // them back. A process releasing one of several devices is not a case
     // that exists yet, and a revoke that is too wide fails safe.
-    ioperm_revoke_all(myproc());
     pushcli();
     ioperm_switch(myproc());
     popcli();
@@ -608,8 +582,8 @@ do_release(uint64 argp)
 static int
 do_dma(uint64 argp)
 {
-  struct pciuser_dma *req = (struct pciuser_dma *)user_ptr(argp, sizeof(*req));
-  if (!req)
+  struct pciuser_dma reqv, *req = &reqv;
+  if (copy_from_user(req, argp, sizeof(*req)) < 0)
     return -EFAULT;
 
   // The cap on one request, and it is the thing that actually said no.
@@ -633,7 +607,7 @@ do_dma(uint64 argp)
   if (size == 0 || size > 32 * 1024 * 1024)
     return -EINVAL;
 
-  struct proc *p = myproc();
+  struct proc *p = proc_leader(myproc());
 
   // Two slots, both found before anything is allocated: one to remember the
   // block by, one to remember the mapping by. Handing out memory that cannot
@@ -664,7 +638,7 @@ do_dma(uint64 argp)
 
   struct vma *v = 0;
   for (int i = 0; i < NVMA; i++)
-    if (!p->mm->vma[i].used) { v = &p->mm->vma[i]; break; }
+    if (!VMA(p->mm, i).used) { v = vma_slot(p->mm, i); break; }
   if (!v) {
     blk->proc = 0;
     return -ENOMEM;
@@ -705,7 +679,7 @@ do_dma(uint64 argp)
 
   req->uaddr = va;
   req->paddr = phys;
-  return 0;
+  return copy_to_user(argp, req, sizeof(*req));
 }
 
 // Register where this process is scanning out, so panic() can draw there.
@@ -719,7 +693,7 @@ static int
 do_panicfb(uint64 argp)
 {
   struct pciuser_panicfb req;
-  struct proc *p = myproc();
+  struct proc *p = proc_leader(myproc());
 
   if (copy_from_user(&req, argp, sizeof(req)) < 0)
     return -EFAULT;
@@ -795,42 +769,36 @@ do_irq(uint64 argp)
     return -EFAULT;
   if (idx < 0 || idx >= pci_count() || idx >= NPCI)
     return -ENODEV;
-  if (owner[idx] != myproc())
-    return -EACCES;               // claim it first
+  struct pci_dev *d = (struct pci_dev *)pci_get(idx);
+  if (!d)
+    return -ENODEV;
 
-  const struct pci_dev *d = pci_get(idx);
-  if (!d || d->irq == 0xFF)
-    return -ENODEV;               // the firmware routed it nowhere
+  acquire(&pciuser_lock);
+  if (owner[idx] != proc_leader(myproc())) {
+    release(&pciuser_lock);
+    return -EACCES;
+  }
+  struct irqdev *old = irq_for(proc_leader(myproc()));
+  if (old) {
+    int rc = old->device == d ? 0 : -EBUSY;
+    release(&pciuser_lock);
+    return rc;
+  }
 
-  // Refuse a line the kernel is already listening on.
-  //
-  // This handler masks the line, and a masked line is masked for *everyone* on
-  // it. Doing that to a shared line silences whichever kernel driver is also
-  // there, and the symptom -- a device that simply stops, with nothing logged
-  // -- is about as hard to find as bugs get. MSI is the real answer, since it
-  // is per-device and cannot be shared; pci_msi_enable() is already in the
-  // tree waiting for a caller.
-  if (irq_handler_count(d->irq) > 0)
+  // MSI has its own vector. An INTx pin can only be masked for userspace
+  // when it has no other handler.
+  int flags = irq_handler_count(d->irq) ? PCI_IRQF_NO_INTX : 0;
+  struct irqdev *irq = &irq_slots[idx];
+  int line = pci_irq_attach(d, pciuser_irq_handler, irq, "userspace", flags);
+  if (line < 0) {
+    release(&pciuser_lock);
     return -EBUSY;
-
-  if (irqdev.proc && irqdev.proc != myproc())
-    return -EBUSY;                // one device per process, and one process
-
-  irqdev.proc   = myproc();
-  irqdev.index  = idx;
-  irqdev.irq    = d->irq;
-  irqdev.count  = 0;
-  irqdev.seen   = 0;
-  irqdev.masked = 0;
-
-  // Level-triggered and active low, like every PCI INTx line.
-  irq_register(d->irq, pciuser_irq_handler, 0, "userspace", d->irq_mode);   // as ACPI routed it
-
-  // Arm it. The line may have been left masked by whatever held this device
-  // before -- see pciuser_release_all -- and a driver that has to write()
-  // before its first read() to get going is an interface nobody will guess.
-  ioapicroute(d->irq, 0, 1);
-  irqdev.masked = 0;
+  }
+  *irq = (struct irqdev){
+    .proc = proc_leader(myproc()), .device = d, .irq = line, .next = irq_active,
+  };
+  irq_active = irq;
+  release(&pciuser_lock);
   return 0;
 }
 
@@ -848,8 +816,8 @@ do_irq(uint64 argp)
 static int
 do_cfg(uint64 argp)
 {
-  struct pciuser_cfg *c = (struct pciuser_cfg *)user_ptr(argp, sizeof(*c));
-  if (!c)
+  struct pciuser_cfg cv, *c = &cv;
+  if (copy_from_user(c, argp, sizeof(*c)) < 0)
     return -EFAULT;
 
   unsigned int idx = c->index;
@@ -871,14 +839,14 @@ do_cfg(uint64 argp)
   //
   // Reads only. There is no config *write* here at all, and that is the line
   // that matters -- a write is how you move a BAR out from under the kernel.
-  if (c->offset >= 0x40 && owner[idx] != myproc())
+  if (c->offset >= 0x40 && owner[idx] != proc_leader(myproc()))
     return -EACCES;
 
   const struct pci_dev *d = pci_get((int)idx);
   if (!d)
     return -ENODEV;
   c->value = pci_read32(d->bus, d->slot, d->func, (uint8)(c->offset & 0xFC));
-  return 0;
+  return copy_to_user(argp, c, sizeof(*c));
 }
 
 int
@@ -912,28 +880,43 @@ pciuser_read(struct inode *ip, uint64 off, char *dst, int n)
 {
   (void)off;
 
-  if (irqdev.proc != myproc())
-    return -1;
   if (n < (int)sizeof(uint64))
     return -1;
 
   iunlock(ip);
   acquire(&pciuser_lock);
-  while (irqdev.count == irqdev.seen) {
+  struct irqdev *irq = irq_for(proc_leader(myproc()));
+  while (irq && irq->proc == proc_leader(myproc()) && irq->count == irq->seen) {
     if (myproc()->killed) {
       release(&pciuser_lock);
       ilock(ip);
       return -1;
     }
-    sleep(&irqdev, &pciuser_lock);
+    sleep(irq, &pciuser_lock);
   }
-  uint64 c = irqdev.count;
-  irqdev.seen = c;
+  if (!irq || irq->proc != proc_leader(myproc())) {
+    release(&pciuser_lock);
+    ilock(ip);
+    return -ENODEV;
+  }
+  uint64 c = irq->count;
+  irq->seen = c;
   release(&pciuser_lock);
   ilock(ip);
 
   memmove(dst, &c, sizeof(c));
   return (int)sizeof(c);
+}
+
+int
+pciuser_ready(struct inode *ip)
+{
+  (void)ip;
+  acquire(&pciuser_lock);
+  struct irqdev *irq = irq_for(proc_leader(myproc()));
+  int ready = irq && irq->count != irq->seen;
+  release(&pciuser_lock);
+  return ready;
 }
 
 // "I have dealt with the device" -- unmask the line.
@@ -947,13 +930,15 @@ pciuser_write(struct inode *ip, uint64 off, char *src, int n)
 {
   (void)ip; (void)off; (void)src;
 
-  if (irqdev.proc != myproc())
-    return -1;
-
   acquire(&pciuser_lock);
-  if (irqdev.masked) {
-    ioapicroute(irqdev.irq, 0, 1);     // level, active low: a PCI INTx line
-    irqdev.masked = 0;
+  struct irqdev *irq = irq_for(proc_leader(myproc()));
+  if (!irq) {
+    release(&pciuser_lock);
+    return -ENODEV;
+  }
+  if (irq->masked) {
+    ioapicroute(irq->irq, 0, irq->device->irq_mode);
+    irq->masked = 0;
   }
   release(&pciuser_lock);
   return n;

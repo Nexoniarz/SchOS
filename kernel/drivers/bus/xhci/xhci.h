@@ -135,7 +135,9 @@ struct trb {
 #define TRB_SETUP           2
 #define TRB_DATA            3
 #define TRB_STATUS          4
+#define TRB_ISOCH           5
 #define TRB_LINK            6
+#define TRB_SIA             (1u << 31)  // isoch: start as soon as possible
 // Command TRBs
 #define TRB_ENABLE_SLOT     9
 #define TRB_DISABLE_SLOT    10
@@ -145,6 +147,7 @@ struct trb {
 #define TRB_RESET_EP        14
 #define TRB_STOP_EP         15
 #define TRB_SET_TR_DEQ      16
+#define TRB_RESET_DEV       17
 #define TRB_NOOP_CMD        23
 // Event TRBs
 #define TRB_XFER_EVENT      32
@@ -156,6 +159,12 @@ struct trb {
 #define CC_BABBLE           3
 #define CC_STALL            6
 #define CC_SHORT_PACKET     13
+#define CC_RING_UNDERRUN    14   // isoch OUT ran out of TDs: not a TD's result
+#define CC_RING_OVERRUN     15   // isoch IN ran out of TDs: the same
+#define CC_MISSED_SERVICE   23   // isoch: the service interval went by
+#define CC_CTX_STATE        19   // the command does not fit the endpoint's state
+#define CC_STOPPED          26   // Stop Endpoint caught this transfer
+#define CC_STOPPED_LEN_INV  27   // the same, with no valid length
 
 // Setup Stage transfer type, and Data Stage direction.
 #define TRT_NONE            0

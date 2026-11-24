@@ -103,8 +103,10 @@ netuser_transmit(struct device *d, const void *frame, int len)
   }
   release(&nu.lock);
 
-  if (rv == 0)
+  if (rv == 0) {
     wakeup(&nu.tx_head);
+    poll_kick();
+  }
   return rv;
 }
 
@@ -185,7 +187,7 @@ do_create(uint64 argp)
     release(&nu.lock);
     return -EBUSY;               // one interface, one process
   }
-  nu.owner = myproc();
+  nu.owner = proc_leader(myproc());
   for (int i = 0; i < 6; i++)
     nu.mac[i] = c.mac[i];
   nu.tx_head = nu.tx_tail = 0;
@@ -238,7 +240,7 @@ do_release(void)
 {
   netuser_once();
   acquire(&nu.lock);
-  if (nu.owner == myproc())
+  if (nu.owner == proc_leader(myproc()))
     netuser_drop();
   release(&nu.lock);
   wakeup(&nu.tx_head);
@@ -291,13 +293,13 @@ netuser_read(struct inode *ip, uint64 off, char *dst, int n)
   (void)off;
   netuser_once();
 
-  if (nu.owner != myproc())
+  if (nu.owner != proc_leader(myproc()))
     return -EACCES;
 
   iunlock(ip);
   acquire(&nu.lock);
   while (nu.tx_head == nu.tx_tail) {
-    if (myproc()->killed || nu.owner != myproc()) {
+    if (myproc()->killed || nu.owner != proc_leader(myproc())) {
       release(&nu.lock);
       ilock(ip);
       return -1;
@@ -322,7 +324,7 @@ netuser_write(struct inode *ip, uint64 off, char *src, int n)
   (void)ip; (void)off;
   netuser_once();
 
-  if (nu.owner != myproc())
+  if (nu.owner != proc_leader(myproc()))
     return -EACCES;
   if (n <= 0 || n > NETUSER_MTU)
     return -EINVAL;

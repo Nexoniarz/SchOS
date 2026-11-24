@@ -8,6 +8,7 @@
 #include "arch/memlayout.h"
 #include "arch/mmu.h"
 #include "core/spinlock.h"
+#include "fs/pagecache.h"
 #include "core/sbuf.h"
 #include "core/dbg.h"
 
@@ -330,6 +331,8 @@ kalloc(void)
 
   if(kmem.use_lock)
     release(&kmem.lock);
+  if(!r && kmem.use_lock)
+    return pagecache_reclaim();
   return (char*)r;
 }
 
@@ -342,4 +345,21 @@ uint64
 kalloc_free_bytes(void)
 {
   return kmem.nfree * PGSIZE;
+}
+
+// Every free page, as physical ranges, to fn: what hibernation leaves out of
+// its image (kernel/core/hibernate.c). Under the allocator's lock, so with
+// interrupts off as well -- the caller may already have them off.
+void
+kalloc_walk_free(void (*fn)(void *ctx, uint64 pa, uint64 npages), void *ctx)
+{
+  if(kmem.use_lock)
+    acquire(&kmem.lock);
+  for(struct run *r = kmem.freelist; r; r = r->next)
+    fn(ctx, V2P(r), 1);
+  for(int i = kmem.cur; i < kmem.nfresh; i++)
+    if(kmem.fresh[i].next < kmem.fresh[i].end)
+      fn(ctx, kmem.fresh[i].next, (kmem.fresh[i].end - kmem.fresh[i].next) / PGSIZE);
+  if(kmem.use_lock)
+    release(&kmem.lock);
 }

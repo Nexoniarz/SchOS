@@ -18,8 +18,9 @@
 
 PORTSDIR  := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 TOPDIR    := $(abspath $(PORTSDIR)/..)
+include $(TOPDIR)/config/paths.mk
 
-SYSROOT   := $(TOPDIR)/sysroot
+SYSROOT   := $(TOPDIR)/$(STAGED_ROOT)
 DISTDIR   := $(TOPDIR)/dist
 BUILDROOT := $(TOPDIR)/build/ports
 

@@ -1,0 +1,743 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// lsregister -- make the desktop know the bundles (docs/architecture/bundles.md).
+// Named after macOS's, which keeps Launch Services' database.
+//
+//     lsregister            desktop entries and window icons for every bundle
+//                           this user can see, brought up to date
+//     lsregister -menu      Window Maker's Applications menu, for a pipe menu:
+//                               ("Applications", OPEN_PLMENU, "|| lsregister -menu")
+//     lsregister -dump      every bundle, in search order, with what it opens
+//     lsregister -linux     only the bundles for Linux programs, below
+//
+// There is no database to go stale. `open` searches the domains every time it
+// runs, the menu above is built each time it is opened, and the desktop
+// entries -- which other desktops' menus read -- are rewritten at every login
+// (.xinitrc runs this) and whenever somebody runs it by hand.
+//
+//   desktop entries   /usr/local/share/applications/schos-<id>.desktop for the
+//                     local and system domains, when this user may write
+//                     there; ~/.local/share/applications for their own domain
+//   window icons      a bundle's SchOSWindowClass ("instance.Class") gets its
+//                     icon in Window Maker's WMWindowAttributes, through wdwrite
+//   Linux programs    every program a package lists in /usr/share/applications
+//                     gets a bundle in /Applications/Linux, so Firefox is in
+//                     Applications as Firefox -- see "applications from
+//                     packages" below. schos-base's apk trigger runs
+//                     `lsregister -linux` whenever a package changes that folder.
+
+import "unistd.h"
+import "sys/stat.h"
+import json
+import fs
+import path
+import proc
+import bundle
+
+fn say(str msg) {
+    line := msg + "\n"
+    write(2, line.ptr, u64(line.len))
+}
+
+// --- desktop entries -------------------------------------------------------------
+
+// A value in a .desktop file: no line breaks.
+fn flat(str s) -> str {
+    return s.replace("\n", " ").replace("\r", " ")
+}
+
+// An argument in Exec=, quoted as the Desktop Entry spec wants.
+fn exec_arg(str s) -> str {
+    str out = "\""
+    for c in s {
+        if c == '"' || c == '`' || c == '$' || c == '\\' {
+            out = out + "\\\\"
+        }
+        out = out + str(c)
+    }
+    return out + "\""
+}
+
+fn file_id(bundle.Bundle b) -> str {
+    id := b.id()
+    if id.len == 0 {
+        id = path.stem(b.dir)
+    }
+    str out
+    for c in id {
+        ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'
+        out = out + (if ok { str(c) } else { "_" })
+    }
+    return "schos-" + out + ".desktop"
+}
+
+fn desktop_entry(bundle.Bundle b) -> str {
+    str t = "[Desktop Entry]\n"
+    t = t + "Type=Application\n"
+    t = t + "Name=" + flat(b.name()) + "\n"
+    // Documents go through open, so the program gets them the way it would
+    // from anywhere else on SchOS.
+    t = t + "Exec=open -a " + exec_arg(b.dir) + " %F\n"
+    icon := b.icon()
+    if icon.len > 0 {
+        t = t + "Icon=" + flat(icon) + "\n"
+    }
+    t = t + "X-SchOS-Bundle=" + flat(b.dir) + "\n"
+    if b.id().len > 0 {
+        t = t + "X-SchOS-Identifier=" + flat(b.id()) + "\n"
+    }
+    return t
+}
+
+// Write the entries for `bs` into `dir`, and take away the ones written there
+// before for bundles that are gone. Only files named schos-*.desktop are ever
+// touched: the folder is shared with every package's own entries.
+fn write_entries([]bundle.Bundle bs, str dir) -> int {
+    if !fs.exists(dir) {
+        mkdirs(dir)
+    }
+    if access(dir, W_OK) != 0 {
+        return -1
+    }
+    []str wanted
+    n := 0
+    for b in bs {
+        if b.str_key("SchOSGeneratedFrom").len > 0 {
+            continue                    // the package's own entry is already there
+        }
+        name := file_id(b)
+        if wanted.contains(name) {
+            continue                    // the first in search order wins
+        }
+        wanted.push(name)
+        if write_file(path.join(dir, name), desktop_entry(b)) {
+            n += 1
+        }
+    }
+    old := fs.list(dir) or { return n }
+    for f in old {
+        if f.starts_with("schos-") && f.ends_with(".desktop") && !wanted.contains(f) {
+            delete_file(path.join(dir, f))
+        }
+    }
+    return n
+}
+
+fn mkdirs(str p) {
+    if p.len <= 1 || fs.exists(p) {
+        return
+    }
+    mkdirs(path.dir(p))
+    fs.mkdir(p) or { }
+}
+
+
+// --- applications from packages ---------------------------------------------------
+//
+// A package says what it offers a desktop in a .desktop file: a name, a command,
+// an icon, whether it runs in a terminal, the types it opens. Each one becomes
+// a bundle in /Applications/Linux --
+//
+//     Firefox.app/Contents/Info.plist          from the .desktop file
+//     Firefox.app/Contents/MacOS/firefox       a link to /usr/bin/firefox
+//     Firefox.app/Contents/Resources/icon.png  a link to the package's icon
+//
+// -- a script in MacOS/ only where the command needs its arguments, or a
+// terminal (it then opens in Terminal). Every one is marked SchOSGeneratedFrom,
+// and only bundles carrying that mark are ever rewritten or removed: anything
+// a person puts in /Applications/Linux is theirs. Skipped: entries hidden from
+// menus (NoDisplay, Hidden), those for another desktop only (OnlyShowIn), those
+// whose program is not installed, and those a system bundle says it replaces
+// (SchOSReplaces: Terminal.app is xterm, and says so).
+
+const LINUX_DIR = "/Applications/Linux"
+
+struct Entry {
+    str file
+    str id
+    str name
+    []str argv
+    str program
+    str icon
+    bool terminal
+    []str mimes
+    str wmclass
+}
+
+// A value as the Desktop Entry spec escapes it.
+fn de_value(str v) -> str {
+    return v.replace("\\s", " ").replace("\\n", " ").replace("\\t", " ").replace("\\\\", "\\")
+}
+
+// Exec= split into arguments: spaces separate them, double quotes group,
+// and a backslash inside quotes takes the next character as it is.
+fn exec_argv(str exec) -> []str {
+    []str out
+    str cur
+    bool quoted
+    bool have
+    i := 0
+    while i < exec.len {
+        c := exec[i]
+        if quoted {
+            if c == '\\' && i + 1 < exec.len {
+                cur = cur + str(exec[i + 1])
+                i += 2
+                continue
+            }
+            if c == '"' {
+                quoted = false
+            } else {
+                cur = cur + str(c)
+            }
+        } else if c == '"' {
+            quoted = true
+            have = true
+        } else if c == ' ' || c == '\t' {
+            if have || cur.len > 0 {
+                out.push(cur)
+            }
+            cur = ""
+            have = false
+        } else {
+            cur = cur + str(c)
+        }
+        i += 1
+    }
+    if have || cur.len > 0 {
+        out.push(cur)
+    }
+    return out
+}
+
+fn in_path(str prog) -> str {
+    if prog.starts_with("/") {
+        return if access(prog, X_OK) == 0 { prog } else { "" }
+    }
+    for d in ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/games"] {
+        p := d + "/" + prog
+        if access(p, X_OK) == 0 {
+            return p
+        }
+    }
+    return ""
+}
+
+fn parse_entry(str file) -> Entry? {
+    text := read_file(file) or { return null }
+    str typ
+    str name
+    str exec
+    str tryexec
+    str icon
+    str only
+    str wmclass
+    str mime
+    bool hidden
+    bool terminal
+    bool main_group
+    for raw in text.split("\n") {
+        t := raw.trim()
+        if t.starts_with("[") {
+            main_group = t == "[Desktop Entry]"
+            continue
+        }
+        if !main_group || t.len == 0 || t.starts_with("#") {
+            continue
+        }
+        eq := t.find("=")
+        if eq < 0 {
+            continue
+        }
+        k := t.sub(0, eq).trim()
+        v := de_value(t.sub(eq + 1, t.len).trim())
+        if k == "Type" { typ = v }
+        else if k == "Name" { name = v }
+        else if k == "Exec" { exec = v }
+        else if k == "TryExec" { tryexec = v }
+        else if k == "Icon" { icon = v }
+        else if k == "OnlyShowIn" { only = v }
+        else if k == "StartupWMClass" { wmclass = v }
+        else if k == "MimeType" { mime = v }
+        else if k == "NoDisplay" || k == "Hidden" { hidden = hidden || v.lower() == "true" }
+        else if k == "Terminal" { terminal = v.lower() == "true" }
+    }
+    if typ != "Application" || hidden || only.len > 0 || name.len == 0 || exec.len == 0 {
+        return null
+    }
+    if tryexec.len > 0 && in_path(tryexec).len == 0 {
+        return null
+    }
+    argv := exec_argv(exec)
+    if argv.len == 0 {
+        return null
+    }
+    program := in_path(argv[0])
+    if program.len == 0 {
+        return null
+    }
+    id := path.base(file)
+    if id.ends_with(".desktop") {
+        id = id.sub(0, id.len - 8)
+    }
+    []str mimes
+    for m in mime.split(";") {
+        if m.trim().len > 0 {
+            mimes.push(m.trim())
+        }
+    }
+    return Entry(file: file, id: id, name: name, argv: argv, program: program, icon: icon,
+                 terminal: terminal, mimes: mimes, wmclass: wmclass)
+}
+
+// The largest PNG of an icon the theme has, or "".
+fn find_icon(str icon) -> str {
+    if icon.len == 0 {
+        return ""
+    }
+    if icon.starts_with("/") {
+        return if icon.ends_with(".png") && fs.exists(icon) { icon } else { "" }
+    }
+    for size in ["256x256", "192x192", "128x128", "96x96", "72x72", "64x64", "48x48", "32x32"] {
+        p := "/usr/share/icons/hicolor/" + size + "/apps/" + icon + ".png"
+        if fs.exists(p) {
+            return p
+        }
+    }
+    p := "/usr/share/pixmaps/" + icon + ".png"
+    return if fs.exists(p) { p } else { "" }
+}
+
+// shared-mime-info's globs: "weight:type/subtype:*.ext", one a line.
+fn mime_globs() -> []str {
+    text := read_file("/usr/share/mime/globs2") or { return [] }
+    return text.split("\n")
+}
+
+fn exts_for([]str globs, []str mimes) -> []str {
+    []str out
+    for line in globs {
+        parts := line.split(":")
+        if parts.len != 3 || !mimes.contains(parts[1]) {
+            continue
+        }
+        g := parts[2]
+        if !g.starts_with("*.") {
+            continue
+        }
+        e := g.sub(2, g.len).lower()
+        if e.contains("*") || e.contains("[") || e.contains("?") || out.contains(e) {
+            continue
+        }
+        out.push(e)
+    }
+    return out
+}
+
+fn xml(str s) -> str {
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+fn sh_quote(str s) -> str {
+    return "'" + s.replace("'", "'\\''") + "'"
+}
+
+fn safe_name(str s) -> str {
+    str out
+    for c in s {
+        ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'
+        out = out + (if ok { str(c) } else { "_" })
+    }
+    return out
+}
+
+fn plist_for(Entry e, str exe, bool has_icon, []str exts) -> str {
+    str t = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    t = t + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+    t = t + "<plist version=\"1.0\">\n<dict>\n"
+    t = t + "\t<key>CFBundleName</key>\n\t<string>" + xml(e.name) + "</string>\n"
+    t = t + "\t<key>CFBundleIdentifier</key>\n\t<string>org.schos.linux." + xml(safe_name(e.id)) + "</string>\n"
+    t = t + "\t<key>CFBundleExecutable</key>\n\t<string>" + xml(exe) + "</string>\n"
+    if has_icon {
+        t = t + "\t<key>CFBundleIconFile</key>\n\t<string>icon.png</string>\n"
+    }
+    []str schemes
+    for m in e.mimes {
+        if m.starts_with("x-scheme-handler/") {
+            schemes.push(m.sub(17, m.len))
+        }
+    }
+    if exts.len > 0 {
+        t = t + "\t<key>CFBundleDocumentTypes</key>\n\t<array>\n\t\t<dict>\n"
+        t = t + "\t\t\t<key>CFBundleTypeRole</key>\n\t\t\t<string>Viewer</string>\n"
+        t = t + "\t\t\t<key>CFBundleTypeExtensions</key>\n\t\t\t<array>\n"
+        for x in exts {
+            t = t + "\t\t\t\t<string>" + xml(x) + "</string>\n"
+        }
+        t = t + "\t\t\t</array>\n\t\t</dict>\n\t</array>\n"
+    }
+    if schemes.len > 0 {
+        t = t + "\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n"
+        for x in schemes {
+            t = t + "\t\t\t\t<string>" + xml(x) + "</string>\n"
+        }
+        t = t + "\t\t\t</array>\n\t\t</dict>\n\t</array>\n"
+    }
+    if e.wmclass.len > 0 {
+        t = t + "\t<key>SchOSWindowClass</key>\n\t<string>" + xml(e.wmclass) + "</string>\n"
+    }
+    t = t + "\t<key>SchOSGeneratedFrom</key>\n\t<string>" + xml(e.file) + "</string>\n"
+    t = t + "</dict>\n</plist>\n"
+    return t
+}
+
+// The command, as a script that passes on what open gives it. Desktop field
+// codes: %f %F %u %U are the documents, the rest are dropped.
+fn launcher(Entry e) -> str {
+    str cmd
+    bool docs
+    for k, a in e.argv {
+        if a == "%f" || a == "%F" || a == "%u" || a == "%U" {
+            if !docs {
+                cmd = cmd + " \"$@\""
+                docs = true
+            }
+            continue
+        }
+        if a.len == 2 && a.starts_with("%") {
+            continue                    // %i %c %k and the rest
+        }
+        w := if k == 0 { e.program } else { a.replace("%%", "%") }
+        cmd = cmd + " " + sh_quote(w)
+    }
+    str t = "#!/bin/sh\n"
+    t = t + "# Made by lsregister from " + e.file + "; rewritten when the package\n"
+    t = t + "# changes, so a change here does not last.\n"
+    if e.terminal {
+        t = t + "exec open -a Terminal --args -e" + cmd + "\n"
+    } else {
+        t = t + "exec" + cmd + "\n"
+    }
+    return t
+}
+
+// Text at p unless it is already that; never through a link.
+fn put(str p, str text) -> bool {
+    if is_link(p) {
+        unlink(p)
+    } else {
+        old := read_file(p) or ""
+        if old == text {
+            return false
+        }
+    }
+    return write_file(p, text)
+}
+
+fn is_link(str p) -> bool {
+    return link_target(p).len > 0
+}
+
+fn link_target(str p) -> str {
+    []char buf
+    for i in 0..4097 {
+        buf.push(char(0))
+    }
+    n := readlink(p, buf.ptr, u64(4096))
+    if n <= 0 {
+        return ""
+    }
+    return str(buf.ptr).sub(0, int(n))
+}
+
+fn link_to(str target, str p) {
+    if link_target(p) == target {
+        return
+    }
+    unlink(p)
+    symlink(target, p)
+}
+
+fn generated(str dir) -> bool {
+    text := read_file(path.join(dir, "Contents/Info.plist")) or { return false }
+    return text.contains("<key>SchOSGeneratedFrom</key>")
+}
+
+// The desktop entries the system's own bundles stand in for.
+fn replaced([]bundle.Bundle bs) -> []str {
+    []str out
+    for b in bs {
+        if b.str_key("SchOSGeneratedFrom").len > 0 {
+            continue
+        }
+        r := b.info.get("SchOSReplaces")
+        for k in 0..r.len() {
+            out.push(r.at(k).str_or(""))
+        }
+    }
+    return out
+}
+
+fn linux_stubs(str home) -> int {
+    parent := path.dir(LINUX_DIR)
+    if access(parent, W_OK) != 0 && access(LINUX_DIR, W_OK) != 0 {
+        return 0                        // an administrator's job
+    }
+    skip := replaced(bundle.all(home))
+    globs := mime_globs()
+    []str wanted
+    []str names
+    n := 0
+    for src in ["/usr/share/applications", "/usr/local/share/applications"] {
+        files := fs.list(src) or { continue }
+        for f in files {
+            if !f.ends_with(".desktop") || f.starts_with("schos-") {
+                continue
+            }
+            e := parse_entry(path.join(src, f)) or { continue }
+            if skip.contains(e.id) {
+                continue
+            }
+            // The folder is named without spaces, as every system path is; the
+            // name shown is CFBundleName, spaces and all. Two packages may use
+            // one name; the second says which it is.
+            label := e.name.replace("/", "-").replace(" ", "")
+            if names.contains(label) {
+                label = label + " (" + e.id + ")"
+            }
+            names.push(label)
+            dir := path.join(LINUX_DIR, label + ".app")
+            if fs.exists(dir) && !generated(dir) {
+                continue                // a person's own: not ours to touch
+            }
+            wanted.push(label + ".app")
+            mkdirs(path.join(dir, "Contents/MacOS"))
+            exe := safe_name(path.base(e.program))
+            exe_path := path.join(dir, "Contents/MacOS/" + exe)
+            plain := !e.terminal && (e.argv.len == 1 ||
+                (e.argv.len == 2 && (e.argv[1] == "%f" || e.argv[1] == "%F" || e.argv[1] == "%u" || e.argv[1] == "%U")))
+            if plain {
+                link_to(e.program, exe_path)
+            } else {
+                put(exe_path, launcher(e))
+                chmod(exe_path, u32(493))          // 0755
+            }
+            // Nothing else in MacOS/: a program renamed by an upgrade leaves no stray.
+            olds := fs.list(path.join(dir, "Contents/MacOS")) or []
+            for o in olds {
+                if o != exe {
+                    unlink(path.join(dir, "Contents/MacOS/" + o))
+                }
+            }
+            icon := find_icon(e.icon)
+            if icon.len > 0 {
+                mkdirs(path.join(dir, "Contents/Resources"))
+                link_to(icon, path.join(dir, "Contents/Resources/icon.png"))
+            }
+            if put(path.join(dir, "Contents/Info.plist"), plist_for(e, exe, icon.len > 0, exts_for(globs, e.mimes))) {
+                n += 1
+            }
+        }
+    }
+    // What a removed package left behind -- ours only.
+    have := fs.list(LINUX_DIR) or []
+    for d in have {
+        p := path.join(LINUX_DIR, d)
+        if d.ends_with(".app") && !wanted.contains(d) && generated(p) {
+            shell("rm -rf " + sh_quote(p))
+            n += 1
+        }
+    }
+    left := fs.list(LINUX_DIR) or []
+    if left.len == 0 && fs.exists(LINUX_DIR) {
+        fs.remove_dir(LINUX_DIR) or { }  // no empty folders
+    }
+    return n
+}
+
+// --- Window Maker ----------------------------------------------------------------
+
+// A string in a Window Maker property list.
+fn pl_quote(str s) -> str {
+    return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+fn menu([]bundle.Bundle bs) -> str {
+    []str seen
+    []str items
+    []str linux
+    for b in bs {
+        key := if b.id().len > 0 { b.id() } else { b.dir }
+        if seen.contains(key) {
+            continue
+        }
+        seen.push(key)
+        item := " (" + pl_quote(b.name()) + ", SHEXEC, " + pl_quote("open -a '" + b.dir.replace("'", "'\\''") + "'") + ")"
+        // Linux programs in a menu of their own, as in Applications.
+        if b.dir.starts_with(LINUX_DIR + "/") {
+            linux.push(item)
+        } else {
+            items.push(item)
+        }
+    }
+    items.sort()
+    linux.sort()
+    str out = "(\"Applications\""
+    for it in items {
+        out = out + ",\n" + it
+    }
+    if linux.len > 0 {
+        out = out + ",\n (\"Linux\""
+        for it in linux {
+            out = out + ",\n " + it
+        }
+        out = out + "\n )"
+    }
+    return out + "\n)\n"
+}
+
+// Each bundle that names its window class gets its icon on that class's
+// windows and application icons.
+fn window_icons([]bundle.Bundle bs) -> int {
+    n := 0
+    if access("/usr/bin/wdwrite", X_OK) != 0 {
+        return 0
+    }
+    for b in bs {
+        cls := b.str_key("SchOSWindowClass")
+        icon := b.icon()
+        if cls.len == 0 || icon.len == 0 {
+            continue
+        }
+        // AlwaysUserIcon: this icon, not the one the program sets itself --
+        // xterm offers its own, and Terminal is not xterm to anybody using it.
+        cmd := "wdwrite WMWindowAttributes '" + cls.replace("'", "") + "' '{ AlwaysUserIcon = Yes; Icon = " +
+            pl_quote(icon).replace("'", "") + "; }' >/dev/null 2>&1"
+        if shell(cmd) == 0 {
+            n += 1
+        }
+    }
+    return n
+}
+
+// --- -dump -------------------------------------------------------------------------
+
+fn dump([]bundle.Bundle bs, str home) {
+    doms := bundle.domains(home)
+    for b in bs {
+        print(b.name())
+        print("    identifier  " + b.id())
+        print("    bundle      " + b.dir + (if b.gnustep { "  (GNUstep layout)" } else { "" }))
+        print("    domain      " + doms[b.domain])
+        print("    program     " + b.executable())
+        icon := b.icon()
+        if icon.len > 0 {
+            print("    icon        " + icon)
+        }
+        types := b.info.get("CFBundleDocumentTypes")
+        []str exts
+        for k in 0..types.len() {
+            e := types.at(k).get("CFBundleTypeExtensions")
+            for j in 0..e.len() {
+                exts.push(e.at(j).str_or(""))
+            }
+        }
+        if exts.len > 0 {
+            print("    opens       ." + exts.join(" ."))
+        }
+        if b.claims_folder() {
+            print("    opens       folders")
+        }
+        schemes := b.info.get("CFBundleURLTypes")
+        for k in 0..schemes.len() {
+            s := schemes.at(k).get("CFBundleURLSchemes")
+            for j in 0..s.len() {
+                print("    opens       " + s.at(j).str_or("") + ": URLs")
+            }
+        }
+    }
+}
+
+fn main([]str args) -> int {
+    home := proc.env("HOME", "")
+    if args.len > 1 && args[1] == "-linux" {
+        linux_stubs(home)
+        return 0
+    }
+    if args.len == 1 {
+        linux_stubs(home)               // before the domains are read: they include these
+    }
+    bs := bundle.all(home)
+    if args.len > 1 && args[1] == "-menu" {
+        text := menu(bs)
+        write(1, text.ptr, u64(text.len))
+        return 0
+    }
+    if args.len > 1 && args[1] == "-dump" {
+        dump(bs, home)
+        return 0
+    }
+    if args.len > 1 {
+        say("usage: lsregister [-menu | -dump | -linux]")
+        return 1
+    }
+
+    // The machine's bundles where every user's desktop looks, when this user
+    // may write there; their own where only they look.
+    []bundle.Bundle machine
+    []bundle.Bundle mine
+    for b in bs {
+        if home.len > 0 && b.dir.starts_with(home + "/") {
+            mine.push(b)
+        } else {
+            machine.push(b)
+        }
+    }
+    write_entries(machine, "/usr/local/share/applications")
+    if home.len > 0 {
+        write_entries(mine, path.join(home, ".local/share/applications"))
+    }
+    window_icons(bs)
+    return 0
+}
+
+test "Exec quoting" {
+    assert(exec_arg("/System/Applications/Terminal.app") == "\"/System/Applications/Terminal.app\"")
+    assert(exec_arg("/a b/\"x\".app") == "\"/a b/\\\\\"x\\\\\".app\"")
+}
+
+test "the menu is a property list the reader takes" {
+    b := bundle.Bundle(dir: "/Applications/It's.app", info: json.new_object())
+    m := menu([b])
+    import_check := m.contains("\"It's\"") && m.contains("open -a '/Applications/It'\\\\''s.app'")
+    assert(import_check, m)
+}
+
+test "Exec= split as the spec quotes it" {
+    a := exec_argv("firefox %u")
+    assert(a.len == 2 && a[0] == "firefox" && a[1] == "%u")
+    b := exec_argv("sh -c \"echo \\\"hi\\\" there\" %F")
+    assert(b.len == 4 && b[2] == "echo \"hi\" there", str(b))
+}
+
+test "a launcher passes documents and quotes the rest" {
+    e := Entry(file: "/x.desktop", id: "x", name: "X", argv: exec_argv("htop --tree %F"), program: "/usr/bin/htop", terminal: true)
+    t := launcher(e)
+    assert(t.contains("exec open -a Terminal --args -e '/usr/bin/htop' '--tree' \"$@\""), t)
+}
+
+test "a desktop entry becomes a bundle's description" {
+    p := "/tmp/lsr-test-\(getpid()).desktop"
+    write_file(p, "[Desktop Entry]\nType=Application\nName=Sh Here\nName[pl]=Tutaj\nExec=sh %f\nMimeType=text/plain;x-scheme-handler/demo;\n[Desktop Action new]\nName=Other\n")
+    e := parse_entry(p) or {
+        assert(false, "not parsed")
+        return
+    }
+    assert(e.name == "Sh Here" && e.program.ends_with("/sh") && e.mimes.len == 2)
+    t := plist_for(e, "sh", false, ["txt"])
+    assert(t.contains("<string>org.schos.linux.lsr-test-") && t.contains("<string>txt</string>") &&
+           t.contains("<string>demo</string>") && t.contains("SchOSGeneratedFrom"), t)
+    write_file(p, "[Desktop Entry]\nType=Application\nName=Hidden\nExec=sh\nNoDisplay=true\n")
+    assert(parse_entry(p) == null, "a NoDisplay entry was taken")
+    delete_file(p)
+}

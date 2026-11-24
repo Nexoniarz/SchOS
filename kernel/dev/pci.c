@@ -29,6 +29,7 @@
 #include "dev/acpi.h"
 #include "arch/memlayout.h"
 #include "core/proc.h"
+#include "core/kmem.h"
 
 static struct pci_dev devs[NPCI];
 static int ndevs;
@@ -224,8 +225,8 @@ pci_msix_enable(struct pci_dev *d, int vector, int apicid)
   return 0;
 }
 
-// Turn off whichever of MSI or MSI-X is on, and give the device back its INTx
-// -- the next driver to claim it may be one that only knows INTx.
+// Turn off whichever of MSI or MSI-X is on. A later INTx attachment enables
+// the pin only once its handler is installed.
 static void
 pci_msi_off(struct pci_dev *d)
 {
@@ -240,8 +241,6 @@ pci_msi_off(struct pci_dev *d)
     dw = pci_read32(d->bus, d->slot, d->func, cap);
     pci_write32(d->bus, d->slot, d->func, cap, dw & ~(1u << 31));
   }
-  pci_write32(d->bus, d->slot, d->func, PCI_COMMAND,
-              pci_read32(d->bus, d->slot, d->func, PCI_COMMAND) & ~(1u << 10));
 }
 
 int
@@ -274,12 +273,13 @@ pci_irq_attach(struct pci_dev *d, irq_handler_t fn, void *arg,
     irq_free_msi(irq);
   }
 
-  if(d->irq == 0xFF || d->irq >= NIRQ_IOAPIC)
+  if((flags & PCI_IRQF_NO_INTX) || d->irq == 0xFF || d->irq >= NIRQ_IOAPIC)
     return -1;
   if(irq_register(d->irq, fn, arg, name, d->irq_mode) < 0)
     return -1;
   d->irq_kind = PCI_IRQ_INTX;
   d->irq_line = d->irq;
+  pci_disable(d, PCI_CMD_INTX_DISABLE);
   return d->irq;
 }
 
@@ -718,4 +718,168 @@ pci_init(void)
   acpi_pci_route();
 
   pci_bind_all();
+}
+
+// ---------------------------------------------------------------------------
+// Hibernation: the configuration space, kept and put back
+// ---------------------------------------------------------------------------
+//
+// Coming back from hibernation, every device has been through a power cycle
+// and the firmware's boot. BARs usually come back where they were -- the same
+// firmware assigns them the same way, and resuming is refused when the
+// firmware has changed (boot/uefi/main.c) -- but the command register, MSI and
+// MSI-X, the PCIe control registers and the power state are whatever reset and
+// the firmware left. Linux keeps and restores the same set.
+//
+// MSI-X's table lives in the device's own memory rather than config space, so
+// entry 0 -- the only one this kernel programs -- is kept separately.
+
+struct pci_saved {
+  uint32 cfg[64];
+  uint32 msix[4];
+  int    have_msix;
+};
+static struct pci_saved *saved[NPCI];
+static int have_saved;
+
+void
+pci_save_all(void)
+{
+  for(int i = 0; i < ndevs; i++){
+    if(!saved[i] && !(saved[i] = kmalloc(sizeof(struct pci_saved))))
+      return;
+  }
+  have_saved = 1;
+  for(int i = 0; i < ndevs; i++){
+    struct pci_dev *d = &devs[i];
+    struct pci_saved *s = saved[i];
+    for(int r = 0; r < 64; r++)
+      s->cfg[r] = pci_read32(d->bus, d->slot, d->func, r * 4);
+    s->have_msix = 0;
+    uint8 cap = pci_find_cap(d, PCI_CAP_MSIX);
+    if(cap && (s->cfg[cap / 4] >> 31) & 1){
+      uint32 tbl = s->cfg[cap / 4 + 1];
+      int bir = tbl & 7;
+      if(bir <= 5 && d->bar[bir].base && !d->bar[bir].is_io){
+        volatile uint32 *t = ioremap(d->bar[bir].base + (tbl & ~7u), 16);
+        if(t){
+          for(int k = 0; k < 4; k++)
+            s->msix[k] = t[k];
+          s->have_msix = 1;
+        }
+      }
+    }
+  }
+}
+
+static void
+put(struct pci_dev *d, int off, uint32 v)
+{
+  pci_write32(d->bus, d->slot, d->func, off, v);
+}
+
+void
+pci_restore_all(void)
+{
+  if(!have_saved)
+    return;
+  // Bridges come before what is behind them in devs[], because the scan
+  // found them first; their bus numbers and windows go back before anything
+  // below them is touched.
+  for(int i = 0; i < ndevs; i++){
+    struct pci_dev *d = &devs[i];
+    struct pci_saved *s = saved[i];
+    if(s->cfg[0] == 0xFFFFFFFF)
+      continue;
+    if(pci_read32(d->bus, d->slot, d->func, 0) != s->cfg[0]){
+      cprintf("pci: %x:%x.%x is not the device it was; left alone\n",
+              d->bus, d->slot, d->func);
+      continue;
+    }
+    // Decoding off while the BARs change.
+    put(d, PCI_COMMAND, s->cfg[1] & 0xFFFF & ~0x7u);
+
+    // Power state first: a function in D3 ignores the rest. PMCSR's
+    // state field to D0 and nothing else of it.
+    uint8 pm = pci_find_cap(d, 0x01);
+    if(pm){
+      uint32 cur = pci_read32(d->bus, d->slot, d->func, pm + 4);
+      if(cur & 3){
+        put(d, pm + 4, cur & ~3u);
+        microdelay(10000);                 // D3hot to D0: 10 ms, the spec says
+      }
+    }
+
+    int type = (s->cfg[3] >> 16) & 0x7F;
+    if(type == 0){
+      for(int r = 4; r <= 9; r++)          // BARs
+        put(d, r * 4, s->cfg[r]);
+      put(d, 0x30, s->cfg[12]);            // expansion ROM
+    } else if(type == 1){
+      for(int r = 4; r <= 5; r++)          // bridge BARs
+        put(d, r * 4, s->cfg[r]);
+      for(int r = 6; r <= 12; r++)         // buses, windows, limits
+        put(d, r * 4, s->cfg[r]);
+      put(d, 0x3C, s->cfg[15]);            // interrupt line, bridge control
+    }
+    put(d, 0x0C, s->cfg[3] & 0xFFFF);      // cache line, latency
+    if(type == 0)
+      put(d, 0x3C, (s->cfg[15] & 0xFF) | (pci_read32(d->bus, d->slot, d->func, 0x3C) & ~0xFFu));
+
+    uint8 ex = pci_find_cap(d, 0x10);     // PCI Express
+    if(ex){
+      put(d, ex + 8, s->cfg[(ex + 8) / 4] & 0xFFFF);        // device control
+      put(d, ex + 16, s->cfg[(ex + 16) / 4] & 0xFFFF);      // link control
+      put(d, ex + 40, s->cfg[(ex + 40) / 4] & 0xFFFF);      // device control 2
+    }
+    uint8 msi = pci_find_cap(d, PCI_CAP_MSI);
+    if(msi){
+      uint32 ctl = s->cfg[msi / 4];
+      int is64 = (ctl >> 16) & 0x80;
+      put(d, msi + 4, s->cfg[(msi + 4) / 4]);
+      if(is64){
+        put(d, msi + 8, s->cfg[(msi + 8) / 4]);
+        put(d, msi + 12, s->cfg[(msi + 12) / 4]);
+      } else {
+        put(d, msi + 8, s->cfg[(msi + 8) / 4]);
+      }
+      put(d, msi, ctl);
+    }
+    uint8 mx = pci_find_cap(d, PCI_CAP_MSIX);
+    if(mx){
+      uint32 ctl = s->cfg[mx / 4];
+      if(s->have_msix){
+        put(d, mx, (ctl & 0xFFFF0000u) | (1u << 31) | (1u << 30)); // on, masked
+        uint32 tbl = s->cfg[mx / 4 + 1];
+        int bir = tbl & 7;
+        put(d, PCI_COMMAND, (s->cfg[1] & 0xFFFF) | 0x2);           // memory, for the table
+        volatile uint32 *t = ioremap(d->bar[bir].base + (tbl & ~7u), 16);
+        if(t)
+          for(int k = 0; k < 4; k++)
+            t[k] = s->msix[k];
+      }
+      put(d, mx, ctl);
+    }
+    put(d, PCI_COMMAND, s->cfg[1] & 0xFFFF);
+  }
+}
+
+// After pci_restore_all(): each driver puts its device back as it was. A
+// device whose driver cannot is said, and is left as reset left it.
+void
+pci_resume_drivers(void)
+{
+  for(int i = 0; i < ndevs; i++){
+    struct pci_dev *d = &devs[i];
+    if(!d->drv)
+      continue;
+    if(!d->drv->resume){
+      cprintf("pci: %s at %x:%x.%x does not support resume; it stays off\n",
+              d->drv->name, d->bus, d->slot, d->func);
+      continue;
+    }
+    if(d->drv->resume(d) < 0)
+      cprintf("pci: %s at %x:%x.%x did not come back\n",
+              d->drv->name, d->bus, d->slot, d->func);
+  }
 }

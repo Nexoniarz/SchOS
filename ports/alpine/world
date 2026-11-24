@@ -46,6 +46,12 @@ lbreakouthd
 xeyes
 xclock
 xcalc
+# Mesa's OpenGL and Vulkan software renderers for the framebuffer desktop.
+mesa-dri-gallium
+mesa-vulkan-swrast
+vulkan-loader
+mesa-utils
+vulkan-tools
 # A browser: NetSurf, on GTK 3 -- glib's threads, cairo, pango, TLS. The step
 # before WebKit (epiphany), which is `apk add` away.
 netsurf
@@ -81,3 +87,15 @@ usbutils
 
 # usb.ids, which lsusb reads to name devices.
 hwdata-usb
+
+# udev's hardware database sources. mkaroot.sh compiles them into
+# /etc/udev/hwdb.bin: lsusb (usbutils 019) names devices from it, and udev's
+# input rules import from it.
+eudev-hwids
+# Wayland, on the kernel's KMS device (/dev/dri/card0, kernel/dev/drm.c):
+# sway, a wlroots compositor, rendering with pixman on the CPU, and foot, a
+# Wayland terminal. modetest (libdrm-tests) exercises the KMS device by hand.
+# docs/architecture/drm.md.
+sway
+foot
+libdrm-tests

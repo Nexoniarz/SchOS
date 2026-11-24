@@ -1,0 +1,209 @@
+/* ==========================================================================
+   Icyus — Surface
+   --------------------------------------------------------------------------
+   The material vocabulary, expressed as classes. Every other component is
+   built from these; applications use them directly for anything the system
+   does not ship as a named component.
+
+     .nv-surface                  a container using the solid material
+     .nv-material-{type}          apply a material to any element
+     .nv-elevation-{0..5}         apply a depth level to any element
+
+   A material and an elevation are independent: .nv-material-solid
+   .nv-elevation-3 is a legitimate combination. What is not legitimate is a
+   raw box-shadow that belongs to neither scale.
+   ========================================================================== */
+
+.nv-surface {
+  background-color: var(--nv-color-surface);
+  color: var(--nv-color-text-primary);
+  border: var(--nv-border-width) solid var(--nv-color-border);
+  border-radius: var(--nv-radius-lg);
+  transition: var(--nv-transition-surface);
+}
+
+/* Presets resolve at the consuming surface so scoped inputs work for shared
+   materials and for components that use them by default. */
+:where(.nv-nav, .nv-menu, .nv-card--frosted, .nv-scroller-frame [data-nv-scroll]),
+.nv-material-frost-ice,
+.nv-material-frosted {
+  --_ice-tint: var(--nv-color-material-frosted);
+  --_ice-opacity: var(--nv-ice-frost-opacity);
+  --_ice-blur: var(--nv-blur-md);
+  --_ice-border: var(--nv-material-frosted-border);
+  --_ice-shadow: var(--nv-material-frosted-shadow);
+}
+
+:where(.nv-button--frosted),
+.nv-material-clear-ice,
+.nv-material-glass {
+  --_ice-tint: var(--nv-color-material-glass);
+  --_ice-opacity: var(--nv-ice-clear-opacity);
+  --_ice-blur: var(--nv-blur-sm);
+  --_ice-border: var(--nv-material-glass-border);
+  --_ice-shadow: var(--nv-material-glass-shadow);
+}
+
+:where(.nv-dialog),
+.nv-material-deep-ice {
+  --_ice-tint: var(--nv-color-material-deep);
+  --_ice-opacity: var(--nv-ice-deep-opacity);
+  --_ice-blur: var(--nv-blur-lg);
+  --_ice-border: var(--nv-color-material-border);
+  --_ice-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-4);
+}
+
+.nv-material-glaze {
+  --_frost: clamp(0, var(--nv-glass-frost), 1);
+  --_ice-tint: var(--nv-color-material-glaze);
+  --_ice-opacity: calc(var(--nv-glaze-tint-min) + var(--_frost) * (var(--nv-glaze-tint-max) - var(--nv-glaze-tint-min)));
+  --_ice-blur: calc(var(--_frost) * var(--nv-glaze-blur-max));
+  --_ice-border: var(--nv-color-material-border);
+  --_ice-shadow: var(--nv-outline), var(--nv-elevation-4);
+}
+
+:where(.nv-nav, .nv-menu, .nv-dialog, .nv-card--frosted, .nv-button--frosted,
+       .nv-scroller-frame [data-nv-scroll], .nv-material-clear-ice, .nv-material-glass,
+       .nv-material-frost-ice, .nv-material-frosted, .nv-material-deep-ice, .nv-material-glaze) {
+  --_ice-alpha: clamp(0%, var(--nv-glass-opacity, var(--_ice-opacity)), 100%);
+  --_ice-blend: color-mix(in oklab, var(--nv-surface-tint, var(--_ice-tint)) var(--_ice-alpha), transparent);
+  --_ice-bg: color-mix(in oklab, var(--_ice-tint) calc(100% - 100% * var(--_ice-effects)), var(--_ice-blend));
+  --_ice-filter: var(--_ice-backdrop-on) blur(max(0px, calc(var(--_ice-blur) * var(--nv-frost-strength)))) saturate(var(--nv-backdrop-saturate));
+}
+
+:where(.nv-material-solid, .nv-material-elevated, .nv-material-inset,
+       .nv-material-clear-ice, .nv-material-glass, .nv-material-frost-ice, .nv-material-frosted,
+       .nv-material-deep-ice, .nv-material-glaze) {
+  border-radius: var(--nv-radius-lg);
+}
+
+.nv-material-solid {
+  background-color: var(--nv-material-solid-bg);
+  background-image: none;
+  border: var(--nv-border-width) solid var(--nv-material-solid-border);
+  box-shadow: var(--nv-material-solid-shadow);
+}
+
+.nv-material-elevated {
+  background-color: var(--nv-material-elevated-bg);
+  background-image: var(--nv-sheen-surface);
+  border: var(--nv-border-width) solid var(--nv-material-elevated-border);
+  box-shadow: var(--nv-material-elevated-shadow);
+}
+
+.nv-material-inset {
+  background-color: var(--nv-material-inset-bg);
+  background-image: none;
+  border: var(--nv-border-width) solid var(--nv-material-inset-border);
+  box-shadow: var(--nv-material-inset-shadow);
+}
+
+:is(.nv-material-solid, .nv-material-elevated, .nv-material-inset) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:is(.nv-material-clear-ice, .nv-material-glass, .nv-material-frost-ice, .nv-material-frosted,
+    .nv-material-deep-ice, .nv-material-glaze) {
+  background-color: var(--_ice-bg);
+  background-image: var(--nv-sheen-surface);
+  border: var(--nv-border-width) solid var(--_ice-border);
+  box-shadow: var(--_ice-shadow);
+  -webkit-backdrop-filter: var(--_ice-filter);
+  backdrop-filter: var(--_ice-filter);
+}
+
+/* The reflection is clipped to a narrow ring. The flat face keeps its tint
+   and backdrop filter, so the line traveling along the edge stays legible. */
+:where(.nv-material-glaze) {
+  position: relative;
+}
+
+.nv-material-glaze {
+  background-image: none;
+}
+
+@supports (mask-composite: exclude) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    :root[data-nv-lighting="on"] .nv-material-glaze::after {
+      --_glaze-edge-strength: clamp(0%, var(--nv-edge-highlight), 100%);
+      --_glaze-rim-light: color-mix(in oklab, var(--nv-color-glaze-rim-lit) 78%, var(--nv-color-glaze-specular));
+
+      content: "";
+      position: absolute;
+      inset: calc(-1 * var(--nv-border-width));
+      border-radius: inherit;
+      padding: var(--nv-glaze-rim-width);
+      opacity: calc(var(--_glaze-pointer-strength, 0) * var(--_ice-effects));
+      background:
+        radial-gradient(circle var(--nv-glaze-rim-reach) at var(--_glaze-pointer-x, 0px) var(--_glaze-pointer-y, 0px),
+          color-mix(in oklab, var(--_glaze-rim-light) var(--_glaze-edge-strength), transparent), transparent),
+        linear-gradient(var(--nv-light-angle, 145deg),
+          color-mix(in oklab, var(--nv-color-glaze-rim-far) calc(var(--_glaze-edge-strength) * 0.28), transparent),
+          transparent 55%);
+      mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
+      mask-composite: exclude;
+      transition: opacity var(--nv-duration-fast) var(--nv-ease-standard);
+      pointer-events: none;
+    }
+  }
+}
+
+.nv-crystal-edge {
+  border-block-start-color: color-mix(in oklab, var(--nv-color-glaze-rim-lit) var(--nv-edge-highlight), var(--nv-color-material-border));
+  border-inline-start-color: color-mix(in oklab, var(--nv-color-glaze-rim-far) var(--nv-edge-highlight), var(--nv-color-material-border));
+}
+
+/* --- Elevation -------------------------------------------------------------
+   Elevation utilities carry three things at once, because a lifted surface is
+   never only a shadow: the shadow itself, the highlight along its top edge,
+   and — on a dark canvas, where a shadow has nothing left to darken — a tint
+   that lets more light reach the surface the higher it sits. The tint is
+   transparent in light appearance, so the two read as one scale. */
+
+.nv-elevation-0 { box-shadow: var(--nv-elevation-0); }
+
+.nv-elevation-1 {
+  box-shadow: var(--nv-highlight-top), var(--nv-elevation-1);
+  background-image: linear-gradient(var(--nv-color-elevation-tint-1) 0 0);
+}
+
+.nv-elevation-2 {
+  box-shadow: var(--nv-highlight-top), var(--nv-elevation-2);
+  background-image: linear-gradient(var(--nv-color-elevation-tint-2) 0 0);
+}
+
+.nv-elevation-3 {
+  box-shadow: var(--nv-highlight-top), var(--nv-elevation-3);
+  background-image: linear-gradient(var(--nv-color-elevation-tint-3) 0 0);
+}
+
+.nv-elevation-4 {
+  box-shadow: var(--nv-highlight-top), var(--nv-elevation-4);
+  background-image: linear-gradient(var(--nv-color-elevation-tint-4) 0 0);
+}
+
+.nv-elevation-5 {
+  box-shadow: var(--nv-highlight-top-strong), var(--nv-elevation-5);
+  background-image: linear-gradient(var(--nv-color-elevation-tint-5) 0 0);
+}
+
+.nv-elevation-inset-sm { box-shadow: var(--nv-elevation-inset-sm); }
+.nv-elevation-inset-md { box-shadow: var(--nv-elevation-inset-md); }
+.nv-elevation-inset-lg { box-shadow: var(--nv-elevation-inset-lg); }
+
+/* --- Divider ---------------------------------------------------------------- */
+
+.nv-divider {
+  border: 0;
+  border-top: var(--nv-border-width) solid var(--nv-color-border-subtle);
+  margin-block: var(--nv-space-4);
+}
+
+.nv-divider--vertical {
+  border-top: 0;
+  border-left: var(--nv-border-width) solid var(--nv-color-border-subtle);
+  margin-block: 0;
+  margin-inline: var(--nv-space-4);
+  align-self: stretch;
+}

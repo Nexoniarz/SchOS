@@ -5,8 +5,10 @@
 // one B-tree reused for every kind of record (btrfs), and attribute indexes as
 // just another record type (BeFS).
 //
-// This header is shared by the kernel and by host tools (tools/mkfs,
-// tools/schfs_test), so it must stay free of kernel-only types.
+// This header is shared by the kernel and by host tools (tools/mkschfs,
+// tools/schfs_test), so it must stay free of kernel-only types. The format it
+// describes is specified, for anyone writing a second implementation, in
+// docs/architecture/schfs-format.md. Every integer on disk is little-endian.
 
 #ifndef SCHFS_H
 #define SCHFS_H
@@ -71,6 +73,22 @@
 #define SCHFS_KEY_CSUM    6   // (CSUM,  CSUM,   diskblk)   -> uint32 CRC32c
 #define SCHFS_KEY_SNAP    7   // (SNAP,  SNAP,    id)        -> struct schfs_snap
 #define SCHFS_KEY_EXTREF  8   // (EXTREF,EXTREF, diskblk)   -> struct schfs_extref
+#define SCHFS_KEY_DIRINDEX 9  // (dirino,DIRINDEX, index)   -> one schfs_dirent_rec + name
+
+// Every directory entry is stored twice, as btrfs stores it: once under its
+// name's hash, which is what lookup descends to, and once under a sequence
+// number, which is what readdir walks. The hash order is meaningless and moves
+// when a colliding name is added beside it; the sequence order is the order
+// names were created in, and an entry's index never changes while it exists.
+// That index is what getdents hands out as d_off, so a reader that stops and
+// resumes -- telldir/seekdir, NFS -- comes back to exactly where it was, which
+// a position derived from the hash list cannot promise.
+//
+// Indexes 0 and 1 are "." and "..", which are not stored; real entries start at
+// SCHFS_DIRINDEX_FIRST. The next index is one past the highest index key the
+// directory holds, found with one lookup_le -- no counter on the inode that a
+// tool writing inodes of its own could roll back.
+#define SCHFS_DIRINDEX_FIRST 2ULL
 
 // Data-block checksums live under one reserved object id, exactly as btrfs
 // keeps a checksum tree. Tree nodes carry their checksum in their parent
@@ -198,12 +216,14 @@ struct schfs_item {
 // volume? Nothing -> compat. Something on disk goes stale -> ro_compat.
 // Something is unreadable -> incompat.
 //
-// All three words are zero on every volume written so far: schfs_vol_commit
-// memsets the uberblock before filling it in, so v1 images already say "no
-// features" without having been written by code that knew the field existed.
 // ---------------------------------------------------------------------------
 
-#define SCHFS_VERSION     1
+// 2: nanosecond and birth times, the full st_mode in place of a type field,
+// 32-bit device numbers, Linux inode flags, sequence-indexed directory
+// entries, a per-volume seeded name hash, and xattr values to 64 KiB. Version
+// 1 volumes are refused: nothing outside development ever held one, and the
+// format was replaced rather than upgraded (docs/architecture/schfs-format.md).
+#define SCHFS_VERSION     2
 
 // No features are defined yet. The masks exist so that the *checks* exist:
 // adding a flag later is one bit here, and every driver already refuses
@@ -258,10 +278,6 @@ struct schfs_uberblock {
     // Feature flags. See the block comment above SCHFS_VERSION for what the
     // three classes mean and how to choose between them.
     //
-    // These occupy what was one `uint64_t reserved0`, so the offset of every
-    // field after them is unchanged and a v1 image -- which has zeros here --
-    // reads identically. That is the only reason this could be added without a
-    // version bump, and it is the last time that trick is available.
     uint32_t feature_incompat;
     uint32_t feature_ro_compat;
     uint64_t next_objectid;
@@ -269,7 +285,13 @@ struct schfs_uberblock {
     uint8_t  uuid[16];
     char     label[SCHFS_LABEL_MAX];
     uint32_t feature_compat;
-    uint8_t  pad[SCHFS_BLKSIZE - 140];
+    uint32_t pad1;
+    // The key every name hash on this volume is computed with (SipHash-2-4).
+    // Seeded per volume, as ext4 seeds its directory hash, so that nobody can
+    // choose a set of names that collide -- the packed collision list under one
+    // hash has a size, and an unseeded hash lets anyone fill it on purpose.
+    uint8_t  hash_seed[16];
+    uint8_t  pad[SCHFS_BLKSIZE - 160];
 };
 
 // The uberblock is one block, and every field above is at a fixed offset in it.
@@ -284,41 +306,85 @@ _Static_assert(__builtin_offsetof(struct schfs_uberblock, feature_incompat) == 6
                "feature flags moved -- they must stay where reserved0 was");
 _Static_assert(__builtin_offsetof(struct schfs_uberblock, next_objectid) == 72,
                "fields after the feature flags must not shift");
+_Static_assert(__builtin_offsetof(struct schfs_uberblock, hash_seed) == 144,
+               "hash seed moved");
 
 // ---------------------------------------------------------------------------
 // Records
 // ---------------------------------------------------------------------------
 
-#define SCHFS_T_FILE     1
-#define SCHFS_T_DIR      2
-#define SCHFS_T_DEV      3
-#define SCHFS_T_SYMLINK  4
-// A bound AF_UNIX socket. A *compat* addition by the rule above: a driver that
-// does not know this value maps it to SCHFS_T_FILE and sees a zero-length
-// regular file, which is harmless -- nothing goes stale and nothing becomes
-// unreadable, so it needs no feature flag.
-#define SCHFS_T_SOCK     5
+// An object's type is the top four bits of its mode, as in Linux, and the
+// SCHFS_T_* values are those four bits -- which are also Linux's DT_* values, so
+// a directory entry's type, an inode's type and what getdents reports are one
+// number with no table between them.
+#define SCHFS_T_FIFO     1
+#define SCHFS_T_CHR      2
+#define SCHFS_T_DIR      4
+#define SCHFS_T_BLK      6
+#define SCHFS_T_FILE     8
+#define SCHFS_T_SYMLINK 10
+#define SCHFS_T_SOCK    12
+#define SCHFS_T_DEV      SCHFS_T_CHR      /* a device node of SchOS's own */
+
+#define SCHFS_S_IFMT     0170000u
+#define SCHFS_MODE(type, perm) ((((uint32_t)(type)) << 12) | ((perm) & 07777u))
+
+// Inode flags: Linux's FS_*_FL values, so FS_IOC_GETFLAGS hands them over as
+// they are and chattr/lsattr work unchanged.
+#define SCHFS_I_SYNC       0x00000008u
+#define SCHFS_I_IMMUTABLE  0x00000010u
+#define SCHFS_I_APPEND     0x00000020u
+#define SCHFS_I_NODUMP     0x00000040u
+#define SCHFS_I_NOATIME    0x00000080u
+#define SCHFS_I_DIRSYNC    0x00010000u
+#define SCHFS_I_USER_MASK  (SCHFS_I_SYNC | SCHFS_I_IMMUTABLE | SCHFS_I_APPEND | \
+                            SCHFS_I_NODUMP | SCHFS_I_NOATIME | SCHFS_I_DIRSYNC)
+// SchFS's own, never shown to userspace: the object holds one large extended
+// attribute value (see SCHFS_ATTR_F_OBJECT) and has no name anywhere.
+#define SCHFS_I_XVALUE     0x80000000u
+// Also SchFS's own: the inode carries system.posix_acl_access, or (on a
+// directory) system.posix_acl_default. Kept beside the attribute so that a
+// permission check does not have to look for one.
+#define SCHFS_I_ACL_ACCESS  0x40000000u
+#define SCHFS_I_ACL_DEFAULT 0x20000000u
+
+// Seconds and nanoseconds, as Linux keeps them. Signed seconds, so times
+// before 1970 round-trip and 2038 is not an event.
+struct schfs_timespec {
+    int64_t  sec;
+    uint32_t nsec;
+    uint32_t pad;
+} SCHFS_PACKED;
 
 struct schfs_inode {
     uint64_t size;
     uint64_t blocks;
-    uint64_t atime, mtime, ctime;
+    struct schfs_timespec atime, mtime, ctime;
+    struct schfs_timespec btime;   // creation; statx's stx_btime
     // Containing directory. Meaningful for directories only, where it is what
-    // ".." resolves to — neither "." nor ".." is stored on disk, so a directory
+    // ".." resolves to -- neither "." nor ".." is stored on disk, so a directory
     // costs nothing until it has real entries. For files with several hard
     // links "parent" is simply the first directory that linked them and must
     // not be trusted.
     uint64_t parent;
-    uint32_t mode;              // real POSIX mode bits, at last
+    // Transaction group that last changed this inode: what an incremental
+    // send or a snapshot diff needs, and what NFS uses as a change attribute.
+    uint64_t gen;
+    uint32_t mode;              // the whole st_mode: SCHFS_S_IFMT type and 07777
     uint32_t uid, gid;
     uint32_t nlink;
-    uint16_t type;              // SCHFS_T_*
-    uint16_t rdev_major, rdev_minor;
-    uint16_t pad;
-    uint32_t flags;             // SCHFS_I_* — none defined yet
-    uint32_t gen;               // transaction that last changed this inode;
-                                // what an incremental send/snapshot diff needs
+    uint32_t rdev_major;        // Linux's numbers: 12-bit major,
+    uint32_t rdev_minor;        // 20-bit minor, stored wide
+    uint32_t flags;             // SCHFS_I_*
+    uint32_t pad;
+    uint64_t reserved[4];       // zero; room for fields without a version bump
 } SCHFS_PACKED;
+
+static inline uint16_t
+schfs_itype(const struct schfs_inode *in)
+{
+    return (uint16_t)((in->mode >> 12) & 15);
+}
 
 // An extent maps a run of file blocks onto a run of disk blocks. refs is what
 // makes snapshots and reflink copies nearly free: sharing a range is a refcount
@@ -368,9 +434,11 @@ struct schfs_extref {
 // collision is not one to build on.
 struct schfs_dirent_rec {
     uint64_t objectid;
-    uint16_t type;
+    uint64_t index;             // its (dir, DIRINDEX, index) twin
     uint16_t namelen;
-    uint32_t pad;
+    uint8_t  type;              // SCHFS_T_*, which is DT_*
+    uint8_t  pad0;
+    uint32_t pad1;
     /* name bytes follow, namelen of them, not NUL-terminated */
 } SCHFS_PACKED;
 
@@ -392,14 +460,24 @@ struct schfs_dirent_rec {
 // whole of what "a filesystem you can query" means here, and the reason the
 // design is one B-tree with many key types: the feature is a few hundred lines
 // on machinery that already exists, rather than a second engine.
+//
+// Names and values have Linux's limits: XATTR_NAME_MAX and XATTR_SIZE_MAX. A
+// value up to SCHFS_ATTR_INLINE_MAX sits in the record; a larger one is the
+// data of an object of its own (SCHFS_I_XVALUE, no name anywhere), as ext4
+// keeps a large value in an inode of its own, and the record holds that
+// object's id. Freeing the owner frees the value object with it.
 struct schfs_attr_rec {
-    uint32_t namelen;
-    uint32_t valuelen;
+    uint16_t namelen;
     uint16_t type;              // SCHFS_ATTR_* below; what a query compares as
-    uint16_t flags;
-    uint32_t pad;
-    /* name bytes, then value bytes; the pair padded to an 8-byte boundary */
+    uint16_t flags;             // SCHFS_ATTR_F_*
+    uint16_t pad0;
+    uint32_t valuelen;          // the value's true length, inline or not
+    uint32_t pad1;
+    /* name bytes, then the payload: the value, or a uint64 object id; the
+       whole record padded to an 8-byte boundary */
 } SCHFS_PACKED;
+
+#define SCHFS_ATTR_F_OBJECT 0x0001u    // payload is the id of a value object
 
 // What a value *is*, so that a query can compare two of them meaningfully. A
 // string and an integer that happen to share bytes are not the same value, and
@@ -409,13 +487,21 @@ struct schfs_attr_rec {
 #define SCHFS_ATTR_INT    2     // int64, little-endian
 #define SCHFS_ATTR_TIME   3     // seconds since the epoch, int64
 
-#define SCHFS_ATTR_NAME_MAX  63
-#define SCHFS_ATTR_VALUE_MAX 255
+#define SCHFS_ATTR_NAME_MAX   255      // XATTR_NAME_MAX
+#define SCHFS_ATTR_VALUE_MAX  65536    // XATTR_SIZE_MAX
+#define SCHFS_ATTR_INLINE_MAX 512
+#define SCHFS_INDEX_VALUE_MAX 255      // an indexed value must be inline and short
+
+static inline unsigned
+schfs_attr_payload(const struct schfs_attr_rec *a)
+{
+    return (a->flags & SCHFS_ATTR_F_OBJECT) ? 8u : a->valuelen;
+}
 
 // Step from one packed attribute record to the next. 8-byte aligned so the
-// uint32s of the next one are naturally aligned.
-#define SCHFS_ATTR_LEN(namelen, valuelen) \
-    ((unsigned)((sizeof(struct schfs_attr_rec) + (namelen) + (valuelen) + 7) & ~7u))
+// fields of the next one are naturally aligned.
+#define SCHFS_ATTR_LEN(namelen, payload) \
+    ((unsigned)((sizeof(struct schfs_attr_rec) + (namelen) + (payload) + 7) & ~7u))
 
 // An index entry: one object that carries a given value for a given attribute.
 //
@@ -464,9 +550,10 @@ SCHFS_ASSERT_SIZE(schfs_node_hdr,    32);
 SCHFS_ASSERT_SIZE(schfs_kptr,        48);
 SCHFS_ASSERT_SIZE(schfs_item,        32);
 SCHFS_ASSERT_SIZE(schfs_uberblock,   SCHFS_BLKSIZE);
-SCHFS_ASSERT_SIZE(schfs_inode,       80);
+SCHFS_ASSERT_SIZE(schfs_inode,       160);
+SCHFS_ASSERT_SIZE(schfs_timespec,    16);
 SCHFS_ASSERT_SIZE(schfs_extent,      32);
-SCHFS_ASSERT_SIZE(schfs_dirent_rec,  16);
+SCHFS_ASSERT_SIZE(schfs_dirent_rec,  24);
 SCHFS_ASSERT_SIZE(schfs_extref,      16);
 SCHFS_ASSERT_SIZE(schfs_attr_rec,    16);
 SCHFS_ASSERT_SIZE(schfs_index_rec,   16);
@@ -476,10 +563,10 @@ SCHFS_ASSERT_SIZE(schfs_index_rec,   16);
 // The annotation above must not have moved anything. These are on-disk sizes:
 // if one changes, every existing volume is misread from that record onward, and
 // the failure looks like corruption rather than like a struct that grew.
-_Static_assert(sizeof(struct schfs_dirent_rec) == 16, "dirent record size changed");
+_Static_assert(sizeof(struct schfs_dirent_rec) == 24, "dirent record size changed");
 _Static_assert(sizeof(struct schfs_extent)     == 32, "extent record size changed");
 _Static_assert(sizeof(struct schfs_extref)     == 16, "extref record size changed");
 _Static_assert(sizeof(struct schfs_index_rec)  == 16, "index record size changed");
 _Static_assert(sizeof(struct schfs_attr_rec)   == 16, "attr record size changed");
 _Static_assert(sizeof(struct schfs_snap)       == 96, "snapshot record size changed");
-_Static_assert(sizeof(struct schfs_inode)      == 80, "inode record size changed");
+_Static_assert(sizeof(struct schfs_inode)      == 160, "inode record size changed");

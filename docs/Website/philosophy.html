@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Philosophy — SchOS</title>
+<meta name="description" content="What SchOS stands for: Unix underneath, easy to use, one whole, and open — what each means in the system, what it rules out, and where it comes from.">
+<link rel="icon" href="Assets/schos-mark.svg" type="image/svg+xml">
+
+<script src="app.js"></script>
+<link rel="stylesheet" href="icyus/dist/icyus.css">
+<link rel="stylesheet" href="app.css">
+<script src="icyus/icyus/icyus.js" defer></script>
+</head>
+
+<body>
+
+<nav class="nv-nav site-nav" aria-label="Main">
+  <a class="nv-nav__brand" href="index.html" aria-label="SchOS home">
+    <img class="site-mark" src="Assets/schos-mark.svg" width="32" height="32" alt="">
+    <span>SchOS</span>
+  </a>
+  <ul class="nv-nav__list">
+    <li><a class="nv-nav__item" href="philosophy.html" aria-current="page">Philosophy</a></li>
+    <li><a class="nv-nav__item" href="index.html#tour">Tour</a></li>
+    <li><a class="nv-nav__item" href="index.html#inside">Inside</a></li>
+    <li><a class="nv-nav__item" href="docs.html">Docs</a></li>
+  </ul>
+  <span class="nv-nav__spacer"></span>
+  <a class="pride" href="#pride-note"
+     title="SchOS stands with the LGBTQIAP+ community, every month of the year">
+    <img src="Assets/pride.svg" alt="Progress Pride flag">
+  </a>
+  <div class="nv-button-group appearance" role="group" aria-label="Appearance">
+    <button class="nv-button nv-button--sm" data-nv-theme="light" aria-pressed="false">Light</button>
+    <button class="nv-button nv-button--sm" data-nv-theme="dark" aria-pressed="true">Dark</button>
+    <button class="nv-button nv-button--sm" data-nv-theme="system" aria-pressed="false">System</button>
+  </div>
+  <a class="nv-button nv-button--primary nv-button--sm site-nav__download" href="download.html">Download</a>
+</nav>
+
+<main id="top">
+
+<header class="page-hero nv-bed nv-bed--flush">
+  <div class="shell section essay__head">
+    <div class="nv-stack">
+      <h1 class="nv-display">What SchOS stands for</h1>
+      <p class="nv-prose nv-text-secondary">
+        Most operating systems can be told as a list of what was added when. SchOS
+        would rather be told by what it holds to, because those are the things
+        that decided its shape — and the things it will keep deciding by. There
+        are four, and they are in this order on purpose: when two of them pull
+        apart, the earlier one wins.
+      </p>
+    </div>
+    <nav class="nv-cluster essay__toc nv-material-frost-ice" aria-label="On this page">
+      <a class="nv-button nv-button--sm" href="#unix">Unix underneath</a>
+      <a class="nv-button nv-button--sm" href="#easy">Easy to use</a>
+      <a class="nv-button nv-button--sm" href="#whole">One whole</a>
+      <a class="nv-button nv-button--sm" href="#open">Open</a>
+      <a class="nv-button nv-button--sm" href="#lineage">Where it comes from</a>
+    </nav>
+  </div>
+</header>
+
+<!-- ====================================================================== -->
+<section id="unix" class="shell section essay">
+  <div class="essay__body nv-stack">
+    <h2 class="nv-heading">Unix underneath</h2>
+    <p class="nv-prose">
+      Fifty years on, a process, a file, a pipe and a permission are still the
+      best answers anyone has found to what a computer program is, where its
+      data lives, how two programs talk and who may do what. SchOS does not try
+      to improve on them. It keeps them, and spends its effort elsewhere.
+    </p>
+    <p class="nv-prose">
+      It goes one step further than resemblance: SchOS speaks Linux's system
+      calls. A program built for Linux runs on SchOS as it is — which is why
+      Alpine's packages install with <code class="nv-code">apk</code>, and why the
+      desktop is Xorg and Window Maker rather than something written from scratch
+      to look busy. The kernel underneath is SchOS's own; nothing above it needs to
+      know that.
+    </p>
+  </div>
+  <div class="essay__aside nv-stack">
+    <div class="nv-card nv-card--inset nv-stack nv-stack--tight">
+      <p class="nv-label">In the system</p>
+      <ul class="nv-body nv-text-secondary essay__list">
+        <li>The whole Filesystem Hierarchy is there, untouched: <code class="nv-code">/bin</code>, <code class="nv-code">/etc</code>, <code class="nv-code">/usr</code>.</li>
+        <li>Over two hundred system calls on Linux's numbering.</li>
+        <li>Alpine's packages, unmodified, from Alpine's mirrors.</li>
+      </ul>
+    </div>
+    <div class="nv-card nv-card--inset nv-stack nv-stack--tight">
+      <p class="nv-label">What it rules out</p>
+      <p class="nv-body nv-text-secondary">
+        A private world. SchOS will not ask the software that exists to be
+        rewritten for it.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ====================================================================== -->
+<section id="easy" class="shell section essay">
+  <div class="essay__body nv-stack">
+    <h2 class="nv-heading">Easy to use</h2>
+    <p class="nv-prose">
+      A person should be able to tell what is on their computer by looking at
+      it. That is the oldest lesson of the Macintosh and NeXT, and SchOS takes
+      it literally: <b>an application is one folder</b>. It holds the program,
+      its pictures and its description. Copy it to install it, move it to move
+      it, delete it to remove it. Nothing is scattered across the disk, and
+      nothing has to be told where it went.
+    </p>
+    <p class="nv-prose">
+      The same thinking runs through the rest. Files shows an application as
+      one thing with its own icon, and keeps the Unix half of the disk out of
+      a browser's way — still there, for a shell. <code class="nv-code">open</code>
+      starts anything: an application, a document with whatever claims it, a
+      folder in Files. And when something goes wrong, the system says what in a
+      plain sentence, and says only what is true.
+    </p>
+  </div>
+  <div class="essay__aside nv-stack">
+    <div class="nv-card nv-card--inset nv-stack nv-stack--tight">
+      <p class="nv-label">In the system</p>
+      <ul class="nv-body nv-text-secondary essay__list">
+        <li>Bundles in <code class="nv-code">/System/Applications</code>, <code class="nv-code">/Applications</code> and your own <code class="nv-code">Applications</code>, searched yours first.</li>
+        <li>Files, <code class="nv-code">open</code>, and a menu that lists whatever was installed a second ago.</li>
+        <li>A crash screen that says “SchOS ran into a problem and stopped”, and how to read the report.</li>
+      </ul>
+    </div>
+    <div class="nv-card nv-card--inset nv-stack nv-stack--tight">
+      <p class="nv-label">What it rules out</p>
+      <p class="nv-body nv-text-secondary">
+        Installers that sprinkle files everywhere, and messages that sound
+        alarming, clever or reassuring without being accurate.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ====================================================================== -->
+<section id="whole" class="shell section essay">
+  <div class="essay__body nv-stack">
+    <h2 class="nv-heading">One whole</h2>
+    <p class="nv-prose">
+      The Apple of the Steve Jobs years held that design is not how a thing
+      looks but how it works, and that the best products are made as one
+      piece rather than assembled from the best parts. SchOS is built on that
+      conviction. One person makes every layer, so every layer can be made to
+      fit the next.
+    </p>
+    <p class="nv-prose">
+      The boot splash, boot manager, crash screen, console and desktop share
+      typography and the Block S, cut from ice. All of them, and this website,
+      are drawn in <a href="icyus/index.html">Icyus</a>, the design system:
+      the website through its CSS, the applications through IcyusKit, which
+      draws the same surfaces, wells, keys and motion natively.
+    </p>
+  </div>
+  <div class="essay__aside nv-stack">
+    <div class="nv-card nv-card--inset nv-stack nv-stack--tight">
+      <p class="nv-label">In the system</p>
+      <ul class="nv-body nv-text-secondary essay__list">
+        <li>Shared typography and colour across the boot manager and desktop.</li>
+        <li><a href="docs.html?doc=icyus/README.md">Icyus</a> for the website and documentation.</li>
+        <li>Instrument Sans and JetBrains Mono everywhere text appears.</li>
+        <li>One colour reserved for failure, so that it means something.</li>
+      </ul>
+    </div>
+    <div class="nv-card nv-card--inset nv-stack nv-stack--tight">
+      <p class="nv-label">What it rules out</p>
+      <p class="nv-body nv-text-secondary">
+        The patchwork desktop: a dozen toolkits, each with its own idea of a
+        button, held together by hope.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ====================================================================== -->
+<section id="open" class="shell section essay">
+  <div class="essay__body nv-stack">
+    <h2 class="nv-heading">Open</h2>
+    <p class="nv-prose">
+      SchOS is free software under the GPL, version two or later, and its
+      openness does not stop at the code. The reasoning is in the tree too: how
+      each part works, why it was built that way, and a write-up of every bug
+      that was hard to find — including the wrong turns, because they are where
+      the understanding is.
+    </p>
+    <p class="nv-prose">
+      SchOS runs Linux programs and reads Apple and GNUstep bundle metadata, including XML and
+      binary property lists. Native bundles contain ELF executables. Window
+      Maker carries NeXT's desktop tradition into the current system. It
+      would rather join the world's software than compete with it.
+    </p>
+  </div>
+  <div class="essay__aside nv-stack">
+    <div class="nv-card nv-card--inset nv-stack nv-stack--tight">
+      <p class="nv-label">In the system</p>
+      <ul class="nv-body nv-text-secondary essay__list">
+        <li>GPL-2.0-or-later; the code that came from xv6 stays MIT.</li>
+        <li><a href="docs.html?doc=history/kernel.md">history/</a>: every hard bug, written up.</li>
+        <li>Standard formats: ELF, property lists, Linux's ABI and its usbfs.</li>
+      </ul>
+    </div>
+    <div class="nv-card nv-card--inset nv-stack nv-stack--tight">
+      <p class="nv-label">What it rules out</p>
+      <p class="nv-body nv-text-secondary">
+        Lock-in of any kind, and decisions nobody can find the reason for.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ====================================================================== -->
+<section id="lineage" class="section">
+  <div class="nv-bed nv-bed--quiet nv-bed--flush">
+    <div class="shell nv-stack lineage-full">
+      <p class="nv-overline nv-text-accent">Where it comes from</p>
+      <h2 class="nv-heading">Four traditions, one system</h2>
+      <p class="nv-prose nv-text-secondary">
+        SchOS was begun on 30 April 2026, but very little in it is new for the
+        sake of being new. It is what happens when four traditions are taken
+        seriously at once.
+      </p>
+      <div class="beliefs">
+        <article class="nv-card">
+          <div class="nv-card__header"><h3 class="nv-card__title">Unix</h3></div>
+          <p class="nv-card__body nv-body nv-text-secondary">
+            Small parts that do one thing, a filesystem that holds everything,
+            text as the common language. The foundation, unchanged.
+          </p>
+        </article>
+        <article class="nv-card">
+          <div class="nv-card__header"><h3 class="nv-card__title">NeXT and the Macintosh</h3></div>
+          <p class="nv-card__body nv-body nv-text-secondary">
+            The application as an object you can hold; the domains of user,
+            machine and system; the conviction that software is made whole,
+            or not well.
+          </p>
+        </article>
+        <article class="nv-card">
+          <div class="nv-card__header"><h3 class="nv-card__title">GNUstep and Window Maker</h3></div>
+          <p class="nv-card__body nv-body nv-text-secondary">
+            Proof that NeXT's ideas can live in the open. SchOS follows their
+            road — bundles, property lists, the desktop itself — and holds it
+            to one design throughout.
+          </p>
+        </article>
+        <article class="nv-card">
+          <div class="nv-card__header"><h3 class="nv-card__title">Linux</h3></div>
+          <p class="nv-card__body nv-body nv-text-secondary">
+            The world's software already speaks its system calls. Speaking them
+            too lets SchOS be its own system without starting from nothing.
+          </p>
+        </article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="shell section">
+  <div class="nv-card nv-card--elevated getband">
+    <img class="getband__mark" src="Assets/schos-mark.svg" alt="">
+    <div class="nv-stack nv-stack--tight getband__copy">
+      <h2 class="nv-heading">See it for yourself</h2>
+      <p class="nv-body nv-text-secondary">
+        It runs from a USB stick, and from memory, and it leaves your disks alone.
+      </p>
+    </div>
+    <div class="nv-cluster">
+      <a class="nv-button nv-button--primary" href="download.html">Download</a>
+      <a class="nv-button" href="docs.html">Read the documentation</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="shell site-footer">
+  <div class="nv-divider"></div>
+  <div class="footer-cols">
+    <div class="nv-stack nv-stack--tight">
+      <a class="nv-nav__brand footer-brand" href="index.html" aria-label="SchOS home">
+        <img class="site-mark" src="Assets/schos-mark.svg" width="32" height="32" alt="">
+        <span>SchOS</span>
+      </a>
+      <p class="nv-caption nv-text-tertiary">
+        Kernel <b>SchIFT</b>, filesystem <b>SchFS</b>.<br>
+        GPL-2.0-or-later; the xv6-derived core under MIT.
+      </p>
+    </div>
+    <nav class="nv-stack nv-stack--tight" aria-label="About">
+      <p class="nv-overline">About</p>
+      <a class="nv-body" href="philosophy.html">Philosophy</a>
+      <a class="nv-body" href="index.html#tour">Tour</a>
+      <a class="nv-body" href="index.html#inside">Inside</a>
+    </nav>
+    <nav class="nv-stack nv-stack--tight" aria-label="Get">
+      <p class="nv-overline">Get</p>
+      <a class="nv-body" href="download.html">Download</a>
+      <a class="nv-body" href="download.html#wallpapers">Wallpapers</a>
+      <a class="nv-body" href="https://pandor.pl/git/nexoniarz/SchOS">Source code</a>
+    </nav>
+    <nav class="nv-stack nv-stack--tight" aria-label="Learn">
+      <p class="nv-overline">Learn</p>
+      <a class="nv-body" href="docs.html">Documentation</a>
+      <a class="nv-body" href="docs.html?doc=architecture/bundles.md">Bundles</a>
+      <a class="nv-body" href="icyus/index.html">Icyus design system</a>
+      <a class="nv-body" href="docs.html?doc=plan/roadmap.md">Roadmap</a>
+    </nav>
+  </div>
+  <p class="nv-body nv-text-secondary pride-note" id="pride-note">
+    <img src="Assets/pride.svg" alt="">
+    Built by, and for, people of every orientation and gender identity.
+    The flag stays up all year.
+  </p>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,16 @@
+# The bundles for Linux programs in /Applications/Linux, brought up to date at
+# every boot (docs/architecture/bundles.md).
+#
+# schos-base's apk trigger does this whenever a package changes
+# /usr/share/applications. This is for what the trigger never saw: the
+# packages installed when the image was built, with their scripts off. Cheap
+# when nothing changed -- a bundle is rewritten only when it would differ.
+
+Label     = os.schos.lsregister
+Program   = /bin/lsregister
+Args      = lsregister -linux
+RunAtLoad = yes
+KeepAlive = no
+
+StandardOut   = /var/log/lsregister.log
+StandardError = /var/log/lsregister.log

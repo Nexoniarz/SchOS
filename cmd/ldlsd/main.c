@@ -14,10 +14,8 @@
 // ISO; docs/licensing.md §6 has the licensing, and `.gitignore` refusing `*.ko`
 // only keeps binaries out of git.
 //
-// What it does *not* yet do is implement any of the symbols the driver asks
-// for -- every one is still a stub that reports itself and returns zero, which
-// is L3c. So the useful output here is the same as `ldls-run`'s: what the
-// driver asks for, in what order, and how far it gets.
+// Implemented Linux symbols resolve to the KPI. Logging stubs identify the
+// remaining calls as a driver is loaded and brought up.
 
 #include "core/types.h"
 #include "uapi/user.h"
@@ -191,6 +189,7 @@ struct rctx { struct ko *k; struct stubs *s; };
 #define MAXMOD 32
 static struct ko *g_mods[MAXMOD];
 static int        g_nmods;
+static int        check_only, check_missing;
 
 static unsigned long long
 find_global(struct ko *k, const char *want)
@@ -207,6 +206,17 @@ find_global(struct ko *k, const char *want)
         if (!streq(k->str + k->sym[i].st_name, want))
             continue;
         return k->sec[k->sym[i].st_shndx].addr + k->sym[i].st_value;
+    }
+    return 0;
+}
+
+static unsigned long long
+module_export(const char *name)
+{
+    for (int i = 0; i < g_nmods; i++) {
+        unsigned long long address = find_global(g_mods[i], name);
+        if (address)
+            return address;
     }
     return 0;
 }
@@ -234,12 +244,10 @@ resolve(void *ctx, const char *name, unsigned long long *out)
         return 0;
     }
 
-    for (i = 0; i < g_nmods; i++) {
-        unsigned long long a = find_global(g_mods[i], name);
-        if (a) {
-            *out = a;
-            return 0;
-        }
+    unsigned long long address = module_export(name);
+    if (address) {
+        *out = address;
+        return 0;
     }
 
     for (i = 0; i < r->k->nundef; i++)
@@ -254,9 +262,8 @@ resolve(void *ctx, const char *name, unsigned long long *out)
 // --- per-CPU variables ---------------------------------------------------
 //
 // The stack guard was one of these; `current` is another, and every driver
-// touches it. ko_fixup_percpu() turns each `%gs:` reference into a `lea` of
-// memory we supply here, so a per-CPU variable becomes an ordinary one --
-// which is what it is, on a host with one thread pretending to be one CPU.
+// touches it. ko_fixup_percpu() redirects each `%gs:` reference to memory
+// shared by the threads that take turns running Linux callbacks.
 //
 // The blobs are zeroed and generously sized, because we do not know what the
 // driver will read through them: `current` is a task_struct of some kilobytes,
@@ -267,9 +274,10 @@ resolve(void *ctx, const char *name, unsigned long long *out)
 #define PERCPU_SLOTS 16
 #define PERCPU_SIZE  (16 * 1024)
 
-static char percpu_mem[PERCPU_SLOTS][PERCPU_SIZE];
+static char percpu_mem[PERCPU_SLOTS][PERCPU_SIZE] __attribute__((aligned(64)));
 static const char *percpu_name[PERCPU_SLOTS];
 static int percpu_n;
+static int pcpu_hot_task = -1, pcpu_hot_preempt = -1;
 
 static unsigned long long
 percpu_for(void *ctx, const char *name)
@@ -293,6 +301,8 @@ percpu_for(void *ctx, const char *name)
     if (streq(name, "const_current_task") || streq(name, "current_task")) {
         *(unsigned long long *)percpu_mem[i] =
             (unsigned long long)(void *)(percpu_mem[i] + 64);
+        if (!check_only)
+            kpi_sched_bind_current((void **)percpu_mem[i]);
         puts_("  per-CPU "); puts_(name); puts_(" -- a task of zeroes\n");
     } else if (streq(name, "__preempt_count")) {
         // x86 keeps PREEMPT_NEED_RESCHED inverted in this word, so that
@@ -302,6 +312,13 @@ percpu_for(void *ctx, const char *name)
         // __SCT__preempt_schedule in ldls/kpi/base.c for what that cost.
         *(unsigned int *)percpu_mem[i] = 0x80000000u;
         puts_("  per-CPU "); puts_(name); puts_(" -- PREEMPT_ENABLED\n");
+    } else if (streq(name, "pcpu_hot") && pcpu_hot_task >= 0 && pcpu_hot_preempt >= 0) {
+        char *slot = percpu_mem[i];
+        *(unsigned long long *)(slot + pcpu_hot_task) = (unsigned long long)(slot + 64);
+        *(unsigned int *)(slot + pcpu_hot_preempt) = 0x80000000u;
+        if (!check_only)
+            kpi_sched_bind_current((void **)(slot + pcpu_hot_task));
+        puts_("  per-CPU pcpu_hot -- BTF task and preemption layout\n");
     } else {
         puts_("  per-CPU "); puts_(name); puts_(" -- 16K of zeroes\n");
     }
@@ -353,6 +370,63 @@ where(unsigned long addr)
     puthex(addr);
 }
 
+// --- a module's WARN ------------------------------------------------------------
+//
+// WARN_ON() in a Linux module is `ud2`; the kernel's trap handler looks the
+// address up in __bug_table, prints the warning and steps over the two bytes.
+// Here #UD is SIGILL, and the handler does the same from the signal's
+// ucontext: says where, moves rip on, and the module carries on as it would
+// have on Linux. Anything that is not a ud2 in module code is a real fault and
+// ends the process, as before.
+static int g_warns;
+
+static void
+on_sigill(int sig, void *info, void *ucv)
+{
+    unsigned long long *g = (unsigned long long *)((char *)ucv + 40);
+    unsigned long rip = (unsigned long)g[16];
+    const unsigned char *pc = (const unsigned char *)rip;
+    int in_module = 0;
+    (void)sig; (void)info;
+    for (int m = 0; m < g_nmods; m++) {
+        struct ko *k = g_mods[m];
+        for (int i = 0; i < k->nsh; i++)
+            if (k->sec[i].alloc && rip >= k->sec[i].addr && rip < k->sec[i].addr + k->sec[i].size)
+                in_module = 1;
+    }
+    if (in_module && pc[0] == 0x0f && pc[1] == 0x0b) {
+        if (++g_warns <= 20) {
+            puts_("  WARN at ");
+            where(rip);
+            puts_("\n");
+        }
+        g[16] = rip + 2;
+        return;
+    }
+    puts_("ldlsd: illegal instruction at ");
+    where(rip);
+    puts_("\n");
+    exit_group(132);
+}
+
+// The return from the handler: native rt_sigreturn (97). Given as SA_RESTORER
+// because the driver threads' stacks are not executable, and the kernel's
+// fallback writes its trampoline onto the stack.
+__asm__(".text\n.globl ldlsd_sigreturn\nldlsd_sigreturn:\n\tmovl $97, %eax\n\tsyscall\n");
+extern void ldlsd_sigreturn(void);
+
+static void
+catch_warns(void)
+{
+    // The native struct sigaction: handler at 0, mask at 8, flags (4 bytes)
+    // at 136, restorer at 144.
+    static char act[152];
+    *(unsigned long *)act = (unsigned long)(void *)on_sigill;
+    *(unsigned int *)(act + 136) = 0x04000004;          // SA_RESTORER | SA_SIGINFO
+    *(unsigned long *)(act + 144) = (unsigned long)(void *)ldlsd_sigreturn;
+    rt_sigaction(SIGILL, act, 0, 8);
+}
+
 // --- reading and writing a struct at an offset BTF gave us --------------------
 
 static unsigned int
@@ -398,7 +472,7 @@ claim_for(unsigned long idtab, unsigned int id_size, unsigned int id_vendor,
 {
     int count = 0, i, n;
 
-    kpi.pcifd = open("/dev/pci", O_RDWR);
+    kpi.pcifd = open("/dev/pci", O_RDWR | O_NONBLOCK);
     if (kpi.pcifd < 0) { puts_("ldlsd: cannot open /dev/pci\n"); return -1; }
     if (ioctl(kpi.pcifd, PCIIOC_COUNT, &count) < 0) return -1;
 
@@ -572,6 +646,13 @@ kpi_layout_from_btf(struct btf *b)
         if (!wk) { puts_("ldlsd: no struct work_struct\n"); return -1; }
         GET(wk, "func", kpi_l.work_func);
     }
+    {
+        int completion = btf_find(b, "completion", BTF_KIND_STRUCT);
+        kpi_l.completion_ok = completion &&
+            btf_member_off(b, completion, "done", &off, &size) == 0 && size == sizeof(uint);
+        if (kpi_l.completion_ok)
+            kpi_l.completion_done = off;
+    }
     GET(ops, "ndo_open",       kpi_l.ndo_open);
     GET(ops, "ndo_stop",       kpi_l.ndo_stop);
     GET(ops, "ndo_start_xmit", kpi_l.ndo_start_xmit);
@@ -587,24 +668,99 @@ kpi_layout_from_btf(struct btf *b)
     return 0;
 }
 
+// --- power: freeze before hibernation, restore after --------------------------
+//
+// The kernel resumes its own drivers; a Linux driver here is a program, so
+// the system-sleep hook (/usr/lib/systemd/system-sleep/ldls) tells it: SIGUSR1
+// before the image is taken, SIGUSR2 after the machine is back. The driver's
+// own dev_pm_ops does the work, as Linux's PM core would call it for
+// hibernation: .freeze (or .suspend) before, .restore (or .resume) after. The
+// kernel has already put the device's PCI configuration back by then, which
+// is pci_restore_state()'s part.
+//
+// The answer goes in /run/ldlsd-PID.frozen or .resumed: "ok", "failed", or
+// "none" for a driver with no callback -- for which the hook starts ldlsd
+// again instead, and the driver probes the device afresh.
+static volatile int g_pm_sig;
+static unsigned long g_pm_pdev;
+
+static void
+on_pm_signal(int sig, void *info, void *ucv)
+{
+    (void)info; (void)ucv;
+    g_pm_sig = sig;
+}
+
+static void
+catch_pm(void)
+{
+    static char act[152];
+    *(unsigned long *)act = (unsigned long)(void *)on_pm_signal;
+    *(unsigned int *)(act + 136) = 0x04000004;          // SA_RESTORER | SA_SIGINFO
+    *(unsigned long *)(act + 144) = (unsigned long)(void *)ldlsd_sigreturn;
+    rt_sigaction(SIGUSR1, act, 0, 8);
+    rt_sigaction(SIGUSR2, act, 0, 8);
+}
+
+static void
+pm_answer(const char *state, const char *what)
+{
+    char path[64] = "/run/ldlsd-";
+    int n = 11, pid = getpid(), d = 1, len = 0;
+    while (pid / d >= 10) d *= 10;
+    for (; d; d /= 10) path[n++] = (char)('0' + pid / d % 10);
+    path[n++] = '.';
+    for (const char *q = state; *q; q++) path[n++] = *q;
+    path[n] = 0;
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC);
+    while (what[len]) len++;
+    if (fd >= 0) {
+        write(fd, (void *)what, len);
+        close(fd);
+    }
+}
+
+static void
+pm_event(struct btf *b, int sig)
+{
+    int freeze = sig == SIGUSR1;
+    const char *name = freeze ? "freeze" : "restore", *alt = freeze ? "suspend" : "resume";
+    const char *state = freeze ? "frozen" : "resumed";
+    unsigned int o_drv = lay(b, "pci_driver", "driver"), o_pm = lay(b, "device_driver", "pm");
+    unsigned int o_fn = lay(b, "dev_pm_ops", name), o_alt = lay(b, "dev_pm_ops", alt);
+    unsigned long pm = 0, fn = 0;
+
+    if (g_pci_driver && g_pm_pdev && o_drv != 0xffffffffu && o_pm != 0xffffffffu)
+        pm = rd64(g_pci_driver, o_drv + o_pm);
+    if (pm && o_fn != 0xffffffffu)
+        fn = rd64(pm, o_fn);
+    if (pm && !fn && o_alt != 0xffffffffu)
+        fn = rd64(pm, o_alt);
+    if (!fn) {
+        puts_("\n  power: the driver has no "); puts_(name); puts_(" callback\n");
+        pm_answer(state, "none");
+        return;
+    }
+    g_calls = 0;
+    puts_("\n  power: calling the driver's "); puts_(name); puts_("\n");
+    int r = ((int (*)(void *))(void *)fn)((void *)(g_pm_pdev + kpi_l.pd_dev));
+    puts_("  power: "); puts_(name); puts_(" returned "); putn(r);
+    puts_(" after "); putn(g_calls); puts_(" stub call(s)\n");
+    pm_answer(state, r == 0 ? "ok" : "failed");
+}
+
 // Bring the interface up and carry frames.
 //
-// **This polls.** A Linux driver expects its interrupt handler to be called
-// from an interrupt, and /dev/pci does deliver them -- by blocking read, which
-// needs a thread this program does not have. Calling the handler from a loop
-// is the same work in a context LDLS can actually provide, and it costs
-// latency and a spinning process. The honest shape here, and it is written
-// down as a limitation rather than hidden.
-//
-// A NAPI driver splits the work: the handler acknowledges the chip and
-// schedules, and the poll takes packets off it. Both are called, in that
-// order, which is the order a kernel would call them in.
+// Service interrupts and packets while the worker waits for deferred work.
+// Keep the driver gate held except while waiting for an event. If no interrupt
+// can be routed, check the hardware on the timed wakeup.
 static void
 run_interface(struct btf *b, void *ndev)
 {
     void *ops, *open_fn, *xmit_fn;
     unsigned char frame[1600];
-    long tx = 0, rx = 0, idle = 0;
+    long tx = 0, rx = 0;
+    void *pending = 0;
 
     ops = (void *)rd64((unsigned long)ndev, kpi_l.nd_netdev_ops);
     if (!ops) { puts_("  the driver published no netdev_ops\n"); return; }
@@ -646,41 +802,43 @@ run_interface(struct btf *b, void *ndev)
     }
 
     puts_("\n  carrying frames. the interface is ldls0.\n\n");
+    int irq_live = kpi_irq_start();
+    struct pollfd fds[] = { { kpi.netfd, POLLIN, 0 },
+                            { irq_live ? kpi.pcifd : -1, POLLIN, 0 } };
 
     for (;;) {
-        int n, moved = 0;
+        int moved = 0, irq_ready = 0;
+        kpi_jiffies_now();
 
-        // Anything the stack wants sent. The descriptor is non-blocking, so
-        // this returns immediately when there is nothing -- the receive side
-        // has to be given a turn either way.
-        n = read(kpi.netfd, (char *)frame, (int)sizeof(frame));
-        if (n > 0) {
-            void *skb = kpi_skb_alloc((unsigned int)n);
-            if (skb) {
-                unsigned char *d = kpi_skb_put(skb, (unsigned int)n);
-                int i;
-                for (i = 0; i < n; i++) d[i] = frame[i];
-                {
-                    int (*xmit)(void *, void *) =
-                        (int (*)(void *, void *))xmit_fn;
-                    xmit(skb, ndev);
-                }
+        if (g_pm_sig) {
+            int sig = g_pm_sig;
+            g_pm_sig = 0;
+            pm_event(b, sig);
+        }
+
+        if (!pending) {
+            int n = read(kpi.netfd, (char *)frame, (int)sizeof(frame));
+            if (n > 0 && (pending = kpi_skb_alloc((unsigned int)n))) {
+                unsigned char *d = kpi_skb_put(pending, (unsigned int)n);
+                bcopy_(d, frame, n);
+            }
+        }
+        if (pending) {
+            int (*xmit)(void *, void *) = (int (*)(void *, void *))xmit_fn;
+            if (xmit(pending, ndev) != 0x10) {      // NETDEV_TX_BUSY retains the skb
+                pending = 0;
                 tx++;
                 moved = 1;
             }
         }
 
-        // The driver's own handler, as if the line had been asserted. Its
-        // first act is to read the device's cause register, so calling it
-        // with nothing pending costs one register read and returns IRQ_NONE.
-        if (kpi_irq_poll())
+        uint64 count;
+        if (irq_live && (fds[1].revents & POLLIN))
+            irq_ready = read(kpi.pcifd, (char *)&count, sizeof(count)) == sizeof(count);
+        if ((!irq_live || irq_ready) && kpi_irq_poll())
             moved = 1;
-
-        // Anything the driver asked to have done later. A watchdog belongs
-        // here and not in a timer interrupt: it wants to read registers and
-        // touch the rings, which is exactly what the rest of this loop does.
-        if (kpi_work_run() > 0)
-            moved = 1;
+        if (irq_ready)
+            write(kpi.pcifd, (char *)&count, sizeof(count));
 
         // And anything the chip has. The driver's own poll does the work; all
         // this decides is when it gets to run.
@@ -689,17 +847,20 @@ run_interface(struct btf *b, void *ndev)
             if (got > 0) { rx += got; moved = 1; }
         }
 
-        if (!moved) {
-            if (++idle > 200) { sleep(1); idle = 0; }
-        } else {
-            idle = 0;
-            // The first few, then every sixty-fourth. Bringing a driver up,
-            // the question is always whether the *first* frame moved.
-            if (tx + rx <= 4 || ((tx + rx) % 64) == 0) {
-                puts_("  ldls0: tx "); putn(tx);
-                puts_("  rx "); putn(rx); puts_("\n");
-            }
+        if (moved && (tx + rx <= 4 || ((tx + rx) % 64) == 0)) {
+            puts_("  ldls0: tx "); putn(tx);
+            puts_("  rx "); putn(rx); puts_("\n");
         }
+
+        fds[0].events = pending ? 0 : POLLIN;
+        // Never for ever: a power signal may be taken by the worker thread,
+        // and then only the next look at g_pm_sig notices it.
+        int limit = moved ? 0 : (!irq_live || pending ? 10 : 200);
+        kpi_driver_leave();
+        int ready = poll(fds, 2, limit);
+        kpi_driver_enter();
+        if (ready < 0 && !g_pm_sig && ready != -4)      // -EINTR: a signal, go on
+            break;
     }
 }
 
@@ -899,6 +1060,8 @@ drive_probe(const char *btfpath)
             puts_(" after "); putn(g_calls); puts_(" stub call(s)\n");
 
             if (r == 0 && kpi.netfd >= 0) {
+                g_pm_pdev = pdev;
+                catch_pm();
                 // The *net_device*, not the pci_dev. See kpi_netdev().
                 run_interface(&b, kpi_netdev());
                 return;
@@ -924,6 +1087,139 @@ drive_probe(const char *btfpath)
     }
 }
 
+// --- being the virtio bus ------------------------------------------------------
+//
+// A virtio driver registers with the virtio core, not with PCI, so there is no
+// pci_driver to probe. Find the device its id table names (virtio device N is
+// PCI 1af4:1040+N), claim it, describe it as a pci_dev the way drive_probe
+// does, and hand it to the transport in ldls/kpi/virtio.c, which negotiates
+// and calls the driver's own probe.
+static struct btf vbtf;
+static int g_fb_selftest;
+
+static void
+drive_virtio(void)
+{
+    unsigned int ids[16];
+    int nids = kpi_virtio_pci_ids(ids, 16), count = 0, i;
+    struct pciuser_info in;
+    struct btf *b = &vbtf;
+
+    if (nids <= 0) { puts_("  the virtio driver has no id table\n"); return; }
+    kpi.pcifd = open("/dev/pci", O_RDWR | O_NONBLOCK);
+    if (kpi.pcifd < 0) { puts_("ldlsd: cannot open /dev/pci\n"); return; }
+    if (ioctl(kpi.pcifd, PCIIOC_COUNT, &count) < 0) return;
+
+    int found = -1;
+    unsigned int dev_id = 0;
+    for (i = 0; i < count && found < 0; i++) {
+        in.index = (unsigned int)i;
+        if (ioctl(kpi.pcifd, PCIIOC_INFO, &in) < 0 || in.vendor != 0x1af4)
+            continue;
+        if (sel_bus >= 0 && ((int)in.bus != sel_bus || (int)in.slot != sel_slot ||
+                             (int)in.func != sel_func))
+            continue;
+        for (int j = 0; j < nids; j++)
+            if (in.device == ids[j]) { found = i; dev_id = ids[j]; }
+    }
+    if (found < 0) { puts_("  no virtio device on this machine matches the driver\n"); exit_group(78); }
+
+    puts_("  found   1af4:"); puthexn(dev_id, 4); puts_(" at ");
+    puthexn(in.bus, 2); puts_(":"); puthexn(in.slot, 2); puts_("."); puthexn(in.func, 1);
+    if (in.driver[0]) { puts_(", held by "); puts_(in.driver); }
+    puts_("\n");
+    if (ioctl(kpi.pcifd, PCIIOC_CLAIM, &found) < 0) {
+        puts_("  the kernel would not release it\n");
+        return;
+    }
+    in.index = (unsigned int)found;
+    if (ioctl(kpi.pcifd, PCIIOC_INFO, &in) < 0) return;
+    kpi.index = found;
+    for (int k = 0; k < 6; k++) {
+        kpi.bar_base[k]  = in.bar[k].base;
+        kpi.bar_size[k]  = in.bar[k].size;
+        kpi.bar_flags[k] = in.bar[k].flags;
+    }
+
+    unsigned int dev_size = lay(b, "pci_dev", 0), pd_dev = lay(b, "pci_dev", "dev");
+    unsigned int dev_bus = lay(b, "device", "bus"), bus_name = lay(b, "bus_type", "name");
+    unsigned int bus_size = lay(b, "bus_type", 0);
+    unsigned int dev_class = lay(b, "pci_dev", "class");
+    unsigned long pdev = (unsigned long)getmem(dev_size);
+    // The bus is the object LDLS exports as pci_bus_type: drivers test
+    // `dev->bus == &pci_bus_type`, an address comparison, not a name.
+    unsigned long bus = (unsigned long)kpi_find("pci_bus_type");
+    (void)bus_size;
+    if (!pdev || !bus) return;
+    {
+        // DMA as Linux's PCI core leaves it: 64-bit masks, and the
+        // device_dma_parameters dma_set_max_seg_size() writes into.
+        unsigned long *mask = getmem(8);
+        unsigned long parms = (unsigned long)getmem(64);
+        unsigned long all = ~0UL;
+        *mask = ~0UL;
+        bcopy_((void *)(pdev + pd_dev + lay(b, "device", "dma_mask")), &mask, 8);
+        bcopy_((void *)(pdev + pd_dev + lay(b, "device", "coherent_dma_mask")), &all, 8);
+        bcopy_((void *)(pdev + pd_dev + lay(b, "device", "dma_parms")), &parms, 8);
+    }
+    wr16(pdev, lay(b, "pci_dev", "vendor"), in.vendor);
+    wr16(pdev, lay(b, "pci_dev", "device"), in.device);
+    wr32(pdev, lay(b, "pci_dev", "devfn"), (unsigned int)((in.slot << 3) | in.func));
+    wr32(pdev, lay(b, "pci_dev", "irq"), in.irq);
+    {
+        unsigned short cl;
+        extern int kpi_pci_read_config_word(void *, int, unsigned short *);
+        unsigned int c = 0;
+        kpi_pci_read_config_word(0, 0x0a, &cl); c = (unsigned int)cl << 8;
+        kpi_pci_read_config_word(0, 0x08, &cl); c |= cl >> 8;
+        wr32(pdev, dev_class, c);
+    }
+    {
+        static const char pci_name[] = "pci";
+        unsigned long q = (unsigned long)pci_name;
+        bcopy_((void *)(bus + bus_name), &q, 8);
+        bcopy_((void *)(pdev + pd_dev + dev_bus), &bus, 8);
+    }
+    if (kpi_l.dev_kobj_ok || (kpi_l.dev_kobj && kpi_l.kobj_name)) {
+        static char nm[16] = "0000:00:00.0";
+        nm[5] = "0123456789abcdef"[(in.bus >> 4) & 0xf];
+        nm[6] = "0123456789abcdef"[in.bus & 0xf];
+        nm[8] = "0123456789abcdef"[(in.slot >> 4) & 0xf];
+        nm[9] = "0123456789abcdef"[in.slot & 0xf];
+        nm[11] = "0123456789abcdef"[in.func & 0xf];
+        unsigned long q = (unsigned long)nm;
+        bcopy_((void *)(pdev + pd_dev + kpi_l.dev_kobj + kpi_l.kobj_name), &q, 8);
+    }
+
+    {
+        int impl = 0;
+        for (int k = 0; k < k_nundef_global; k++)
+            if (kpi_find(g_names[k])) impl++;
+        puts_("\n  calling the virtio probe, with "); putn(impl);
+        puts_(" of "); putn(k_nundef_global); puts_(" symbols implemented\n\n");
+    }
+    g_calls = 0;
+    int r = kpi_virtio_probe((void *)pdev, pd_dev, dev_id);
+    puts_("\n  virtio probe returned "); putn(r);
+    puts_(" after "); putn(g_calls); puts_(" stub call(s)\n");
+    if (r == 0 && g_fb_selftest) {
+        extern int kpi_fb_selftest(void);
+        if (kpi_fb_selftest() == 0) {
+            // The flush is the driver's damage worker, which needs the gate.
+            kpi_driver_leave();
+            sleep(300);                      // ticks of 10 ms: three seconds
+            kpi_driver_enter();
+            extern long kpi_work_queued, kpi_work_dropped, kpi_work_ran,
+                        kpi_virtio_added, kpi_virtio_done;
+            puts_("  selftest: "); putn(g_calls); puts_(" stub call(s); work queued ");
+            putn(kpi_work_queued); puts_(", ran "); putn(kpi_work_ran);
+            puts_(", dropped "); putn(kpi_work_dropped);
+            puts_("; virtio commands "); putn(kpi_virtio_added);
+            puts_(", completed "); putn(kpi_virtio_done); puts_("\n");
+        }
+    }
+}
+
 // Read the BTF and fill in the KPI's layouts, before any module runs.
 static void
 early_layout(const char *btfpath)
@@ -945,7 +1241,23 @@ early_layout(const char *btfpath)
         int nd = btf_find(&b, "net_device", BTF_KIND_STRUCT);
         kpi_netdev_size = nd ? btf_type_size(&b, nd) : 0;
     }
+    {
+        int hot = btf_find(&b, "pcpu_hot", BTF_KIND_STRUCT);
+        unsigned int off, size;
+        if (hot && btf_member_off(&b, hot, "current_task", &off, &size) == 0 &&
+            size == sizeof(void *) && off <= 64 - size && off % size == 0)
+            pcpu_hot_task = off;
+        if (hot && btf_member_off(&b, hot, "preempt_count", &off, &size) == 0 &&
+            size == sizeof(uint) && off <= 64 - size && off % size == 0)
+            pcpu_hot_preempt = off;
+    }
     kpi_layout_from_btf(&b);
+    kpi_sched_layout(&b);
+    kpi_lib_layout(&b);
+    { extern int kpi_fence_layout(struct btf *); kpi_fence_layout(&b); }
+    if (kpi_virtio_layout(&b) < 0)
+        puts_("  virtio  this BTF lacks the virtio layouts\n");
+    vbtf = b;
 }
 
 // One module: read, laid out, relocated, its %gs references fixed, and its
@@ -963,22 +1275,22 @@ load_module(const char *path)
 
     k = getmem(sizeof(*k));
     stubs = getmem(sizeof(*stubs));
-    if (!k || !stubs) { puts_("ldlsd: out of memory\n"); exit(); }
+    if (!k || !stubs) { puts_("ldlsd: out of memory\n"); exit_group(1); }
 
     img = slurp(path, &len);
-    if (!img) { puts_("ldlsd: cannot read "); puts_(path); puts_("\n"); exit(); }
+    if (!img) { puts_("ldlsd: cannot read "); puts_(path); puts_("\n"); exit_group(1); }
 
     nsec = ko_sections_needed(img, len);
     if (nsec < 0) {
         puts_("ldlsd: that is not an ELF64 relocatable object\n");
-        exit();
+        exit_group(1);
     }
     sec = getmem((unsigned long long)(nsec + 1) * sizeof(struct ko_section));
-    if (!sec) { puts_("ldlsd: out of memory\n"); exit(); }
+    if (!sec) { puts_("ldlsd: out of memory\n"); exit_group(1); }
 
     if (ko_open(k, img, len, sec, nsec) < 0) {
         puts_("ldlsd: "); puts_(ko_err(k)); puts_("\n");
-        exit();
+        exit_group(1);
     }
 
     puts_(path); puts_("\n");
@@ -988,11 +1300,24 @@ load_module(const char *path)
     puts_(ko_modinfo(k, "license") ? ko_modinfo(k, "license")
                                     : "(none declared)"); puts_("\n");
     puts_("  wants   "); putn(k->nundef); puts_(" symbols\n");
+    if (check_only) {
+        int missing = 0;
+        for (i = 0; i < k->nundef; i++) {
+            const char *symbol = k->undef[i];
+            if (kpi_find(symbol) || module_export(symbol))
+                continue;
+            if (++missing <= 8) {
+                puts_("    unresolved: "); puts_(symbol); puts_("\n");
+            }
+        }
+        puts_("  unresolved imports: "); putn(missing); puts_("\n");
+        check_missing += missing;
+    }
 
     span = ko_span(k);
     mem  = getmem(span ? span : 4096);
     code = getmem((unsigned long long)(k->nundef + 1) * STUB_SIZE);
-    if (!mem || !code) { puts_("ldlsd: out of memory\n"); exit(); }
+    if (!mem || !code) { puts_("ldlsd: out of memory\n"); exit_group(1); }
 
     stub_build_from(stubs, code, k->nundef, g_count);
     for (i = 0; i < k->nundef; i++) {
@@ -1005,13 +1330,13 @@ load_module(const char *path)
 
     if (ko_layout(k, mem, span, (unsigned long long)mem) < 0) {
         puts_("ldlsd: layout: "); puts_(ko_err(k)); puts_("\n");
-        exit();
+        exit_group(1);
     }
 
     rc.k = k; rc.s = stubs;
     if (ko_relocate(k, resolve, &rc) < 0) {
         puts_("ldlsd: relocate: "); puts_(ko_err(k)); puts_("\n");
-        exit();
+        exit_group(1);
     }
     // The stack canary is fetched through %gs, which belongs to the kernel
     // here. See ko_defuse_gs().
@@ -1019,6 +1344,7 @@ load_module(const char *path)
         int g = ko_defuse_gs(k, "__ref_stack_chk_guard");
         if (g < 0) g = 0;
         if (g == 0) g = ko_defuse_gs(k, "__stack_chk_guard");
+        if (g == 0) g = ko_defuse_gs_fixed(k, 0x28);
         if (g > 0) { puts_("  defused "); putn(g); puts_(" %gs stack-guard load(s)\n"); }
     }
     // Whatever %gs references are left name real per-CPU variables, and those
@@ -1027,7 +1353,7 @@ load_module(const char *path)
         int p = ko_fixup_percpu(k, percpu_for, 0);
         if (p < 0) {
             puts_("ldlsd: per-CPU: "); puts_(ko_err(k)); puts_("\n");
-            exit();
+            exit_group(1);
         }
         if (p > 0) { puts_("  rehomed "); putn(p); puts_(" %gs per-CPU reference(s)\n"); }
     }
@@ -1044,6 +1370,8 @@ load_module(const char *path)
         g_mods[g_nmods++] = k;
         kpi_where = where;
     }
+    if (check_only)
+        return;
     if (!entry) { puts_("  no init_module -- nothing to call\n"); return; }
 
     puts_("\n  calling init_module\n\n");
@@ -1061,10 +1389,42 @@ load_module(const char *path)
 int
 main(int argc, char *argv[])
 {
+    // --hz N: the HZ the modules were built with. Debian's is 250; jiffies
+    // has to count at it or every delay a module computes is off by the ratio.
+    if (argc > 2 && streq(argv[1], "--hz")) {
+        unsigned int hz = 0;
+        for (const char *q = argv[2]; *q >= '0' && *q <= '9'; q++)
+            hz = hz * 10 + (unsigned int)(*q - '0');
+        if (hz >= 100 && hz <= 1000)
+            kpi_hz = hz;
+        argc -= 2;
+        argv += 2;
+    }
+    // --fb-selftest: after a virtio GPU probes, draw colour bars through the
+    // driver's fbdev. --trace: log each virtio request and answer.
+    for (;;) {
+        if (argc > 1 && streq(argv[1], "--fb-selftest")) { g_fb_selftest = 1; argc--; argv++; continue; }
+        if (argc > 1 && streq(argv[1], "--trace")) {
+            extern int kpi_virtio_trace;
+            kpi_virtio_trace = 1; argc--; argv++; continue;
+        }
+        break;
+    }
+    if (argc > 1 && streq(argv[1], "--check")) {
+        check_only = 1;
+        argc--;
+        argv++;
+    }
     if (argc < 2) {
-        puts_("usage: ldlsd <module.ko>[,<module.ko>...] [vmlinux-btf] [bus:slot.func]\n");
-        puts_("  neither file ships with SchOS; both are yours.\n");
-        exit();
+        puts_("usage: ldlsd [--hz N] [--fb-selftest] [--trace] [--check] <module.ko>[,<module.ko>...] [vmlinux-btf] [bus:slot.func]\n");
+        return 2;
+    }
+    if (!check_only) {
+        if (kpi_work_start() < 0) {
+            puts_("ldlsd: cannot start the driver work thread\n");
+            return 1;
+        }
+        kpi_driver_enter();
     }
 
     // An optional bus address, to pick between devices that all match.
@@ -1098,7 +1458,13 @@ main(int argc, char *argv[])
         char *p = list, *name;
         int n = 0;
         while (argv[1][n] && n < (int)sizeof(list) - 1) { list[n] = argv[1][n]; n++; }
+        if (argv[1][n]) {
+            puts_("ldlsd: module list is too long\n");
+            return 1;
+        }
         list[n] = 0;
+        { extern void kpi_lib_init(void); kpi_lib_init(); }
+        catch_warns();
         // The layouts first: init_module is where a module registers its
         // drivers, and the driver core needs struct offsets to do that.
         if (argc > 2)
@@ -1111,17 +1477,31 @@ main(int argc, char *argv[])
             while (*p && *p != ',') p++;
             int last = *p == 0;
             *p = 0;
-            if (*name)
+            if (*name) {
+                if (g_nmods == MAXMOD) {
+                    puts_("ldlsd: too many modules\n");
+                    return 1;
+                }
                 load_module(name);
+            }
             if (last) break;
             p++;
         }
     }
 
+    if (check_only) {
+        puts_("ldlsd: unresolved imports in the module set: ");
+        putn(check_missing); puts_("\n");
+        return check_missing != 0;
+    }
+
     if (argc > 2 && g_pci_driver)
         drive_probe(argv[2]);
+    else if (argc > 2 && kpi_virtio_driver_registered())
+        drive_virtio();
     else if (argc > 2)
         puts_("\n  no pci_driver was registered -- nothing to probe\n");
 
+    kpi_driver_leave();
     exit();
 }

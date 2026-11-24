@@ -5,6 +5,7 @@
 #include "core/hwinfo.h"
 #include "arch/mmu.h"
 #include "core/proc.h"
+#include "dev/swap.h"
 #include "arch/x86.h"
 #include "core/syscall.h"
 #include "uapi/posix.h"
@@ -29,9 +30,9 @@ sys_exit(void)
     argint(0, &code);
     // Linux's exit is one thread's: pthread_exit, and a thread returning
     // from its start function. The program ends with exit_group -- or here,
-    // when this is the last thread, or the native ABI, which has no threads.
+    // when the caller is the process leader or the last thread.
     struct proc *p = myproc();
-    if (p->syscall_map && p->tgid != p->pid && proc_thread_count(p->tgid) > 1)
+    if (p->tgid != p->pid && proc_thread_count(p->tgid) > 1)
         thread_exit();
     exit(W_EXITCODE(code, 0));
     return 0;
@@ -136,9 +137,9 @@ sys_wait4(void)
     if (statusp)
         put_user(status, statusp);
     if (rup) {
-        struct rusage *ru = (struct rusage*)user_ptr(rup, sizeof(*ru));
-        if (ru)
-            rusage_fill(ru, ut, st);
+        struct rusage ru;
+        rusage_fill(&ru, ut, st);
+        copy_to_user(rup, &ru, sizeof(ru));
     }
     return wpid;
 }
@@ -248,6 +249,48 @@ addr_t sys_shutdown(void)
     outw(0xB004, 0x2000);
     outw(0x4004, 0x3400);
     return 0;
+}
+
+// Linux's reboot(2): the call `reboot -f`, `poweroff -f` and every init make.
+// It was missing, so they failed with ENOSYS -- and plain `reboot`, which asks
+// process 1 by signal, found a process 1 that ignored it (cmd/schinit now
+// answers). The two magic numbers are checked as Linux checks them, so a
+// stray call with the wrong arguments does not take the machine down.
+#define LINUX_REBOOT_MAGIC1         0xfee1deadU
+#define LINUX_REBOOT_MAGIC2         672274793U
+#define LINUX_REBOOT_MAGIC2A        85072278U
+#define LINUX_REBOOT_MAGIC2B        369367448U
+#define LINUX_REBOOT_MAGIC2C        537993216U
+#define LINUX_REBOOT_CMD_RESTART    0x01234567U
+#define LINUX_REBOOT_CMD_HALT       0xCDEF0123U
+#define LINUX_REBOOT_CMD_POWER_OFF  0x4321FEDCU
+#define LINUX_REBOOT_CMD_CAD_ON     0x89ABCDEFU
+#define LINUX_REBOOT_CMD_CAD_OFF    0x00000000U
+
+addr_t sys_linux_reboot(void)
+{
+    int m1, m2, cmd;
+    argint(0, &m1);
+    argint(1, &m2);
+    argint(2, &cmd);
+    if (!capable())
+        return -EPERM;
+    if ((uint)m1 != LINUX_REBOOT_MAGIC1 ||
+        ((uint)m2 != LINUX_REBOOT_MAGIC2 && (uint)m2 != LINUX_REBOOT_MAGIC2A &&
+         (uint)m2 != LINUX_REBOOT_MAGIC2B && (uint)m2 != LINUX_REBOOT_MAGIC2C))
+        return -EINVAL;
+    switch ((uint)cmd) {
+    case LINUX_REBOOT_CMD_RESTART:
+        return sys_reboot();
+    case LINUX_REBOOT_CMD_HALT:
+    case LINUX_REBOOT_CMD_POWER_OFF:
+        return sys_shutdown();
+    case LINUX_REBOOT_CMD_CAD_ON:
+    case LINUX_REBOOT_CMD_CAD_OFF:
+        return 0;                   // Ctrl-Alt-Del is the console's, not ours
+    default:
+        return -EINVAL;
+    }
 }
 
 // --- Sessions and process groups ---------------------------------------
@@ -531,10 +574,9 @@ addr_t sys_prctl(void)
         return 0;
     }
     if (op == PR_GET_NAME) {
-        char *buf = (char*)user_ptr(arg2, 16);
-        if (!buf) return -EFAULT;
+        char buf[16];
         safestrcpy(buf, myproc()->name, 16);
-        return 0;
+        return copy_to_user(arg2, buf, 16);
     }
     return 0; // all other prctl ops: silently succeed
 }
@@ -601,17 +643,18 @@ rusage_fill(struct rusage *ru, uint64 ut, uint64 st)
 addr_t sys_getrusage(void)
 {
     int who;
-    struct rusage *ru;
+    addr_t rup;
+    struct rusage ru;
     argint(0, &who);
-    if (argptr(1, (char**)&ru, sizeof(*ru)) < 0) return -EFAULT;
+    argaddr(1, &rup);
 
     switch (who) {
     case RUSAGE_SELF:
-        rusage_fill(ru, myproc()->utime, myproc()->stime);
-        return 0;
+        rusage_fill(&ru, myproc()->utime, myproc()->stime);
+        return copy_to_user(rup, &ru, sizeof(ru));
     case RUSAGE_CHILDREN:
-        rusage_fill(ru, myproc()->cutime, myproc()->cstime);
-        return 0;
+        rusage_fill(&ru, myproc()->cutime, myproc()->cstime);
+        return copy_to_user(rup, &ru, sizeof(ru));
     default:
         // RUSAGE_THREAD is -1 and would be RUSAGE_SELF here, since a process
         // has exactly one thread. It is refused rather than aliased: answering
@@ -628,13 +671,13 @@ addr_t sys_times(void)
     // this one needs no conversion -- USER_HZ and HZ are both 100. They used
     // to be memset to zero, which is why `times()` agreed with nothing.
     if (bufaddr) {
-        struct tms *t = (struct tms*)user_ptr(bufaddr, sizeof(*t));
-        if (t) {
-            t->tms_utime  = (long)myproc()->utime;
-            t->tms_stime  = (long)myproc()->stime;
-            t->tms_cutime = (long)myproc()->cutime;
-            t->tms_cstime = (long)myproc()->cstime;
-        }
+        struct tms t;
+        t.tms_utime  = (long)myproc()->utime;
+        t.tms_stime  = (long)myproc()->stime;
+        t.tms_cutime = (long)myproc()->cutime;
+        t.tms_cstime = (long)myproc()->cstime;
+        if (copy_to_user(bufaddr, &t, sizeof(t)) < 0)
+            return -EFAULT;
     }
     // USER_HZ units, measured from the TSC.
     //
@@ -651,8 +694,7 @@ addr_t sys_sysinfo(void)
 {
     addr_t bufaddr;
     argaddr(0, &bufaddr);
-    struct sysinfo *si = (struct sysinfo*)user_ptr(bufaddr, sizeof(*si));
-    if (!si) return -EFAULT;
+    struct sysinfo siv, *si = &siv;
     memset(si, 0, sizeof(*si));
     // TSC, like everything else that reports elapsed time.
     uint64 upsec, upusec;
@@ -667,9 +709,14 @@ addr_t sys_sysinfo(void)
     uint nbuf, maxbuf;
     bcache_size(&nbuf, &maxbuf);
     si->bufferram = (uint64)nbuf * BSIZE;
+    // Swap areas that are on (kernel/core/swap.c): free(1) and top read these.
+    uint64 swt, swf;
+    swap_totals(&swt, &swf);
+    si->totalswap = swt * 1024;
+    si->freeswap  = swf * 1024;
     si->mem_unit  = 1;
     si->procs     = (uint16)proc_num();
-    return 0;
+    return copy_to_user(bufaddr, si, sizeof(*si));
 }
 
 addr_t sys_waitid(void)
@@ -681,8 +728,10 @@ addr_t sys_waitid(void)
     addr_t infop;
     argaddr(2, &infop);
     if (infop) {
-        char *p = (char*)user_ptr(infop, 128); // sizeof(siginfo_t)
-        if (p) memset(p, 0, 128);
+        char zero[128];                 // sizeof(siginfo_t)
+        memset(zero, 0, sizeof zero);
+        if (copy_to_user(infop, zero, sizeof zero) < 0)
+            return -EFAULT;
     }
     return 0;
 }

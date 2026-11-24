@@ -792,7 +792,14 @@ sockwrite_fds(struct socket *s, char *addr, int n, struct file **f, int nf)
         release(&stab.lock);
         return -EAGAIN;              // SO_SNDTIMEO ran out
       }
+      // The reader is told now, not at the next tick: see the stream case.
       wakeup(&dst->nread);
+      release(&stab.lock);
+      poll_kick();
+      acquire(&stab.lock);
+      dst = s->peer;
+      if(dst == 0 || dst->nwrite - dst->nread + (uint)n + PKTHDR <= SOCKBUF)
+        continue;
       sleep_until(&dst->nwrite, &stab.lock, dl);
     }
     if(nf > 0){
@@ -830,7 +837,19 @@ sockwrite_fds(struct socket *s, char *addr, int n, struct file **f, int nf)
         release(&stab.lock);
         return i > 0 ? i : -EAGAIN;  // SO_SNDTIMEO: what went in, or nothing
       }
+      // A full buffer: the reader has to be told *now*. wakeup() reaches a
+      // reader blocked in read(), but Xorg -- like most servers -- waits in
+      // poll or epoll, and those only looked again at the next timer tick.
+      // So a client sending more than SOCKBUF moved 4 KB per tick: a 2 MB
+      // XPutImage took five seconds. poll_kick takes tickslock, so not under
+      // this one; the loop's condition is checked again once it is retaken.
       wakeup(&dst->nread);
+      release(&stab.lock);
+      poll_kick();
+      acquire(&stab.lock);
+      dst = s->peer;
+      if(dst == 0 || dst->nwrite != dst->nread + SOCKBUF)
+        continue;
       sleep_until(&dst->nwrite, &stab.lock, wdl);
       dst = s->peer;
     }
@@ -1251,6 +1270,23 @@ socknl_take(struct socket *s, uint n)
     n = s->nwrite - s->nread;
   s->nread += n;
   release(&stab.lock);
+}
+
+// Bytes waiting to be read: FIONREAD (SIOCINQ). sway's IPC asks before it
+// reads a request, and dropped every client when the answer was ENOTTY. For a
+// TCP socket only "something or nothing" is known here, which is enough for a
+// caller sizing a read.
+int
+sock_inq(struct socket *s)
+{
+  if(s->domain == AF_INET)
+    return inet_readable(s->inet) ? 1 : 0;
+  if(s->state == SS_LISTENING)
+    return 0;
+  acquire(&stab.lock);
+  int n = (int)(s->nwrite - s->nread);
+  release(&stab.lock);
+  return n < 0 ? 0 : n;
 }
 
 int

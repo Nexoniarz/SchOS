@@ -1,0 +1,9 @@
+{
+  "KPlugin": {
+    "Id": "SchOS",
+    "Name": "SchOS",
+    "Description": "Graphite: slabs of ice over blue-black graphite, with the Block S in ice.",
+    "Authors": [ { "Name": "SchOS" } ],
+    "License": "GPL-2.0-or-later"
+  }
+}

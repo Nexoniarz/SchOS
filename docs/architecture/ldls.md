@@ -202,7 +202,7 @@ host harness `MAP_32BIT` reaches it from the other end.
 Linux's `r8169` is not one module. It needs `mdio-bus`, `libphy`, `mdio_devres`,
 the Realtek PHY driver, the NIC itself, the RTL PHY firmware, and the BTF of the
 kernel they came from. `make ldls-r8169` stages all of that from the running
-kernel; `etc/schinit/ldls-r8169.job` starts `ldlsd` on it at boot, with its output
+kernel; `packaging/base/root/etc/schinit/ldls-r8169.job` starts `ldlsd` on it at boot, with its output
 in `/var/log/ldls-r8169.log`. The job has `KeepAlive = no`: a driver that crashes
 on real hardware would otherwise be restarted into the same crash every few seconds.
 
@@ -357,22 +357,20 @@ lwIP never learns that the thing behind the vtable is not a driver.
 
 ## What it costs
 
-**It polls.** A Linux driver expects its interrupt handler to be called from an
-interrupt. `/dev/pci` does deliver them — by blocking `read()`, which needs a
-thread `ldlsd` does not have — so the handler, the NAPI poll and the driver's
-deferred work are all called from one loop instead. The same work, in a context
-LDLS can provide, at the cost of latency and a spinning process.
+**Driver worker.** A native thread waits on a futex for immediate work and
+delayed-work deadlines. Queue the same pending work twice and its first
+deadline stands. The caller can cancel or flush pending work. The main thread
+waits on `/dev/pci` and `/dev/netdev`, and the kernel delivers MSI or an
+unshared INTx line. The driver process shares its PCI I/O port grants with its
+worker, including the ports used by the `e1000` watchdog.
 
 **The stack protector is gone**, per `ko_defuse_gs()` above, and so are the
 retpolines, per `thunk.c`. Foreign code, no IOMMU, three hardening measures
 fewer.
 
-**Per-CPU means per-process.** Correct with one thread, and it is the same
-assumption as the no-op locks below, arrived at from the other side.
-
-**A lock is a no-op.** In one process with no preemption inside the driver
-there is nobody to race with. That is correct right up until a driver has an
-interrupt thread, and it is the deepest unfixed assumption in the layer.
+**Serialized callbacks.** The IRQ handler, NAPI poll, and deferred work enter
+Linux driver code one at a time. This protects the existing shared per-CPU
+storage and lock shims. A synchronous flush can hand execution to the worker.
 
 ---
 
@@ -395,20 +393,19 @@ point of having built it against our own:
 
 ## What it does not do
 
-- **Three drivers, one kernel version.** `8139too` and `e1000` on 6.18.46
-  against QEMU, and `r8169` on that version against QEMU (where it finds no
-  device) and on one laptop (where it gets as far as the PHY). The second driver
-  was worth more than the first: it found the per-CPU problem, the retpoline
-  problem, the port-I/O problem, the interrupt storm and a seven-year-old hole in
-  the TSS. Nothing here has been tried on a second kernel, and "LDLS runs Linux
-  drivers" is still a claim about a category from a sample of three.
-- **No interrupts**, per the polling note above.
-- **`jiffies` assumes `HZ` is 1000**, which is what the kernels LDLS loads from
-  are built with (`ldls_load.hz` can say otherwise). It comes from the
-  monotonic clock in milliseconds.
-- **One work item at a time, on the main loop.** A driver whose deferred work
-  blocks stops everything, including the transmit path it is probably waiting
-  for.
+- **Limited runtime coverage.** `8139too` and `e1000` carry traffic in QEMU.
+  `r8169` finds its PHY on the laptop. Debian 6.12 AMD, Nouveau and virtio
+  DRM module sets have also passed relocation checks. That path inspects
+  imports without executing module code. See [GPU status](../plan/gpu.md#current-status).
+- **No separate interrupt threads.** The existing event loop services one
+  registered interrupt vector.
+- **`jiffies` assumes `HZ` is 1000.** It comes from the monotonic clock in
+  milliseconds.
+- **One callback at a time.** Each driver process has a default workqueue
+  and can create Linux kthreads and kthread workers. The gate switches the
+  Linux `current` task on entry. Supported waits and contended mutexes
+  release the gate while they sleep. Concurrent callbacks still need
+  independent per-CPU state and Linux spinlock and rwsem semantics.
 - **It is not a security boundary, and here that is worse than usual.** There
   is no IOMMU, so a hosted driver can point its device at any physical address.
   For SchOS's own drivers that isolates bugs and not intent; for *foreign*

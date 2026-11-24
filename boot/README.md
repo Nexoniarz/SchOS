@@ -6,7 +6,7 @@ One firmware path:
 ```
 boot/
   uefi/    the loader: a 64-bit PE application
-  common/  the user interface, shared with nothing else now
+  common/  the boot loader's user interface
 ```
 
 There were two. `boot/bios/` held an MBR, an El Torito CD stub and a real-mode
@@ -34,9 +34,9 @@ a second loader is correct exactly when it satisfies it.
 | | Where | Notes |
 |---|---|---|
 | Kernel image | loaded per its ELF program headers | entry at `entry64` |
-| CPU state | see below -- the two paths differ here | |
+| CPU state | long mode with loader page tables | see [entry point](#the-entry-point) |
 | Memory map | `E820_MAP_ADDR`, 24-byte entries, count at `E820_COUNT_ADDR` | `kernel/arch/x86_64/e820.c` reads it |
-| Framebuffer | `VBE_INFO_ADDR` | address, pitch, width, height, depth |
+| Framebuffer | `SCHBOOT_FB_BASE` and adjacent fields | 64-bit address and size, pitch, dimensions and pixel layout |
 | Verbose flag | `BOOT_VERBOSE_FLAG_ADDR` | set by the F8 menu |
 
 The addresses are defined once, in `include/arch/memlayout.h` and `include/arch/schboot.h`.
@@ -85,9 +85,10 @@ pointed at OVMF with that directory as a virtual FAT volume — `make qemu`.
 `make iso` builds a disc with a single El Torito entry pointing at a FAT image
 holding the same two files.
 
-Neither is an installable disk. A real GPT image with a real FAT partition is
-the installer's job, and until it exists there is nothing here that writes to a
-disk a machine could boot from unaided.
+`make usb` builds a raw disk with a FAT32 EFI system partition for live boot.
+`make disk` builds a GPT image with an ESP and a writable SchFS root partition.
+The standalone [installer](../docs/plan/roadmap.md#the-installer-and-sip)
+remains open.
 
 Secure Boot is not addressed either: the loader is unsigned, so a machine
 enforcing it will refuse to run this.

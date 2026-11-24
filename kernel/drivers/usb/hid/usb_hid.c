@@ -1,14 +1,12 @@
 // USB HID: keyboards, mice and absolute pointers.
 //
-// Keyboards are driven in boot protocol, which is the reason a USB keyboard
-// works in a BIOS setup screen before any operating system exists. A HID
-// device normally describes its reports with a report descriptor -- a small
-// stack language that has to be parsed to know which bit means which key --
-// but a device claiming the boot subclass also promises one fixed layout on
-// request: eight bytes, defined in the HID specification and identical on
-// every keyboard. Nothing a keyboard sends beyond that is worth the parser.
+// A boot keyboard can use the fixed eight-byte layout defined by the HID
+// specification. Report protocol is preferred when its descriptor is usable:
+// it keeps the keyboard's normal input reports and describes its output LEDs.
+// Boot protocol is the fallback for an unrecognised descriptor.
 //
-// Pointers are not. The boot mouse report is three bytes -- buttons and an
+//
+// The boot mouse report is three bytes -- buttons and an
 // 8-bit delta on each axis -- and has no wheel, which every mouse sold this
 // century has. So a pointer is driven in report protocol, from its report
 // descriptor: where its buttons, X, Y and wheel are, how wide, and whether
@@ -29,7 +27,10 @@
 #include "dev/kbd.h"
 #include "dev/vt.h"
 
-#define NHID 8
+#define NHID 16
+#define HID_LED_BYTES 32
+
+enum { HID_FREE, HID_PROBING, HID_ACTIVE };
 
 // One field of a report, as the report descriptor placed it.
 struct hfield {
@@ -42,14 +43,13 @@ struct hfield {
 #define HID_NBTN 5
 
 struct hid {
-  int   in_use;
   struct usb_dev *dev;
   int   proto;                  // USB_HID_PROTO_KEYBOARD, _MOUSE or _TABLET
   uchar prev[8];                // the previous report, for edge detection
 
   // A pointer in report protocol. `boot` instead means the three-byte boot
   // report, for a mouse whose descriptor could not be used.
-  int   boot;
+  int   boot;                 // fixed layout when the interface is in boot protocol
   int   report_id;              // 0 when reports carry no ID byte
   // 1 + the only report ID to take pointer fields from, 0 for any; and
   // 1 + the first report ID with a relative X. A touchpad describes both a
@@ -68,9 +68,26 @@ struct hid {
   int   mod_bit[8];             // E0-E7, -1 where the report has none
   int   arr_bit, arr_n, arr_size;          // an array of usages, arr_n slots
   int   map_bit, map_first, map_n;         // a bitmap: usage map_first + i
+
+  int   led_id, led_len, led_bit[3];      // HID LED usages 1–3, separate from input
+  int   state;                           // reserved during USB or I2C probing
 };
 
 static struct hid hids[NHID];
+static struct spinlock hid_slots = { .name = "hid slots" };
+
+static void
+hid_clear(struct hid *h)
+{
+  // Keep the reservation across a fallback or a second descriptor parse.
+  memset(h, 0, __builtin_offsetof(struct hid, state));
+}
+
+static void
+hid_state(struct hid *h, int state)
+{
+  __atomic_store_n(&h->state, state, __ATOMIC_RELEASE);
+}
 
 // ---------------------------------------------------------------------------
 // Keyboard
@@ -338,19 +355,25 @@ hid_send_leds(int bits)
 {
   for(int i = 0; i < NHID; i++){
     struct hid *h = &hids[i];
-    if(!h->in_use || !h->dev ||
-       !(h->rkbd || h->proto == USB_HID_PROTO_KEYBOARD))
+    if(__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) != HID_ACTIVE ||
+       !h->dev || !h->led_len || !(h->rkbd || h->proto == USB_HID_PROTO_KEYBOARD))
       continue;
-    // SET_REPORT, output report: one byte of lights, under the keyboard's
-    // report ID when its reports carry one.
+    // Only send standard lock indicators in an output report we understand.
+    // The input report's ID says nothing about a vendor's output reports.
     struct usb_setup s;
-    uchar b = (uchar)bits;
+    uchar b[HID_LED_BYTES + 1] = { 0 };
+    int prefix = h->led_id != 0;
+    if(prefix)
+      b[0] = h->led_id;
+    for(int j = 0; j < 3; j++)
+      if(h->led_bit[j] >= 0 && (bits & (1 << j)))
+        b[prefix + h->led_bit[j] / 8] |= 1 << (h->led_bit[j] % 8);
     s.bmRequestType = USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE;
     s.bRequest      = 0x09;
-    s.wValue        = (2 << 8) | (h->rkbd ? h->kbd_id : 0);
+    s.wValue        = (2 << 8) | h->led_id;
     s.wIndex        = h->dev->iface.bInterfaceNumber;
-    s.wLength       = 1;
-    h->dev->ops->control(h->dev, &s, &b, 1);
+    s.wLength       = h->led_len + prefix;
+    h->dev->ops->control(h->dev, &s, b, s.wLength);
   }
 }
 
@@ -359,7 +382,7 @@ usb_hid_tick(void)
 {
   int c = 0;
 
-  if(!kqinit)
+  if(!__atomic_load_n(&kqinit, __ATOMIC_ACQUIRE))
     return;
   int want = leds_want;
   if(want >= 0 && want != leds_sent){
@@ -394,6 +417,7 @@ usb_hid_tick(void)
 
 #define PAGE_DESKTOP 0x01
 #define PAGE_KEYBOARD 0x07
+#define PAGE_LEDS    0x08
 #define PAGE_BUTTON  0x09
 #define U_X          0x30
 #define U_Y          0x31
@@ -483,10 +507,12 @@ parse_report(struct hid *h, const uchar *d, int n)
   uint32 page = 0, rsize = 0, rcount = 0, umin = 0, umax = 0;
   uint32 usage[16];
   int lmin = 0, lmax = 0, id = 0, nusage = 0, range = 0, target = -1;
-  int off[16];
+  int off[16] = { 0 }, out[16] = { 0 }, mixed[16] = { 0 }, led = -1;
+  int led_known = 1;
   int i = 0, k;
 
-  memset(off, 0, sizeof(off));
+  for(k = 0; k < 3; k++)
+    h->led_bit[k] = -1;
   for(k = 0; k < 8; k++)
     h->mod_bit[k] = -1;
   while(i < n){
@@ -496,6 +522,7 @@ parse_report(struct hid *h, const uchar *d, int n)
     int sv;
 
     if(b == 0xFE){                      // long item: size, tag, data
+      led_known = 0;
       if(i >= n)
         break;
       i += 2 + d[i];
@@ -503,8 +530,10 @@ parse_report(struct hid *h, const uchar *d, int n)
     }
     if(sz == 3)
       sz = 4;
-    if(i + sz > n)
+    if(i + sz > n){
+      led_known = 0;
       break;
+    }
     for(k = 0; k < sz; k++)
       v |= (uint32)d[i + k] << (8 * k);
     i += sz;
@@ -520,6 +549,7 @@ parse_report(struct hid *h, const uchar *d, int n)
       case 7: rsize = v; break;
       case 8: id = v; break;
       case 9: rcount = v; break;
+      case 10: case 11: led_known = 0; break; // global push/pop is not decoded
       }
     } else if(type == 2){               // local
       uint32 full = sz == 4 ? v : (page << 16) | v;
@@ -529,13 +559,13 @@ parse_report(struct hid *h, const uchar *d, int n)
       case 2: umax = full; break;
       }
     } else if(type == 0){               // main
-      if(tag == 8 && id < 16 && rsize <= 32 && rcount <= 256 &&
+      if(tag == 8 && id >= 0 && id < 16 && rsize <= 32 && rcount <= 256 &&
          page == PAGE_KEYBOARD){
         uint32 first = range ? umin : nusage ? usage[0] : 0;
         if(!(v & 1))
           take_keys(h, (v & 2) != 0, off[id], rsize, rcount, first, id);
         off[id] += rsize * rcount;
-      } else if(tag == 8 && id < 16 && rsize <= 32 && rcount <= 256){
+      } else if(tag == 8 && id >= 0 && id < 16 && rsize <= 32 && rcount <= 256){
         for(k = 0; k < (int)rcount; k++){
           uint32 u = 0;
           if(k < nusage)
@@ -550,12 +580,35 @@ parse_report(struct hid *h, const uchar *d, int n)
                        &target);
           off[id] += rsize;
         }
+      } else if(tag == 9 && id >= 0 && id < 16){
+        if(rsize > 32 || rcount > 256 || out[id] > HID_LED_BYTES * 8){
+          mixed[id] = 1;
+        } else {
+          for(k = 0; k < (int)rcount && !(v & 1); k++){
+            uint32 u = k < nusage ? usage[k] :
+                       range && umin + (k - nusage) <= umax ? umin + (k - nusage) : 0;
+            int code = (u & 0xFFFF);
+            if((u >> 16) != PAGE_LEDS || code < 1 || code > 5 || rsize != 1 || !(v & 2)){
+              mixed[id] = 1;
+              continue;
+            }
+            if(code <= 3 && (led < 0 || led == id)){
+              led = id;
+              h->led_bit[code - 1] = out[id] + k;
+            }
+          }
+          out[id] += rsize * rcount;
+        }
       }
       nusage = 0;
       range = 0;
     }
   }
 
+  if(led_known && led >= 0 && !mixed[led] && out[led] <= HID_LED_BYTES * 8){
+    h->led_id = led;
+    h->led_len = (out[led] + 7) / 8;
+  }
   if(!h->x.ok || !h->y.ok){
     memset(&h->x, 0, sizeof(h->x));     // half a pointer is no pointer
     memset(&h->y, 0, sizeof(h->y));
@@ -750,18 +803,21 @@ hid_complete(struct usb_dev *dev, void *buf, int len)
 static struct hid *
 hid_slot(void)
 {
-  int i;
-
+  struct hid *h = 0;
+  acquire(&hid_slots);
   if(!kqinit){
     initlock(&kqlock, "usbkbd");
-    kqinit = 1;
+    __atomic_store_n(&kqinit, 1, __ATOMIC_RELEASE);
   }
-  for(i = 0; i < NHID; i++)
-    if(!hids[i].in_use){
-      memset(&hids[i], 0, sizeof(hids[i]));
-      return &hids[i];
+  for(int i = 0; i < NHID; i++)
+    if(__atomic_load_n(&hids[i].state, __ATOMIC_ACQUIRE) == HID_FREE){
+      h = &hids[i];
+      hid_state(h, HID_PROBING);
+      hid_clear(h);
+      break;
     }
-  return 0;
+  release(&hid_slots);
+  return h;
 }
 
 // A HID device on some other transport -- I2C, for a laptop's touchpad --
@@ -775,25 +831,31 @@ hid_attach(const uchar *desc, int n, const char *what)
   struct hid *h = hid_slot();
   int rel;
 
-  if(h == 0)
+  if(h == 0){
+    cprintf("%s: no free HID slots\n", what);
     return 0;
+  }
   if(parse_report(h, desc, n) < 0)
-    return 0;
+    goto bad;
   rel = h->rel_id1;
   if(h->x.ok && !h->x.rel && rel){
-    memset(h, 0, sizeof(*h));
+    hid_clear(h);
     h->only_id1 = rel;
     if(parse_report(h, desc, n) < 0)
-      return 0;
+      goto bad;
   }
   h->proto = !h->x.ok ? USB_HID_PROTO_KEYBOARD :
              h->x.rel ? USB_HID_PROTO_MOUSE : USB_HID_PROTO_TABLET;
-  h->in_use = 1;
+  hid_state(h, HID_ACTIVE);
   kinfo("%s: %s%s\n", what,
           h->proto == USB_HID_PROTO_KEYBOARD ? "keyboard" :
           h->proto == USB_HID_PROTO_MOUSE ? "pointer" : "absolute pointer",
           h->rkbd && h->x.ok ? " and keyboard" : "");
   return h;
+
+bad:
+  hid_state(h, HID_FREE);
+  return 0;
 }
 
 void
@@ -842,6 +904,7 @@ read_report_desc(struct usb_dev *dev, struct hid *h)
 {
   struct usb_setup s;
   int len = report_desc_len(dev), rc;
+  int truncated = len > 1024;
   uchar *buf;
 
   if(len <= 0)
@@ -861,6 +924,8 @@ read_report_desc(struct usb_dev *dev, struct hid *h)
   rc = dev->ops->control(dev, &s, buf, len);
   if(rc >= 0)
     rc = parse_report(h, buf, len);
+  if(truncated)
+    h->led_len = 0;
   dma_free(buf, len);
   return rc;
 }
@@ -869,7 +934,6 @@ static int
 hid_probe(struct usb_dev *dev)
 {
   struct hid *h = 0;
-  int i;
   int boot  = dev->iface.bInterfaceSubClass == USB_HID_SUBCLASS_BOOT;
   int proto = dev->iface.bInterfaceProtocol;
 
@@ -882,37 +946,27 @@ hid_probe(struct usb_dev *dev)
     return -1;
   }
 
-  if(boot && proto == USB_HID_PROTO_KEYBOARD){
-    // Ask for the fixed layout explicitly. A device that supports the boot
-    // subclass still starts in report protocol, so without this the reports
-    // arrive in whatever shape its report descriptor declares.
-    if(hid_request(dev, USB_HID_SET_PROTOCOL, USB_HID_PROTOCOL_BOOT) < 0){
-      cprintf("usb-hid: SET_PROTOCOL(boot) refused\n");
-      return -1;
-    }
-    h->proto = USB_HID_PROTO_KEYBOARD;
-  } else if(read_report_desc(dev, h) == 0){
-    // Report protocol is the default after a reset, but a firmware that used
-    // the mouse may have left it in boot protocol, and a port reset is not
-    // always a device reset. Only a boot device knows the request.
-    if(boot)
-      hid_request(dev, USB_HID_SET_PROTOCOL, USB_HID_PROTOCOL_REPORT);
+  if(read_report_desc(dev, h) == 0 &&
+     (!boot || hid_request(dev, USB_HID_SET_PROTOCOL, USB_HID_PROTOCOL_REPORT) == 0)){
     h->proto = !h->x.ok ? USB_HID_PROTO_KEYBOARD :
                h->x.rel ? USB_HID_PROTO_MOUSE : USB_HID_PROTO_TABLET;
-  } else if(boot && proto == USB_HID_PROTO_MOUSE){
-    memset(h, 0, sizeof(*h));
+  } else if(boot && (proto == USB_HID_PROTO_KEYBOARD || proto == USB_HID_PROTO_MOUSE)){
+    hid_clear(h);
     if(hid_request(dev, USB_HID_SET_PROTOCOL, USB_HID_PROTOCOL_BOOT) < 0){
       cprintf("usb-hid: SET_PROTOCOL(boot) refused\n");
-      return -1;
+      goto bad;
     }
-    h->proto = USB_HID_PROTO_MOUSE;
+    h->proto = proto;
     h->boot = 1;
+    if(proto == USB_HID_PROTO_KEYBOARD){
+      h->led_len = 1;
+      for(int i = 0; i < 3; i++)
+        h->led_bit[i] = i;
+    }
   } else {
-    // A consumer-control interface (volume keys), a game pad, a UPS: HID,
-    // and not something this driver has a use for.
     kinfo("usb-hid: interface %d is neither a keyboard nor a pointer\n",
             dev->iface.bInterfaceNumber);
-    return -1;
+    goto bad;
   }
 
   // Idle rate 0 = "report only when something changes". The default is to
@@ -921,21 +975,21 @@ hid_probe(struct usb_dev *dev)
   hid_request(dev, USB_HID_SET_IDLE, 0);
 
   if(dev->ops->open_ep(dev, &dev->intr_in) < 0)
-    return -1;
+    goto bad;
 
-  h->in_use   = 1;
   h->dev      = dev;
   dev->drvdata = h;
-  leds_sent = -1;               // a new keyboard gets the current lights
   dev->complete = hid_complete;
 
   // Arm the first transfer. Until a TRB is waiting on the endpoint the device
   // has nowhere to put a report, so nothing would ever arrive.
   if(dev->ops->queue_in(dev, dev->intr_in.bEndpointAddress, 0, 0) < 0){
-    h->in_use = 0;
     dev->drvdata = 0;
-    return -1;
+    dev->complete = 0;
+    goto bad;
   }
+  hid_state(h, HID_ACTIVE);
+  leds_sent = -1;               // a new keyboard gets the current lights
 
   kinfo("usb-hid: %s%s on slot %d, endpoint 0x%x every %d ms\n",
           h->proto == USB_HID_PROTO_KEYBOARD ? "keyboard" :
@@ -947,6 +1001,10 @@ hid_probe(struct usb_dev *dev)
           h->wheel.ok ? " with wheel" : "",
           dev->slot, dev->intr_in.bEndpointAddress, dev->intr_in.bInterval);
   return 0;
+
+bad:
+  hid_state(h, HID_FREE);
+  return -1;
 }
 
 // Unplugged. A key held at that moment is released, so that a reader of
@@ -968,9 +1026,9 @@ hid_disconnect(struct usb_dev *dev)
   kinfo("usb-hid: %s on slot %d unplugged\n",
           h->proto == USB_HID_PROTO_KEYBOARD ? "keyboard" : "pointer",
           dev->slot);
-  h->in_use = 0;
   dev->drvdata = 0;
   dev->complete = 0;
+  hid_state(h, HID_FREE);
 }
 
 // Any HID interface, not just the boot subclass: hid_probe decides what a

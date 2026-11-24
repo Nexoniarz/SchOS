@@ -52,3 +52,16 @@ every assertion green *without having been applied at all* is one of the most
 useful entries in this directory, and it only works because it admits that a
 `grep` returning three hits was read as confirmation without counting what they
 were.
+
+## Too many tabs open
+
+`plan/1.0.md` was first written because the work started to feel
+overwhelming, and that is worth keeping: the feeling was about the *shape* of
+the work and not its quality, and the two are easy to confuse from inside.
+The evidence at the time was SMP working on real hardware after five bugs
+stacked behind each other, a copy-on-write filesystem whose crash test cuts
+the power 119 times and demands a clean mount after each, a TCP/IP stack
+asserted from both ends, and an xHCI driver written from the specification.
+None of that is the output of a project in trouble. It was a project with too
+many tabs open -- and when the release criteria themselves became the thing
+blocking everything, they were folded into the roadmap.

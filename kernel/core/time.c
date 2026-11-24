@@ -176,6 +176,33 @@ wallclock(uint64 *sec, uint64 *usec)
   if (usec) *usec = (uint64)(t % 1000000);
 }
 
+// The same clock to the nanosecond, for what keeps nanoseconds: file times
+// and clock_gettime. rem * 10^9 cannot overflow, since rem < tsc_hz (a few
+// GHz) and 4e9 * 1e9 is well under 2^64. The settime offset stays in
+// microseconds, which is all settimeofday can express anyway.
+void
+wallclock_ns(uint64 *sec, uint64 *nsec)
+{
+  uint64 s, ns;
+  if (tsc_hz == 0) {
+    uint64 us;
+    monotonic(&s, &us);
+    ns = us * 1000;
+  } else {
+    uint64 d = rdtsc() - boot_tsc;
+    s = d / tsc_hz;
+    ns = ((d - s * tsc_hz) * 1000000000ULL) / tsc_hz;
+  }
+  int64 t_s  = (int64)(boot_epoch + s);
+  int64 t_ns = (int64)ns + (wall_adj_us % 1000000) * 1000;
+  t_s += wall_adj_us / 1000000;
+  while (t_ns < 0)           { t_ns += 1000000000; t_s--; }
+  while (t_ns >= 1000000000) { t_ns -= 1000000000; t_s++; }
+  if (t_s < 0) { t_s = 0; t_ns = 0; }
+  if (sec)  *sec  = (uint64)t_s;
+  if (nsec) *nsec = (uint64)t_ns;
+}
+
 // Set the wall clock. Only the wall clock moves: monotonic time and everything
 // timed by it -- sleeps, timeouts, timerfds on CLOCK_MONOTONIC -- go on as if
 // nothing happened, which is the difference between the two clocks.

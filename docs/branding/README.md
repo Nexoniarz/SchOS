@@ -1,209 +1,155 @@
-# Branding
+# SchOS branding
 
-One mark.
+**Block S** is a single engraved S in a tile of ice, in [Icyus](../Website/icyus/README.md)'s accent. The tile and the
+letter use soft curves, with a thin rim and a bright upper-left reflection.
+The S stays dark and broad enough to read in a browser tab.
 
-| | | |
-|---|---|---|
-| **Shift** | *the logo* | An abstract mark. Non-human, non-animal. Signs the system. |
+![Block S](schos-mark.svg)
 
-There were three. **Guru**, an icon — a pictogram with a face, denoting one
-state — lived on the crash screen and nowhere else. **SchCotie**, a mascot —
-a character with a body, poses and expressions — was a brief and was never
-drawn. Both are gone for now, and may come back.
+The silhouette in [schos-mark-mask.svg](schos-mark-mask.svg) defines both the
+tile and the engraving. The boot loader and kernel use its packed 128×128
+coverage mask. The website, crash-screen artwork, terminal logos, and
+wallpapers all derive their shapes from the same source.
 
-The reasoning that retired Guru is worth keeping, because it is the argument
-against any second mark. Guru existed to give the crash screen an identity:
-`:(` is recognisably Microsoft's, and a crash screen is the single screenshot
-most likely to leave the machine, so it is the worst place to be wearing
-somebody else's face. That part holds. What does not follow is that the answer
-is a *new* mark. Shift already signs the system, it is already what the machine
-drew on the splash it started with, and a reader who has seen it twice before
-the crash recognises it faster than a face they have never seen.
+## Marks and pictograms
 
-SchCotie went for a simpler reason: **a mascot has to be able to do things.**
-An icon works once, at one size, in one state. A character has to work
-confused, pleased, asleep and from behind — which is why it costs more, and why
-a brief for one is not worth carrying until somebody is going to draw it.
+| Asset | Use |
+| --- | --- |
+| [Block S](schos-mark.svg) | The ice mark used in the site navigation, footer, and favicon. The website copy is generated from the same source. |
+| [Flat white mark](../Website/Assets/schos-mark-white.svg) | Single-colour artwork for dark surfaces, as on the crash screen. |
+| [Wordmark](schos-wordmark.svg) and [light lettering](schos-wordmark-white.svg) | Block S with the SchOS name outlined in Instrument Sans SemiBold. |
+| [USB](usb.svg) | The installation-drive icon. The website tints its silhouette with the current theme. |
+| [Uberblock](uberblock.svg) | The SchFS ring. The twelve positions, extended newest slot, and central root retain their original geometry in the Glacial treatment. |
 
----
-
-## The one constraint everything answers to
-
-**The kernel draws its mark as a 128×128 single-channel coverage mask.**
-`include/gfx/logo.h` holds no colour at all — two pixels per byte, sixteen levels of
-ink — and the kernel composites it in whatever `include/gfx/theme.h` says.
-
-So any mark that will end up there has to survive as **a solid shape in one
-colour at 128 px, and be recognisable at 24**. That rules out hairlines, thin
-rings and anything that depends on a gradient to read. The mark this replaced
-failed on all three counts.
-
-Colour is therefore the *last* decision, never the first. Design the silhouette,
-then colour it.
-
----
-
-## Shift — the logo
-
-`shift.svg`
-
-Three slabs, displaced: the layer diagram in
-[../architecture/README.md](../architecture/README.md) as a solid object, and
-the kernel's name (**SchIFT**) as a shape.
-
-- **Any colour.** This is a fact about the pipeline, not a preference — the
-  coverage mask carries none, so the loader draws it in metal and the kernel in
-  the theme accent, from the same bytes.
-- **With or without a wordmark.** Set "SchOS" beside it in **Roboto Bold**,
-  which is already in the tree (`ports/Roboto`), Apache-2.0, and already
-  in `NOTICE`.
-- **Rendered as an object, drawn as a shape.** The colour `shift.svg` is lit
-  the way Niveus lights a key -- one light from the upper left, a gloss across
-  each top face, a specular line on the edges that face it, and a soft shadow
-  from each slab onto the next. None of that is in the silhouette:
-  `shift-mask.svg` is the same geometry with no shading, and it is still what
-  `include/gfx/logo.h` is built from, so the kernel's mark is unchanged.
-- Non-human and non-animal, permanently. If a character is ever drawn it gets
-  its own mark; a logo that starts growing a face has taken that job.
-
----
+Allow clear space around the mark. Use 16 px or larger for the SVG favicon
+and 24 px or larger where the engraving needs to read clearly. Older logo
+proposals are in [candidates](candidates/).
 
 ## Colour
 
-From `include/gfx/theme.h`, which is the source of truth. Nothing here restates a
-value it does not already define.
+SchOS keeps its native accent in `include/gfx/theme.h`. It is Icyus's ice: the
+site, the boot screens, the console, IcyusKit's applications and the mark all
+use it. (Until 2026-11-23 it was Niveus's violet; the art was moved to ice by
+turning each colour's OKLCH hue to Icyus's 230° and keeping its lightness, so
+every highlight and shadow is where it was.)
 
 | | | |
 |---|---|---|
-| `SCH_BG` | `#0C0E13` | Ground. Near-black with a blue cast, because pure black reads as "switched off". |
-| `SCH_FG` | `#E6E8EC` | Primary text |
-| `SCH_DIM` | `#707784` | Secondary |
-| `SCH_ACCENT` | `#7C5CFF` | The one accent. Shift, and anything calm. |
+| `SCH_BG` | `#07131A` | The console and terminals: a step below Icyus's canvas. Near-black, not black. |
+| `SCH_CANVAS` | `#091D25` | Icyus's background: boot screens |
+| `SCH_SURFACE` | `#132C37` | Icyus's surface: panels, windows |
+| `SCH_FG` | `#DCE9F0` | Primary text |
+| `SCH_DIM` | `#7E99A8` | Secondary |
+| `SCH_ACCENT` | `#81C1E0` | The one accent, ice, and the mark's face |
+
+The console and the terminals (xterm, foot) share one sixteen-colour theme,
+*Icyus Dark* (`kernel/dev/vt.c`): ANSI black is Icyus's surface, cyan is the
+ice accent, and every colour reads on the deep ground.
 | `PSOGM_BG` | `#4B1D9A` | **Failure only.** The crash screen's ground and nothing else's. |
 
-`PSOGM_BG` is deliberately **not** the accent. `theme.h` states the rule it
-enforces:
-
-> normal states are calm and dark; only failure is loud. PSOGM keeps the
-> full-bleed purple entirely to itself, which is what makes it mean something.
-
-If that purple ever appears on a splash, a sticker or a README header, it stops
-meaning *the machine stopped* — and it is the only colour in the system that
-means anything at all.
+The crash screen's purple is reserved: if it ever appears on a splash, a
+sticker or a README header, it stops meaning *the machine stopped*.
 
 ## File formats
 
-**SVG, or PNG at high resolution with no lossy compression.** Nothing else.
+**SVG, or PNG at high resolution with no lossy compression**, for marks.
+No JPEG for a mark — a mark has hard edges, which is the exact case JPEG is
+worst at. No screenshots of marks. No re-exports of re-exports: go back to the
+SVG.
 
-No JPEG anywhere — a mark is flat colour with hard edges, which is the exact
-case JPEG is worst at, and the ringing it leaves around an edge is permanent.
-No screenshots of marks. No re-exports of re-exports: go back to the SVG.
-
-**Wallpapers are the one exception**, and the reason is the same rule read the
-other way round. They are soft gradients under a film of grain: no hard edge
-for JPEG to ring around, and nothing a PNG can compress -- the grain made each
-one nine megabytes as PNG and about a hundred kilobytes as JPEG, with no
-difference anyone can see. The SVG is still the source; the JPEG is a render.
+Wallpapers are the exception: they are lit, grained surfaces, and grain does not
+compress as PNG, so they are SVG source and a JPEG render.
 
 **SVG is the source of truth for every mark.** A raster is something generated
 from it, never edited.
 
 ## The mark as characters
 
-`Ascii/ascii_{50,68,100,150}.txt` — Shift rendered in text at four widths, named
-for the column count they fit in.
+`Ascii/ascii_{50,68,100,150}.txt` -- Block S rendered in text, named for the
+column count each fits in, generated from `schos-mark-mask.png` by
+`tools/python/mkascii.py`.
 
-`make` installs the 50-column one as `/usr/share/schos/logo.txt`, because 50 is
-what leaves room for an info block beside it on an 80-column console:
+`make` installs the 50-column one as `/usr/share/schos/logo.txt`, so it fits
+beside an info block on an 80-column console; fastfetch's system config
+(`packaging/base/root/etc/xdg/fastfetch`) draws it in ice (ANSI cyan, the accent in Icyus Dark):
 
 ```sh
 fastfetch --file-raw /usr/share/schos/logo.txt
 ```
 
-Installed from here rather than copied into `sysroot/` by hand, so there is one
-source and the build keeps them in step.
+These are a rendering of the mark, not a second mark: regenerate them, never
+edit them.
 
-These are a *rendering* of the mark, not a second mark. If Shift changes they
-are regenerated from it; they are not edited to taste, or the two drift and the
-text one wins by being the one people see in a terminal.
+## Wallpapers
 
-## What is in here, and why a raster is committed
+Each 3840×2160 wallpaper places the SchOS wordmark near the lower-right
+edge and keeps the surrounding area quiet. The same names are used by
+desktop packaging and the website download gallery.
 
-```
-shift.svg               the logo, in colour
-shift-mask.svg          the same geometry in greys -- see below
-shift-mask.png          rasterised from it, committed on purpose
-uberblock.svg           SchFS
-wallpapers/             3840x2160, SVG and a JPEG render of each
-```
+| Wallpaper | Artwork |
+| --- | --- |
+| [Graphite](wallpapers/graphite.jpg) | Smoky slabs of ice with silver seams on blue-black. The default desktop wallpaper. |
+| [Porcelain](wallpapers/porcelain.jpg) | Pale ice folds in silver and frost. Used for the light appearance in GNOME. |
+| [Strata](wallpapers/strata.jpg) | Layered ice with luminous fractures. |
+| [Dial](wallpapers/dial.jpg) | The original SchFS Uberblock geometry in Glacial colours, embedded in ice. |
 
-### Wallpapers
+## Regenerating assets
 
-Generated by `tools/wallpapers.py` from the Shift geometry in `shift.svg`, so a
-change to the mark is one command away from every wallpaper rather than four
-hand edits. Rendered to JPEG with a browser, because a browser is the renderer
-that gets the SVG lighting filters right:
+From the repository root, regenerate the derived SVGs, raster masks,
+wordmarks, terminal logos, and wallpapers in this order. The asset tools use
+Inkscape (or rsvg-convert), fontTools, and Pillow. Normal builds use the checked-in outputs.
 
 ```sh
-python3 tools/wallpapers.py
-chromium --headless=new --window-size=3840,2160 --screenshot=graphite.jpg page.html
+python3 tools/python/mkbrand.py
+inkscape docs/branding/schos-mark.svg --export-width=512 --export-height=512 --export-filename=docs/branding/schos-mark.png
+inkscape docs/branding/schos-mark-mask.svg --export-width=512 --export-height=512 --export-filename=docs/branding/schos-mark-mask.png
+make logo
+python3 tools/python/mkascii.py
+python3 tools/python/mkwordmark.py
+python3 tools/wallpapers.py --jpeg
+python3 tools/python/mkicons.py
 ```
 
-where `page.html` is an `<img>` of the SVG at 3840x2160.
+The application and file icons (`tools/python/mkicons.py`) are one Icyus tile
+recipe -- slate with crisp corners, a frost sheen and a facet of light, a
+hairline ice edge -- with each glyph in the ice ramp and a faint glow. Files'
+folder, document and application icons are the same ice without the tile.
+
+The pipeline from the mark to the kernel is
+
+```
+schos-mark-mask.svg  --(rasterise)-->  schos-mark-mask.png  --(make logo)-->  include/gfx/logo.h
+```
+
+**The PNG is committed.** A vector rasteriser is not a build prerequisite (see
+[../guides/building.md](../guides/building.md)), and a build that needed one
+would stop working on most hosts for a file that changes about once a year.
+`tools/python/mklogo.py` reads ink as `(255 - luminance) * alpha`, so the mark
+is drawn black on transparent and comes out as full coverage.
+
+## Where the mark is drawn
 
 | | |
 |---|---|
-| `graphite` | Shift on warm graphite, throwing a violet pool of light on the surface. The default. |
-| `strata` | The slabs repeated into a cascade receding into indigo, near ones sharp, far ones soft. |
-| `porcelain` | The light one: Shift as glazed porcelain on paper, the top slab in the accent. |
-| `dial` | The uberblock ring as hardware -- a turned metal face, slots as keys, the newest one and the root lit. |
+| Loader splash and boot manager | The Glacial silhouette in `include/gfx/logo.h`, shaded by `mark_draw()` in `include/gfx/mark.h`, called from `ui_logo()` in `boot/common/ui.c`. |
+| Kernel console / early boot | The same mask, by `gfx_draw_logo`. |
+| A display with no compositor | The same key, by `vgpud` through `mark_draw()`, at the loader's size so nothing changes when the kernel takes the display. |
+| PSOGM | The same mask, flat, by `gfx_draw_logo()` from `kernel/core/panic.c`, at its native 128 px. |
+| Serial crash report | `:(`, as text. |
+| Terminal | `Ascii/ascii_50.txt`, as `/usr/share/schos/logo.txt`. |
+| Window Maker | Its Icyus theme, and the Graphite wallpaper behind it. |
 
-The wallpaper they replace used Guru, which is retired (see the top of this
-file), and was drawn flat.
-
-The pipeline is three stages:
-
-```
-shift-mask.svg  --(inkscape)-->  shift-mask.png  --(make logo)-->  include/gfx/logo.h
-```
-
-**Both intermediates are committed, and that is deliberate.** `inkscape` is not
-a build prerequisite — see [../guides/building.md](../guides/building.md) — so a
-build that required a vector rasteriser would stop working on most hosts for the
-sake of a file that changes about once a year. The PNG is regenerated by hand
-when the SVG changes, and `make logo` turns it into the header.
-
-### Why the mask is a separate file from the logo
-
-`tools/python/mklogo.py` reads ink as `(255 - luminance) * alpha`, so **tones
-survive as coverage** rather than being flattened — and the relationship
-inverts: *darkest here is brightest on screen*. Copying the violet fills from
-`shift.svg` would light the object from below.
-
-So `shift-mask.svg` is the same geometry in greys chosen for how the mask reads.
-Two files sharing one geometry is a drift hazard; the `<desc>` in both says so.
-If either is edited, edit both.
-
----
-
-## Where each mark is actually drawn
-
-| | |
-|---|---|
-| Loader splash | Shift, from `include/gfx/logo.h`, shaded per row by `metal()` in `boot/common/ui.c` — silver, not accent. |
-| Kernel console / early boot | Shift, same mask, composited flat in a theme colour by `gfx_draw_logo`. |
-| A display with no compositor | Shift again, drawn by `vgpud` on `SCH_BG`. It replaced a test card — colour bands, gradients, a checkerboard and the driver's pid in binary — which was scaffolding for [../architecture/devices.md](../architecture/devices.md)'s driver work and outlived them. The mark answers the same question a black screen cannot, *something is driving this device*, and answers it as the system rather than as a test rig. |
-| PSOGM | Shift, the same mask again, by `gfx_draw_logo()` from `kernel/core/panic.c`. At its native 128 px — there is no resampler in the crash path, and the mark was only ever drawn at one size there anyway. |
-| Serial crash report | `:(`, as text. The mark cannot be drawn in ASCII, and a mood marker in a log is not a mark. |
-| SchFS | **Nowhere yet.** `uberblock.svg` has no consumer; it is waiting for `projects/schfs-linux/` to have a README worth heading. |
+`include/gfx/mark.h` shades the Glacial silhouette: the cap's outline is the
+span of ink in each row and column, so a pixel with no ink inside that span is
+the floor of the engraving; the wall is the outline swept down; an edge faces
+the light when the pixel up and to the left of it is not cap. Its palette follows the colour SVG.
 
 One trap, since it has already been stepped in: `boot/common/ui.c` includes
-`logo.h`, `theme.h` and `font.h`, and the Makefile rule for the loader did not
-list them. A new logo therefore did not rebuild the loader — `make` reported
-nothing to do and the splash kept drawing a mask compiled months earlier. The
-kernel half never showed the problem because those objects are built with
-`-MD -MP` and track their own headers. **Changing anything in here means the
-loader must actually relink**, and that needs `clang` and `lld-link`.
+`logo.h`, `mark.h`, `theme.h` and `font.h`, and the Makefile rule for the loader
+did not list them. A new logo therefore did not rebuild the loader — `make`
+reported nothing to do and the splash kept drawing a mask compiled months
+earlier. They are listed now; **anything new the loader includes must be added
+to that rule too**, and relinking needs `clang` and `lld-link`.
 
 ## What this does not cover
 
@@ -214,5 +160,5 @@ loader must actually relink**, and that needs `clang` and `lld-link`.
 - **There is no icon and no mascot.** Both were removed rather than left
   half-specified. If either comes back it starts from the argument at the top
   of this file, not from what used to be here.
-- **No wordmark lockup is specified.** "Roboto Bold beside it" is not a spacing
-  rule, a size ratio or a clear-space margin, and it will want to be.
+- **No raster of the wordmark.** `schos-wordmark.svg` is outlines and scales;
+  a PNG of it is made when somebody needs one, from the SVG.

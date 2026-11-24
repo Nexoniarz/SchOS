@@ -225,6 +225,13 @@ bootstrap(void)
     dup(0);
     dup(0);
 
+    // /dev/shm: where POSIX shared memory lives. musl's shm_open() opens
+    // /dev/shm/NAME, and Wayland compositors and clients put keymaps and
+    // buffers there; without it a compositor's keyboard has no keymap to send.
+    // Linux mounts a tmpfs on it; here /tmp is the same kind of place (the
+    // live root is in memory), and devfs keeps symlinks made at run time.
+    symlink("/tmp", "/dev/shm");
+
     // /proc is a real filesystem (kernel/fs/procfs.c), not a handful of nodes:
     // it has to be, because one directory per process cannot be created ahead
     // of time. That is what makes ps and top work.
@@ -363,6 +370,11 @@ redirect(const char *path, int fd, int flags)
     if (!path || !path[0])
         return;
     close(fd);
+    // Output to a path that does not exist yet is a log file: create it and
+    // append, so a job can write to /var/log instead of to somebody's screen.
+    if (fd > 0 && path[0] == '/' &&
+        !(path[1] == 'd' && path[2] == 'e' && path[3] == 'v' && path[4] == '/'))
+        flags = O_WRONLY | O_CREAT | O_APPEND;
     if (open((char *)path, flags) != fd) {
         // Could not put it on the right descriptor. Say nothing -- this runs
         // in the child, between fork and exec, and the console may be exactly
@@ -552,6 +564,38 @@ serve(void)
 
 // ---------------------------------------------------------------------------
 
+// reboot, halt and poweroff -- toybox's and busybox's alike -- ask process 1
+// with a signal: SIGTERM to restart, SIGUSR1 to halt, SIGUSR2 to power off.
+// The kernel drops a signal to process 1 that it has no handler for, as Linux
+// does, and there was none: `reboot` printed nothing and did nothing, and the
+// installer's "Restarting in 10 seconds" went back to the login prompt.
+//
+// The handler only records which; the main loop acts, outside it. The kernel's
+// reboot and shutdown write back every mounted volume before they reset.
+static volatile int down_sig;
+
+#define SA_SIZE 152                     // struct sigaction, Linux's layout
+
+static void
+on_down(int sig)
+{
+    down_sig = sig;
+}
+
+static void
+take_down(void)
+{
+    int sig = down_sig;
+    out(sig == SIGTERM ? "schinit: restarting\n" : "schinit: powering off\n");
+    sync();
+    if (sig == SIGTERM)
+        reboot();
+    else
+        shutdown();
+    out("schinit: the kernel refused\n");
+    down_sig = 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -567,6 +611,15 @@ main(int argc, char *argv[])
     }
 
     bootstrap();
+
+    {
+        static int sigs[] = { SIGTERM, SIGUSR1, SIGUSR2 };
+        for (int i = 0; i < 3; i++) {
+            static char act[SA_SIZE];
+            *(uint64 *)act = (uint64)(void *)on_down;
+            rt_sigaction(sigs[i], act, 0, 8);
+        }
+    }
 
     // Only now: /proc is what bootstrap() mounts, and this reads a file in it.
     // Before the mount it silently returned "quiet" every time, which made the
@@ -666,6 +719,9 @@ main(int argc, char *argv[])
         pf.fd      = sock;
         pf.events  = POLLIN;
         pf.revents = 0;
+
+        if (down_sig)
+            take_down();
 
         if (sock >= 0 && poll(&pf, 1, 200) > 0 && (pf.revents & POLLIN)) {
             if (!serve()) {

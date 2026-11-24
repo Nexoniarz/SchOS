@@ -127,6 +127,21 @@ main(void)
     check("mapping a memfd that has no size yet is refused",
           mmap_failed(mmap(0, SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)));
 
+    // Written into from empty, it grows, as any file does -- how WebKit hands
+    // its web process its arguments.
+    {
+        int g = memfd_create("grows", 0);
+        int w = g >= 0 ? write(g, "arguments", 9) : -1;
+        char back[10] = {0};
+        lseek(g, 0, 0);
+        int r = g >= 0 ? read(g, back, 9) : -1;
+        check("a write into an empty memfd grows it and reads back",
+              w == 9 && r == 9 && back[0] == 'a' && back[8] == 's' &&
+              fstat(g, &sb) == 0 && sb.size == 9);
+        if (g >= 0)
+            close(g);
+    }
+
     check("ftruncate gives it a size", ftruncate(fd, SIZE) == 0);
     check("and fstat reports it back",
           fstat(fd, &sb) == 0 && sb.size == SIZE);

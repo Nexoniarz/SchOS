@@ -97,6 +97,74 @@ truncated it, so a file past 32767 names came back with a *negative* count — a
 a count that is somehow already zero should land somewhere a check can see it,
 not wrap to four billion.
 
+## Times, flags and attributes, as Linux keeps them
+
+Every inode carries Linux's four times — `atime`, `mtime`, `ctime` and the birth
+time `btime` — as seconds and nanoseconds (`struct timespec64`), and Linux's
+`FS_*_FL` inode flags in `iflags`. A filesystem fills them at whatever precision
+it has: SchFS keeps all of it, FAT whole seconds and its creation time as
+`btime`, procfs and sysfs nothing.
+
+They used to be 32-bit seconds, which ends in 2038 and cannot tell two writes in
+the same second apart — all `make` has to go on. And nothing above the
+filesystem ever moved them, so on SchFS a file's mtime was its creation time for
+good. The VFS now updates them as Linux's does, in one place (`itouch()` in
+`kernel/fs/inode.c`), for every filesystem:
+
+| Event | Changes |
+|---|---|
+| `write`, truncate, `O_TRUNC`, `fallocate` | the file's `mtime` and `ctime` |
+| a name added or removed (`creat`, `mkdir`, `link`, `unlink`, `rmdir`, `rename`) | the directory's `mtime` and `ctime` |
+| `link`, `unlink`, `rename` of an inode; `chmod`, `chown`, `utimensat`, xattrs, `chattr` | the inode's `ctime` |
+| a read by a program | `atime`, under **relatime** |
+
+relatime is Linux's default since 2.6.30: a read moves `atime` only when it is
+not newer than `mtime` and `ctime`, or is a day old. Every read writing metadata
+would make reading as expensive as writing — on a copy-on-write filesystem, a
+new path to the root per read — and what actually looks at `atime` only asks
+"read since it changed?". `FS_NOATIME_FL` turns it off per file.
+
+`stat` returns the nanoseconds; **`statx`** also returns the birth time and the
+immutable, append-only and no-dump attributes.
+
+**Inode flags** are read and set with `FS_IOC_GETFLAGS` / `FS_IOC_SETFLAGS`, so
+`chattr` and `lsattr` work, and the VFS enforces the two that protect a file,
+root included:
+
+- **immutable** — no write, truncate, `chmod`, `chown`, times, xattr change,
+  link, rename or removal; nothing created in or removed from such a directory.
+- **append-only** — opened for writing only with `O_APPEND` (which puts every
+  write at the end of the file as it is at that moment, as POSIX says, not just
+  the first), never truncated,
+  renamed or removed; nothing removed from such a directory.
+
+Only root sets or clears either; the owner may set the rest.
+
+**Extended attributes** are the whole Linux family — `setxattr`, `getxattr`,
+`listxattr` and `removexattr`, each with its `l*` (no symlink follow) and `f*`
+(descriptor) form — on SchFS volumes and snapshots, with Linux's namespace
+rules: `user.*` on regular files and directories under their permission bits,
+`trusted.*` for root alone and invisible to others, `security.*` and
+`system.*` readable by all and written by root, and a name in no namespace
+refused with `EOPNOTSUPP`. Values to 64 KiB are staged through separate pages,
+copied in or out before the filesystem takes its lock.
+
+**POSIX ACLs** (`kernel/fs/acl.c`) are kept the way Linux keeps them, as
+`system.posix_acl_access` and `system.posix_acl_default` in Linux's binary
+format, so `getfacl`/`setfacl`, `cp -a` and `tar --acls` work unchanged and a
+volume moved to Linux keeps them. They are enforced by POSIX.1e's rules: owner,
+then named users under the mask, then the owning and named groups under the
+mask, then other. The mode's group bits are the mask, so `chmod` rewrites the
+ACL and setting an ACL rewrites the mode; an ACL that says no more than the
+mode is not stored. A new file or directory under a default ACL inherits it in
+place of the umask. An inode flag says an ACL is present, so a permission check
+on one without costs nothing. Only SchFS keeps them; the owner or root may set
+them.
+
+File times come from the TSC-derived wall clock to the nanosecond
+(`wallclock_ns`), and so does `clock_gettime(CLOCK_REALTIME)`, so a time a
+program reads and a time a file was given compare exactly.
+
 ## Path resolution
 
 `namex()` walks a path one component at a time. It was refactored into
@@ -182,7 +250,10 @@ Three things worth knowing:
 `/proc/mounts`, `/proc/filesystems` and `/proc/partitions` are in Linux's
 formats to the column, since what reads them (`df`, `mount`, `fdisk -l`,
 installer scripts) parses them. Every disk and partition in `/proc/partitions`
-has major 8 and its device number as the minor, matching `/dev`.
+has major 8 and its device number as the minor, matching `/dev`. The root's
+line names the device it is on, as Linux's does: `/dev/sata0p2`, or `/dev/ram0`
+for the live system's ramdisk -- which is how the installer knows it is
+running live.
 
 ## devtmpfs
 
@@ -210,8 +281,9 @@ The table now sits next to the thing it describes. The namespace is all devfs
 provides — reads and writes never reach it, because `fileread`/`filewrite` see
 `T_DEV` and dispatch through `devsw` themselves.
 
-It is read-only: `dirlink` and `ialloc` answer `EROFS` rather than pretending.
-A node exists because the kernel has the device, or it does not exist.
+Kernel devices come from the device table. devtmpfs also supports writable
+entries such as the symlinks eudev creates. The device interfaces themselves
+dispatch through the kernel's device tables.
 
 ### What is there in `/dev`
 
@@ -227,7 +299,13 @@ name it was given (`sata0`, `sata0p2`, `nvme0p1`, `usb0p1`): major 8, minor its
 block device number, listed only while it is present. Reads and writes go
 through `blkdev_xfer` in whole sectors, end at the end of the device, and do
 not pass through the buffer cache. A partition need not be a whole number of
-4 KB blocks, and the buffer cache's last block of one would run into the next. Minors under major 1 follow Linux's
+4 KB blocks, and the buffer cache's last block of one would run into the next.
+They take `pread`/`pwrite` (every other device is a stream and answers
+`ESPIPE`), `fsync` flushes the drive's write cache, and they answer Linux's
+`BLKGETSIZE64`, `BLKSSZGET` and `BLKRRPART`: the size, the sector size, and
+reading the partition table again after writing one, refused with `EBUSY` while
+a partition of that disk is mounted. Those are what an installer needs
+(`cmd/schinst`). Minors under major 1 follow Linux's
 mem-major layout where it costs nothing.
 
 The raw disks are created whether or not a drive is present: opening one with
@@ -345,6 +423,25 @@ cannot work, give up"). A bare `-1` is `-EPERM`, which put every shell on the
 machine in the second bucket on a filesystem that supports symlinks perfectly
 well, and printed the first line above on every boot.
 
+### rename() moves directories
+
+It used to refuse them with `EISDIR`, so `mv dir newname` failed everywhere and
+Files could not rename a folder. A directory now renames and moves like a file
+(`do_rename`, `kernel/sys/sys_fs.c`), with what only a directory needs:
+
+- **not into itself**: walking `..` up from the new parent must not reach the
+  directory being moved, or the subtree would hang from itself (`EINVAL`);
+- **the parents' link counts** follow the `..` that moved between them;
+- an existing destination is replaced only by a directory, and only an empty
+  one (`ENOTEMPTY`); a file never replaces a directory (`EISDIR`), nor a
+  directory a file (`ENOTDIR`).
+
+The new `..` is the filesystem's own business. SchFS answers it from the
+directory's parent field, which its `dirlink` sets, and says so with
+`dir_parent_in_inode` in its `fs_ops`. FAT stores `..` as an entry and does
+not, so a directory moved across parents there gets `EXDEV`, and `mv` copies
+it instead.
+
 ### rename() replaces its target, and why it did not
 
 `rename()` used to refuse an existing destination, which broke
@@ -408,21 +505,18 @@ through.
 
 ## What it does not do
 
-- **No page cache.** `mmap` of a file reads the whole thing in at map time, and
-  writable `MAP_SHARED` of a file is refused rather than faked. This is the
-  single largest gap in the layer.
-- **`rename()` does not move directories**, and will not replace one. `EISDIR`
-  either way.
+- **The page cache is populated by file mappings.** Ordinary `read()` can
+  serve cached bytes and `write()` updates overlapping cached pages at
+  `readi` and `writei`. Reads of unmapped files use the filesystem and
+  block cache. See [the page cache](kernel.md#the-page-cache).
 - **No named pipes.** `mkfifo()` fails with `EPERM`, Linux's answer for a
   filesystem that cannot hold one. It used to *succeed* and make a character
   device, because `mknod()` read a Linux program's `(mode, dev)` as the native
   `(major, minor)`: `ls -l` showed `crw-rw-rw- 438, 0` where a `p` belongs. The
   zsh port was configured with `zsh_cv_sys_fifo=yes` on the strength of that.
-- **No `/sys/devices` and no uevents**, so nothing can be told that a device
-  appeared; Xorg is given its input devices by a config file instead.
+- **Block-device discovery in sysfs** is incomplete. PCI and USB are in
+  `/sys/devices` and USB hot-plug emits uevents. See [udev](udev.md).
 - **No unified inode cache across filesystems** beyond the single `itable`.
-- **`sys_delete`/`sys_show`/`sys_showstat`** are orphaned entries from the old
-  v1 filesystem's recycle bin. Nothing reaches them and they die with `fs.c`.
 - **One long-standing hang was never found.** Heavy `ls -lR` use across many
   commands in one long shell session once made a *later*, unrelated directory
   hang; the identical command succeeded on a fresh boot. It was instrumented and

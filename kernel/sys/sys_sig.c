@@ -60,11 +60,10 @@ static uint64 sigset_to_user(uint64 kset)   { return kset >> 1; }
 addr_t
 sys_sigfillset(void)
 {
-    uint64 *set;
-    if (argptr(0, (char**)&set, sizeof(uint64)) < 0)
-        return -1;
-    if (set) *set = ~0ULL;
-    return 0;
+    addr_t setp;
+    argaddr(0, &setp);
+    uint64 all = ~0ULL;
+    return copy_to_user(setp, &all, sizeof(all)) < 0 ? -1 : 0;
 }
 
 addr_t
@@ -100,12 +99,14 @@ sys_sigprocmask(void)
 addr_t
 sys_sigwait(void)
 {
-    uint64 *set_ptr;
-    int *sig_ptr;
-    if (argptr(0, (char**)&set_ptr, sizeof(uint64)) < 0 ||
-        argptr(1, (char**)&sig_ptr,  sizeof(int))    < 0)
+    addr_t setp, sigp;
+    uint64 uset;
+    int got = -1;
+    argaddr(0, &setp);
+    argaddr(1, &sigp);
+    if (copy_from_user(&uset, setp, sizeof(uset)) < 0 || !sigp)
         return -1;
-    uint64 set = sigset_from_user(*set_ptr);
+    uint64 set = sigset_from_user(uset);
     acquire(&tickslock);
     while (!(myproc()->pending_signals & set)) {
         if (myproc()->killed) { release(&tickslock); return -1; }
@@ -114,12 +115,13 @@ sys_sigwait(void)
     for (int i = 0; i < 64; i++) {
         if ((myproc()->pending_signals & set) & (1ULL << i)) {
             myproc()->pending_signals &= ~(1ULL << i);
-            *sig_ptr = i;
+            got = i;
             break;
         }
     }
     release(&tickslock);
-    return 0;
+    // Copied out after the lock: copying may fault a page in, which may sleep.
+    return copy_to_user(sigp, &got, sizeof(got)) < 0 ? -1 : 0;
 }
 
 // The native musl hands over its own struct sigaction (musl 1.2.5 signal.h):
@@ -202,7 +204,25 @@ addr_t
 sys_rt_sigreturn(void)
 {
     addr_t saved_rax = myproc()->saved_sigtf.rax;
-    *myproc()->tf = myproc()->saved_sigtf;
+    struct trapframe *tf = myproc()->tf;
+    *tf = myproc()->saved_sigtf;
+    // The handler's ucontext, which it may have changed. Only the general
+    // registers and the arithmetic flags are taken; the rest of rflags and
+    // the segments stay what the kernel saved. A frame that came from a
+    // syscall leaves by sysretq, which takes rip from rcx, so rcx follows rip.
+    if (myproc()->sigframe_uc) {
+        uint64 g[18];
+        if (copyin(myproc()->pgdir, myproc()->sigframe_uc + 40, g, sizeof g) >= 0) {
+            tf->r8 = g[0];   tf->r9 = g[1];   tf->r10 = g[2];  tf->r11 = g[3];
+            tf->r12 = g[4];  tf->r13 = g[5];  tf->r14 = g[6];  tf->r15 = g[7];
+            tf->rdi = g[8];  tf->rsi = g[9];  tf->rbp = g[10]; tf->rbx = g[11];
+            tf->rdx = g[12]; tf->rax = g[13]; tf->rsp = g[15]; tf->rip = g[16];
+            tf->rflags = (tf->rflags & ~0xDD5ULL) | (g[17] & 0xDD5ULL);
+            tf->rcx = tf->cs == 0 ? tf->rip : g[14];
+            saved_rax = tf->rax;
+        }
+        myproc()->sigframe_uc = 0;
+    }
     fxrstor(myproc()->sigfpu);      // what the interrupted code had
     myproc()->in_signal = 0;
     // If this handler interrupted a sigsuspend(), put its pre-suspend
@@ -321,7 +341,10 @@ deliver_signals(struct trapframe *tf)
         // written onto an NX stack cannot run. Linux has no stack trampoline
         // on x86-64 at all; the native ABI's programs still need this one.
         uint64 restorer = myproc()->sighand->restorer[sig];
-        if (restorer > 1 && myproc()->syscall_map) {
+        // A native program may give one too, by setting SA_RESTORER (ldlsd
+        // does: its driver threads run on stacks that are not executable).
+        if (restorer > 1 && (myproc()->syscall_map ||
+                             (myproc()->sighand->flags[sig] & 0x04000000))) {
             *retaddr = restorer;
             goto frame_ready;
         }
@@ -368,6 +391,7 @@ deliver_signals(struct trapframe *tf)
 
         myproc()->pending_signals &= ~(1ULL << sig);
         myproc()->saved_sigtf = *tf;
+        me->sigframe_uc = with_info ? frame : 0;
         // The handler is free to use %xmm; the code it interrupted had values
         // there. Put back by rt_sigreturn.
         fxsave(myproc()->sigfpu);

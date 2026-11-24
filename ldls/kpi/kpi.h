@@ -39,10 +39,29 @@ void *kpi_find(const char *name);
 // there replaces the plain one in kpi.c.
 extern const struct kpi_sym kpi_base_table[];
 extern const int            kpi_base_count;
+extern const struct kpi_sym kpi_sched_table[];
+extern const int            kpi_sched_count;
+// virtio.c (the virtio-PCI transport), lib.c (lib/ and the small kernel
+// services), fence.c (dma-fence, dma-resv, dma-buf and the locks under them).
+extern const struct kpi_sym kpi_virtio_table[];
+extern const int            kpi_virtio_count;
+extern const struct kpi_sym kpi_lib_table[];
+extern const int            kpi_lib_count;
+extern const struct kpi_sym kpi_fence_table[];
+extern const int            kpi_fence_count;
+
+struct btf;
+int  kpi_virtio_layout(struct btf *b);
+int  kpi_virtio_driver_registered(void);
+int  kpi_virtio_pci_ids(unsigned int *pci_device, int max);
+int  kpi_virtio_probe(void *pdev, unsigned int pd_dev, unsigned int pci_device);
+int  kpi_lib_layout(struct btf *b);
 
 void kpi_nop(void);
 int  kpi_zero(void);
-unsigned long kpi_jiffies_ms(void);
+unsigned long kpi_jiffies_ms(void);     // jiffies, at kpi_hz
+long kpi_jiffies_to_ms(long j);
+extern unsigned int kpi_hz;
 
 // --- what the host gives the KPI ---------------------------------------------
 //
@@ -94,6 +113,8 @@ struct kpi_layout {
   // work_struct.func -- where a deferred work item keeps the function to call.
   // `struct delayed_work` starts with a work_struct, so one offset serves both.
   unsigned int work_func;
+  unsigned int completion_done;
+  int completion_ok;
 
   // __LINK_STATE_NOCARRIER, from BTF. `netif_carrier_ok` is an inline that
   // tests this bit of net_device.state, so it is the one number that decides
@@ -132,17 +153,35 @@ extern void *kpi_napi;
 int kpi_request_irq(unsigned int irq, void *handler, void *thread_fn,
                     unsigned long flags, const char *name, void *dev);
 int kpi_free_irq(unsigned int irq, void *dev);
+int kpi_irq_start(void);
 int kpi_irq_poll(void);
 
-// A driver's deferred work, run from the same loop that polls. See work.c --
-// e1000 enables its transmitter from a watchdog, so this is not optional.
+// A driver's deferred work, run on the native workqueue thread.
 int kpi_queue_work_on(int cpu, void *q, void *work);
 int kpi_queue_delayed_work_on(int cpu, void *q, void *dwork, unsigned long delay);
+int kpi_mod_delayed_work_on(int cpu, void *q, void *dwork, unsigned long delay);
 int kpi_cancel_work_sync(void *work);
 int kpi_cancel_delayed_work_sync(void *dwork);
 int kpi_cancel_delayed_work(void *dwork);
 int kpi_flush_work(void *work);
-int kpi_work_run(void);
+void kpi_flush_workqueue(void *queue);
+int kpi_work_start(void);
+struct btf;
+void kpi_sched_layout(struct btf *btf);
+void kpi_sched_enter(void);
+void kpi_sched_bind_current(void **place);
+int kpi_thread_id(void);
+int kpi_start_thread(void (*run)(void *), void *arg, int *clear_tid, void **stack);
+void kpi_driver_enter(void);
+void kpi_driver_leave(void);
+void kpi_complete(void *completion);
+void kpi_complete_all(void *completion);
+int kpi_completion_done(void *completion);
+int kpi_try_wait_for_completion(void *completion);
+void kpi_wait_for_completion(void *completion);
+int kpi_wait_for_completion_interruptible(void *completion);
+unsigned long kpi_wait_for_completion_timeout(void *completion, unsigned long ticks);
+long kpi_wait_for_completion_interruptible_timeout(void *completion, unsigned long ticks);
 
 // The clock those deadlines are measured against, and the `jiffies` a driver
 // reads directly.

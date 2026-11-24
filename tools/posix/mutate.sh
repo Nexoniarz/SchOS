@@ -25,19 +25,22 @@ MKSCHFS=build/tools/mkschfs
 FSCK=build/tools/schfs_fsck
 OBJT=build/tools/schfs_objtest
 
-OBJ=kernel/fs/schfs/obj.c
-OBJW=kernel/fs/schfs/objw.c
-SPACE=kernel/fs/schfs/space.c
+OBJ=lib/schfs/obj.c
+OBJW=lib/schfs/objw.c
+SPACE=lib/schfs/space.c
+ATTR=lib/schfs/attr.c
 MK=tools/mkschfs.c
 cp $OBJ /tmp/obj.orig
 cp $OBJW /tmp/objw.orig
 cp $SPACE /tmp/space.orig
+cp $ATTR /tmp/attr.orig
 cp $MK /tmp/mk.orig
 
 restore() {
     cp /tmp/obj.orig $OBJ
     cp /tmp/objw.orig $OBJW
     cp /tmp/space.orig $SPACE
+    cp /tmp/attr.orig $ATTR
     cp /tmp/mk.orig $MK
 }
 trap restore EXIT
@@ -152,8 +155,31 @@ try "hard links do not bump nlink" $MK \
 try "data checksum covers only the first 16 bytes" $OBJW \
     's|uint32_t c = schfs_crc32c(0, data, SCHFS_BLKSIZE);|uint32_t c = schfs_crc32c(0, data, 16);|'
 
+# ---- format 2 ----
+
+# Readdir starts one entry late: the first name in every directory vanishes
+# from listings while lookup still finds it.
+try "readdir skips the first entry of every directory" $OBJ \
+    's|start_index < SCHFS_DIRINDEX_FIRST ? SCHFS_DIRINDEX_FIRST|start_index < SCHFS_DIRINDEX_FIRST ? SCHFS_DIRINDEX_FIRST + 1|'
+
+# A name is added without its readdir twin: open finds it, ls does not.
+try "dir_add writes no index twin" $OBJW \
+    's|    return schfs_btree_insert(\&v->tree, \&v->ctx, \&ik, v->dirbuf,|    return 0; (void)schfs_btree_insert(\&v->tree, \&v->ctx, \&ik, v->dirbuf,|'
+
+# A name is removed but its twin stays: ls shows a file that is gone.
+try "dir_del leaves the index twin behind" $OBJW \
+    's|    r = schfs_btree_delete(\&v->tree, \&v->ctx, \&ik);|    r = -1;|' obj
+
+# Deleting a file keeps its attributes -- v1's actual behaviour.
+try "object_free leaves the attributes behind" $OBJW \
+    's|        r = schfs_attr_drop_all(v, ino);|        r = 0;|' obj
+
+# Replacing a large xattr value strands the old value object.
+try "replacing a large value leaks the old one" $ATTR \
+    's|    return oldobj ? schfs_object_free(v, oldobj) : 0;|    return 0;|' obj
+
 restore
-make build/mkschfs build/schfs_fsck > /dev/null 2>&1
+make "$MKSCHFS" "$FSCK" > /dev/null 2>&1
 echo
 if [ $FAILED -eq 0 ]; then
     echo "all mutations were caught"

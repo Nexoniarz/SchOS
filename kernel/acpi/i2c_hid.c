@@ -582,8 +582,12 @@ probe(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
   wait_ticks(10);
   d->buf = (uchar *)kalloc();
   rdesc = (uchar *)kalloc();
-  if(d->buf == 0 || rdesc == 0)
+  if(d->buf == 0 || rdesc == 0){
+    if(d->buf) kfree((char *)d->buf);
+    if(rdesc) kfree((char *)rdesc);
+    cprintf("i2c-hid: %s: no memory for HID reports\n", d->name);
     return UACPI_ITERATION_DECISION_BREAK;
+  }
   // The reset is acknowledged with an empty report. Read it, and anything
   // else already waiting, so the first real report is not behind it.
   for(i = 0; i < 4 && (d->pin == 0 || asserted(d)); i++)
@@ -594,6 +598,7 @@ probe(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
   if(reg_read(d, rreg, rdesc, rlen) < 0){
     cprintf("i2c-hid: %s: report descriptor unreadable\n", d->name);
     kfree((char *)rdesc);
+    kfree((char *)d->buf);
     return UACPI_ITERATION_DECISION_CONTINUE;
   }
   char what[24] = "i2c-hid ";
@@ -601,7 +606,8 @@ probe(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
   d->hid = hid_attach(rdesc, rlen, what);
   kfree((char *)rdesc);
   if(d->hid == 0){
-    kinfo("i2c-hid: %s is neither a keyboard nor a pointer\n", d->name);
+    kinfo("i2c-hid: %s: could not attach the report descriptor\n", d->name);
+    kfree((char *)d->buf);
     return UACPI_ITERATION_DECISION_CONTINUE;
   }
   kinfo("i2c-hid: %s: %x:%x at 0x%x, %s\n", d->name,

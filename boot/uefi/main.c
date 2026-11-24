@@ -27,6 +27,7 @@
 #include "efi.h"
 #include "../../include/arch/schboot.h"
 #include "../common/ui.h"
+#include "../../include/gfx/theme.h"
 
 // Where the kernel expects to find things comes from schboot.h, included
 // above: the hand-off is one contract and both loaders write the same one.
@@ -90,7 +91,6 @@ static EFI_BOOT_SERVICES *BS;
 // ---------------------------------------------------------------------------
 
 static void mirrors_show(void);   /* see "the other displays", further down */
-static void mirrors_match(EFI_GRAPHICS_OUTPUT_PROTOCOL *primary);
 static void describe_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *g, const CHAR16 *tag);
 static void explain_range(UINT64 lo, UINT64 hi);
 static EFI_STATUS map_read(UINTN *size, UINTN *key, UINTN *dsize, UINT32 *dver);
@@ -119,6 +119,13 @@ static int VERBOSE_BOOT;
 // SCHBOOT_DEBUG_FLAG in include/arch/schboot.h for why the consent is asked for at
 // this particular moment.
 static int DEBUG_BOOT;
+static EFI_GRAPHICS_OUTPUT_PROTOCOL *unrestored_gop;
+
+/* Firmware may still own the fixed low-memory hand-off while we are running. */
+static struct {
+    UINT64 base, size, font;
+    UINT32 width, height, stride, format, font_len;
+} handoff;
 
 static void
 serial_putc(char c)
@@ -322,7 +329,7 @@ die(const CHAR16 *msg, EFI_STATUS st)
         /* Clear a band first. Without it the message lands on top of the
          * logo, which is exactly the moment legibility matters most. */
         int mid = (int)ui_height() / 2;
-        ui_fill_rect(0, mid - 20, (int)ui_width(), 100, 0x0C0E13u);
+        ui_fill_rect(0, mid - 20, (int)ui_width(), 100, SCH_BG);
         ui_text_centered(mid,      line, 0xE8EAEEu);
         ui_text_centered(mid + 24, code, 0xB9BEC7u);
         ui_text_centered(mid + 56, "Halted -- power off or reset", 0x8A9099u);
@@ -402,6 +409,170 @@ boot_file_exists(const CHAR16 *path)
     return 1;
 }
 
+// --- a boot entry of its own ------------------------------------------------
+//
+// Setup copies this loader onto the disk's EFI system partition but cannot
+// write the firmware's boot list -- the kernel has no runtime services -- so a
+// freshly installed machine booted it only through the firmware's fallback:
+// after every removable drive and the network had been tried and given up on.
+// In VMware that was a minute of "No Media" before every boot.
+//
+// So the loader does it, the first time it starts from a fixed disk: a Boot####
+// variable named "SchOS" pointing at the file it was loaded from, first in
+// BootOrder. What shim's fallback.efi does on Linux. Never from removable media
+// -- the ISO and a USB stick must not take over a machine's boot order -- and
+// never when \schos\noentry exists, for anyone who would rather not.
+//
+// An entry is ours if it is called "SchOS" and ends in the same file path; the
+// device part is the firmware's to write as it likes, and some rewrite it.
+
+typedef struct { UINT8 Type, SubType; UINT8 Len[2]; } DP_NODE;
+
+static UINTN
+dp_len(const DP_NODE *n)      // the whole path, end node included
+{
+    const UINT8 *p = (const UINT8 *)n;
+    UINTN total = 0;
+    for (int guard = 0; guard < 64; guard++) {
+        const DP_NODE *d = (const DP_NODE *)(p + total);
+        UINTN l = (UINTN)d->Len[0] | (UINTN)d->Len[1] << 8;
+        if (l < 4)
+            return 0;
+        total += l;
+        if (d->Type == 0x7F && d->SubType == 0xFF)
+            return total;
+    }
+    return 0;
+}
+
+static int
+mem_eq(const void *a, const void *b, UINTN n)
+{
+    const UINT8 *x = a, *y = b;
+    for (UINTN i = 0; i < n; i++)
+        if (x[i] != y[i])
+            return 0;
+    return 1;
+}
+
+static void
+boot_var_name(CHAR16 *out, UINT16 n)   // "Boot####", capital hex
+{
+    static const char hex[] = "0123456789ABCDEF";
+    const char *b = "Boot";
+    for (int i = 0; i < 4; i++) out[i] = (CHAR16)b[i];
+    for (int i = 0; i < 4; i++) out[4 + i] = (CHAR16)hex[(n >> (12 - 4 * i)) & 0xF];
+    out[8] = 0;
+}
+
+static const CHAR16 ENTRY_NAME[] = L"SchOS";
+
+// Is the load option in `opt` (sz bytes) ours: our name, ending in our file path?
+static int
+option_is_ours(const UINT8 *opt, UINTN sz, const UINT8 *file, UINTN flen)
+{
+    if (sz < 6 + sizeof ENTRY_NAME)
+        return 0;
+    UINTN plen = (UINTN)opt[4] | (UINTN)opt[5] << 8;
+    const CHAR16 *desc = (const CHAR16 *)(opt + 6);
+    UINTN i = 0;
+    while (6 + 2 * (i + 1) <= sz && desc[i]) i++;
+    if (i != sizeof ENTRY_NAME / 2 - 1 || !mem_eq(desc, ENTRY_NAME, sizeof ENTRY_NAME - 2))
+        return 0;
+    UINTN poff = 6 + 2 * (i + 1);
+    if (poff + plen > sz || plen < flen)
+        return 0;
+    return mem_eq(opt + poff + plen - flen, file, flen);
+}
+
+static void
+register_boot_entry(EFI_HANDLE image)
+{
+    EFI_GUID li_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+    EFI_GUID dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+    EFI_GUID bio_guid = EFI_BLOCK_IO_PROTOCOL_GUID;
+    EFI_GUID gv = EFI_GLOBAL_VARIABLE_GUID;
+    EFI_RUNTIME_SERVICES *rt = ST->RuntimeServices;
+    UINT32 attr = EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS |
+                  EFI_VARIABLE_RUNTIME_ACCESS;
+    EFI_LOADED_IMAGE_PROTOCOL *li = 0;
+    EFI_BLOCK_IO_PROTOCOL_HEAD *bio = 0;
+    DP_NODE *dev = 0;
+
+    if (boot_file_exists(L"\\schos\\noentry"))
+        return;
+    if (EFI_ERROR(BS->HandleProtocol(image, &li_guid, (void **)&li)) || !li || !li->FilePath)
+        return;
+    if (EFI_ERROR(BS->HandleProtocol(li->DeviceHandle, &bio_guid, (void **)&bio)) || !bio ||
+        !bio->Media || bio->Media->RemovableMedia || bio->Media->ReadOnly)
+        return;
+    if (EFI_ERROR(BS->HandleProtocol(li->DeviceHandle, &dp_guid, (void **)&dev)) || !dev)
+        return;
+
+    UINTN dlen = dp_len(dev), flen = dp_len((const DP_NODE *)li->FilePath);
+    if (dlen < 4 || flen < 4)
+        return;
+    dlen -= 4;                                  // the device path's own end node
+
+    // The load option: attributes, path length, description, path.
+    UINTN plen = dlen + flen, olen = 4 + 2 + sizeof ENTRY_NAME + plen;
+    UINT8 *opt = 0;
+    if (EFI_ERROR(BS->AllocatePool(EfiLoaderData, olen, (void **)&opt)) || !opt)
+        return;
+    *(UINT32 *)opt = 1;                         // LOAD_OPTION_ACTIVE
+    opt[4] = (UINT8)plen; opt[5] = (UINT8)(plen >> 8);
+    for (UINTN i = 0; i < sizeof ENTRY_NAME; i++) opt[6 + i] = ((const UINT8 *)ENTRY_NAME)[i];
+    UINT8 *path = opt + 6 + sizeof ENTRY_NAME;
+    for (UINTN i = 0; i < dlen; i++) path[i] = ((const UINT8 *)dev)[i];
+    for (UINTN i = 0; i < flen; i++) path[dlen + i] = ((const UINT8 *)li->FilePath)[i];
+
+    // BootOrder, and whether one of its entries is already ours.
+    UINT16 order[128], buf16[2048 / 2];
+    UINTN osz = sizeof order;
+    UINTN n_order = 0;
+    if (!EFI_ERROR(rt->GetVariable(L"BootOrder", &gv, 0, &osz, order)))
+        n_order = osz / 2;
+    int mine = -1;
+    CHAR16 name[9];
+    for (UINTN i = 0; i < n_order && mine < 0; i++) {
+        UINTN sz = sizeof buf16;
+        boot_var_name(name, order[i]);
+        if (!EFI_ERROR(rt->GetVariable(name, &gv, 0, &sz, buf16)) &&
+            option_is_ours((const UINT8 *)buf16, sz, (const UINT8 *)li->FilePath, flen))
+            mine = (int)order[i];
+    }
+    if (mine >= 0 && n_order && order[0] == (UINT16)mine) {
+        BS->FreePool(opt);
+        return;                                 // already there, already first
+    }
+    if (mine < 0) {
+        // A number nothing uses.
+        for (UINT32 k = 0; k < 0x1000 && mine < 0; k++) {
+            UINTN sz = sizeof buf16;
+            boot_var_name(name, (UINT16)k);
+            if (rt->GetVariable(name, &gv, 0, &sz, buf16) == EFI_NOT_FOUND)
+                mine = (int)k;
+        }
+        if (mine < 0) { BS->FreePool(opt); return; }
+        boot_var_name(name, (UINT16)mine);
+        if (EFI_ERROR(rt->SetVariable(name, &gv, attr, olen, opt))) {
+            BS->FreePool(opt);
+            return;
+        }
+    }
+    BS->FreePool(opt);
+
+    // Ours first, the rest in their order.
+    UINT16 neworder[129];
+    UINTN m = 0;
+    neworder[m++] = (UINT16)mine;
+    for (UINTN i = 0; i < n_order && m < 129; i++)
+        if (order[i] != (UINT16)mine)
+            neworder[m++] = order[i];
+    rt->SetVariable(L"BootOrder", &gv, attr, m * 2, neworder);
+}
+
+
 static EFI_FILE_PROTOCOL *
 open_kernel(EFI_HANDLE image)
 {
@@ -445,11 +616,6 @@ load_console_font(void)
     UINT64 size = 0;
     EFI_PHYSICAL_ADDRESS at;
     UINTN read;
-
-    // Absent until proven present: the kernel reads these two fields with no
-    // other way to know whether the loader wrote them.
-    *(UINT64 *)SCHBOOT_FONT_ADDR = 0;
-    *(UINT32 *)SCHBOOT_FONT_LEN  = 0;
 
     if (!boot_root)
         return;
@@ -502,8 +668,8 @@ load_console_font(void)
         return;                  /* the pages stay reserved; harmless */
     }
 
-    *(UINT64 *)SCHBOOT_FONT_ADDR = (UINT64)at;
-    *(UINT32 *)SCHBOOT_FONT_LEN  = (UINT32)size;
+    handoff.font = at;
+    handoff.font_len = (UINT32)size;
 
     vprint(L"schos: console font "); vprint_hex((UINT32)size);
     vprint(L" bytes at "); vprint_hex((UINT32)at); vprint(L"\r\n");
@@ -1168,48 +1334,66 @@ res_row(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, char *out, int cap)
     out[i] = 0;
 }
 
-/* Step to the next 32bpp mode at or above 800x600, wrapping. Cycling one row
- * needs no scrolling state to get wrong, and a loader does not need a list. */
-/* Is this mode one we can actually draw in?
- *
- * The width has to be a multiple of 8, and that is not fussiness. OVMF
- * advertises a 1366-wide mode; asking for it produces a framebuffer QEMU scans
- * out at 1360, so every row we write lands six pixels further along than the
- * one above and the whole screen shears. The firmware never says it rounded.
- * Eight is the VGA scanout granularity, and every mode that satisfies it has
- * been checked to come back the size it claimed.
- *
- * 32bpp because the whole system assumes it, and 800x600 as the floor because
- * that is what the layout is built around.
- */
-static int
-mode_usable(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi)
+/* The loader and kernel use packed 32-bit pixels. A padded scanline is
+ * valid, so check its byte length rather than assuming width * 4. */
+static UINT32
+gop_pixel_format(const EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi)
 {
-    if (!mi) return 0;
+    const UINT32 *mask = mi->PixelInformation;
+    if (mi->PixelFormat == PixelBitMask &&
+        mask[1] == 0x0000FF00 && mask[3] == 0xFF000000) {
+        if (mask[0] == 0x00FF0000 && mask[2] == 0x000000FF)
+            return PixelBlueGreenRedReserved8BitPerColor;
+        if (mask[0] == 0x000000FF && mask[2] == 0x00FF0000)
+            return PixelRedGreenBlueReserved8BitPerColor;
+    }
+    return mi->PixelFormat;
+}
 
-    // Formats 0 and 1 are the two with a linear 32-bit layout. 2 is a bitmask
-    // format nobody ships and 3 is Blt-only, which has no aperture at all --
-    // see the virtio GOP, and the reboot loop it once caused.
-    if (mi->PixelFormat > 1) return 0;
-    if (mi->HorizontalResolution < 640 || mi->VerticalResolution < 480) return 0;
+static int
+mode_usable(const EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi)
+{
+    return mi && gop_pixel_format(mi) <= PixelBlueGreenRedReserved8BitPerColor &&
+           mi->HorizontalResolution && mi->HorizontalResolution <= 0xFFFF &&
+           mi->VerticalResolution && mi->VerticalResolution <= 0xFFFF &&
+           mi->PixelsPerScanLine >= mi->HorizontalResolution &&
+           mi->PixelsPerScanLine <= 0xFFFFFFFFu / 4;
+}
 
-    // A padded row is not a broken mode. This used to require
-    // PixelsPerScanLine == HorizontalResolution, which is true of QEMU and
-    // routinely false of real hardware: a GPU is entitled to align each row,
-    // and 1920x1080 arriving with a scanline of 1984 or 2048 pixels is
-    // ordinary. The stride is carried through to the kernel, so the only
-    // thing this rejected was every machine that padded -- including,
-    // probably, the laptop that could not be offered 1920x1080.
-    if (mi->PixelsPerScanLine < mi->HorizontalResolution) return 0;
-
-    // The width-divisible-by-eight rule went with it. It excluded 1366x768,
-    // which is the panel on a very large number of laptops, and protected
-    // nothing: the drawing code steps by the stride and has done for as long
-    // as there has been a stride to step by.
+static int
+gop_framebuffer(const EFI_GRAPHICS_OUTPUT_PROTOCOL *g, struct ui_fb *fb)
+{
+    if (!g || g == unrestored_gop || !g->Mode || g->Mode->SizeOfInfo < sizeof(*g->Mode->Info) ||
+        !mode_usable(g->Mode->Info))
+        return 0;
+    const EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = g->Mode->Info;
+    UINT64 base = g->Mode->FrameBufferBase, size = g->Mode->FrameBufferSize;
+    UINT32 stride = mi->PixelsPerScanLine * 4;
+    if (!base || size > ~base || (UINT64)stride * mi->VerticalResolution > size)
+        return 0;
+    if (fb)
+        *fb = (struct ui_fb){ (ui_u8 *)(UINTN)base, mi->HorizontalResolution,
+                              mi->VerticalResolution, stride };
     return 1;
 }
 
-
+/* QueryMode returns an allocation. Keep a copy before SetMode can change the
+ * active mode or invalidate a firmware driver's internal pointers. */
+static int
+query_mode(EFI_GRAPHICS_OUTPUT_PROTOCOL *g, UINT32 mode,
+           EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info)
+{
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = 0;
+    UINTN size = 0;
+    if (!g->QueryMode || EFI_ERROR(g->QueryMode(g, mode, &size, &mi)) || !mi)
+        return 0;
+    int valid = size >= sizeof(*mi);
+    if (valid)
+        copy(info, mi, sizeof(*mi));
+    BS->FreePool(mi);
+    return valid && mode_usable(info) &&
+           info->HorizontalResolution >= 640 && info->VerticalResolution >= 480;
+}
 
 /* --- the resolution list ---------------------------------------------------
  *
@@ -1229,9 +1413,8 @@ res_build(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
 {
     RES_N = 0;
     for (UINT32 i = 0; i < gop->Mode->MaxMode && RES_N < RES_MAX; i++) {
-        EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = 0;
-        UINTN sz = 0;
-        if (EFI_ERROR(gop->QueryMode(gop, i, &sz, &mi)) || !mode_usable(mi))
+        EFI_GRAPHICS_OUTPUT_MODE_INFORMATION mi;
+        if (!query_mode(gop, i, &mi))
             continue;
 
         /* Skip a size already listed: the firmware offers the same geometry
@@ -1239,8 +1422,8 @@ res_build(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
          * 1280x1024 in it three times is a menu nobody trusts. */
         char buf[24];
         char wa[12], ha[12];
-        u64_to_dec(mi->HorizontalResolution, wa, sizeof wa);
-        u64_to_dec(mi->VerticalResolution, ha, sizeof ha);
+        u64_to_dec(mi.HorizontalResolution, wa, sizeof wa);
+        u64_to_dec(mi.VerticalResolution, ha, sizeof ha);
         int k = 0;
         for (char *q = wa; *q; q++) buf[k++] = *q;
         buf[k++] = 'x';
@@ -1335,10 +1518,8 @@ mode_confirmed(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
     const char *msg[2] = { "Keep this resolution?",
                            "If you can read this, press Enter" };
 
-    uifb.base   = (ui_u8 *)(UINTN)gop->Mode->FrameBufferBase;
-    uifb.width  = gop->Mode->Info->HorizontalResolution;
-    uifb.height = gop->Mode->Info->VerticalResolution;
-    uifb.stride = gop->Mode->Info->PixelsPerScanLine * 4;
+    if (!gop_framebuffer(gop, &uifb))
+        return 0;
     ui_init(&uifb);
     ui_notice("Resolution", msg, 2, "Keep", "going back in 10 seconds");
 
@@ -1362,27 +1543,40 @@ mode_confirmed(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
 static int
 mode_set_checked(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, UINT32 mode)
 {
+    struct ui_fb before, after;
+    if (!gop_framebuffer(gop, &before))
+        return 0;
     UINT32 was = gop->Mode->Mode;
-    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *want = 0;
-    UINTN sz = 0;
+    UINT32 format = gop_pixel_format(gop->Mode->Info);
+    if (mode == was)
+        return 1;
 
-    if (EFI_ERROR(gop->QueryMode(gop, mode, &sz, &want)) || !want)
-        return 0;
-    if (EFI_ERROR(gop->SetMode(gop, mode)))
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION want;
+    if (!gop->SetMode || !query_mode(gop, mode, &want))
         return 0;
 
-    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *got = gop->Mode->Info;
-    UINT64 need = (UINT64)got->PixelsPerScanLine * 4 * got->VerticalResolution;
-    if (got->HorizontalResolution == want->HorizontalResolution &&
-        got->VerticalResolution == want->VerticalResolution &&
-        got->PixelsPerScanLine >= got->HorizontalResolution &&
-        gop->Mode->FrameBufferBase &&
-        gop->Mode->FrameBufferSize >= need &&
+    EFI_STATUS result = gop->SetMode(gop, mode);
+    if (EFI_ERROR(result) && gop_framebuffer(gop, &after) &&
+        gop->Mode->Mode == was && gop_pixel_format(gop->Mode->Info) == format &&
+        after.base == before.base && after.stride == before.stride &&
+        after.width == before.width && after.height == before.height)
+        return 0;
+    if (!EFI_ERROR(result) && gop_framebuffer(gop, 0) &&
+        gop->Mode->Mode == mode &&
+        gop->Mode->Info->HorizontalResolution == want.HorizontalResolution &&
+        gop->Mode->Info->VerticalResolution == want.VerticalResolution &&
         mode_confirmed(gop))
         return 1;
 
     describe_gop(gop, L"schos: mode not kept, going back:");
-    gop->SetMode(gop, was);
+    if (EFI_ERROR(gop->SetMode(gop, was)) || !gop_framebuffer(gop, &after) ||
+        gop->Mode->Mode != was || gop_pixel_format(gop->Mode->Info) != format ||
+        after.stride != before.stride || after.width != before.width ||
+        after.height != before.height) {
+        unrestored_gop = gop;
+        ui_init(0);
+        print(L"schos: firmware did not restore the previous mode\r\n");
+    }
     return 0;
 }
 
@@ -1393,10 +1587,8 @@ res_refused(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
     struct ui_fb uifb;
     const char *msg[1] = { "Not kept -- back to the size before" };
 
-    uifb.base   = (ui_u8 *)(UINTN)gop->Mode->FrameBufferBase;
-    uifb.width  = gop->Mode->Info->HorizontalResolution;
-    uifb.height = gop->Mode->Info->VerticalResolution;
-    uifb.stride = gop->Mode->Info->PixelsPerScanLine * 4;
+    if (!gop_framebuffer(gop, &uifb))
+        return;
     ui_init(&uifb);
     notice("Resolution", msg, 1, "OK", "any key to go back");
 }
@@ -1411,10 +1603,8 @@ res_choose(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
 
     for (;;) {
         struct ui_fb uifb;
-        uifb.base   = (ui_u8 *)(UINTN)gop->Mode->FrameBufferBase;
-        uifb.width  = gop->Mode->Info->HorizontalResolution;
-        uifb.height = gop->Mode->Info->VerticalResolution;
-        uifb.stride = gop->Mode->Info->PixelsPerScanLine * 4;
+        if (!gop_framebuffer(gop, &uifb))
+            return;
         ui_init(&uifb);
 
         res_build(gop);
@@ -1476,9 +1666,6 @@ res_choose(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
                     res_refused(gop);
                     return;
                 }
-                // The one other time the mirrors' modes are worth touching:
-                // the person just said what size the display is.
-                mirrors_match(gop);
                 return;
             }
             /* Typed. Matched against the same filtered list, so a size that
@@ -1486,18 +1673,14 @@ res_choose(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
             UINT32 w = res_read_number("Width:  ");
             UINT32 h = res_read_number("Height: ");
             for (UINT32 i = 0; i < gop->Mode->MaxMode; i++) {
-                EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = 0;
-                UINTN sz = 0;
-                if (EFI_ERROR(gop->QueryMode(gop, i, &sz, &mi)) ||
-                    !mode_usable(mi))
+                EFI_GRAPHICS_OUTPUT_MODE_INFORMATION mi;
+                if (!query_mode(gop, i, &mi))
                     continue;
-                if (mi->HorizontalResolution == w &&
-                    mi->VerticalResolution == h) {
+                if (mi.HorizontalResolution == w && mi.VerticalResolution == h) {
                     if (!mode_set_checked(gop, i)) {
                         res_refused(gop);
                         return;
                     }
-                    mirrors_match(gop);
                     return;
                 }
             }
@@ -1965,10 +2148,10 @@ boot_menu(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
          * and drawing where it used to be is a black screen with no
          * explanation. */
         struct ui_fb uifb;
-        uifb.base   = (ui_u8 *)(UINTN)gop->Mode->FrameBufferBase;
-        uifb.width  = gop->Mode->Info->HorizontalResolution;
-        uifb.height = gop->Mode->Info->VerticalResolution;
-        uifb.stride = gop->Mode->Info->PixelsPerScanLine * 4;
+        if (!gop_framebuffer(gop, &uifb)) {
+            ui_init(0);
+            return 1;
+        }
         ui_init(&uifb);
 
         res_row(gop, resbuf, sizeof resbuf);
@@ -2091,7 +2274,6 @@ static EFI_GRAPHICS_OUTPUT_PROTOCOL *mirror_gop[MAX_MIRRORS];
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *primary_gop;
 static UINTN mirror_n;
 
-static void mirrors_match(EFI_GRAPHICS_OUTPUT_PROTOCOL *primary);
 static void describe_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *g, const CHAR16 *tag);
 
 static void
@@ -2142,73 +2324,14 @@ mirrors_find(EFI_GRAPHICS_OUTPUT_PROTOCOL *primary)
         if (EFI_ERROR(BS->HandleProtocol(handles[i], &dp_guid, &dp)) || !dp)
             continue;
 
-        // Nor is a second GOP whose aperture is the primary's: one panel
-        // reached twice, which laptops do. Blitting onto it rewrites the
-        // primary's own memory in another mode's layout.
-        UINT64 pb = primary->Mode->FrameBufferBase;
-        UINT64 pe = pb + primary->Mode->FrameBufferSize;
-        UINT64 gb = g->Mode->FrameBufferBase;
-        UINT64 ge = gb + g->Mode->FrameBufferSize;
-        if (gb && pb && gb < pe && pb < ge)
-            continue;
-
-        mirror_gop[mirror_n++] = g;
+        // Only mirror onto a BLT-only device, such as QEMU's virtio head.
+        // A second linear GOP may drive the same panel from a different
+        // aperture. Leave it, and all secondary mode settings, alone.
+        if (g->Mode->Info->PixelFormat == PixelBltOnly &&
+            !g->Mode->FrameBufferBase && !g->Mode->FrameBufferSize)
+            mirror_gop[mirror_n++] = g;
     }
-
-    if (mirror_n)
-        mirrors_match(primary);
-}
-
-/* Put every mirror into the primary's mode, if it has one.
- *
- * Without this, choosing 1024x768 at the F8 menu changed the screen it was
- * chosen on and left the other one at whatever the firmware had picked -- so
- * the menu and then the splash appeared on it as a small rectangle in the
- * middle of a larger black one. The resolution in that menu is a statement
- * about the machine's display, not about one adapter of it.
- *
- * Cheap to call on every frame: the common case is two integer comparisons and
- * no mode set at all. A mirror with no matching mode keeps the one it has and
- * gets the centred-and-cropped treatment below, which is still better than
- * nothing.
- */
-static void
-mirrors_match(EFI_GRAPHICS_OUTPUT_PROTOCOL *primary)
-{
-    // Called from mirrors_find(), before anything has been drawn, and again
-    // when the resolution menu sets a mode -- never per frame. It used to be
-    // called from mirrors_show() -- which is to say on
-    // every menu redraw and on every segment of the kernel load -- and that is
-    // not a safe thing to do to another display adapter.
-    //
-    // Setting a mode is not a cheap call on real hardware. It can take the
-    // best part of a second, it can blank a panel while it happens, and on a
-    // laptop the "other" adapter is quite often the *same* panel reached
-    // through a second GOP -- so doing it repeatedly, in the middle of drawing
-    // a progress bar, is a good way to produce a machine that shows a
-    // background colour and nothing else while the loader waits on a firmware
-    // call that is not coming back.
-    UINT32 w = primary->Mode->Info->HorizontalResolution;
-    UINT32 h = primary->Mode->Info->VerticalResolution;
-
-    for (UINTN i = 0; i < mirror_n; i++) {
-        EFI_GRAPHICS_OUTPUT_PROTOCOL *g = mirror_gop[i];
-
-        if (g->Mode->Info->HorizontalResolution == w &&
-            g->Mode->Info->VerticalResolution == h)
-            continue;
-
-        for (UINT32 m = 0; m < g->Mode->MaxMode; m++) {
-            EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = 0;
-            UINTN sz = 0;
-            if (EFI_ERROR(g->QueryMode(g, m, &sz, &mi)) || !mi)
-                continue;
-            if (mi->HorizontalResolution == w && mi->VerticalResolution == h) {
-                g->SetMode(g, m);
-                break;
-            }
-        }
-    }
+    BS->FreePool(handles);
 }
 
 /* Put what is on the primary onto all of them. Centred when the sizes differ,
@@ -2219,10 +2342,9 @@ mirrors_show(void)
 {
     EFI_GRAPHICS_OUTPUT_PROTOCOL *primary = primary_gop;
 
-    if (!mirror_n || !primary || !primary->Mode || !primary->Mode->Info)
+    if (!mirror_n || !gop_framebuffer(primary, 0) ||
+        gop_pixel_format(primary->Mode->Info) != PixelBlueGreenRedReserved8BitPerColor)
         return;
-    if (!primary->Mode->FrameBufferBase)
-        return;                 /* nothing to copy *from* */
 
     UINTN sw    = primary->Mode->Info->HorizontalResolution;
     UINTN sh    = primary->Mode->Info->VerticalResolution;
@@ -2230,6 +2352,9 @@ mirrors_show(void)
 
     for (UINTN i = 0; i < mirror_n; i++) {
         EFI_GRAPHICS_OUTPUT_PROTOCOL *g = mirror_gop[i];
+        if (!g->Mode || !g->Mode->Info || g->Mode->FrameBufferBase ||
+            g->Mode->Info->PixelFormat != PixelBltOnly)
+            continue;
         UINTN w  = g->Mode->Info->HorizontalResolution;
         UINTN h  = g->Mode->Info->VerticalResolution;
         UINTN cw = w < sw ? w : sw;
@@ -2275,7 +2400,8 @@ fmt_name(UINT32 f)
 static void
 describe_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *g, const CHAR16 *tag)
 {
-    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = g->Mode ? g->Mode->Info : 0;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi =
+        g->Mode && g->Mode->SizeOfInfo >= sizeof(*mi) ? g->Mode->Info : 0;
 
     print(tag);
     if (!mi) { print(L" (no mode information)\r\n"); return; }
@@ -2289,67 +2415,60 @@ describe_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *g, const CHAR16 *tag)
     print(L"\r\n");
 }
 
-// Better, for this purpose, means: it has an aperture we can write into, its
-// current mode is one we can read, and failing a tie, it is bigger. A GOP with
-// no framebuffer address is not a candidate at all -- the kernel needs a
-// linear aperture and cannot Blt.
-static int
-gop_score(EFI_GRAPHICS_OUTPUT_PROTOCOL *g)
-{
-    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mi = g->Mode ? g->Mode->Info : 0;
-
-    if (!mi || !g->Mode->FrameBufferBase || !g->Mode->FrameBufferSize)
-        return 0;
-    if (!mode_usable(mi))
-        return 1;                /* has memory; mode needs changing */
-    return 2;
-}
-
+/* Prefer the real GOP backing the firmware's console over an unrelated
+ * adapter with a larger mode. Use LocateProtocol's answer as a fallback on
+ * firmware that does not expose a linear framebuffer through ConsoleOut. */
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *
 pick_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *first)
 {
     EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
-    EFI_GRAPHICS_OUTPUT_PROTOCOL *best = first;
+    EFI_GUID path_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL *console = 0;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL *best = gop_framebuffer(first, 0) ? first : 0;
     EFI_HANDLE *handles = 0;
-    UINTN count = 0, i;
-    int best_score = first ? gop_score(first) : 0;
-    UINT64 best_area = 0;
+    UINTN count = 0;
+    UINT64 console_base = 0;
+    int best_score = 0;
 
-    if (first && first->Mode && first->Mode->Info)
-        best_area = (UINT64)first->Mode->Info->HorizontalResolution *
-                    first->Mode->Info->VerticalResolution;
+    if (ST->ConsoleOutHandle &&
+        !EFI_ERROR(BS->HandleProtocol(ST->ConsoleOutHandle, &gop_guid,
+                                     (void **)&console)) &&
+        gop_framebuffer(console, 0)) {
+        console_base = console->Mode->FrameBufferBase;
+        best = console;
+        best_score = 2;
+    }
+    UINT64 best_area = best ? (UINT64)best->Mode->Info->HorizontalResolution *
+                             best->Mode->Info->VerticalResolution : 0;
 
     if (!BS->LocateHandleBuffer ||
-        EFI_ERROR(BS->LocateHandleBuffer(ByProtocol, &gop_guid, 0,
-                                         &count, &handles)) || !handles)
+        EFI_ERROR(BS->LocateHandleBuffer(ByProtocol, &gop_guid, 0, &count, &handles)) ||
+        !handles)
         return best;
 
     print(L"schos: "); print_dec((UINT32)count); print(L" display adapter(s)\r\n");
-
-    for (i = 0; i < count; i++) {
+    for (UINTN i = 0; i < count; i++) {
         EFI_GRAPHICS_OUTPUT_PROTOCOL *g = 0;
-        int score;
-        UINT64 area;
-
-        if (EFI_ERROR(BS->HandleProtocol(handles[i], &gop_guid, (void **)&g)) ||
-            !g || !g->Mode)
+        if (EFI_ERROR(BS->HandleProtocol(handles[i], &gop_guid, (void **)&g)) || !g)
+            continue;
+        describe_gop(g, L"  gop:");
+        if (!gop_framebuffer(g, 0))
             continue;
 
-        describe_gop(g, L"  gop:");
-
-        score = gop_score(g);
-        area  = g->Mode->Info
-              ? (UINT64)g->Mode->Info->HorizontalResolution *
-                        g->Mode->Info->VerticalResolution
-              : 0;
-
-        if (score > best_score || (score == best_score && area > best_area)) {
-            best       = g;
+        void *path = 0;
+        int physical = !EFI_ERROR(BS->HandleProtocol(handles[i], &path_guid, &path)) && path;
+        int score = physical;
+        if (console_base && g->Mode->FrameBufferBase == console_base)
+            score += 2;
+        UINT64 area = (UINT64)g->Mode->Info->HorizontalResolution *
+                               g->Mode->Info->VerticalResolution;
+        if (!best || score > best_score || (score == best_score && area > best_area)) {
+            best = g;
             best_score = score;
-            best_area  = area;
+            best_area = area;
         }
     }
-
+    BS->FreePool(handles);
     return best;
 }
 
@@ -2387,10 +2506,7 @@ setup_framebuffer(void)
     EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = 0;
 
-    if (EFI_ERROR(BS->LocateProtocol(&gop_guid, 0, (void **)&gop)) || !gop) {
-        print(L"schos: no graphics output; console only\r\n");
-        return 0;
-    }
+    BS->LocateProtocol(&gop_guid, 0, (void **)&gop);
 
     // Which adapter, on a machine that has more than one. Everything this
     // prints goes to the firmware's text console, which is cleared a few lines
@@ -2398,17 +2514,11 @@ setup_framebuffer(void)
     // sees it, and on a boot that dies before the splash it is the only thing
     // on the screen.
     gop = pick_gop(gop);
-    describe_gop(gop, L"schos: display");
-
-    // No aperture anywhere means no graphical console, and saying so beats
-    // leaving the firmware's cursor blinking on a black screen while the
-    // kernel starts behind it.
-    if (!gop->Mode || !gop->Mode->FrameBufferBase || !gop->Mode->FrameBufferSize) {
-        print(L"schos: this display has no linear framebuffer, only Blt.\r\n"
-              L"       The kernel needs an aperture it can write to, so the\r\n"
-              L"       console will be serial-only. Boot continues.\r\n");
+    if (!gop) {
+        print(L"schos: no usable linear framebuffer; continuing on serial\r\n");
         return 0;
     }
+    describe_gop(gop, L"schos: display");
 
     // The other displays, before anything is drawn: the F8 menu is the first
     // thing on screen and there is no reason for it to be the one screen that
@@ -2429,55 +2539,19 @@ setup_framebuffer(void)
     // entirely, the difference between the two lines is the bug report. It
     // costs nothing on a boot that works -- ClearScreen is a few lines below.
     describe_gop(gop, L"schos: booting with");
-    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info = gop->Mode->Info;
-
-    // **Sixty-four bits, and not truncated.** `(UINT32)FrameBufferBase` is
-    // what this was, and on a machine whose aperture sits above 4 GB -- any
-    // laptop with a discrete GPU -- it produced a plausible-looking address
-    // pointing at nothing. The splash went into it, the kernel was handed it,
-    // and the screen kept the firmware's own text cursor blinking on black.
-    UINT64 fb    = gop->Mode->FrameBufferBase;
-    UINT64 fbsz  = gop->Mode->FrameBufferSize;
-    UINT32 bpp   = 32;                     // GOP's 8-bit formats are 32bpp
-    UINT32 pitch = info->PixelsPerScanLine * (bpp / 8);
-
-    // The display block, which can describe a real machine. See
-    // SCHBOOT_FB_BASE for what the VBE one cannot say.
-    *(UINT64 *)SCHBOOT_FB_BASE   = fb;
-    *(UINT64 *)SCHBOOT_FB_SIZE   = fbsz;
-    *(UINT32 *)SCHBOOT_FB_WIDTH  = info->HorizontalResolution;
-    *(UINT32 *)SCHBOOT_FB_HEIGHT = info->VerticalResolution;
-    *(UINT32 *)SCHBOOT_FB_STRIDE = pitch;
-    *(UINT32 *)SCHBOOT_FB_FORMAT = info->PixelFormat;
-
-    // The VBE block as well, byte for byte as the BIOS path leaves it: it is
-    // what the kernel read before this block existed, and what the BIOS loader
-    // still writes. Anything that does not fit is left at zero rather than
-    // wrapped -- a truncated address in here is exactly the bug above, and a
-    // zero is at least honest.
-    UINT8 *vbe = (UINT8 *)SCHBOOT_VBE_INFO;
-    zero(vbe, 512);
-
-    if (pitch <= 0xFFFF)
-        *(UINT16 *)(vbe + 16) = (UINT16)pitch;                  // bytes/line
-    *(UINT16 *)(vbe + 18) = (UINT16)info->HorizontalResolution;
-    *(UINT16 *)(vbe + 20) = (UINT16)info->VerticalResolution;
-    *(UINT8  *)(vbe + 25) = (UINT8)bpp;
-    if (fb <= 0xFFFFFFFFULL)
-        *(UINT32 *)(vbe + 40) = (UINT32)fb;
-
-    // The same UI the BIOS loader draws, on the framebuffer this one just
-    // obtained. Everything above this point is firmware-specific; nothing below
-    // it is, which is the whole reason it can be shared.
-    //
-    // UINTN, so the pointer is the whole address. The loader runs with the
-    // firmware's identity map, so a physical address above 4 GB is directly
-    // usable here -- it is the *kernel* that needs an ioremap for one.
     struct ui_fb uifb;
-    uifb.base   = (ui_u8 *)(UINTN)fb;
-    uifb.width  = info->HorizontalResolution;
-    uifb.height = info->VerticalResolution;
-    uifb.stride = pitch;
+    if (!gop_framebuffer(gop, &uifb)) {
+        print(L"schos: display mode is unusable; continuing on serial\r\n");
+        return 0;
+    }
+
+    handoff.base = gop->Mode->FrameBufferBase;
+    handoff.size = gop->Mode->FrameBufferSize;
+    handoff.width = uifb.width;
+    handoff.height = uifb.height;
+    handoff.stride = uifb.stride;
+    handoff.format = gop_pixel_format(gop->Mode->Info);
+
     // Tell the firmware its console is empty before drawing over it. ConOut
     // keeps its own idea of what is on screen and repaints that region when it
     // feels like it -- a screenshot showed a black band across the top third,
@@ -2493,12 +2567,12 @@ setup_framebuffer(void)
     // is drawn across the splash.
     SPLASH_UP = ui_active();
 
-    vprint(L"schos: framebuffer "); vprint_hex(fb);
-    vprint(L" "); vprint_hex(info->HorizontalResolution);
-    vprint(L"x"); vprint_hex(info->VerticalResolution);
+    vprint(L"schos: framebuffer "); vprint_hex(handoff.base);
+    vprint(L" "); vprint_hex(handoff.width);
+    vprint(L"x"); vprint_hex(handoff.height);
     vprint(L"\r\n");
 
-    return fb;
+    return handoff.base;
 }
 
 // ---------------------------------------------------------------------------
@@ -2637,6 +2711,66 @@ find_smbios(void)
     return fallback;
 }
 
+#include "resume.inc"
+
+/* After ExitBootServices: the fixed hand-off block the kernel reads first
+ * (include/arch/schboot.h). The memory map is the caller's to add. */
+static void
+write_handoff_block(UINT64 rsdp, UINT64 smbios)
+{
+    zero((void *)SCHBOOT_BASE, SCHBOOT_E820_MAP - SCHBOOT_BASE);
+    *(UINT64 *)SCHBOOT_FB_BASE   = handoff.base;
+    *(UINT64 *)SCHBOOT_FB_SIZE   = handoff.size;
+    *(UINT32 *)SCHBOOT_FB_WIDTH  = handoff.width;
+    *(UINT32 *)SCHBOOT_FB_HEIGHT = handoff.height;
+    *(UINT32 *)SCHBOOT_FB_STRIDE = handoff.stride;
+    *(UINT32 *)SCHBOOT_FB_FORMAT = handoff.format;
+    *(UINT64 *)SCHBOOT_FONT_ADDR = handoff.font;
+    *(UINT32 *)SCHBOOT_FONT_LEN  = handoff.font_len;
+
+    // Keep the legacy mode block for consumers that still read it.
+    if (handoff.base && handoff.base <= 0xFFFFFFFFULL &&
+        handoff.width <= 0xFFFF && handoff.height <= 0xFFFF && handoff.stride <= 0xFFFF) {
+        *(UINT32 *)SCHBOOT_VBE_LFB = (UINT32)handoff.base;
+        *(UINT16 *)SCHBOOT_VBE_WIDTH = (UINT16)handoff.width;
+        *(UINT16 *)SCHBOOT_VBE_HEIGHT = (UINT16)handoff.height;
+        *(UINT16 *)SCHBOOT_VBE_STRIDE = (UINT16)handoff.stride;
+        *(UINT8  *)SCHBOOT_VBE_BPP = 32;
+    }
+
+    *(UINT64 *)SCHBOOT_RSDP_ADDR = rsdp;
+    *(UINT64 *)SCHBOOT_SMBIOS_ADDR = smbios;
+    *(UINT32 *)SCHBOOT_EFI_FLAG = SCHBOOT_EFI_MAGIC;
+    *(UINT8  *)SCHBOOT_VERBOSE_FLAG = (UINT8)VERBOSE_BOOT;
+    *(UINT8  *)SCHBOOT_DEBUG_FLAG   = (UINT8)DEBUG_BOOT;
+    *(UINT64 *)SCHBOOT_FW_SUM = fw_sum_now;
+}
+
+/* After ExitBootServices: the page tables the kernel is entered on, identity
+ * and the high half alike. Why all 512 entries, and why 2 MB pages on some
+ * processors: see the comments where EfiMain calls this, and gb_pages(). */
+static void
+build_boot_tables(void)
+{
+    UINT64 *pml4 = (UINT64 *)PML4_ADDR;
+    UINT64 *pdpt = (UINT64 *)PDPT_ADDR;
+    zero(pml4, 0x1000);
+    zero(pdpt, 0x1000);
+    pml4[0]   = PDPT_ADDR | PTE_P | PTE_W;      // identity
+    pml4[256] = PDPT_ADDR | PTE_P | PTE_W;      // 0xffff800000000000
+    if (!low_pds) {
+        for (int i = 0; i < 512; i++)
+            pdpt[i] = ((UINT64)i << 30) | PTE_P | PTE_PS | PTE_W;
+    } else {
+        UINT64 *pd = (UINT64 *)(UINTN)low_pds;
+        for (int i = 0; i < 4 * 512; i++)
+            pd[i] = ((UINT64)i << 21) | PTE_P | PTE_PS | PTE_W;
+        for (int i = 0; i < 4; i++)
+            pdpt[i] = (low_pds + (UINT64)i * 0x1000) | PTE_P | PTE_W;
+    }
+}
+
+
 EFI_STATUS
 EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 {
@@ -2655,7 +2789,15 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     // puts the menu where a person expects it: at the start.
     // The volume first: what is on it decides some of what the display does,
     // and the display is the only thing that can report a failure afterwards.
+    // The firmware's own memory, before this loader reserves any of its own.
+    fw_sum_now = fw_map_sum();
+
     open_boot_volume(image);
+    register_boot_entry(image);
+
+    // A hibernated session first: if there is one to resume, this does not
+    // come back (boot/uefi/resume.inc).
+    try_resume(image);
 
     UINT64 fb = setup_framebuffer();
 
@@ -2792,63 +2934,14 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
     __asm__ volatile("cli");
 
 
+    write_handoff_block(rsdp, smbios);
     copy((void *)SCHBOOT_E820_MAP, e820, nent * sizeof e820[0]);
     *(UINT32 *)SCHBOOT_E820_COUNT = nent;
-    *(UINT64 *)SCHBOOT_RSDP_ADDR = rsdp;
-    *(UINT64 *)SCHBOOT_SMBIOS_ADDR = smbios;
-    *(UINT32 *)SCHBOOT_EFI_FLAG = SCHBOOT_EFI_MAGIC;
-    *(UINT8  *)SCHBOOT_VERBOSE_FLAG = (UINT8)VERBOSE_BOOT;
-    *(UINT8  *)SCHBOOT_DEBUG_FLAG   = (UINT8)DEBUG_BOOT;
 
     // The page tables mboot_entry would have built. entry64low's first act is
     // a movabs to 0xffff8000...., so the high half must be mapped before the
     // jump, not after: identity alone triple faults on the first instruction.
-    UINT64 *pml4 = (UINT64 *)PML4_ADDR;
-    UINT64 *pdpt = (UINT64 *)PDPT_ADDR;
-    zero(pml4, 0x1000);
-    zero(pdpt, 0x1000);
-    pml4[0]   = PDPT_ADDR | PTE_P | PTE_W;      // identity
-    pml4[256] = PDPT_ADDR | PTE_P | PTE_W;      // 0xffff800000000000
-
-    // **All 512 entries, not four.**
-    //
-    // Four gigabytes was enough for as long as everything that mattered lived
-    // below four gigabytes -- and on a machine with a lot of RAM, one thing
-    // does not: *this loader*. The firmware places the image where it likes,
-    // and on an 8 GB machine it lands above 4 GB. The instruction after
-    //
-    //     mov %rax, %cr3
-    //
-    // is then an instruction fetch from an address these tables do not map,
-    // and the machine dies between one instruction and the next, with the
-    // splash still on screen and nothing said:
-    //
-    //     X64 Exception Type - 0E(#PF - Page-Fault)
-    //     ExceptionData - 0x10  I:1 P:0
-    //     RIP - 0000000140004DEE      <- the loader, at 5.4 GB
-    //     RAX - 0000000000001000      <- the page tables it just installed
-    //     RCX - 00000000001000F0      <- the kernel it was about to jump to
-    //
-    // That is the whole of "it freezes at Starting the kernel". It reproduces
-    // on QEMU with `-m 8G` and never on `-m 1G`, which is why every test here
-    // passed.
-    //
-    // The fix costs nothing: the PDPT is one page whether four entries are
-    // filled or all of them, and 512 GB of identity map covers any machine
-    // whose firmware is going to load us somewhere surprising. The kernel
-    // replaces all of this in kvmalloc() a few hundred instructions later.
-    //
-    // Unless the CPU has no 1 GB pages; see gb_pages().
-    if (!low_pds) {
-        for (int i = 0; i < 512; i++)
-            pdpt[i] = ((UINT64)i << 30) | PTE_P | PTE_PS | PTE_W;
-    } else {
-        UINT64 *pd = (UINT64 *)(UINTN)low_pds;
-        for (int i = 0; i < 4 * 512; i++)
-            pd[i] = ((UINT64)i << 21) | PTE_P | PTE_PS | PTE_W;
-        for (int i = 0; i < 4; i++)
-            pdpt[i] = (low_pds + (UINT64)i * 0x1000) | PTE_P | PTE_W;
-    }
+    build_boot_tables();
 
     // The kernel segments that could not be read straight home are copied
     // there now, by tramp_go(), from a page they cannot overwrite -- and the

@@ -4,8 +4,8 @@
 //
 // docs/architecture/init.md warns about this file specifically: two
 // processes that must agree is a compatibility surface where there was none,
-// and docs/plan/schapi.md §3 is about how those go wrong. So the rules are
-// written here rather than assumed.
+// and those go wrong quietly. So the rules are written here rather than
+// assumed.
 //
 //   **Fixed-size messages.** Every message is exactly one struct, and PID 1
 //   reads sizeof(struct) or nothing. No length prefix to get wrong, no
@@ -16,7 +16,7 @@
 //   **Versioned in the first message.** SCHINIT_PROTO travels in the hello. A
 //   mismatch is a refusal, not a best-effort interpretation.
 //
-//   **Entirely internal.** This is not SchAPI. Nothing but schinit and
+//   **Entirely internal.** Not a public interface. Nothing but schinit and
 //   schinitd may speak it, and it may change shape whenever both change
 //   together, which is what keeping it in one header is for.
 //

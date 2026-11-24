@@ -13,7 +13,7 @@ The root filesystem is an apk-managed root:
 |---|---|
 | musl, busybox, apk-tools, alpine-keys, CA certificates | Alpine's minirootfs (`ports/alpine`) |
 | what `ports/alpine/world` lists (zsh, Xorg, Window Maker, htop, NetSurf …) | Alpine's packages, pinned in `world.lock` |
-| schinit, its jobs, SchOS's tools, toybox, mksh, configuration | **schos-base**, an apk package the build makes from `sysroot/` |
+| schinit, its jobs, SchOS's tools, toybox, mksh, configuration | **schos-base**, an apk package the build makes from `packaging/staging/` |
 
 `apk add` installs anything from Alpine's main and community repositories.
 `apk upgrade` updates Alpine's packages, and schos-base from the SchOS repository
@@ -44,8 +44,11 @@ what is its own (`tools/posix/mkaroot.sh` says so in its header):
     make iso            the same root as the live system's compressed ramdisk
     make alpine-lock    re-resolve world against Alpine (needs the network)
 
-It is the only root; `sysroot/` is what schos-base is packaged from. Only
-`alpine-lock` asks Alpine what is current. A normal build installs exactly what
+Static package files live in `packaging/base/root/`, organized by the paths
+they have in the image. The build combines them with compiled programs in
+`packaging/staging/` before making schos-base.
+
+Only `alpine-lock` asks Alpine what is current. A normal build installs exactly what
 `world.lock` names — files in `dist/alpine/`, fetched once and checked against the
 lock's sha256, and against Alpine's signatures by apk — and never asks what is newer.
 `world.lock` resolves the thirty-odd names in `world` into about 180 packages, every
@@ -85,14 +88,14 @@ and **is gone at reboot**.
 ## What it does not do
 
 - **No installer.** Nothing is written to the machine's disks, so packages do not survive
-  a reboot. Keeping them needs an installer that writes the root to a SATA or NVMe disk,
-  and a kernel that finds its root there by the SchFS GPT type rather than as IDE disk 1.
+  a reboot. `make disk` can build a SchFS disk image, and the kernel can find
+  its SchFS partition at boot. The [installer](../plan/roadmap.md#the-installer-and-sip)
+  would make this workflow available on a physical disk.
 - **Not every Alpine package runs.** The ones in `world` were chosen *because* they run:
   terminal programs that draw and poll (htop, btop, tmux, mc), X clients, SDL 2 games,
-  NetSurf on GTK 3. Others hit whatever the kernel does not do yet; Epiphany (WebKit) is
-  one — its web-process child dies at start-up, and it has not been run to ground.
-  A package is one `apk add` away, and finding what it needs is how most of the kernel's
-  Linux surface got written.
+  and NetSurf on GTK 3. Epiphany has rendered a page in a development session
+  with its WebKit sandbox disabled. Its sandbox still needs kernel support,
+  so the live image ships NetSurf.
 - **Fortified libc is strict, and Alpine's packages are not always correct.** `lbreakout2`
   hands `vsnprintf` a size larger than its buffer and traps on Alpine too; `world` carries
   `lbreakouthd` instead.

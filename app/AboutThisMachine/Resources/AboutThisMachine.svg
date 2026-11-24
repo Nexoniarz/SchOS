@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <desc>About This Machine: the Block S, cut from ice.</desc>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#28566B"/><stop offset="0.55" stop-color="#173846"/><stop offset="1" stop-color="#0B1F28"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EAF7FF" stop-opacity="0.16"/><stop offset="0.5" stop-color="#EAF7FF" stop-opacity="0.03"/><stop offset="1" stop-color="#000" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="facet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B9E6FA" stop-opacity="0.85"/><stop offset="0.5" stop-color="#6FA9C4" stop-opacity="0.45"/><stop offset="1" stop-color="#2E5566" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F0FAFF"/><stop offset="0.45" stop-color="#9AD3EE"/><stop offset="1" stop-color="#3F86AB"/>
+    </linearGradient>
+    <linearGradient id="icev" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E6F7FF"/><stop offset="1" stop-color="#5FA6C9"/>
+    </linearGradient>
+    <linearGradient id="deep" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4A90B5"/><stop offset="1" stop-color="#245A78"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#06141B"/><stop offset="1" stop-color="#0B2029"/>
+    </linearGradient>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="3.4"/></filter>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.6"/></filter>
+  </defs>
+  <rect x="12" y="16" width="104" height="104" rx="12" fill="#000" opacity="0.55" filter="url(#drop)"/>
+  <rect x="12" y="10" width="104" height="104" rx="12" fill="url(#tile)"/>
+  <rect x="12" y="10" width="104" height="104" rx="12" fill="url(#sheen)"/>
+  <path d="M24 10H72L12 70V22C12 15.4 17.4 10 24 10Z" fill="url(#facet)"/>
+  <rect x="12.5" y="10.5" width="103" height="103" rx="11.5" fill="none" stroke="url(#edge)" stroke-width="1"/>
+  <path d="M22 11.5H106" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="1"/>
+  <g opacity="0.45" filter="url(#glow)">
+  <path fill="#81C1E0" fill-rule="evenodd" transform="translate(30 26) scale(0.53)" d="M44 8H84C107 8 120 21 120 44V84C120 107 107 120 84 120H44C21 120 8 107 8 84V44C8 21 21 8 44 8Z M92 34C84 27 74 24 64 24C47 24 35 32 35 46C35 60 46 66 62 70C74 73 80 76 80 82C80 88 73 91 64 91C54 91 46 87 40 82C37 79 32 79 29 83C26 86 27 91 30 94C39 102 50 106 64 106C82 106 95 97 95 81C95 66 83 61 68 57C55 54 50 51 50 45C50 40 56 38 64 38C73 38 79 41 84 45C87 48 92 47 95 43C98 40 96 37 92 34Z"/></g>
+  
+  <path fill="url(#ice)" fill-rule="evenodd" transform="translate(30 26) scale(0.53)" d="M44 8H84C107 8 120 21 120 44V84C120 107 107 120 84 120H44C21 120 8 107 8 84V44C8 21 21 8 44 8Z M92 34C84 27 74 24 64 24C47 24 35 32 35 46C35 60 46 66 62 70C74 73 80 76 80 82C80 88 73 91 64 91C54 91 46 87 40 82C37 79 32 79 29 83C26 86 27 91 30 94C39 102 50 106 64 106C82 106 95 97 95 81C95 66 83 61 68 57C55 54 50 51 50 45C50 40 56 38 64 38C73 38 79 41 84 45C87 48 92 47 95 43C98 40 96 37 92 34Z"/>
+</svg>

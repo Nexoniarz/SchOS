@@ -299,10 +299,10 @@ ptm_write(struct inode *ip, uint64 off, char *src, int n)
   iunlock(ip);
   while (done < n) {
     int chunk = n - done < (int)sizeof(kbuf) ? n - done : (int)sizeof(kbuf);
-    if (copy_from_user(kbuf, (addr_t)(src + done), chunk) < 0) {
-      ilock(ip);
-      return done ? done : -EFAULT;
-    }
+    // `src` is the kernel page filewrite() bounced the bytes into
+    // (kernel/fs/file.c), not the caller's buffer: copy_from_user refused
+    // it, and every write to a terminal failed with EFAULT.
+    memmove(kbuf, src + done, chunk);
     acquire(&ptylock);
     for (int i = 0; i < chunk; i++) {
       // Raw-mode input waits for room rather than vanishing: a paste into an
@@ -371,8 +371,7 @@ ptm_read(struct inode *ip, uint64 off, char *dst, int n)
   release(&ptylock);
   poll_kick();
   ilock(ip);
-  if (copy_to_user((addr_t)dst, kbuf, got) < 0)
-    return -EFAULT;
+  memmove(dst, kbuf, got);           // a kernel page; see ptm_write
   return got;
 }
 
@@ -484,8 +483,8 @@ done:
   release(&ptylock);
   poll_kick();
   ilock(ip);
-  if (got && copy_to_user((addr_t)dst, kbuf, got) < 0)
-    return -EFAULT;
+  if (got)
+    memmove(dst, kbuf, got);         // a kernel page; see ptm_write
   return got;
 }
 
@@ -502,10 +501,10 @@ pts_write(struct inode *ip, uint64 off, char *src, int n)
   iunlock(ip);
   while (done < n) {
     int chunk = n - done < (int)sizeof(kbuf) ? n - done : (int)sizeof(kbuf);
-    if (copy_from_user(kbuf, (addr_t)(src + done), chunk) < 0) {
-      ilock(ip);
-      return done ? done : -EFAULT;
-    }
+    // `src` is the kernel page filewrite() bounced the bytes into
+    // (kernel/fs/file.c), not the caller's buffer: copy_from_user refused
+    // it, and every write to a terminal failed with EFAULT.
+    memmove(kbuf, src + done, chunk);
     acquire(&ptylock);
     for (int i = 0; i < chunk; i++) {
       while (out_room(p) < 2) {

@@ -1,40 +1,51 @@
-# Roadmap — everything else still open
+# Roadmap
 
-[1.0.md](1.0.md) draws the finish line and holds the register of what is half-built.
-This file holds what is left beyond it: work that is scoped, agreed and unstarted, with
-nothing in it that is finished.
+Everything that is still open, in one place. What is built is described in
+[../architecture/](../architecture/README.md); a line leaves this file when
+the work is done and its architecture page says so.
 
-**Finished work is not here.** It moved to [../architecture/](../architecture/) and was
-rewritten as a description of what it produced — see
-[the rule](../README.md#the-rule-that-keeps-this-from-rotting).
+## 0. Checks on real hardware
 
----
+The live system boots from USB, mounts SchFS, logs in, starts X with Window
+Maker and fetches over HTTPS. Each piece has been seen working, most of it in
+QEMU/OVMF; what is left is re-running it on the machines it is for.
+
+- **A fresh end-to-end run** of the current USB image on the AMD B550 desktop,
+  the ASUS TUF A15 and the Ivy Bridge HP all-in-one: firmware mode selection,
+  the early console, USB input and the touchpad ([boot.md](../architecture/boot.md),
+  [usb.md](../architecture/usb.md)). [The hardware guide](../guides/hardware-report.md)
+  says how to capture a failure.
+- **Linux's `r8169` on the laptop.** It finds the PHY; sustained traffic is
+  unverified ([networking.md](../architecture/networking.md)).
+- **Hibernation on the laptop**, by the checklist in
+  [power.md](../architecture/power.md#on-real-hardware): QEMU covers every
+  driver SchOS has, real firmware and real disks are what is left.
+- **Automated checks of X's output** in the test harness, beside the serial
+  tests ([testing.md](../guides/testing.md)).
+- **A tagged release** after v0.1.0.
 
 ## 1. Storage and the boot path
 
 A USB disk, a SATA disk, an NVMe SSD and their partitions boot, and the root is chosen at boot from
 what is present ([boot.md](../architecture/boot.md)).
 
-- **An installer** that writes the layout `make disk` builds (a GPT disk with an ESP and a SchFS
-  partition) to a machine's disk, so a root survives a reboot. See §5.
 - **Interrupt-driven, queued I/O for AHCI and NVMe.** Both poll for completion, one command at a time
   per disk: enough to boot and run, not to be fast.
-- **An EHCI driver.** USB 2.0 ports wired only to EHCI do nothing; xHCI ports work.
+- **An EHCI driver** for USB controllers whose ports cannot be routed to xHCI.
 
 ## 2. Graphics
 
 - **A `/dev/dri` device with mode setting**, so a real panel's resolution stops being whatever the
   loader's menu chose and Mesa has something to open. This is the GPU plan, [gpu.md](gpu.md).
-- **Double buffering and vblank**, which `display_ops` specifies and no driver implements; the same plan.
-- **CFF/Type 2 charstrings**, so OTF fonts work. A separate `font_ops` provider and a bytecode
-  interpreter, *not* an extension of the `glyf` path.
-- **Text layout** — advance widths, kerning — as a library, so the terminal and the file manager are not
-  each solving it.
+- **Presentation and synchronization** for accelerated scanout, including
+  buffer exchange and vblank events.
+- **Text layout** in the native toolkit, including advance widths and kerning.
+- **Physical display validation** on machines with multiple GPUs and unusual
+  GOP modes, including the NVIDIA laptop. The loader currently chooses the
+  framebuffer used by the console and Xorg.
 
 ## 3. Networking
 
-- **A routing table** and `/proc/net/route`. With two interfaces up the first is the default route and the
-  second is reachable only by an address on its own subnet; that is a rule and not routing.
 - **Wi-Fi.** The laptop has no other way to be wireless. The route is the same as for the NIC: a Linux
   driver (`iwlwifi`, `mt76`…) through LDLS, which needs `nl80211`, a firmware loader that exists, and a
   supplicant (`wpa_supplicant` is an Alpine package).
@@ -43,47 +54,67 @@ what is present ([boot.md](../architecture/boot.md)).
 
 ## 4. The hardware that makes a laptop a laptop
 
-- **HDA audio.** AC'97 is what QEMU and old boards have; a laptop built this century has Intel HDA,
-  which is codec enumeration, CORB/RIRB and stream descriptors. It arrives as a second `struct audio_ops`.
-- **Embedded-controller events** (the ACPI SCI), so a lid, a power button on the EC and a battery change are seen.
+- **HDA on real laptops.** The driver exists and plays in QEMU ([audio.md](../architecture/audio.md));
+  left are a speaker amplifier switched by a GPIO, and jack detection (unsolicited responses), so
+  that speakers mute when headphones go in.
+- **Embedded-controller queries** (ACPI `_Qxx`) for lid and other laptop events. AC and battery status already
+  update through power-supply uevents.
 - **CPU frequency control** (AMD CPPC; Intel HWP/EIST). Idle already reaches `_CST`'s C2; under load the cores run at
   the firmware's default clock.
 - **Touchpad gestures** — two-finger scroll, palm rejection — on top of I2C-HID's mouse mode.
 - **An IOMMU** (VT-d / AMD-Vi), which turns "a driver in a process is isolated against bugs" into "against malice" —
   the largest honest caveat on [ldls.md](../architecture/ldls.md).
 
+## 4b. Applications
+
+- **Epiphany.** WebKit has rendered a page with its sandbox disabled, then
+  crashed; the image ships NetSurf ([packages.md](../architecture/packages.md)).
+- **Finch on SchOS.** The compiler runs on the build host only. Running it
+  inside SchOS needs clang 21 and libclang from Alpine and a seed built for
+  musl ([finch.md](../architecture/finch.md)). The C importer's fix for
+  tag-only structs (musl's `sockaddr_in`) is in the local copy of Finch and
+  has to go upstream.
+- **Finch bindings** for `/dev/pci`, `/dev/netdev`, schinit's job protocol and
+  IcyusKit, generated from `include/uapi/` by the C importer so they cannot
+  drift. Nothing has needed them yet.
+- **More programs in Finch**, those that parse text they did not write first:
+  `resolvconf`, `hwreport`, then `passwd` and `su`. Not `schinit` until Finch
+  programs have run on hardware for a while. Moving a program deletes its C.
+- **The remaining one-name pairs** of the two filesystem faces
+  ([bundles.md](../architecture/bundles.md#the-filesystem-has-two-faces)):
+  `/mnt` (a link into `/Volumes`, or root's alone), `/Library/Fonts` with
+  `/usr/local/share/fonts`, `~/Library/Fonts` with `~/.local/share/fonts`, and
+  whether `~/Library/Preferences` and `~/Library/ApplicationSupport` become
+  `~/.config` and `~/.local/share`.
+- **GNUstep applications** (compatibility level 2 in
+  [bundles.md](../architecture/bundles.md#compatibility-with-macos-and-gnustep)):
+  base, GUI and back end, and `libobjc2`.
+- **The in-kernel LDLS window.** The unused kernel-side LDLS mapping and the
+  display vtable are still in the tree; userspace LDLS replaced them. To delete,
+  on the owner's word.
+
 ## 5. The desktop, and the road to Wayland
 
-SchOS does not write its own compositor. (Schcom, a 715-line v0, was deleted: its wire format was a dead end, and a
-compositor worth running is years of work that Alpine already packages.) The desktop is **Xorg with Window Maker** now
-([desktop.md](../architecture/desktop.md)); **XLibre**, the Xorg fork, is a drop-in alternative if Alpine carries it, and a
-Wayland compositor (labwc, sway, weston, a GNOME or KDE session) is the larger step. What Wayland — and a modern X — need
-from the system, in the order they are useful:
+The current desktop is [Xorg with Window Maker](../architecture/desktop.md).
+The Wayland plan uses an existing compositor. eudev, libinput and libseat
+are present. Xorg is configured with persistent kernel evdev nodes and Mesa's
+software renderers.
 
-1. **udev — done** ([udev.md](../architecture/udev.md)). eudev runs from `schinit`, the uevent netlink socket and the
-   `/sys/devices` tree exist, PCI and USB devices are in it with `add`/`remove` events from USB hot-plug, devtmpfs takes udev's
-   links, and Xorg finds its keyboard and mouse through it; USB interfaces and PCI bridges are in the tree. **Left:** `hwdb`,
-   usbfs (`/dev/bus/usb`), block devices — [udev.md](../architecture/udev.md#what-is-not-there).
-2. **libinput and libseat — done.** `libinput list-devices` sees the keyboard and the pointer as an ordinary user, Xorg now
-   drives both through `xf86-input-libinput`, and `seatd` runs from `schinit`: a non-root program opens `seat0` through
-   `libseat`, is handed `/dev/input/event0` over the socket, and reads it. Getting there found a real kernel bug (sockets
-   returned by `accept()` could not carry file descriptors) and a second one in `sendmsg`'s control-buffer parsing; both would
-   have stopped a Wayland compositor and its clients too. **Not yet tried:** a compositor.
-3. **A DRM device.** Wayland compositors want `/dev/dri/card0` with KMS, and Mesa wants `renderD128`. SchOS has neither: it has
-   `/dev/fb0`. This is the GPU plan ([gpu.md](gpu.md)) — Linux's own `amdgpu` run by LDLS and `/dev/dri` served by that
-   process — and, for machines without a real GPU driver, a *simple-framebuffer* DRM shim (Linux's `simpledrm`, which is a
-   `.ko` LDLS could also host).
-4. **dma-buf, `epoll`-able sync files and the rest of the Linux graphics ABI**, as the compositors turn out to need them.
-
-None of this is a kernel rewrite: it is the Linux interfaces that already exist half-built (`/sys`, netlink, evdev, `SCM_RIGHTS`,
-`memfd`), finished until real programs stop asking for what is missing. The method is the one that has worked all along: `apk
-add` the program, run it, and fix what it names.
-
-Nothing here starts before [1.0.md](1.0.md)'s register is empty, except where the owner says otherwise.
+0. **Done (2026-11-23):** the simple-framebuffer DRM device,
+   [`/dev/dri/card0`](../architecture/drm.md). sway with foot runs on it, with
+   pixman rendering; `make kms-check` tests it.
+1. Complete DRM KMS and render-node support for [GPU drivers](gpu.md)
+   (Linux's virtio-gpu already probes and draws under LDLS), served as
+   `/dev/dri` nodes by the driver process.
+2. Implement the remaining graphics ABI for dma-buf, sync files and the
+   relevant ioctls and events.
+3. Test a packaged compositor and its input, display and suspend behavior.
+   The [udev coverage notes](../architecture/udev.md#what-is-not-there)
+   also track missing block-device discovery.
 
 ## 5b. The boot manager
 
-The loader ([boot.md](../architecture/boot.md#the-boot-manager)) is now a Niveus-styled window: bevelled keys, wells, Instrument Sans,
+The loader ([boot.md](../architecture/boot.md#the-boot-manager)) is now an Icyus-styled window: bevelled keys, wells, Instrument Sans,
 keyboard and pointer, a list of other systems it finds on the disks and can chain-load, the F8 options (resolution with its
 "keep this?" confirmation, verbose boot), and real Firmware Setup, Restart and Shut Down.
 
@@ -103,26 +134,21 @@ loader carries a pre-rasterised face (`include/gfx/nvfont.h`).
 
 Scoped in [`projects/schinst/README.md`](../../projects/schinst/README.md), which holds the detail. In short:
 
-- [ ] `.sip` format specification, **written down before any code**
-- [ ] `tools/mksip` — capture a directory tree into a package
-- [ ] The apply path
-- [ ] An installation environment that boots from the ISO, partitions, applies the `.sip`, and installs the loader
+- [x] An installer: `cmd/schinst`, text-mode, run from the live ISO. It partitions (GPT), formats, copies the running
+      system with `mkschfs`, configures it and installs the loader ([installing.md](../guides/installing.md)).
+- [x] `.sip` format specification: [sip.md](../architecture/sip.md)
+- [x] `sip create` (`tools/sip.c`) captures a directory tree into a package
+- [x] The apply path: `mkschfs --sip`, which Setup runs; installing from the package is the default
 
 `.sip` is modelled on WIM, and the thing worth copying from WIM is that it is **file-based, not block-based**: one
 file holds a whole filesystem, applies to a partition of any size, and several images can share their common files.
 
-**Most of this already exists.** `tools/mkschfs.c` and `tools/mkfs.c` both do content dedup with an `(st_dev, st_ino)`
-fast path, and SchFS's B-tree is content addressed. `mksip` should share that code rather than reimplement it. And
-the live image is already a compressed block image of a SchFS root ([scff.md](../architecture/scff.md)); an installer
-may need nothing more than to write that, decompressed, to a partition.
+The three questions that were open are decided in [sip.md](../architecture/sip.md#decisions): zstd per file, several
+images per package in the format, no direct mount in version 1. Still open:
 
-Open questions, all wanting a decision before code:
-
-- **Compression.** Something with a small decompressor is worth more than something with a good ratio, because the
-  decompressor runs in the installation environment. (zstd is already in the kernel for SCFF.)
-- **Multiple images per `.sip`** — WIM's real trick, install/recovery/boot sharing one blob store. Worth the complexity
-  now, or not?
-- **Can the kernel mount a `.sip` read-only directly?** If it can, the installation environment's root can simply *be* the `.sip`.
+- [ ] A graphical installer.
+- [ ] Carrying the package outside the live kernel, on media the kernel can read, so it does not double the live image
+      (sip.md, "The live ISO").
 
 Its GUI is the boot manager's (5b) — the installation environment starts in it — or an X client.
 
@@ -139,82 +165,48 @@ What it takes, in SchOS's shape:
 - On the first readable event it asks PID 1 to start the job, sending the listening descriptor over the control
   socket with `SCM_RIGHTS`, which works today; PID 1 places it at fd 3 in the child.
 - The job learns of it the way systemd's convention says, which programs already support: `LISTEN_FDS=1`,
-  `LISTEN_PID=<pid>`, and `LISTEN_FDNAMES=<name>`. launchd's `launch_activate_socket()` is the native-API form,
-  for SchAPI.
+  `LISTEN_PID=<pid>`, and `LISTEN_FDNAMES=<name>`.
 - While the job runs, `schinitd` stops watching the socket; when it exits, it watches again.
 
-The first user would be a SchOS service of its own -- the bundle registry from [bundles.md](bundles.md) is a
+The first user would be a SchOS service of its own -- `lsregister`'s registry ([bundles.md](../architecture/bundles.md)) is a
 natural one.
 
 ## 6. SchFS beyond SchOS
 
-In the order they should happen.
+The format is settled (version 2, [schfs-format.md](../architecture/schfs-format.md)) and lives in `lib/schfs/`,
+compiled alike into SchOS's kernel, the host tools and the Linux driver. Snapshots are taken and dropped on a mounted
+volume, scrub re-reads a mounted volume against its checksums, `schfs_fsck --repair` mends an unmounted one, and a
+fuzzer feeds damaged images to the mount ([schfs.md](../architecture/schfs.md)). On Linux, FUSE carries birth times
+(libfuse 3.18), `O_TMPFILE`, reflink through `copy_file_range` and `SEEK_DATA`/`SEEK_HOLE`.
 
-**An upgrade step.** The format version policy is done ([schfs.md](../architecture/schfs.md)); the upgrade step cannot be
-written until there are two formats to convert between, and the first bump is when it becomes real work.
+What is left:
 
-**A Linux implementation, FUSE first.** Three reasons in order of weight: it can be tested with `fsx` and `xfstests`, which
-are far harsher than anything written alongside the code; it carries no licence entanglement, since libfuse is LGPL and used
-across a process boundary; and it can reuse the read/write logic already in `tools/mkschfs` and `tools/schfs_fsck` rather than
-being written twice and having the two disagree. A kernel module comes only after FUSE passes `xfstests`; SchOS is GPL-2.0-or-later
-([../licensing.md](../licensing.md)), so a Linux module is a technical project now and not a licensing one.
-
-**The missing features**, listed honestly before adding any: no journal replay across an unclean shutdown beyond what
-copy-on-write gives for free, no snapshots, no sparse-file support, and no online `fsck`. **Snapshots are the one where the
-existing design already pays for most of the cost** — the B-tree is copy-on-write, which is most of the machinery; nothing takes
-or names a snapshot.
+- **xfstests' `generic/quick` group through FUSE**, which has never run: its mounts fail before the first test
+  ([RESULTS.md](../../projects/schfs-linux/test/RESULTS.md) says why and what to try next). Semantics, `fsx`,
+  `fsstress` and the checker afterwards all pass. Then
+  after it a Linux kernel module -- a technical project, SchOS being GPL-2.0-or-later ([../licensing.md](../licensing.md)).
+- **Compression, encryption and metadata redundancy**, all asked for on 2026-08-10 and none designed. Each is a
+  format feature behind a feature bit, and each wants a decision first: the algorithm and where it runs (the kernel
+  has zstd's decompressor only, and compressing in the kernel wants the contiguous allocator in §7); where keys come
+  from; and where a second copy of a node is recorded, since a child pointer has room for one block number.
+- **The next format change** brings its converter with it -- the version policy
+  ([schfs.md](../architecture/schfs.md#format-version-and-what-a-bump-means)) refuses a format it does not know, and
+  version 2 was the last time a format could be replaced rather than upgraded.
 
 ## 7. The kernel's own gaps
 
 Not phases, and each one improves everything above it:
 
-- **A page cache**, which is what a general writable `MAP_SHARED` of a file needs. `memfd` is the narrow answer and has been enough.
-- **User memory through copy functions only**, so `CR0.WP` can be set again and a syscall that writes into read-only
-  user memory returns `EFAULT` instead of succeeding ([kernel.md](../architecture/kernel.md)). Linux recovers from such a
-  fault with an exception table, which works because only its `copy_to_user` family touches user memory; here about
-  66 call sites check a pointer with `access_ok()` and then any code writes through it, so there is nothing to unwind
-  to. Converting them is the work; the table is the easy part after it.
 - **Per-CPU run queues** and work stealing, with a load balancer that is not worse than the lock it replaces.
 - **A garbage collector for descriptors in flight.** An `AF_UNIX` socket passed over itself and never received leaks the pair;
   bounded at thirty-two, and nothing in the tree does it.
 - **A contiguous multi-page allocator**, so `struct proc` and `struct socket` can come from somewhere other than fixed tables.
+- **Paging to swap** when memory runs low. Swap areas exist and hibernation uses them; anonymous memory is never
+  written out. The design, and why it needs page pinning first: [swap-paging.md](swap-paging.md).
 
 ---
 
 ## Kept out of scope on purpose
 
-- TrueType hinting.
+- TrueType hinting and CFF/Type 2 outlines in the native rasterizer.
 - DRM/KMS as a *kernel* subsystem; the GPU plan serves `/dev/dri` from a process.
-
-## Unfinished, as of 2026-10-26
-
-Left where it stood; none of it is hidden by the code.
-
-- **`startx` as root: works in QEMU (checked 2026-11-16).** Xorg, xinit and Window Maker come up on the
-  framebuffer and stay up; `/tmp/.X11-unix/X0` exists. The first run prints `xauth: file ... does not exist`
-  and `(EE) Failed to open authorization file "/root/.serverauth.N"`, both harmless first-run noise and
-  probably what read as a failure. Two real gaps showed in the log: **`shmctl` was not implemented** (it is now), so Window
-  Maker's image library (`wrlib`) cannot use MIT-SHM and falls back, and there is no `swrast_dri.so`, so
-  there is no GLX. Not yet re-tried on the laptop.
-- **Window Maker on the laptop hung** (no cursor movement, no exit, no VT
-  switch) while Xorg was using `xf86-input-libinput`. That package is out of the
-  image again; whether Xorg's own evdev driver is enough on that machine is not
-  confirmed. If it still hangs, the `Xorg.0.log` from the machine is what is
-  needed.
-- **ldlsd's crash on real hardware** was a misaligned `movaps` in a variadic
-  function; LDLS guest code is now built with `-mstackrealign`. Not run on the
-  laptop since. Two `SchOS: permission denied (write)` lines appear just before
-  it; the message now names the process and inode so the next log says who.
-- **Boot manager pointer**: the cursor is drawn whenever a pointer device
-  exists, but no click or movement has been seen from a real device (QEMU's USB
-  mouse never reached the loader). A laptop touchpad is usually not exposed to
-  UEFI at all.
-- **Kernel-side splash**: `vgpud` now draws the mark the loader's way (scaled,
-  box-filtered, brushed metal). It is only on screen for a moment, before the
-  console mirror covers it, or on a display with no console to mirror, and has
-  not been photographed; the code is the loader's.
-- **USB**: no `/dev/bus/usb` (usbfs), so libusb tools such as plain `lsusb` do
-  not work (`lsusb -t` does); hub
-  port counts and string descriptors are missing.
-- **Terminals**: all twelve ask for a login. There is no longer a login-free
-  root shell to fall back on if `login` itself breaks.

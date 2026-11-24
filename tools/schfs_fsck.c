@@ -2,11 +2,11 @@
 //
 // schfs_fsck — inspect, verify and extract a SchFS image.
 //
-// "fsck" is a slight misnomer: copy-on-write means there is nothing to repair.
-// A crash leaves either the old tree or the new one, so a volume is either
-// consistent or it has no valid uberblock at all. What this does is *check* --
-// and, just as usefully, read an image back out so its contents can be compared
-// against whatever produced it.
+// Copy-on-write means a crash leaves nothing to repair: it lands on either the
+// old tree or the new one. What is left is damage -- blocks a disk lost or
+// garbled, records a bug wrote wrong -- and --repair (schfs_repair.c) mends
+// that. The rest checks, and reads an image back out so its contents can be
+// compared against whatever produced it.
 //
 //   schfs_fsck img --info                 uberblock ring and volume summary
 //   schfs_fsck img --check                full structural verification
@@ -15,6 +15,7 @@
 //   schfs_fsck img --cat PATH             a file's contents to stdout
 //   schfs_fsck img --extract DIR          the whole tree onto the host
 //   schfs_fsck img --tree                 every path in the volume
+//   schfs_fsck img --repair [-q]          mend it: exit 0 clean, 1 fixed, 4 not
 //
 // --extract is what makes the round-trip test possible, and the reason this
 // reads the image through the same code the kernel will use: if that code is
@@ -69,14 +70,16 @@ static int link(const char *from, const char *to)
 }
 #endif
 
-#include "../kernel/fs/schfs/btree.c"
-#include "../kernel/fs/schfs/space.c"
-#include "../kernel/fs/schfs/vol.c"
-#include "../kernel/fs/schfs/obj.c"
+#include "../lib/schfs/btree.c"
+#include "../lib/schfs/space.c"
+#include "../lib/schfs/vol.c"
+#include "../lib/schfs/obj.c"
+#include "../lib/schfs/objw.c"   /* attr.c reaches value objects through it */
 // Included for schfs_index_reload, which schfs_vol_open calls at mount. This
 // tool never writes, so the rest of attr.c is dead weight here -- but linking
 // against a filesystem whose mount path is missing a function is worse.
-#include "../kernel/fs/schfs/attr.c"
+#include "../lib/schfs/attr.c"
+#include "../lib/schfs/maint.c"
 
 /* ------------------------------------------------------------------ */
 
@@ -86,6 +89,7 @@ struct imgdev {
 };
 
 static struct imgdev IMG;
+static const char *IMGPATH;
 
 static int
 img_read(void *ctx, uint64_t b, void *buf)
@@ -133,7 +137,10 @@ typename(uint16_t t)
     switch (t) {
     case SCHFS_T_FILE:    return "file";
     case SCHFS_T_DIR:     return "dir";
-    case SCHFS_T_DEV:     return "dev";
+    case SCHFS_T_CHR:     return "chardev";
+    case SCHFS_T_BLK:     return "blockdev";
+    case SCHFS_T_FIFO:    return "fifo";
+    case SCHFS_T_SOCK:    return "socket";
     case SCHFS_T_SYMLINK: return "symlink";
     default:              return "?";
     }
@@ -249,8 +256,31 @@ static long files_checked, blocks_checked;
 // has a loop. Directories cannot be hard-linked, so a repeat in this chain is
 // always a fault -- and the first version of mkschfs produced exactly one, by
 // handing a subdirectory the root's object id.
-#define MAX_DEPTH 64
+// Deep enough for any path the kernel can resolve (PATH_MAX is 4096 bytes, so
+// no real tree nests deeper than about 2048). The recursive walks keep their
+// buffers off the stack, so depth costs a few dozen bytes a level.
+#define MAX_DEPTH 4096
 static uint64_t chain[MAX_DEPTH];
+
+// Path buffers for the recursive walks, one per nesting level, from the heap:
+// 8 KiB on the stack per level overflowed it long before MAX_DEPTH. A level's
+// buffer is taken on entry and given back by the callback's return, which the
+// walk's own nesting makes strictly last-in first-out.
+#define PATH_BUF 8192
+static char *path_pool[MAX_DEPTH + 2];
+static int   path_top;
+
+static char *
+path_buf(void)
+{
+    if (path_top >= MAX_DEPTH + 2) {
+        fprintf(stderr, "schfs_fsck: directory nesting deeper than %d\n", MAX_DEPTH);
+        exit(1);
+    }
+    if (!path_pool[path_top])
+        path_pool[path_top] = malloc(PATH_BUF);
+    return path_pool[path_top++];
+}
 static int      chain_n;
 
 static int
@@ -275,16 +305,45 @@ static void chain_pop(void) { if (chain_n) chain_n--; }
 
 static int check_dir(uint64_t ino, const char *path);
 
+// One directory being checked: where it is, and how many entries readdir
+// found in it, to hold against the name-hash side afterwards.
+struct dir_ctx {
+    const char *path;
+    uint64_t    dir;
+    uint64_t    seen;
+};
+
 static int
-check_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
+check_entry_inner(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
             void *arg)
 {
-    const char *parent = arg;
-    char path[8192];
-    snprintf(path, sizeof(path), "%s%s%.*s",
+    struct dir_ctx *dc = arg;
+    const char *parent = dc->path;
+    char *path = path_buf();
+    snprintf(path, PATH_BUF, "%s%s%.*s",
              parent, strcmp(parent, "/") == 0 ? "" : "/", (int)namelen, name);
+    dc->seen++;
 
     struct schfs_cursor c;
+
+    // Every entry is stored twice: readdir found this one by its index, and
+    // lookup has to find the same object by its name. A pair that disagrees
+    // is a file that `ls` shows and `open` cannot reach, or the reverse.
+    {
+        char nm[SCHFS_NAME_MAX];
+        memcpy(nm, name, namelen);
+        uint64_t found = 0;
+        uint16_t ftype = 0;
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        if (schfs_dir_lookup(&VOL, &c, dc->dir, nm, namelen, &found, &ftype) != 0 ||
+            found != ino || ftype != type) {
+            fprintf(stderr, "  %s: readdir names object %llu, lookup by name "
+                    "finds %llu\n", path, (unsigned long long)ino,
+                    (unsigned long long)found);
+            return -1;
+        }
+    }
+
     schfs_cursor_init(&c, &VOL.tree, CURBLK);
     struct schfs_inode in;
     if (schfs_inode_get(&VOL, &c, ino, &in) != 0) {
@@ -292,21 +351,28 @@ check_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
                 path, (unsigned long long)ino);
         return -1;
     }
-    if (in.type != type)
+    if (schfs_itype(&in) != type)
         fprintf(stderr, "  %s: dirent says %s, inode says %s\n",
-                path, typename(type), typename(in.type));
+                path, typename(type), typename(schfs_itype(&in)));
 
-    if (in.type == SCHFS_T_DIR)
+    if (schfs_itype(&in) == SCHFS_T_DIR)
         return check_dir(ino, path);
 
+    // Read as far as data is stored. Past the last extent a file is a hole,
+    // which reads as zeros by definition -- and a sparse file may be exabytes
+    // long, which read block by block is a check that never ends.
+    schfs_cursor_init(&c, &VOL.tree, CURBLK);
+    uint64_t data_end = schfs_file_data_end(&VOL, &c, ino);
+    uint64_t end = in.size < data_end ? in.size : data_end;
     uint64_t off = 0;
-    while (off < in.size) {
+    while (off < end) {
         // A full block is requested every time, even at the tail. Clamping
         // here instead would mean nothing ever tests that schfs_file_read
         // stops at end-of-file -- and the kernel's read(2) will depend on
         // exactly that, since a real program just asks for a bufferful.
-        char buf[SCHFS_BLKSIZE];
+        static char buf[SCHFS_BLKSIZE];
         unsigned want = sizeof(buf);
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
         long got = schfs_file_read(&VOL, &c, ino, off, buf, want, DATABLK);
         if (got <= 0) {
             fprintf(stderr, "  %s: read failed at offset %llu (%ld)\n",
@@ -320,17 +386,86 @@ check_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
     return 0;
 }
 
+// check_entry_inner's path buffer is given back here, whichever way it returned.
+static int
+check_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
+            void *arg)
+{
+    int r = check_entry_inner(ino, type, name, namelen, arg);
+    path_top--;
+    return r;
+}
+
+// How many names the hash side of a directory holds, every collision list
+// walked to its end.
+struct named_ctx {
+    uint64_t dir;
+    uint64_t n;
+    int      bad;
+};
+
+static int
+count_named(const struct schfs_key *k, const void *val, unsigned len, void *arg)
+{
+    struct named_ctx *nc = arg;
+    if (k->objectid != nc->dir || k->type != SCHFS_KEY_DIRENT)
+        return 1;
+    for (unsigned off = 0; off < len; ) {
+        const struct schfs_dirent_rec *d =
+            (const struct schfs_dirent_rec *)((const char *)val + off);
+        if (len - off < sizeof(*d) || d->namelen == 0 ||
+            off + SCHFS_DIRENT_LEN(d->namelen) > len) {
+            nc->bad = 1;
+            return 1;
+        }
+        nc->n++;
+        off += SCHFS_DIRENT_LEN(d->namelen);
+    }
+    return 0;
+}
+
+// plain-callback shim: schfs_dir_iterate_from hands over the index as well.
+static int
+check_entry_indexed(uint64_t ino, uint16_t type, const char *name,
+                    unsigned namelen, uint64_t index, void *arg)
+{
+    (void)index;
+    return check_entry(ino, type, name, namelen, arg);
+}
+
 static int
 check_dir(uint64_t ino, const char *path)
 {
     if (chain_push(ino, path) != 0)
         return -1;
+    struct dir_ctx dc = { path, ino, 0 };
     struct schfs_cursor c;
     schfs_cursor_init(&c, &VOL.tree, CURBLK);
-    int r = schfs_dir_iterate(&VOL, &c, ino, check_entry, (void *)path);
+    int r = schfs_dir_iterate_from(&VOL, &c, ino, 0, check_entry_indexed, &dc);
     chain_pop();
-    return r;
+    if (r != 0)
+        return r;
+
+    // And the other direction: every name on the hash side has an index twin.
+    // Lookup above proved each indexed entry is named; equal counts prove no
+    // name is missing from readdir.
+    struct named_ctx nc = { ino, 0, 0 };
+    struct schfs_key start;
+    schfs_mkkey(&start, ino, SCHFS_KEY_DIRENT, 0);
+    schfs_cursor_init(&c, &VOL.tree, CURBLK);
+    if (schfs_btree_range(&c, &start, count_named, &nc) == -2 || nc.bad) {
+        fprintf(stderr, "  %s: a name-hash list is malformed\n", path);
+        return -1;
+    }
+    if (nc.n != dc.seen) {
+        fprintf(stderr, "  %s: %llu names by hash, %llu entries by index\n",
+                path, (unsigned long long)nc.n, (unsigned long long)dc.seen);
+        return -1;
+    }
+    return 0;
 }
+
+static int check_consistency(void);
 
 static int
 do_check(void)
@@ -387,6 +522,16 @@ do_check(void)
            "(%llu of %llu blocks in use)\n",
            (unsigned long long)(VOL.total_blocks - VOL.space.free_blocks),
            (unsigned long long)VOL.total_blocks);
+
+    // The records agree with one another: links, names, shared runs and
+    // checksum records. Answered by running the repair without writing, so
+    // --check finds exactly what --repair would mend.
+    int dr = check_consistency();
+    if (dr != 0) {
+        fprintf(stderr, "  FAIL: the records disagree; schfs_fsck --repair mends this\n");
+        return 1;
+    }
+    printf("  [ok] links, names, shared extents and checksum records agree\n");
     return 0;
 }
 
@@ -450,16 +595,18 @@ do_stat(const char *path)
     }
     printf("path:  %s\n", path);
     printf("objectid: %llu\n", (unsigned long long)ino);
-    printf("type:  %s\n", typename(in.type));
+    printf("type:  %s\n", typename(schfs_itype(&in)));
     printf("size:  %llu\n", (unsigned long long)in.size);
     printf("blocks: %llu\n", (unsigned long long)in.blocks);
     printf("mode:  %04o\n", in.mode & 07777);
     printf("nlink: %u\n", in.nlink);
     printf("uid:   %u\n", in.uid);
     printf("gid:   %u\n", in.gid);
-    printf("mtime: %llu\n", (unsigned long long)in.mtime);
+    printf("mtime: %lld.%09u\n", (long long)in.mtime.sec, in.mtime.nsec);
+    printf("btime: %lld.%09u\n", (long long)in.btime.sec, in.btime.nsec);
+    printf("flags: %#x\n", in.flags);
     printf("parent: %llu\n", (unsigned long long)in.parent);
-    if (in.type == SCHFS_T_DEV)
+    if ((schfs_itype(&in) == SCHFS_T_CHR || schfs_itype(&in) == SCHFS_T_BLK))
         printf("rdev:  %u:%u\n", in.rdev_major, in.rdev_minor);
     return 0;
 }
@@ -482,7 +629,7 @@ do_cat(const char *path)
         // here instead would mean nothing ever tests that schfs_file_read
         // stops at end-of-file -- and the kernel's read(2) will depend on
         // exactly that, since a real program just asks for a bufferful.
-        char buf[SCHFS_BLKSIZE];
+        static char buf[SCHFS_BLKSIZE];
         unsigned want = sizeof(buf);
         long got = schfs_file_read(&VOL, &c, ino, off, buf, want, DATABLK);
         if (got <= 0) {
@@ -499,17 +646,27 @@ do_cat(const char *path)
 static int tree_walk(uint64_t ino, const char *path);
 
 static int
-tree_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
+tree_entry_inner(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
            void *arg)
 {
     const char *parent = arg;
-    char path[8192];
-    snprintf(path, sizeof(path), "%s%s%.*s",
+    char *path = path_buf();
+    snprintf(path, PATH_BUF, "%s%s%.*s",
              parent, strcmp(parent, "/") == 0 ? "" : "/", (int)namelen, name);
     printf("%-8s %s\n", typename(type), path);
     if (type == SCHFS_T_DIR)
         return tree_walk(ino, path);
     return 0;
+}
+
+// tree_entry_inner's path buffer is given back here, whichever way it returned.
+static int
+tree_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
+           void *arg)
+{
+    int r = tree_entry_inner(ino, type, name, namelen, arg);
+    path_top--;
+    return r;
 }
 
 static int
@@ -579,7 +736,7 @@ extract_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
         return -1;
     }
 
-    if (in.type == SCHFS_T_DIR) {
+    if (schfs_itype(&in) == SCHFS_T_DIR) {
         if (mkdir(host, in.mode & 07777) != 0 && errno != EEXIST) {
             perror(host);
             return -1;
@@ -588,7 +745,7 @@ extract_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
         return extract_dir(ino, host);
     }
 
-    if (in.type == SCHFS_T_SYMLINK) {
+    if (schfs_itype(&in) == SCHFS_T_SYMLINK) {
         char target[4096];
         if (in.size >= sizeof(target)) {
             fprintf(stderr, "schfs_fsck: %s: symlink target too long\n", host);
@@ -607,7 +764,7 @@ extract_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
         return 0;
     }
 
-    if (in.type == SCHFS_T_DEV) {
+    if ((schfs_itype(&in) == SCHFS_T_CHR || schfs_itype(&in) == SCHFS_T_BLK)) {
         // Creating a real device node needs privileges the build does not have,
         // so record it as an empty placeholder. The round-trip tree contains no
         // device nodes; --check is what validates them.
@@ -635,7 +792,7 @@ extract_entry(uint64_t ino, uint16_t type, const char *name, unsigned namelen,
         // here instead would mean nothing ever tests that schfs_file_read
         // stops at end-of-file -- and the kernel's read(2) will depend on
         // exactly that, since a real program just asks for a bufferful.
-        char buf[SCHFS_BLKSIZE];
+        static char buf[SCHFS_BLKSIZE];
         unsigned want = sizeof(buf);
         long got = schfs_file_read(&VOL, &c, ino, off, buf, want, DATABLK);
         if (got <= 0) {
@@ -735,6 +892,18 @@ do_snapshots(void)
 }
 
 
+#include <time.h>
+#include "schfs_repair.c"
+
+static int
+check_consistency(void)
+{
+    FILE *keep = IMG.f;
+    int r = do_repair(IMGPATH, 0, 1);
+    IMG.f = keep;
+    return r;
+}
+
 /* ------------------------------------------------------------------ */
 
 int
@@ -750,13 +919,18 @@ main(int argc, char **argv)
             "  --cat PATH        a file's contents\n"
             "  --tree            every path in the volume\n"
             "  --extract DIR     write the whole tree onto the host\n"
-            "  --snapshots       list the retained tree roots\n");
+            "  --snapshots       list the retained tree roots\n"
+            "  --repair [-q]     mend what --check finds (writes to the image)\n");
         return 2;
     }
 
     const char *imgpath = argv[1];
+    IMGPATH = imgpath;
     const char *action  = argv[2];
     const char *arg     = argc > 3 ? argv[3] : NULL;
+
+    if (strcmp(action, "--repair") == 0)
+        return do_repair(imgpath, arg && strcmp(arg, "-q") == 0, 0);
 
     // Must match whatever mkschfs used, or every directory lookup misses.
     for (int i = 3; i + 1 < argc; i++)

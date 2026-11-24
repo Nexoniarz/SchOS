@@ -15,7 +15,6 @@ its distribution.
 | System | **SchOS** | The distribution — kernel, userland, tooling |
 | Kernel | **SchIFT** | Multi-core x86-64 kernel with a modular VFS |
 | Filesystem | **SchFS** | Transactional, copy-on-write, the root filesystem |
-| API | **SchAPI** | The native programming interface — *designed, not built* |
 | Packages | **apk** | Alpine's package manager manages the root; SchOS itself is the package `schos-base` |
 
 Twelve virtual terminals sit under all of it -- `/dev/tty1`..`tty12`, Ctrl+Alt+F1..F12
@@ -61,7 +60,7 @@ never names its consumer and a consumer never names a driver. And at
 **`/dev/pci`**, a driver stops having to be in the kernel at all: a process is
 handed a device's registers, DMA memory and interrupts, and the in-kernel driver
 that held it releases it cleanly. `vgpud` is the virtio-gpu driver living out
-there today, and `ldlsd` runs Linux's own drivers the same way. See
+there when started manually, and `ldlsd` runs Linux's own drivers the same way. See
 [devices.md](devices.md) and [ldls.md](ldls.md).
 
 ---
@@ -85,12 +84,14 @@ Read in this order if you are new:
 
 | | |
 |---|---|
+| [bundles.md](bundles.md) | Application bundles, filesystem domains, Files and IcyusKit. |
 | [boot.md](boot.md) | Firmware to the first userspace process. The shortest path through the whole system. |
 | [kernel.md](kernel.md) | Memory, processes, scheduling, traps, signals, SMP. |
 | [syscalls.md](syscalls.md) | The one table everything is generated from, and how a musl binary runs unmodified. |
 | [scheduler.md](scheduler.md) | Fair share by virtual runtime, slices, and `nice`. |
-| [filesystem.md](filesystem.md) | The VFS, the buffer cache, mounts, procfs. |
+| [filesystem.md](filesystem.md) | The VFS, file and block caches, mounts and procfs. |
 | [schfs.md](schfs.md) | The copy-on-write root filesystem. |
+| [schfs-format.md](schfs-format.md) | Its on-disk format, version 2, as a specification. |
 | [fat.md](fat.md) | FAT12/16/32 with long names: USB sticks, SD cards, the ESP. |
 | [devices.md](devices.md) | Buses, classes, binding, and the vtables consumers talk to. |
 | [usb.md](usb.md) | xHCI, the USB core, and the three class drivers. |
@@ -100,9 +101,11 @@ Read in this order if you are new:
 | [desktop.md](desktop.md) | Xorg on the framebuffer, Window Maker, and what they stand on. |
 | [packages.md](packages.md) | The apk root: Alpine's packages, and SchOS as one of them. |
 | [scff.md](scff.md) | The compressed image the live root ships as. |
+| [sip.md](sip.md) | `.sip`, the installation package: files, one blob store, zstd, SHA-256. |
 | [terminals.md](terminals.md) | The twelve virtual terminals, ptys, and handing one to a display server. |
 | [networking.md](networking.md) | NIC drivers, lwIP, and the socket families. |
-| [audio.md](audio.md) | `/dev/dsp`, AudioEngine, and the AC'97 driver under it. |
+| [power.md](power.md) | Shutdown, sleep, the power keys and the lid. |
+| [audio.md](audio.md) | `/dev/dsp`, AudioEngine, AC'97 and Intel HDA. |
 | [init.md](init.md) | `schinit`, PID 1 as a role, and the job manifests. |
 | [debugging.md](debugging.md) | Symbols, a log that outlives the kernel, and asking the kernel a question. |
 | [ldls.md](ldls.md) | Running somebody else's drivers: a Linux `.ko`, in a process, reaching hardware through `/dev/pci`. |

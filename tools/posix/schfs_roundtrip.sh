@@ -66,7 +66,7 @@ OUT="$WORK/extracted"
 echo "SchFS round-trip"
 echo "  source tree: $TREE"
 
-"$MKSCHFS" "$IMG" --size 4096 --label roundtrip --sysroot "$TREE" | sed 's/^/  /'
+"$MKSCHFS" "$IMG" --size 4096 --label roundtrip --sysroot "$TREE" | tee "$WORK/mkschfs.out" | sed 's/^/  /'
 
 echo
 "$FSCK" "$IMG" --check | sed 's/^/  /'
@@ -84,15 +84,22 @@ else
     exit 1
 fi
 
-# Hard links are the one thing diff cannot see: it compares contents, and two
-# separate copies with identical contents pass. Check the link count directly,
-# or dedup could silently degrade to duplication and nothing would notice.
+# Duplicate content is stored once, as two files sharing blocks -- a reflink,
+# not a hard link: each keeps its own inode, owner, mode and times, and a write
+# to one copies only what it touches. diff cannot see either way, so check
+# both halves: the link count says it is a file of its own, and mkschfs's count
+# of sharing files says the blocks were not written twice. --check above has
+# already checked the shared extents' reference counts.
 LINKS=$("$FSCK" "$IMG" --stat /bin/multiblock | sed -n 's/^nlink: *//p')
-if [ "$LINKS" != "2" ]; then
-    echo "  FAIL: /bin/multiblock has nlink=$LINKS, expected 2 (dedup did not hard-link)"
+if [ "$LINKS" != "1" ]; then
+    echo "  FAIL: /bin/multiblock has nlink=$LINKS, expected 1 (dedup hard-linked it)"
     exit 1
 fi
-echo "  [ok] duplicate content stored once, with nlink=2"
+if ! grep -q "([1-9][0-9]* files sharing blocks)" "$WORK/mkschfs.out"; then
+    echo "  FAIL: duplicate content was written twice (no files share blocks)"
+    exit 1
+fi
+echo "  [ok] duplicate content stored once, shared by two separate files"
 
 # ...and the converse: same size, different bytes must stay separate.
 DLINKS=$("$FSCK" "$IMG" --stat /bin/decoy | sed -n 's/^nlink: *//p')

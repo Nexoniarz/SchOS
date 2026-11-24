@@ -1,0 +1,9 @@
+stb_image.h -- Sean Barrett's single-file image loader, vendored for Files.app
+(app/Files), which shows bundles' PNG icons.
+
+  https://github.com/nothings/stb, commit f1c79c02822848a9bed4315b12c8c8f3761e1296 (v2.30)
+  sha256 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3
+
+Dual-licensed by its author, public domain (Unlicense) or MIT, at the end of
+the file; GPL-compatible either way. Files compiles only its PNG decoder
+(STBI_ONLY_PNG). Upgrading: fetch a newer commit and record it here.

@@ -360,11 +360,123 @@ Recorded because each one cost real time and none is obvious from the code.
 
 ## The one about the tests themselves
 
-`tools/posix/mutate.sh` injects six deliberate bugs and fails if any goes
-undetected.
+`tools/posix/mutate.sh` injects deliberate bugs — six at first, fourteen since
+format 2 — and fails if any goes undetected.
 
 It exists because a suite that passes is not evidence until something has
 checked that it can fail. The most valuable single assertion in the whole SchFS
 suite is also the least glamorous: **after deleting everything, free space must
 be back to exactly what it was on an empty volume.** Every other test still
 passes on a filesystem that leaks a block on every delete.
+
+---
+
+## Format 2, and what writing its tests found
+
+Version 2 replaced the first format on 2026-11-21 (see
+[schfs-format.md](../architecture/schfs-format.md)). Most of it was planned; the
+four things below were found by the tests written for it, and were all older
+than the change.
+
+- **Deleting a file left its attributes behind.** `schfs_object_free` dropped
+  a file's extents and its inode and never looked at its ATTR records or the
+  index entries they had made. Every deleted file that carried an xattr stayed
+  in the tree for good, and an indexed one kept answering queries. Found by
+  asking "after the unlink, is anything of this object left?" — a question no
+  test had asked, because free space came back (attribute records were inline)
+  and that was the only thing checked.
+- **A freed object stayed in the read cache.** `schfs_object_free` loads the
+  inode, which caches it, and then deletes records without going through
+  `schfs_inode_put`, the call that invalidates. Every other write path ends in an
+  inode write and was safe by accident; this one ended in a bare delete, so
+  `schfs_inode_get` went on returning an object that no longer existed — and the
+  extent cache, once the blocks were reused, another file's data. The test that
+  found it asked the obvious question of the large-xattr value objects (are they
+  gone?) and was told no.
+- **A collision-list bug could not be seen any more.** Moving readdir to the
+  DIRINDEX records meant the packed DIRENT lists were read only by lookup, and
+  nothing in the round-trip looked a name up — so the mutation that corrupts the
+  walk of a collision list passed. `schfs_fsck --check` now looks every entry up
+  by name and counts both sides, which is a check a filesystem with two copies of
+  each entry needs anyway.
+- **The root directory had no type.** Once the type moved into `mode`,
+  `mkschfs` overwrote the root's mode with a bare `0755` after building it, and
+  path lookup refused to descend into something that was not a directory. The
+  first thing the round-trip did was fail to find `/bin`.
+
+Outside SchFS, the same work found that `unlinkat` — what busybox's and
+coreutils' `rm` call — never checked permissions at all, so anyone could remove
+anything from any directory they could name, and that `linkat` skipped the
+directory checks `link` makes. And `setxattr`/`getxattr` kept a value buffer of
+`SCHFS_ATTR_VALUE_MAX` bytes on the kernel stack: harmless at 255, a certain
+overflow at the 64 KiB Linux allows, which the first call would have hit.
+
+
+## Finishing it: snapshots, scrub, repair and the fuzzer (2026-11-22)
+
+The owner asked for SchFS to be finished rather than left for later. That day
+the format code moved to `lib/schfs/`, beside nothing SchOS-specific; snapshots
+became something a mounted volume takes and drops (`schfs snapshot`), scrub
+something it runs (`schfs scrub`), and `schfs_fsck` gained `--repair`, with
+`--check` running the same logic without writing so that the two can never
+disagree about what is wrong. A fuzzer that re-seals checksums over its damage
+went at the mount. What they found:
+
+- **A checksum is not a sanity check.** A leaf whose item offsets ran past its
+  block, sealed with a correct checksum, sent `leaf_compact` 600 MB past a
+  buffer. `node_read` now checks a node's layout once, before the node is
+  remembered as proven.
+- **A child pointer back into an earlier subtree** made iteration endless --
+  readdir on a damaged directory never returned. A cursor step that does not
+  land strictly past where it stood is now damage, not a place to go.
+- **An extent claiming 2^64 blocks** made the mount mark it one bit at a time.
+  Marking is clamped to the volume.
+- **SchOS made every directory with one link.** The VFS created objects with
+  `nlink` 1 whatever their type, so every directory made on a running system
+  disagreed with the format -- 2 plus its subdirectories -- and with `mkschfs`
+  and the Linux driver. Nothing noticed, because nothing counted. The stronger
+  `--check` counted, on the first disk SchOS had written to. Directories start
+  at 2 now, and removing one leaves 0.
+- **A repair is only as good as the check after it.** The fuzzer held every
+  repair that reported success to a clean `--check`, and four were not: records
+  filed where no lookup looks (an inode at offset 7), a DIRINDEX record whose
+  stored index disagreed with its key, leaves filed under the wrong separator,
+  and an exabyte-long sparse file the check tried to read hole by hole.
+- **Rolling back is not always the kind choice.** A mount steps over a damaged
+  newest tree to the newest whole one -- on a young volume, possibly the empty
+  tree `mkschfs` started with. `--repair` compares, and salvages the newest
+  when it keeps more.
+- **xfstests had never run.** Every earlier "xfstests" run had failed at its
+  first mount and reported an empty table: `mount.fuse3` looks the driver up by
+  name in a `PATH` that, on NixOS, does not hold it. The package's
+  `mount.fuse.schfs` now starts the driver by its full path, and `-o
+  nosubtype` makes the volume show as plain `fuse`, as xfstests insists. The
+  Nix build had also been installing whatever binaries were lying in the
+  source directory from a hand build, against the wrong libfuse; it rebuilds
+  from source now.
+- **Deleting an eight-exabyte sparse file froze the volume.** Freeing a file
+  goes in steps from its end, so that a large delete cannot exhaust the
+  metadata reserve -- and the end was its size. xfstests' `generic/564` left a
+  file with data at 8 EiB, and the daemon stepped 64 MiB at a time over 2^37
+  steps of hole while every other request waited. Each step now starts from
+  where the data ends, on Linux and in SchOS's kernel alike, and a write that
+  would end past 2^63 - 1 bytes is refused with `EFBIG`.
+- **A full volume left files claiming blocks they did not have.** Three write
+  paths change a file's extents and keep its block count in a local copy of
+  the inode, written back at the end: truncate, write and reflink. Each returned
+  early on an error -- usually running out of room -- with the extents already
+  changed and the inode not written, so its count stayed at what it held
+  before. The worst was truncate: shrinking to a size inside a block must zero
+  that block's tail, a copy-on-write of a data block, which the data limit
+  refused on a volume at its reserve. Found by the stronger `--check` after
+  `fsstress` on a nearly full volume, where hundreds of objects disagreed, and
+  pinned down by having the driver compare each file's count with its extents
+  after every operation. Each path now writes the inode back before returning
+  its error, and zeroing a truncated tail may use the reserve, as a delete may.
+- **xfstests then.** With the harness mounting properly and `mkfs.schfs`
+  available to it, the first full `generic/quick` run found 180 failures; most
+  were the harness, and the rest were the driver: no file-handle support, the
+  umask applied under a default ACL, `O_TRUNC` ignored at open, `fallocate` that
+  allocated nothing, set-id bits Linux clears and FUSE leaves to the
+  filesystem, a stale ctime after `chattr`, renamed entries met twice by a
+  reader, and a `mkfs` that formatted a device whose daemon was still writing.

@@ -13,7 +13,9 @@
 #include "../../include/gfx/theme.h"
 #include "../../include/gfx/font.h"
 #include "../../include/gfx/logo.h"
+#include "../../include/gfx/mark.h"
 #include "../../include/gfx/nvfont.h"
+#include "../../include/gfx/splash.h"
 
 /* "Draw the glyph, leave the background alone." Not a colour anyone can mean:
  * the palette is 24-bit, so the high byte is free for a sentinel. */
@@ -65,25 +67,14 @@ static int    PROG_ACTIVE;
 #define GLYPH_W         8
 #define GLYPH_H         16
 
-/* --- the metal ------------------------------------------------------------
+/* --- the mark ---------------------------------------------------------------
  *
- * Brushed metal, done the cheap way that actually survives a 4-bit mask and a
- * 32bpp framebuffer: a vertical gradient from a light top to a darker bottom,
- * with a brighter band near the top where a highlight would fall. There is no
- * texture and no noise -- at this size they read as dirt rather than as metal,
- * and the loader has no business carrying a texture asset.
- *
- * The mark is not a flat colour any more for the same reason a real one would
- * not be: a single grey on a dark ground looks printed, and the gradient is
- * what makes it look like an object with a light above it.
+ * Block S as a Niveus key: a violet cap lit from the upper left, with the S
+ * engraved into it, a wall underneath and a soft shadow on the ground. It is
+ * built from the flat coverage mask by include/gfx/mark.h, which vgpud uses
+ * too, so the mark does not change style when the kernel takes the display
+ * over. docs/branding/schos-mark.svg is the same object as art.
  */
-#define METAL_TOP       0xF2F4F8u   /* near-white, where the light lands */
-#define METAL_MID       0xB9BEC7u
-#define METAL_BOT       0x6E747Fu   /* shadowed underside */
-#define METAL_EDGE      0x3A3F49u   /* panel border */
-#define PANEL_BG        0x151821u   /* panel ground, a shade off SCH_BG */
-#define PANEL_TOP       0x232838u   /* bevel: one row lighter along the top */
-
 static ui_u32
 mix(ui_u32 a, ui_u32 b, int num, int den)
 {
@@ -94,21 +85,6 @@ mix(ui_u32 a, ui_u32 b, int num, int den)
     ui_u32 g = ((((a >>  8) & 0xFF) * (den - num)) + (((b >>  8) & 0xFF) * num)) / den;
     ui_u32 bl = ((((a      ) & 0xFF) * (den - num)) + (((b      ) & 0xFF) * num)) / den;
     return (r << 16) | (g << 8) | bl;
-}
-
-/* The metal colour at row `i` of an object `h` rows tall. */
-static ui_u32
-metal(int i, int h)
-{
-    if (h <= 1)
-        return METAL_MID;
-    /* Two segments: a fast lift into the highlight over the top third, then a
-     * long fall to the shadow. A single linear ramp looks like a gradient; the
-     * knee is what makes it look lit. */
-    int knee = h / 3;
-    if (i <= knee)
-        return mix(METAL_MID, METAL_TOP, i, knee ? knee : 1);
-    return mix(METAL_TOP, METAL_BOT, i - knee, h - knee);
 }
 
 void
@@ -215,6 +191,13 @@ ui_mark_width(void)
     return w;
 }
 
+static void
+logo_put(void *ctx, int x, int y, unsigned rgb)
+{
+    (void)ctx;
+    put(x, y, rgb);
+}
+
 void
 ui_logo(int y, int w)
 {
@@ -223,68 +206,16 @@ ui_logo(int y, int w)
     if (w <= 0 || w > LOGO_W)
         w = LOGO_W;                     /* never upscale: it only goes soft */
 
-    int h  = (LOGO_H * w) / LOGO_W;
-    int x0 = ((int)FB.width - w) / 2;
-
-    /* Box-filter down from the source mask.
-     *
-     * Point-sampling a coverage mask drops half the edge pixels and gives a
-     * mark with holes in the thin strokes -- exactly where a logo can least
-     * afford them. Averaging the coverage of every source pixel that lands in a
-     * destination pixel is what keeps the shape intact at 72 px.
-     */
-    for (int dy = 0; dy < h; dy++) {
-        int sy0 = (dy * LOGO_H) / h, sy1 = ((dy + 1) * LOGO_H) / h;
-        if (sy1 <= sy0) sy1 = sy0 + 1;
-
-        ui_u32 shade = metal(dy, h);
-
-        for (int dx = 0; dx < w; dx++) {
-            int sx0 = (dx * LOGO_W) / w, sx1 = ((dx + 1) * LOGO_W) / w;
-            if (sx1 <= sx0) sx1 = sx0 + 1;
-
-            unsigned sum = 0, n = 0;
-            for (int sy = sy0; sy < sy1; sy++) {
-                for (int sx = sx0; sx < sx1; sx++) {
-                    unsigned idx = (unsigned)sy * LOGO_W + (unsigned)sx;
-                    sum += (logo_mask[idx >> 1] >> ((idx & 1) ? 0 : 4)) & 0xF;
-                    n++;
-                }
-            }
-            unsigned cov = n ? sum / n : 0;
-            if (!cov)
-                continue;
-
-            /* Coverage blends the shaded metal against the ground, so the mark
-             * has soft edges and a lit face at the same time. */
-            put(x0 + dx, y + dy, mix(LOGO_BG, shade, (int)cov, 15));
-        }
-    }
+    mark_draw(((int)FB.width - w) / 2, y, w, LOGO_BG, logo_put, 0);
 }
 
-/* Where the bar goes. Derived, not stored, so nothing can set it and then have
- * the screen change underneath it.
- *
- * The track is wider than the mark and sits beneath it: a mark with a recessed
- * track and one line of type, centred, on the same graphite the boot manager
- * uses. Laid out from the middle outwards so it reads the same at 800x600 and
- * at 4K. S() is defined further down with the rest of the Niveus code, so the
- * scale is applied through SC directly.
- */
 static void
 bar_geometry(void)
 {
-    PROG_W = 220 * SC;
-    PROG_H = 6 * SC;
-    PROG_X = ((int)FB.width - PROG_W) / 2;
-
-    int mw      = ui_mark_width() * SC;
-    if (mw > LOGO_W) mw = LOGO_W;
-    int mark_h  = (LOGO_H * mw) / LOGO_W;
-    int gap     = 34 * SC;
-    int group_h = mark_h + gap + PROG_H;
-    int top     = ((int)FB.height - group_h) / 2;
-    PROG_Y = top + mark_h + gap;
+    /* include/gfx/splash.h: the kernel draws the same splash after this. */
+    int mx, my, mw;
+    splash_geometry((int)FB.width, (int)FB.height, LOGO_W, LOGO_H,
+                    &mx, &my, &mw, &PROG_X, &PROG_Y, &PROG_W, &PROG_H);
 }
 
 static ui_u32 bg_at(int y);
@@ -304,26 +235,34 @@ ui_splash(const char *subtitle)
     nv_backdrop();
     bar_geometry();
 
-    int w      = ui_mark_width() * SC;
-    if (w > LOGO_W) w = LOGO_W;
+    int mx, my, w, tx, ty, tw, th;
+    splash_geometry((int)FB.width, (int)FB.height, LOGO_W, LOGO_H,
+                    &mx, &my, &w, &tx, &ty, &tw, &th);
     int mark_h = (LOGO_H * w) / LOGO_W;
-    int top    = PROG_Y - 34 * SC - mark_h;
 
-    ui_u32 saved = LOGO_BG;
-    LOGO_BG = bg_at(top + mark_h / 2);
-    ui_logo(top, w);
-    LOGO_BG = saved;
+    /* A faint ice halo behind the mark: light coming through the block. */
+    int cx = (int)FB.width / 2, cy = my + mark_h / 2, R = w * 3 / 2;
+    for (int yy = cy - R; yy < cy + R; yy++) {
+        if (yy < 0 || yy >= (int)FB.height)
+            continue;
+        ui_u32 g = bg_at(yy);
+        for (int xx = cx - R; xx < cx + R; xx++)
+            put(xx, yy, splash_halo(g, xx - cx, yy - cy, R));
+    }
+
+    mark_draw(mx, my, w, splash_halo(bg_at(cy), 0, 0, R), logo_put, 0);
 
     if (subtitle)
         ui_progress_label(subtitle);
 }
 
-/* --- Niveus -----------------------------------------------------------------
+/* --- Icyus -------------------------------------------------------------------
  *
- * The boot manager is drawn in the same language as the rest of the system
- * (docs/Website/niveus): windows are solid, controls are
- * bevelled keys with light falling across them, fields are wells cut into the
- * surface, and the ground under all of it is warm graphite rather than blue.
+ * The boot manager is drawn in the language of the rest of the system, Icyus
+ * (docs/Website/icyus): a blue-black ground, a slate panel with crystal
+ * corners, a hairline ice border and a lit top edge -- Icyus's Deep Ice
+ * dialog -- rows that sit flush until one is chosen and lights up in the ice
+ * accent, and wells cut into the surface for anything read rather than chosen.
  *
  * Every shape here is a rounded rectangle with a vertical gradient, which is
  * all that skeuomorphism needs at this size. Corners are anti-aliased by
@@ -334,24 +273,32 @@ ui_splash(const char *subtitle)
  * The typeface is Instrument Sans, rasterised at build time (nvfont.h).
  */
 
-#define NV_BG_TOP     0x1B1B1Eu     /* the ground, light at the top */
-#define NV_BG_BOT     0x0B0B0Du
-#define NV_WIN_BODY   0x232326u
-#define NV_WIN_EDGE   0x050507u
-#define NV_TITLE_TOP  0x45444Au
-#define NV_TITLE_BOT  0x2C2B30u
-#define NV_HILITE     0x5E5D64u     /* the lit upper edge of a raised thing */
-#define NV_KEY_TOP    0x3F3E44u
-#define NV_KEY_BOT    0x2D2C32u
-#define NV_KEY_EDGE   0x111113u
-#define NV_KEY_SHADOW 0x141416u
-#define NV_WELL_TOP   0x101012u
-#define NV_WELL_BOT   0x171719u
-#define NV_WELL_EDGE  0x0A0A0Bu
-#define NV_WELL_LIP   0x3A393Eu     /* light catching the lower lip of a well */
-#define NV_TXT        0xECEAE5u
-#define NV_TXT2       0xA9A7A1u
-#define NV_TXT3       0x74726Du
+/* Icyus, dark (docs/Website/icyus, themes/dark.css), as sRGB: the values its
+ * OKLCH formulas give for the brand colour #80C0DF. */
+#define NV_BG_TOP     0x0D2530u     /* the ground: the canvas, lit at the top */
+#define NV_BG_BOT     0x040B0Fu
+#define NV_WIN_BODY   0x132C37u     /* surface */
+#define NV_WIN_BODY2  0x10262Fu     /* ...settling at the bottom */
+#define NV_WIN_EDGE   0x2B4A58u     /* the border: ice at a quarter, over the surface */
+#define NV_WIN_OUTER  0x02070Au     /* the outline outside it, against the ground */
+#define NV_HILITE     0x3A5866u     /* the lit top edge */
+#define NV_ELEV       0x1C3947u     /* surface-elevated */
+#define NV_HOVER      0x1F3F4Eu
+#define NV_INSET      0x0A1E26u     /* surface-inset: wells, tracks, keycaps */
+#define NV_INSET_EDGE 0x203D4Bu
+#define NV_SUBTLE     0x1E3A47u     /* border-subtle: dividers inside a surface */
+#define NV_TXT        0xEFF7FBu     /* text-primary */
+#define NV_TXT2       0xC2D8E3u     /* text-secondary */
+#define NV_TXT3       0x7E99A8u     /* text-tertiary, toned for the dark ground */
+#define NV_ACC        0x81C1E0u     /* accent */
+#define NV_ACC_HI     0x9EDFFEu     /* accent, lit */
+#define NV_ON_ACC     0x04131Bu     /* text cut into the accent */
+#define NV_ON_ACC2    0x1D4458u
+/* What older code here still names. */
+#define NV_KEY_TOP    NV_ELEV
+#define NV_KEY_BOT    NV_WIN_BODY
+#define NV_WELL_TOP   NV_INSET
+#define NV_WELL_BOT   NV_INSET
 
 #define S(n) ((n) * SC)
 #define WHITE 0xFFFFFFu
@@ -360,7 +307,7 @@ ui_splash(const char *subtitle)
 static ui_u32
 bg_at(int y)
 {
-    return mix(NV_BG_TOP, NV_BG_BOT, y, (int)FB.height > 1 ? (int)FB.height - 1 : 1);
+    return splash_bg(y, (int)FB.height);        /* include/gfx/splash.h */
 }
 
 static void
@@ -478,26 +425,24 @@ bevel(int x, int y, int w, int h, int r, ui_u32 top, ui_u32 bot, ui_u32 edge,
         ui_fill_rect(x + r, y + SC, w - 2 * r, SC, hi);
 }
 
-/* A recess: the same thing with the light reversed. Darker at the top where the
- * rim shades it, with a pale lip along the bottom edge. */
 static void
 well(int x, int y, int w, int h, ui_u32 bgcol)
 {
-    int r = S(8);
-    bevel(x, y, w, h, r, NV_WELL_TOP, NV_WELL_BOT, NV_WELL_EDGE, 0, bgcol, bgcol, 0, 1);
-    ui_fill_rect(x + r, y + h - SC, w - 2 * r, SC, NV_WELL_LIP);
+    int r = S(2);
+    rrect(x, y, w, h, r, NV_INSET_EDGE, NV_INSET_EDGE, bgcol, bgcol, 0, 1);
+    rrect(x + SC, y + SC, w - 2 * SC, h - 2 * SC, r, 0x061519u, NV_INSET,
+          NV_INSET_EDGE, NV_INSET_EDGE, 0, 1);
 }
 
-/* The soft shadow beneath a window, as stacked translucent layers laid down
- * from the outermost in, each one blended against the backdrop's own gradient. */
 static void
 shadow(int x, int y, int w, int h, int r)
 {
-    int spread = S(16), dy = S(8);
+    /* Elevation 4: a long, soft penumbra below and a tight umbra at the edge. */
+    int spread = S(28), dy = S(14);
     for (int i = spread; i > 0; i -= SC) {
         int t = spread - i;
-        int a = 60 * t * t / (spread * spread);             /* percent black */
-        int ty = y - i + dy, th = h + 2 * i;
+        int a = 72 * t * t / (spread * spread);              /* percent black */
+        int ty = y - i + dy, th = h + 2 * i - dy / 2;
         ui_u32 top = mix(bg_at(ty), BLACK, a, 100);
         ui_u32 bot = mix(bg_at(ty + th), BLACK, a, 100);
         rrect(x - i, ty, w + 2 * i, th, r + i, top, bot,
@@ -579,32 +524,56 @@ ui_cursor(int x, int y, int show)
 
 /* --- window chrome --------------------------------------------------------- */
 
-#define TB_H      S(34)
-#define BODY_PAD  S(18)
-#define HINT_H    S(36)
+#define TB_H      S(56)
+#define BODY_PAD  S(16)
+#define HINT_H    S(40)
 
 static void
 window(int x, int y, int w, int h, const char *title)
 {
-    int r = S(12), tb = TB_H;
+    int r = S(3), tb = TB_H;
 
     shadow(x, y, w, h, r);
-    rrect(x, y, w, h, r, NV_WIN_EDGE, NV_WIN_EDGE, bg_at(y), bg_at(y + h), y, h);
-    rrect(x + SC, y + SC, w - 2 * SC, h - 2 * SC, r - SC, NV_WIN_BODY, NV_WIN_BODY,
-          NV_WIN_EDGE, NV_WIN_EDGE, 0, 1);
+    /* Outline, border, then the surface, lit at its top edge. */
+    rrect(x - SC, y - SC, w + 2 * SC, h + 2 * SC, r + SC, NV_WIN_OUTER, NV_WIN_OUTER,
+          bg_at(y), bg_at(y + h), y, h);
+    rrect(x, y, w, h, r, NV_HILITE, NV_WIN_EDGE, NV_WIN_OUTER, NV_WIN_OUTER, 0, 1);
+    rrect(x + SC, y + SC, w - 2 * SC, h - 2 * SC, r > SC ? r - SC : r,
+          NV_WIN_BODY, NV_WIN_BODY, NV_WIN_EDGE, NV_WIN_EDGE, 0, 1);
+    ui_fill_rect(x + r, y + SC, w - 2 * r, SC, mix(NV_WIN_BODY, WHITE, 9, 100));
 
-    /* The titlebar is rounded on top only: draw it tall enough that its bottom
-     * corners fall below the line, then lay the body colour over the excess. */
-    rrect(x + SC, y + SC, w - 2 * SC, tb + r, r - SC, NV_TITLE_TOP, NV_TITLE_BOT,
-          NV_WIN_EDGE, NV_WIN_EDGE, 0, 1);
-    ui_fill_rect(x + SC, y + SC + tb, w - 2 * SC, r, NV_WIN_BODY);
-    ui_fill_rect(x + SC, y + SC + tb - SC, w - 2 * SC, SC, NV_WIN_EDGE);
-    ui_fill_rect(x + r, y + SC, w - 2 * r, SC, NV_HILITE);
-
-    int tw = nv_width(F_BODY, title);
-    int base = y + SC + (tb - nv_height(F_BODY)) / 2 + F_BODY->ascent;
-    nv_text(F_BODY, x + (w - tw) / 2, base, title, NV_TXT2,
-            NV_TITLE_TOP, NV_TITLE_BOT, y + SC, tb);
+    /* The header: the mark, the product, and what this screen is, engraved. */
+    int my = y + SC + (tb - S(24)) / 2;
+    ui_u32 saved = LOGO_BG;
+    LOGO_BG = NV_WIN_BODY;
+    if (ACTIVE)
+        mark_draw(x + S(20), my, S(24), LOGO_BG, logo_put, 0);
+    LOGO_BG = saved;
+    int base = y + SC + (tb - nv_height(F_TITLE)) / 2 + F_TITLE->ascent;
+    nv_text(F_TITLE, x + S(54), base, "SchOS", NV_TXT, NV_WIN_BODY, NV_WIN_BODY, y, tb);
+    if (title) {
+        /* Engraved, as Icyus labels are: capitals, spaced, quiet. The product
+         * name is already beside the mark. */
+        char cap[64];
+        const char *t = title;
+        if (t[0] == 'S' && t[1] == 'c' && t[2] == 'h' && t[3] == 'O' && t[4] == 'S' && t[5] == ' ')
+            t += 6;
+        int n = 0;
+        for (; *t && n < (int)sizeof cap - 2; t++) {
+            char c = *t;
+            cap[n++] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+        }
+        cap[n] = 0;
+        int tw = nv_width(F_SMALL, cap) + (n > 1 ? (n - 1) * SC : 0);
+        int b2 = y + SC + (tb - nv_height(F_SMALL)) / 2 + F_SMALL->ascent;
+        int cx = x + w - S(20) - tw;
+        for (int k = 0; k < n; k++) {
+            char one[2] = { cap[k], 0 };
+            nv_text(F_SMALL, cx, b2, one, NV_TXT3, NV_WIN_BODY, NV_WIN_BODY, y, tb);
+            cx += nv_width(F_SMALL, one) + SC;
+        }
+    }
+    ui_fill_rect(x + SC, y + SC + tb - SC, w - 2 * SC, SC, NV_SUBTLE);
 }
 
 static void
@@ -613,12 +582,12 @@ footer(int x, int y, int w, int h, const char *hint)
     if (!hint)
         return;
     int fy = y + h - HINT_H;
-    ui_fill_rect(x + S(14), fy, w - S(28), SC, 0x1A1A1Cu);
-    ui_fill_rect(x + S(14), fy + SC, w - S(28), SC, 0x2E2E32u);
+    ui_fill_rect(x + SC, fy, w - 2 * SC, SC, NV_SUBTLE);
+    ui_fill_rect(x + SC, fy + SC, w - 2 * SC, HINT_H - 2 * SC, NV_WIN_BODY2);
     int tw = nv_width(F_SMALL, hint);
-    int base = fy + (HINT_H - nv_height(F_SMALL)) / 2 + F_SMALL->ascent + SC;
+    int base = fy + (HINT_H - nv_height(F_SMALL)) / 2 + F_SMALL->ascent;
     nv_text(F_SMALL, x + (w - tw) / 2, base, hint, NV_TXT3,
-            NV_WIN_BODY, NV_WIN_BODY, fy, HINT_H);
+            NV_WIN_BODY2, NV_WIN_BODY2, fy, HINT_H);
 }
 
 /* --- keys ------------------------------------------------------------------ */
@@ -667,50 +636,60 @@ paint_key(int i, int sel)
     if (i < M.scroll || i >= M.scroll + M.vis || i >= MAXKEYS)
         return;
 
-    int x = KEY[i].x, y = KEY[i].y, w = KEY[i].w, h = KEY[i].h, r = S(8);
+    int x = KEY[i].x, y = KEY[i].y, w = KEY[i].w, h = KEY[i].h, r = S(2);
     const char *item = M.items[i];
     const char *label = label_of(item), *detail = detail_of(item);
+    ui_u32 ground = M.kind == 1 ? NV_WIN_BODY : NV_WIN_BODY;
 
-    /* Wipe the ring/shadow a previous state left, then draw this one. */
-    ui_fill_rect(x - S(3), y - S(3), w + S(6), h + S(7), NV_WIN_BODY);
+    /* Wipe what a previous state left -- the glow reaches past the row. */
+    ui_fill_rect(x - S(6), y - S(6), w + S(12), h + S(12), ground);
 
-    ui_u32 top, bot, edge, hi, fg, fg2;
+    ui_u32 top, bot, fg, fg2, keycap, keytxt;
     if (sel) {
-        ui_u32 ring = mix(NV_WIN_BODY, SCH_ACCENT, 70, 100);
-        rrect(x - S(2), y - S(2), w + S(4), h + S(4), r + S(2), ring, ring,
-              NV_WIN_BODY, NV_WIN_BODY, 0, 1);
-        top  = mix(SCH_ACCENT, WHITE, 20, 100);
-        bot  = mix(SCH_ACCENT, BLACK, 24, 100);
-        edge = mix(SCH_ACCENT, BLACK, 62, 100);
-        hi   = mix(top, WHITE, 45, 100);
-        fg = WHITE; fg2 = 0xE2DBFFu;
+        /* Lit: the accent's glow, then the key itself with its sheen. */
+        for (int g = S(6); g > 0; g -= SC) {
+            int a = 22 * (S(6) - g + SC) / S(6);
+            ui_u32 c = mix(ground, NV_ACC, a, 100);
+            rrect(x - g, y - g, w + 2 * g, h + 2 * g, r + g, c, c, ground, ground, 0, 1);
+        }
+        top = NV_ACC_HI; bot = NV_ACC;
+        rrect(x, y, w, h, r, top, bot, ground, ground, 0, 1);
+        ui_fill_rect(x + r, y, w - 2 * r, SC, mix(top, WHITE, 45, 100));
+        ui_fill_rect(x + r, y + h - SC, w - 2 * r, SC, mix(bot, BLACK, 18, 100));
+        fg = NV_ON_ACC; fg2 = NV_ON_ACC2;
+        keycap = mix(bot, NV_ON_ACC, 22, 100); keytxt = NV_ON_ACC;
     } else {
-        rrect(x, y + SC, w, h, r, NV_KEY_SHADOW, NV_KEY_SHADOW,
-              NV_WIN_BODY, NV_WIN_BODY, 0, 1);
-        top = NV_KEY_TOP; bot = NV_KEY_BOT; edge = NV_KEY_EDGE; hi = NV_HILITE;
+        /* At rest: flush with the panel, a hairline below to keep the rhythm. */
+        top = bot = ground;
         fg = NV_TXT; fg2 = NV_TXT3;
+        keycap = NV_INSET; keytxt = NV_TXT3;
     }
-    bevel(x, y, w, h, r, top, bot, edge, hi, NV_WIN_BODY, NV_WIN_BODY, 0, 1);
 
-    int ty0 = y + SC, th = h - 2 * SC, tx = x + S(18);
+    int ty0 = y, th = h, tx = x + S(16);
     if (detail) {
         int lh = nv_height(F_BODY), dh = nv_height(F_SMALL);
-        int total = lh + S(2) + dh;
+        int total = lh + S(3) + dh;
         int t = y + (h - total) / 2;
         nv_text(F_BODY, tx, t + F_BODY->ascent, label, fg, top, bot, ty0, th);
-        nv_text(F_SMALL, tx, t + lh + S(2) + F_SMALL->ascent, detail,
-                sel ? fg2 : NV_TXT2, top, bot, ty0, th);
+        nv_text(F_SMALL, tx, t + lh + S(3) + F_SMALL->ascent, detail, fg2,
+                top, bot, ty0, th);
     } else {
         int base = y + (h - nv_height(F_BODY)) / 2 + F_BODY->ascent;
+        if (M.kind == 1) {
+            int lw = nv_width(F_BODY, label);
+            tx = x + (w - lw) / 2;
+        }
         nv_text(F_BODY, tx, base, label, fg, top, bot, ty0, th);
     }
 
+    /* The number that jumps to it, on a small inset keycap. */
     if (M.kind == 0 && M.n <= 9 && M.vis == M.n) {
         char num[2] = { (char)('1' + i), 0 };
+        int kc = S(20), kx = x + w - S(14) - kc, ky = y + (h - kc) / 2;
+        rrect(kx, ky, kc, kc, S(2), keycap, keycap, top, bot, y, h);
         int nw = nv_width(F_SMALL, num);
-        int base = y + (h - nv_height(F_SMALL)) / 2 + F_SMALL->ascent;
-        nv_text(F_SMALL, x + w - S(18) - nw, base, num, sel ? fg2 : NV_TXT3,
-                top, bot, ty0, th);
+        int base = ky + (kc - nv_height(F_SMALL)) / 2 + F_SMALL->ascent;
+        nv_text(F_SMALL, kx + (kc - nw) / 2, base, num, keytxt, keycap, keycap, ky, kc);
     }
 }
 
@@ -723,22 +702,22 @@ menu_layout(void)
     for (int i = 0; i < n; i++)
         if (has_nl(M.items[i]))
             M.has_detail = 1;
-    M.gap = S(8);
-    M.kh  = M.has_detail ? S(50) : S(34);
-    M.ww  = S(520);
+    M.gap = S(4);
+    M.kh  = M.has_detail ? S(52) : S(38);
+    M.ww  = S(560);
     if (M.ww > (int)FB.width - S(24))
         M.ww = (int)FB.width - S(24);
 
     int maxh   = (int)FB.height - S(24);
     int chrome = TB_H + BODY_PAD * 2 + HINT_H + 2 * SC;
-    int logoh  = S(56) + S(16);
+    int logoh  = 0;                     /* the mark is in the header now */
     int full;
 
     for (int pass = 0; pass < 2; pass++) {
         int y = 0;
         for (int i = 0; i < n; i++) {
             if (pass == 0 && i && M.items[i][0] == 1)
-                y += S(14);
+                y += S(17);
             M.ypos[i] = y;
             y += M.kh + M.gap;
         }
@@ -790,26 +769,22 @@ menu_paint(void)
     nv_backdrop();
     window(M.wx, M.wy, M.ww, M.wh, M.title);
 
-    if (M.logo) {
-        ui_u32 saved = LOGO_BG;
-        LOGO_BG = NV_WIN_BODY;
-        ui_logo(M.wy + SC + TB_H + BODY_PAD, S(56));
-        LOGO_BG = saved;
-    }
+    /* Groups are set apart by a hairline in the gap above them. */
+    for (int i = M.scroll + 1; i < M.scroll + M.vis && i < M.n; i++)
+        if (M.items[i][0] == 1)
+            ui_fill_rect(M.lx + S(8), KEY[i].y - S(10), M.lw - S(16), SC, NV_SUBTLE);
 
     for (int i = M.scroll; i < M.scroll + M.vis && i < M.n; i++)
         paint_key(i, i == M.sel);
 
     if (M.vis < M.n) {
-        int tx = M.lx + M.lw + S(8), tw = S(4);
+        int tx = M.lx + M.lw + S(8), tw = S(3);
         int th = M.vis * M.kh + (M.vis - 1) * M.gap;
-        rrect(tx, M.ly, tw, th, tw / 2, NV_WELL_TOP, NV_WELL_BOT,
-              NV_WIN_BODY, NV_WIN_BODY, 0, 1);
+        rrect(tx, M.ly, tw, th, SC, NV_INSET, NV_INSET, NV_WIN_BODY, NV_WIN_BODY, 0, 1);
         int thumb = th * M.vis / M.n;
         if (thumb < S(16)) thumb = S(16);
         int ty = M.ly + (th - thumb) * M.scroll / (M.n - M.vis);
-        rrect(tx, ty, tw, thumb, tw / 2, NV_KEY_TOP, NV_KEY_BOT,
-              NV_WIN_BODY, NV_WIN_BODY, 0, 1);
+        rrect(tx, ty, tw, thumb, SC, NV_TXT3, NV_TXT3, NV_INSET, NV_INSET, 0, 1);
     }
 
     footer(M.wx, M.wy, M.ww, M.wh, M.hint);
@@ -872,7 +847,7 @@ box(const char *title, const char *const *labels, const char *const *values,
 
     M.title = title; M.hint = hint; M.kind = 1;
     M.items = &button; M.n = 1; M.sel = 0; M.scroll = 0; M.vis = 1;
-    M.ww = S(520);
+    M.ww = S(560);
     if (M.ww > (int)FB.width - S(24))
         M.ww = (int)FB.width - S(24);
     M.wh = TB_H + 2 * SC + BODY_PAD + well_h + S(18) + btn_h + BODY_PAD + HINT_H;
@@ -892,7 +867,7 @@ box(const char *title, const char *const *labels, const char *const *values,
         int ry = wy + wpad + i * rowh;
         int base = ry + (rowh - nv_height(F_BODY)) / 2 + F_BODY->ascent;
         if (i)
-            ui_fill_rect(wx + S(14), ry, ww - S(28), SC, 0x1E1E21u);
+            ui_fill_rect(wx + S(14), ry, ww - S(28), SC, NV_INSET_EDGE);
         if (values) {
             nv_text(F_BODY, wx + S(16), base, labels[i], NV_TXT2,
                     NV_WELL_TOP, NV_WELL_BOT, wy, well_h);
@@ -929,22 +904,32 @@ ui_notice(const char *title, const char *const *lines, int n,
     box(title, lines, 0, n, button, hint);
 }
 
-/* The track is a recess, the fill is the accent, lit from above -- the same two
- * materials as a well and a selected key in the boot manager. The fill is
- * redrawn from the left edge on every tick rather than extended, because its
- * rounded end moves; the bar is small enough that this costs nothing. */
 static void
 progress_paint(int px)
 {
-    int r = PROG_H / 2;
+    /* A hairline track cut into the ground, and the accent running along it
+     * with a lit head: Icyus's progress, at the size of a hint. */
     ui_u32 bg = bg_at(PROG_Y + PROG_H / 2);
+    ui_u32 track = mix(bg, NV_ACC, 14, 100);
+    int r = PROG_H / 2;
 
-    rrect(PROG_X, PROG_Y, PROG_W, PROG_H, r, 0x0A0A0Bu, 0x151517u, bg, bg, 0, 1);
+    /* The glow of an earlier head, wiped along with the track. */
+    for (int g = 1; g <= S(3); g++) {
+        ui_fill_rect(PROG_X - S(12), PROG_Y - g, PROG_W + S(24), 1, bg_at(PROG_Y - g));
+        ui_fill_rect(PROG_X - S(12), PROG_Y + PROG_H + g - 1, PROG_W + S(24), 1,
+                     bg_at(PROG_Y + PROG_H + g - 1));
+    }
+    rrect(PROG_X, PROG_Y, PROG_W, PROG_H, r, track, track, bg, bg, 0, 1);
     if (px >= PROG_H) {
-        ui_u32 top = mix(SCH_ACCENT, 0xFFFFFFu, 28, 100);
-        ui_u32 bot = mix(SCH_ACCENT, 0x000000u, 24, 100);
-        rrect(PROG_X + 1, PROG_Y + 1, px - 2, PROG_H - 2, r - 1, top, bot,
-              0x0A0A0Bu, 0x151517u, PROG_Y, PROG_H);
+        rrect(PROG_X, PROG_Y, px, PROG_H, r, NV_ACC_HI, NV_ACC, track, track, PROG_Y, PROG_H);
+        /* The head glows into the ground above and below the track. */
+        int hx = PROG_X + px;
+        for (int g = 1; g <= S(3); g++) {
+            ui_u32 above = mix(bg_at(PROG_Y - g), NV_ACC, 30 / g, 100);
+            ui_u32 below = mix(bg_at(PROG_Y + PROG_H + g - 1), NV_ACC, 30 / g, 100);
+            ui_fill_rect(hx - S(10), PROG_Y - g, S(10), 1, above);
+            ui_fill_rect(hx - S(10), PROG_Y + PROG_H + g - 1, S(10), 1, below);
+        }
     }
 }
 
@@ -973,13 +958,13 @@ ui_progress_label(const char *label)
 
     /* Repaint the backdrop under the line first. A shorter label after a longer
      * one would otherwise leave the tail of the old one behind. */
-    int h = nv_height(F_BODY) + 4 * SC;
-    int y = PROG_Y + PROG_H + 18 * SC;
+    int h = nv_height(F_SMALL) + 4 * SC;
+    int y = PROG_Y + PROG_H + 20 * SC;
     for (int r = 0; r < h; r++)
         ui_fill_rect(0, y + r, (int)FB.width, 1, bg_at(y + r));
 
-    int tw = nv_width(F_BODY, label);
-    nv_text(F_BODY, ((int)FB.width - tw) / 2, y + F_BODY->ascent, label, NV_TXT3,
+    int tw = nv_width(F_SMALL, label);
+    nv_text(F_SMALL, ((int)FB.width - tw) / 2, y + F_SMALL->ascent, label, NV_TXT3,
             bg_at(y), bg_at(y + h), y, h);
 }
 

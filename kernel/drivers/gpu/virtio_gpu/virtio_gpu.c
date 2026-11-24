@@ -262,6 +262,8 @@ hdr_init(void *p, uint32 type)
 
 // --- the 2D sequence -------------------------------------------------------
 
+static int scanout_create(struct vgpu *g);
+
 static int
 setup_scanout(struct vgpu *g)
 {
@@ -315,7 +317,25 @@ setup_scanout(struct vgpu *g)
     return -1;
   }
   memset(g->fb, 0, g->fb_bytes);
+  return scanout_create(g);
+}
 
+// Resource 1, backed by g->fb, on scanout 0: at probe, and again after a
+// resume, when the device has forgotten every resource it had.
+static int
+scanout_create(struct vgpu *g)
+{
+  if (g->fb_bytes && g->ready) {
+    // Again after a resume: the resource comes back the same size.
+    struct virtio_gpu_resource_create_2d *c = g->cmd;
+    hdr_init(c, VIRTIO_GPU_CMD_RESOURCE_CREATE_2D);
+    c->resource_id = 1;
+    c->format      = VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM;
+    c->width       = g->width;
+    c->height      = g->height;
+    if (cmd(g, sizeof(*c), sizeof(struct virtio_gpu_ctrl_hdr)) != 0)
+      return -1;
+  }
   {
     struct virtio_gpu_resource_attach_backing *a = g->cmd;
     hdr_init(a, VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING);
@@ -464,31 +484,11 @@ vgpu_intr(void *arg)
     (void)*g->isr;
 }
 
+// Reset, then the status handshake in the specified order, up to
+// FEATURES_OK: at probe and after a resume.
 static int
-vgpu_probe(struct pci_dev *d)
+handshake(struct vgpu *g)
 {
-  struct vgpu *g = 0;
-
-  for (int i = 0; i < VGPU_MAX; i++)
-    if (!gpus[i].ready) {
-      g = &gpus[i];
-      break;
-    }
-  if (!g)
-    return -1;                     // every slot already drives an adapter
-  g->pdev = d;
-
-  pci_enable(d, 0x0006);           // memory space + bus master
-
-  g->common = find_cfg(d, VIRTIO_PCI_CAP_COMMON_CFG, 0);
-  g->notify = find_cfg(d, VIRTIO_PCI_CAP_NOTIFY_CFG, &g->notify_mult);
-  g->isr    = find_cfg(d, VIRTIO_PCI_CAP_ISR_CFG, 0);
-  if (!g->common || !g->notify) {
-    cprintf("virtio-gpu: no modern virtio capabilities; not a 1.0 device\n");
-    return -1;
-  }
-
-  // Reset, then the status handshake in the specified order.
   w8(g->common, VCOMMON_STATUS, 0);
   while (r8(g->common, VCOMMON_STATUS) != 0)
     ;
@@ -517,6 +517,64 @@ vgpu_probe(struct pci_dev *d)
     w8(g->common, VCOMMON_STATUS, VSTATUS_FAILED);
     return -1;
   }
+  return 0;
+}
+
+// After hibernation the device starts from reset with no resources: the
+// handshake again, the same queue memory from an empty start, the scanout
+// resource made again over the same framebuffer, and the whole of it
+// presented -- what was drawn there is still in memory.
+static int
+vgpu_resume(struct pci_dev *d)
+{
+  struct vgpu *g = 0;
+  for (int i = 0; i < VGPU_MAX; i++)
+    if (gpus[i].ready && gpus[i].pdev == d)
+      g = &gpus[i];
+  if (!g)
+    return 0;
+  pci_enable(d, 0x0006);
+  if (handshake(g) < 0)
+    return -1;
+  g->last_used = 0;
+  g->next_desc = 0;
+  if (queue_setup_mem(g, g->ring) != 0)
+    return -1;
+  w8(g->common, VCOMMON_STATUS,
+     VSTATUS_ACK | VSTATUS_DRIVER | VSTATUS_FEATURES_OK | VSTATUS_DRIVER_OK);
+  if (scanout_create(g) != 0)
+    return -1;
+  present_g(g, 0, 0, g->width, g->height);
+  kinfo("virtio-gpu: resumed, %dx%d\n", g->width, g->height);
+  return 0;
+}
+
+static int
+vgpu_probe(struct pci_dev *d)
+{
+  struct vgpu *g = 0;
+
+  for (int i = 0; i < VGPU_MAX; i++)
+    if (!gpus[i].ready) {
+      g = &gpus[i];
+      break;
+    }
+  if (!g)
+    return -1;                     // every slot already drives an adapter
+  g->pdev = d;
+
+  pci_enable(d, 0x0006);           // memory space + bus master
+
+  g->common = find_cfg(d, VIRTIO_PCI_CAP_COMMON_CFG, 0);
+  g->notify = find_cfg(d, VIRTIO_PCI_CAP_NOTIFY_CFG, &g->notify_mult);
+  g->isr    = find_cfg(d, VIRTIO_PCI_CAP_ISR_CFG, 0);
+  if (!g->common || !g->notify) {
+    cprintf("virtio-gpu: no modern virtio capabilities; not a 1.0 device\n");
+    return -1;
+  }
+
+  if (handshake(g) < 0)
+    return -1;
 
   g->cmd  = dma_alloc(4096, 16);
   g->resp = dma_alloc(4096, 16);
@@ -803,6 +861,7 @@ const struct pci_driver virtio_gpu_driver = {
   .ops   = &virtio_gpu_display_ops,
   .probe = vgpu_probe,
   .attached = vgpu_attached,
-    .release  = vgpu_release,
+  .release  = vgpu_release,
+  .resume   = vgpu_resume,
   .panic_present = vgpu_panic_present,
 };

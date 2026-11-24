@@ -99,6 +99,7 @@ struct ac97 {
   int    tail;              // oldest one still queued
   int    filled[NDESC];     // bytes in each, 0 when free
   int    running;
+  uint16 rate;              // what configure set, 0 for the codec's own
   struct spinlock lock;
   struct pci_dev *pdev;
 };
@@ -150,6 +151,7 @@ ac97_configure(struct device *d, struct audio_format *f)
     // What the codec settled on, which is not always what was asked: it is
     // entitled to round to something it can generate.
     f->rate = inw(a->nam + NAM_PCM_FRONT_RATE);
+    a->rate = (uint16)f->rate;
   } else {
     // No variable rate. 48 kHz is the only thing this codec plays, and saying
     // so is more useful than accepting 44100 and playing it 9% fast.
@@ -348,6 +350,44 @@ ac97_intr(void *arg)
   // without the audio stopping is one that cannot deadlock the audio either.
 }
 
+// --- bring-up: at probe, and again after a resume -----------------------------
+
+// Cold reset of the whole controller, the mixer, then the PCM-out box, whose
+// reset clears the descriptor list's address: it is written again after.
+static void
+ac97_reset(struct ac97 *a)
+{
+  outl(a->nabm + GLOB_CTRL, 0x00000002);
+  mixer_init(a);
+  outb(a->nabm + PO_CR, CR_RR);
+  for (int spin = 0; spin < 100000 && (inb(a->nabm + PO_CR) & CR_RR); spin++)
+    ;
+  outl(a->nabm + PO_BDBAR, a->bdl_phys);
+}
+
+// After hibernation the codec is at its power-on defaults. The reset above,
+// the rate a program configured, and an empty, stopped ring: the next write
+// starts it again (audio.c starts the device after every write).
+static int
+ac97_resume(struct pci_dev *d)
+{
+  struct ac97 *a = &ac97dev;
+  if (!a->nabm || a->pdev != d)
+    return 0;
+  pci_enable(d, PCI_CMD_IO | PCI_CMD_BUS_MASTER);
+  ac97_reset(a);
+  if (a->rate && (inw(a->nam + NAM_EXT_ID) & EXT_VRA)) {
+    outw(a->nam + NAM_EXT_CTRL, inw(a->nam + NAM_EXT_CTRL) | EXT_VRA);
+    outw(a->nam + NAM_PCM_FRONT_RATE, a->rate);
+  }
+  for (int i = 0; i < NDESC; i++)
+    a->filled[i] = 0;
+  a->head = a->tail = 0;
+  a->running = 0;
+  kinfo("ac97: resumed\n");
+  return 0;
+}
+
 // --- probe ------------------------------------------------------------------
 
 static int
@@ -390,14 +430,7 @@ ac97_probe(struct pci_dev *d)
   memset(a->bdl, 0, NDESC * sizeof(struct bdl_entry));
   memset(a->buf, 0, NDESC * DESC_BYTES);
 
-  // Cold reset of the whole controller, then the PCM-out box.
-  outl(a->nabm + GLOB_CTRL, 0x00000002);
-  mixer_init(a);
-  outb(a->nabm + PO_CR, CR_RR);
-  for (int spin = 0; spin < 100000 && (inb(a->nabm + PO_CR) & CR_RR); spin++)
-    ;
-
-  outl(a->nabm + PO_BDBAR, a->bdl_phys);
+  ac97_reset(a);
 
   if (d->irq != 0xFF && d->irq < 24)
     irq_register(d->irq, ac97_intr, a, "ac97", d->irq_mode);   // as ACPI routed it
@@ -423,4 +456,5 @@ const struct pci_driver ac97_driver = {
   .match = ac97_match,
   .ops   = &ac97_ops,
   .probe = ac97_probe,
+  .resume = ac97_resume,
 };

@@ -63,8 +63,14 @@ struct usb_info {
   uint16 maxpower;             // in mA
   char   path[24];             // Linux's name: "1-3", "2-1.4"
   char   driver[16];           // the first interface's, or empty
+  char   manufacturer[64], product[64], serial[32];   // empty if none
+  int    maxchild;             // a hub's downstream ports
 };
 int usb_info_nth(int i, struct usb_info *out);
+// The raw descriptors, device then configuration; length, or -1. See usb.c.
+int usb_descriptors(int bus, int devnum, uchar *out, int cap);
+// A root hub's descriptors (every bus's are the same USB 3 hub).
+const uchar *usb_roothub_descs(int *len);
 // How many USB buses have shown a device so far; bus numbers run 1..this.
 int usb_nbuses(void);
 // Tell /sys and udev a USB device appeared ("add") or is about to go ("remove").
@@ -75,6 +81,9 @@ void sysfs_usb_root_uevent(int bus, const char *action);
 void usb_bus_add(void *hc, int pci_bus, int pci_slot, int pci_func);
 // The PCI address of the controller behind bus number `bus`; 0, or -1 if none.
 int  usb_bus_pci(int bus, int *pci_bus, int *pci_slot, int *pci_func);
+// How many ports the controller behind `hc` has, for its root hub's maxchild.
+void usb_bus_ports(void *hc, int nports);
+int  usb_bus_maxchild(int bus);
 
 // One interface of a configured USB device, in the order the configuration
 // descriptor lists them (alternate setting 0 only).

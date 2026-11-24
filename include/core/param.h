@@ -33,7 +33,8 @@
 #define NOFILE       128  // open files per process
 #define NFILE        512  // open files per system
 #define NINODE       200  // maximum number of active i-nodes
-#define NDEV          16  // maximum major device number
+#define NDEV          18  // maximum major device number, plus one
+#define DRM_MAJOR     17  // /dev/dri/card0, kernel/dev/drm.c; stat() says 226
 #define RAMDISK_DEV    2  // memory-backed block device (kernel/dev/ramdisk.c)
 #define USBDISK_DEV    3  // USB mass storage (kernel/drivers/usb_storage.c)
 

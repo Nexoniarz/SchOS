@@ -20,6 +20,7 @@
 // it is yielded once a wait goes long.
 
 #include "core/types.h"
+#include "arch/mmu.h"
 #include "core/defs.h"
 #include "core/param.h"
 #include "arch/x86.h"
@@ -37,6 +38,7 @@
 #define NVME_CAP    0x00               // 64 bits
 #define   CAP_MQES(c)   ((uint32)((c) & 0xFFFF))         // max entries, 0-based
 #define   CAP_TO(c)     ((uint32)(((c) >> 24) & 0xFF))   // ready timeout, 500 ms
+#define   CAP_MPSMIN(c) ((uint32)(((c) >> 48) & 0xF))    // smallest page, 4 KB << this
 #define   CAP_DSTRD(c)  ((uint32)(((c) >> 32) & 0xF))    // doorbell stride
 #define   CAP_MPSMIN(c) ((uint32)(((c) >> 48) & 0xF))    // min page, 4K << n
 #define NVME_VS     0x08
@@ -96,11 +98,14 @@ struct queue {
 #define NVME_MAX_NS    8
 
 struct nvme {
+  struct pci_dev *pdev;
   volatile uint8 *r;
   uint32 dstrd;
   uint16 cid;
   struct queue admin, io;
-  uint8 *xfer;                    // bounce buffer, BSIZE, one page
+  uint8 *xfer;                    // bounce buffer, BLKDEV_MAXXFER
+  uint64 *prpl;                   // a PRP list: the bounce buffer's pages after the first
+  uint32 maxbytes;                // per command: BLKDEV_MAXXFER, or less if MDTS says so
   struct sleeplock lock;          // one command at a time
   int    index;
 };
@@ -187,7 +192,9 @@ submit(struct nvme *c, struct queue *q, struct sqe *cmd, uint32 *result)
               now > limit ? "timed out" : "failed: controller fatal");
       return -1;
     }
-    if (now > tsc_hz / 200 && myproc())
+    // Not with interrupts off -- a resume from hibernation runs that way
+    // (kernel/core/hibernate.c) -- where giving the processor away is a panic.
+    if (now > tsc_hz / 200 && myproc() && (readeflags() & FL_IF))
       yield();
     else
       asm volatile("pause");
@@ -234,34 +241,59 @@ identify(struct nvme *c, int cns, uint32 nsid)
 
 // --- block device ------------------------------------------------------------
 
+// One command of at most c->maxbytes. The bounce buffer is physically
+// contiguous and page-aligned: PRP1 is its first page, and PRP2 the second
+// page itself for two, or a list of the rest for more.
+static int
+nvme_rw1(struct nvme_ns *ns, uint64 lba, uint32 count, void *buf, int write)
+{
+  struct nvme *c = ns->c;
+  uint32 bytes = count * ns->secsize;
+  uint32 pages = (bytes + 4095) / 4096;
+  uint64 pa = dma_phys(c->xfer);
+  struct sqe cmd;
+
+  memset(&cmd, 0, sizeof(cmd));
+  cmd.cdw0  = write ? NVM_WRITE : NVM_READ;
+  cmd.nsid  = ns->nsid;
+  cmd.prp1  = pa;
+  if (pages == 2) {
+    cmd.prp2 = pa + 4096;
+  } else if (pages > 2) {
+    for (uint32 i = 1; i < pages; i++)
+      c->prpl[i - 1] = pa + (uint64)i * 4096;
+    cmd.prp2 = dma_phys(c->prpl);
+  }
+  cmd.cdw10 = (uint32)lba;
+  cmd.cdw11 = (uint32)(lba >> 32);
+  cmd.cdw12 = count - 1;              // a 0-based count
+
+  if (write)
+    memmove(c->xfer, buf, bytes);
+  int rc = submit(c, &c->io, &cmd, 0);
+  if (rc == 0 && !write)
+    memmove(buf, c->xfer, bytes);
+  return rc;
+}
+
 static int
 nvme_rw(void *priv, uint64 lba, uint32 count, void *buf, int write)
 {
   struct nvme_ns *ns = priv;
   struct nvme *c = ns->c;
-  uint32 bytes = count * ns->secsize;
-  struct sqe cmd;
-  int rc;
+  int rc = 0;
 
-  if (bytes > BSIZE || count == 0)
+  if ((uint64)count * ns->secsize > BLKDEV_MAXXFER || count == 0)
     return -1;
-
-  // The bounce buffer is one page and page-aligned, so one PRP entry covers
-  // it and PRP2 is never needed.
-  memset(&cmd, 0, sizeof(cmd));
-  cmd.cdw0  = write ? NVM_WRITE : NVM_READ;
-  cmd.nsid  = ns->nsid;
-  cmd.prp1  = dma_phys(c->xfer);
-  cmd.cdw10 = (uint32)lba;
-  cmd.cdw11 = (uint32)(lba >> 32);
-  cmd.cdw12 = count - 1;              // a 0-based count
-
+  uint32 per = c->maxbytes / ns->secsize;
   acquiresleep(&c->lock);
-  if (write)
-    memmove(c->xfer, buf, bytes);
-  rc = submit(c, &c->io, &cmd, 0);
-  if (rc == 0 && !write)
-    memmove(buf, c->xfer, bytes);
+  while (count && rc == 0) {
+    uint32 n = count < per ? count : per;
+    rc = nvme_rw1(ns, lba, n, buf, write);
+    lba += n;
+    buf = (char *)buf + (uint64)n * ns->secsize;
+    count -= n;
+  }
   releasesleep(&c->lock);
   return rc;
 }
@@ -282,8 +314,9 @@ nvme_flush(void *priv)
 }
 
 static const struct blkdev_ops nvme_ops = {
-  .rw    = nvme_rw,
-  .flush = nvme_flush,
+  .rw      = nvme_rw,
+  .flush   = nvme_flush,
+  .maxxfer = BLKDEV_MAXXFER,
 };
 
 // --- bring-up ----------------------------------------------------------------
@@ -362,6 +395,79 @@ add_namespace(struct nvme *c, uint32 nsid)
   blkdev_register(ns->name, &nvme_ops, ns, ns->nsectors, ns->secsize);
 }
 
+// The admin queue's registers, and the controller on.
+static int
+start_admin(struct nvme *c, uint64 cap)
+{
+  wr(c->r, NVME_AQA, ((QDEPTH - 1) << 16) | (QDEPTH - 1));
+  wr64(c->r, NVME_ASQ, dma_phys(c->admin.sq));
+  wr64(c->r, NVME_ACQ, dma_phys((void *)c->admin.cq));
+  wr(c->r, NVME_INTMS, 0xFFFFFFFF);    // polled; see the top of the file
+  wr(c->r, NVME_CC, CC_EN | CC_IOSQES | CC_IOCQES);
+  if (wait_ready(c, 1, CAP_TO(cap)) < 0) {
+    cprintf("nvme: controller would not start (csts %x)\n",
+            rd(c->r, NVME_CSTS));
+    return -1;
+  }
+  return 0;
+}
+
+// The I/O queue pair: completion queue first, since the submission queue
+// names it. Physically contiguous (PC = 1), interrupts off (IEN = 0).
+static int
+create_io_queues(struct nvme *c)
+{
+  struct sqe cmd;
+  memset(&cmd, 0, sizeof(cmd));
+  cmd.cdw0  = ADM_CREATE_CQ;
+  cmd.prp1  = dma_phys((void *)c->io.cq);
+  cmd.cdw10 = ((QDEPTH - 1) << 16) | 1;
+  cmd.cdw11 = 1;
+  if (submit(c, &c->admin, &cmd, 0) < 0)
+    return -1;
+
+  memset(&cmd, 0, sizeof(cmd));
+  cmd.cdw0  = ADM_CREATE_SQ;
+  cmd.prp1  = dma_phys(c->io.sq);
+  cmd.cdw10 = ((QDEPTH - 1) << 16) | 1;
+  cmd.cdw11 = (1u << 16) | 1;          // completions to queue 1; contiguous
+  return submit(c, &c->admin, &cmd, 0);
+}
+
+static void
+queue_reset(struct queue *q)
+{
+  memset(q->sq, 0, QDEPTH * sizeof(struct sqe));
+  memset((void *)q->cq, 0, QDEPTH * sizeof(struct cqe));
+  q->tail = q->head = 0;
+  q->phase = 1;
+}
+
+// Back from hibernation: the controller was powered off. It comes up as it did
+// at probe, with the queues it already had, emptied -- nothing was in flight
+// when the image was taken (the block layer's barrier). The namespaces' block
+// devices, and what is mounted from them, carry on.
+static int
+nvme_resume(struct pci_dev *d)
+{
+  struct nvme *c = 0;
+  for (int i = 0; i < nctrl; i++)
+    if (ctrls[i].pdev == d)
+      c = &ctrls[i];
+  if (!c)
+    return 0;
+  pci_enable(d, PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER);
+  uint64 cap = rd64(c->r, NVME_CAP);
+  wr(c->r, NVME_CC, rd(c->r, NVME_CC) & ~CC_EN);
+  if (wait_ready(c, 0, CAP_TO(cap)) < 0)
+    return -1;
+  queue_reset(&c->admin);
+  queue_reset(&c->io);
+  if (start_admin(c, cap) < 0 || create_io_queues(c) < 0)
+    return -1;
+  return 0;
+}
+
 static int
 nvme_probe(struct pci_dev *d)
 {
@@ -376,6 +482,7 @@ nvme_probe(struct pci_dev *d)
 
   struct nvme *c = &ctrls[nctrl];
   c->index = nctrl;
+  c->pdev = d;
 
   pci_enable(d, PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER);
   c->r = ioremap(d->bar[0].base, d->bar[0].size ? d->bar[0].size : 0x2000);
@@ -403,47 +510,31 @@ nvme_probe(struct pci_dev *d)
     return -1;
   }
 
-  c->xfer = dma_alloc(BSIZE, 4096);
-  if (!c->xfer || queue_init(&c->admin, 0) < 0 || queue_init(&c->io, 1) < 0)
+  c->xfer = dma_alloc(BLKDEV_MAXXFER, 4096);
+  c->prpl = dma_alloc(4096, 4096);
+  if (!c->xfer || !c->prpl || queue_init(&c->admin, 0) < 0 || queue_init(&c->io, 1) < 0)
     return -1;
   initsleeplock(&c->lock, "nvme");
 
-  wr(c->r, NVME_AQA, ((QDEPTH - 1) << 16) | (QDEPTH - 1));
-  wr64(c->r, NVME_ASQ, dma_phys(c->admin.sq));
-  wr64(c->r, NVME_ACQ, dma_phys((void *)c->admin.cq));
-  wr(c->r, NVME_INTMS, 0xFFFFFFFF);    // polled; see the top of the file
-  wr(c->r, NVME_CC, CC_EN | CC_IOSQES | CC_IOCQES);
-  if (wait_ready(c, 1, CAP_TO(cap)) < 0) {
-    cprintf("nvme: controller would not start (csts %x)\n",
-            rd(c->r, NVME_CSTS));
+  if (start_admin(c, cap) < 0)
     return -1;
-  }
 
   if (identify(c, CNS_CONTROLLER, 0) < 0)
     return -1;
   char model[41];
   ident_string(c->xfer + 24, 40, model, sizeof(model));
   uint32 nn = *(uint32 *)(c->xfer + 516);
+  // MDTS: the most one command moves, as a power of two of the smallest page
+  // size (CAP.MPSMIN), 0 for no limit. Pages here are 4 KB (CC.MPS 0).
+  uint32 mdts = c->xfer[77];
+  uint64 mps = 4096ULL << CAP_MPSMIN(cap);
+  c->maxbytes = BLKDEV_MAXXFER;
+  if (mdts && (mps << mdts) < c->maxbytes)
+    c->maxbytes = (uint32)(mps << mdts);
   kinfo("nvme%d: %s, NVMe %d.%d, %d namespace%s\n", c->index, model,
         vs >> 16, (vs >> 8) & 0xFF, nn, nn == 1 ? "" : "s");
 
-  // The I/O queue pair: completion queue first, since the submission queue
-  // names it. Physically contiguous (PC = 1), interrupts off (IEN = 0).
-  struct sqe cmd;
-  memset(&cmd, 0, sizeof(cmd));
-  cmd.cdw0  = ADM_CREATE_CQ;
-  cmd.prp1  = dma_phys((void *)c->io.cq);
-  cmd.cdw10 = ((QDEPTH - 1) << 16) | 1;
-  cmd.cdw11 = 1;
-  if (submit(c, &c->admin, &cmd, 0) < 0)
-    return -1;
-
-  memset(&cmd, 0, sizeof(cmd));
-  cmd.cdw0  = ADM_CREATE_SQ;
-  cmd.prp1  = dma_phys(c->io.sq);
-  cmd.cdw10 = ((QDEPTH - 1) << 16) | 1;
-  cmd.cdw11 = (1u << 16) | 1;          // completions to queue 1; contiguous
-  if (submit(c, &c->admin, &cmd, 0) < 0)
+  if (create_io_queues(c) < 0)
     return -1;
 
   nctrl++;
@@ -466,4 +557,5 @@ const struct pci_driver nvme_driver = {
   .devname = "nvme",
   .match   = nvme_match,
   .probe   = nvme_probe,
+  .resume  = nvme_resume,
 };

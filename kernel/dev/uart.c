@@ -50,6 +50,24 @@ uartearlyinit(void)
     uartputc(*p);
 }
 
+// Back from hibernation: the port was reset with the machine. Line settings
+// and the receive interrupt again, as uartearlyinit() set them.
+void
+uart_resume(void)
+{
+  if(!uart)
+    return;
+  outb(COM1+2, 0);
+  outb(COM1+3, 0x80);
+  outb(COM1+0, 115200/9600);
+  outb(COM1+1, 0);
+  outb(COM1+3, 0x03);
+  outb(COM1+4, 0);
+  outb(COM1+1, 0x01);
+  inb(COM1+2);
+  inb(COM1+0);
+}
+
 // irq.c hands every handler an opaque argument, because a driver with two
 // controllers needs to know which one interrupted. There is only one COM1.
 static void

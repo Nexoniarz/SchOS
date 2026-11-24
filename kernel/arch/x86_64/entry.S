@@ -217,8 +217,13 @@ entry64high:
   cmp     $1, %ebx
   je      entry64mp
 
-  # Setup initial stack
-  movabs  $0xFFFF800000010000, %rax
+  # Setup initial stack: bsp_stack in the kernel's .bss (kernel/core/main.c).
+  # It was the 64 KB below 0x10000, which works until the boot processor's
+  # scheduler -- which never leaves this stack -- has to survive hibernation:
+  # an image holds the kernel's memory, not the bottom of the first megabyte,
+  # and the first switch back into the scheduler returned to address 0.
+  movabs  $bsp_stack_top, %rax
+  mov     (%rax), %rax
   mov     %rax, %rsp
 
   # Pass VESA address to main (1st argument in RDI)

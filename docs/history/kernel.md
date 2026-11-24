@@ -30,10 +30,9 @@ rather than merely historical.
 > **Where the old design plan went.** Sections 1-6 of this file used to hold a
 > "Segregated Kernel" design: a Ring 0 Alpha / Ring 0 Beta split with driver
 > modules isolated by CR3 switching, from an `IDEA.txt` that no longer exists.
-> None of it was ever implemented, and it is superseded by
-> [../plan/schapi.md](../plan/schapi.md) — a macOS-shaped system answers driver isolation with
-> userspace drivers and a personality boundary, not a bespoke in-kernel ring
-> split. It also referenced a Zig toolchain that is now clang/LLVM. Removed
+> None of it was ever implemented: SchOS answers driver isolation with
+> drivers in processes ([../architecture/devices.md](../architecture/devices.md)),
+> not a bespoke in-kernel ring split. It also referenced a Zig toolchain that is now clang/LLVM. Removed
 > rather than left to be mistaken for a plan.
 
 ---
@@ -729,8 +728,8 @@ Three details that matter more than the feature:
 - **The USB path updates `prev[]` before returning**, or the next report would
   look like every held key had just been pressed again.
 
-It is also exactly what Schcom will need, which is why it lives in the input
-layer rather than in any one client.
+It is also exactly what a display server needs, which is why it lives in the
+input layer rather than in any one client.
 
 ### The near-miss worth remembering
 
@@ -836,7 +835,7 @@ Fixed by giving `struct devsw` an `open` hook to match `close`, and having
 Linux gets both for free by giving every open its own client queue. One shared
 ring plus "start from now" is the same answer for a single reader, which is the
 only case that exists today; per-client queues become necessary the moment
-Schcom and a client both want the keyboard.
+a display server and a client both want the keyboard.
 
 ### Also fixed
 

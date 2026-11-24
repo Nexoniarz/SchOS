@@ -489,6 +489,70 @@ e1000_attached(struct pci_dev *d, struct device *dev)
     }
 }
 
+// Back from hibernation: the card was powered off. Reset it and program it as
+// probe() did, with the rings and buffers it already has, emptied -- what was
+// in them when the image was taken is long gone from the wire. The network
+// device and the stack's interface carry on.
+static int
+e1000_resume(struct pci_dev *d)
+{
+  struct e1000 *e = 0;
+  for (int i = 0; i < E1000_MAX_NICS; i++)
+    if (nics[i].ready && nics[i].pdev == d)
+      e = &nics[i];
+  if (!e)
+    return 0;
+
+  acquire(&e->lock);
+  pci_enable(d, 0x0006);
+  wr(e, E1000_CTRL, rd(e, E1000_CTRL) | E1000_CTRL_RST);
+  for (int i = 0; i < 1000000; i++)
+    if (!(rd(e, E1000_CTRL) & E1000_CTRL_RST))
+      break;
+  wr(e, E1000_IMC, 0xFFFFFFFF);
+  rd(e, E1000_ICR);
+  wr(e, E1000_CTRL, rd(e, E1000_CTRL) | E1000_CTRL_SLU | E1000_CTRL_ASDE);
+  for (int i = 0; i < 128; i++)
+    wr(e, E1000_MTA + i * 4, 0);
+  uint32 lo = (uint32)e->mac[0] | ((uint32)e->mac[1] << 8) |
+              ((uint32)e->mac[2] << 16) | ((uint32)e->mac[3] << 24);
+  uint32 hi = (uint32)e->mac[4] | ((uint32)e->mac[5] << 8) | (1u << 31);
+  wr(e, E1000_RAL, lo);
+  wr(e, E1000_RAH, hi);
+
+  for (int i = 0; i < E1000_NTX; i++) {
+    e->tx[i].addr = dma_phys(e->txbuf[i]);
+    e->tx[i].cmd = 0;
+    e->tx[i].status = E1000_TXD_STAT_DD;
+  }
+  for (int i = 0; i < E1000_NRX; i++) {
+    e->rx[i].addr = dma_phys(e->rxbuf[i]);
+    e->rx[i].status = 0;
+  }
+  e->tx_next = 0;
+  e->rx_next = 0;
+  wr(e, E1000_TDBAL, (uint32)dma_phys(e->tx));
+  wr(e, E1000_TDBAH, (uint32)(dma_phys(e->tx) >> 32));
+  wr(e, E1000_TDLEN, E1000_NTX * sizeof(struct e1000_tx_desc));
+  wr(e, E1000_TDH, 0);
+  wr(e, E1000_TDT, 0);
+  wr(e, E1000_RDBAL, (uint32)dma_phys(e->rx));
+  wr(e, E1000_RDBAH, (uint32)(dma_phys(e->rx) >> 32));
+  wr(e, E1000_RDLEN, E1000_NRX * sizeof(struct e1000_rx_desc));
+  wr(e, E1000_RDH, 0);
+  wr(e, E1000_RDT, E1000_NRX - 1);
+
+  wr(e, E1000_TIPG, 10 | (8 << 10) | (6 << 20));
+  wr(e, E1000_TCTL, E1000_TCTL_EN | E1000_TCTL_PSP |
+                    (0x10 << E1000_TCTL_CT_SHIFT) |
+                    (0x40 << E1000_TCTL_COLD_SHIFT));
+  wr(e, E1000_RCTL, E1000_RCTL_EN | E1000_RCTL_BAM | E1000_RCTL_SECRC |
+                    E1000_RCTL_SZ_2048 | E1000_RCTL_LBM_NONE);
+  wr(e, E1000_IMS, E1000_ICR_RXT0 | E1000_ICR_RXDMT0 | E1000_ICR_LSC);
+  release(&e->lock);
+  return 0;
+}
+
 // The whole of what the network stack sees of this driver.
 static const struct netdev_ops e1000_netdev_ops = {
   .transmit = e1000_transmit,
@@ -505,4 +569,5 @@ const struct pci_driver e1000_driver = {
   .probe = e1000_probe,
   .attached = e1000_attached,
   .release = e1000_release,
+  .resume = e1000_resume,
 };

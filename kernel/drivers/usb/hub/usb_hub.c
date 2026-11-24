@@ -146,6 +146,31 @@ hub_port(struct usb_dev *hub, int port, void *scratch)
   hub->ops->attach(hub, port, speed);
 }
 
+// Reset one downstream port again, for USBDEVFS_RESET on the device behind it:
+// the same reset hub_port does, without enumerating anything afterwards. Its
+// own status buffer, since the hot-plug thread may be using the hub's.
+int
+usb_hub_port_reset(struct usb_dev *hub, int port)
+{
+  void *scratch = dma_alloc(64, 64);
+  int st = -1, i;
+
+  if(scratch == 0)
+    return -1;
+  if(port_set_feature(hub, port, PORT_FEAT_RESET) == 0){
+    for(i = 0; i < 200; i++){
+      microdelay(1000);
+      st = port_status(hub, port, scratch);
+      if(st >= 0 && !(st & PORTSTAT_RESET) && (st & PORTSTAT_ENABLE))
+        break;
+    }
+    port_clear_feature(hub, port, PORT_FEAT_C_RESET);
+    st = port_status(hub, port, scratch);
+  }
+  dma_free(scratch, 64);
+  return st >= 0 && (st & PORTSTAT_ENABLE) ? 0 : -1;
+}
+
 // The status-change endpoint has spoken: a bitmap, one bit per port. From
 // interrupt context, so only note it.
 static void
@@ -203,6 +228,7 @@ hub_probe(struct usb_dev *dev)
     dma_free(scratch, 64);
     return -1;
   }
+  dev->maxchild = nports;               // /sys/.../maxchild, lsusb -t
 
   // Ports come up unpowered. bPwrOn2PwrGood is how long the hub says it needs
   // after switching power on before a device behind it is worth talking to,
@@ -249,6 +275,13 @@ hub_disconnect(struct usb_dev *dev)
   if(h == 0)
     return;
   h->in_use = 0;
+  // What is behind the hub goes with it, as on Linux: a hub whose driver has
+  // let go (for usbfs) cannot report on its ports, and binding a driver to it
+  // again enumerates them afresh -- addressing a device that is still there
+  // a second time fails. When the hub itself was unplugged its devices are
+  // gone already and this finds nothing.
+  for(int port = 1; port <= h->nports; port++)
+    dev->ops->detach(dev, port);
   dma_free(h->scratch, 64);
   dev->drvdata = 0;
 }

@@ -126,6 +126,8 @@ diskwrite(struct inode *ip, uint64 off, char *src, int n)
 {
   int dev = ip->minor;
 
+  if (dev >= BLKDEV_FIRST && blkdev_readonly((uint)dev))
+    return -EROFS;
   if (dev >= BLKDEV_FIRST)
     return blk_rw((uint)dev, off, src, n, 1);
   if (!ide_disk_present(dev))

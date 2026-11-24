@@ -43,6 +43,14 @@ SECTIONS
     *(.lrodata .lrodata.*)
   }
 
+  /* The GNU build ID (--build-id): which kernel this is. A hibernation image
+   * records it and the loader resumes one only into the same kernel; it reads
+   * the note from the ELF headers without loading anything. */
+  .note.gnu.build-id : {
+    PROVIDE(__build_id_note = .);
+    *(.note.gnu.build-id)
+  }
+
   /* Thread-local storage.
    *
    * The kernel really does use TLS: `__thread struct cpu *cpu` and

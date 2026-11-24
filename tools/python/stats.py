@@ -8,7 +8,7 @@
 Both places carry the numbers between markers -- <!-- stats:begin --> and
 <!-- stats:end --> -- and everything between them is regenerated. A number in
 the README that somebody typed is a number that was true once; these are true
-on the commit that ran this.
+for the source tree that ran this. History counts come from HEAD.
 
 First-party code only: ports/ is other people's software, build/ is output,
 and docs/Website/niveus is a vendored design system. Comment lines are counted
@@ -23,13 +23,19 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-FIRST_PARTY = ["kernel", "include", "boot", "lib", "cmd", "tools", "ldls", "etc"]
+FIRST_PARTY = ("kernel/", "include/", "boot/", "lib/", "cmd/", "tools/",
+               "ldls/", "config/", "packaging/base/root/")
+BUILD_FILES = {"Makefile", "shell.nix", "run.ps1", "write.sh", "packaging/install.mk"}
 LANGS = {
     ".c": "C", ".h": "C", ".S": "Assembly", ".s": "Assembly", ".asm": "Assembly",
     ".py": "Python", ".sh": "Shell", ".ps1": "PowerShell", ".pl": "Perl",
-    ".ld": "Linker script", ".inc": "C",
+    ".ld": "Linker script", ".inc": "C", ".fch": "Finch", ".mk": "Make",
+    ".nix": "Nix",
 }
-GENERATED = re.compile(r"include/gfx/(logo|font)[^/]*\.h$|_data\.h$")
+GENERATED = re.compile(
+    r"^include/gfx/(logo[^/]*|font[^/]*|nvfont|uifont|mark)\.h$"
+    r"|^kernel/arch/x86_64/vectors\.S$|_data\.h$"
+)
 
 
 def git(*args):
@@ -37,9 +43,13 @@ def git(*args):
                           text=True, check=True).stdout
 
 
-def tracked():
-    return [p for p in git("ls-files").splitlines()
-            if p.split("/")[0] in FIRST_PARTY and not GENERATED.search(p)]
+def source_paths():
+    paths = set(git("ls-files", "--cached", "--others", "--exclude-standard", "-z").split("\0"))
+    return [p for p in sorted(paths)
+            if (p.startswith(FIRST_PARTY) or p in BUILD_FILES)
+            and not GENERATED.search(p)
+            and os.path.isfile(os.path.join(ROOT, p))
+            and not os.path.islink(os.path.join(ROOT, p))]
 
 
 def count(path, lang):
@@ -52,7 +62,7 @@ def count(path, lang):
             lines = f.read().splitlines()
     except OSError:
         return 0, 0, 0
-    hash_comments = lang in ("Python", "Shell", "PowerShell", "Perl")
+    hash_comments = lang in ("Python", "Shell", "PowerShell", "Perl", "Make", "Nix")
     for raw in lines:
         s = raw.strip()
         if not s:
@@ -88,9 +98,10 @@ def measure():
     by_lang = {}
     kernel = [0, 0]
     files = 0
-    for p in tracked():
+    paths = source_paths()
+    for p in paths:
         ext = os.path.splitext(p)[1]
-        lang = LANGS.get(ext)
+        lang = "Make" if p == "Makefile" else LANGS.get(ext)
         if lang is None:
             continue
         c, m, _ = count(p, lang)
@@ -107,13 +118,15 @@ def measure():
     linux = [n for n in calls if n != "NO_LINUX"]
 
     drivers = set()
-    for p in tracked():
+    for p in paths:
         if p.startswith("kernel/drivers/") and p.endswith(".c"):
             parts = p.split("/")
             drivers.add("/".join(parts[2:4]) if len(parts) > 4 else parts[-1])
     drivers.add("i2c-hid")          # kernel/acpi/i2c_hid.c, found through ACPI
 
-    programs = {p.split("/")[1] for p in tracked() if p.startswith("cmd/") and p.count("/") >= 2}
+    programs = {p.split("/")[1] for p in paths if re.fullmatch(r"cmd/[^/]+/main\.(c|fch)", p)}
+    bundles = {p for p in paths if re.fullmatch(
+        r"app/[^/]+/Info\.plist", p)}
 
     world = [l for l in open(os.path.join(ROOT, "ports/alpine/world")).read().splitlines()
              if l.strip() and not l.startswith("#")]
@@ -131,7 +144,7 @@ def measure():
         "by_lang": sorted(by_lang.items(), key=lambda kv: -kv[1][0]),
         "kernel_code": kernel[0], "kernel_comments": kernel[1],
         "syscalls": len(calls), "linux_syscalls": len(linux),
-        "drivers": len(drivers), "programs": len(programs),
+        "drivers": len(drivers), "programs": len(programs), "bundles": len(bundles),
         "world": len(world), "packages": len(lock),
         "commits": commits, "first": first, "days": days,
     }
@@ -151,8 +164,8 @@ def readme_block(s):
 | **Kernel** (`kernel/`, `include/`) | {n(s['kernel_code'])} lines of code, {n(s['kernel_comments'])} of comments |
 | **Syscalls** | {s['syscalls']}, of which {s['linux_syscalls']} on Linux numbering |
 | **Drivers** | {s['drivers']} in the kernel |
-| **First-party programs** | {s['programs']} in `cmd/` |
-| **Alpine packages in the root** | {s['packages']}, from {s['world']} asked for in `ports/alpine/world` |
+| **First-party programs** | {s['programs']} command source directories, {s['bundles']} desktop application bundles |
+| **Alpine packages** | {s['packages']} pinned in `world.lock`, from {s['world']} entries in `world` |
 | **History** | {n(s['commits'])} commits since {s['first']} ({s['days']} days) |
 
 <details>
@@ -164,8 +177,8 @@ def readme_block(s):
 
 </details>
 
-<sub>Measured by <code>tools/python/stats.py</code>; first-party code only, so
-<code>ports/</code> and generated tables are not counted.</sub>
+<sub>Measured by <code>tools/python/stats.py</code> from the working tree.
+Source totals exclude third-party ports, generated tables and vendored website assets.</sub>
 <!-- stats:end -->"""
 
 
@@ -176,10 +189,10 @@ def site_block(s):
         ("first-party lines in all", n(s["code"])),
         ("syscalls, Linux numbering", str(s["linux_syscalls"])),
         ("drivers in the kernel", str(s["drivers"])),
-        ("Alpine packages in the live root", str(s["packages"])),
+        ("Alpine packages pinned for the live image", str(s["packages"])),
         ("commits", n(s["commits"])),
-        ("days since the first one", str(s["days"])),
-        ("patches carried against fastfetch", "0"),
+        ("days of history in git", str(s["days"])),
+        ("bundled desktop applications", str(s["bundles"])),
     ]
     out = ["<!-- stats:begin -->", "  <dl class=\"nv-stat-group\">"]
     for label, value in items:

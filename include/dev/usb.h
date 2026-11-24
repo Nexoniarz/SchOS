@@ -30,6 +30,7 @@
 #define USB_REQ_SET_CONFIG        9
 #define USB_REQ_GET_INTERFACE     10
 #define USB_REQ_SET_INTERFACE     11
+#define USB_FEAT_ENDPOINT_HALT     0
 
 // Descriptor types (the high byte of wValue in a GET_DESCRIPTOR)
 #define USB_DT_DEVICE             1
@@ -127,6 +128,8 @@ struct usb_endpoint_desc {
 } __attribute__((packed));
 
 #define USB_EP_XFERTYPE(a)  ((a) & 0x03)
+#define USB_EP_CONTROL      0
+#define USB_EP_ISOC         1
 #define USB_EP_BULK         2
 #define USB_EP_INTERRUPT    3
 #define USB_EP_IS_IN(a)     (((a) & 0x80) != 0)
@@ -200,7 +203,7 @@ struct usb_hc_ops {
   // Queue one IN transfer. Completion arrives via dev->complete.
   int (*queue_in)(struct usb_dev *, int ep_addr, void *buf, int len);
   // One bulk transfer, synchronously. Sleeps, so process context only.
-  // Returns bytes transferred, or -1.
+  // Returns bytes transferred, or a negative errno such as -EPIPE for a stall.
   int (*bulk)(struct usb_dev *, int ep_addr, void *buf, int len);
 
   // Bring up a device found on a downstream port of `hub`. The controller
@@ -214,9 +217,33 @@ struct usb_hc_ops {
   // Whatever is on a hub's downstream port has gone: tear it down, and
   // everything behind it if it was a hub too.
   void (*detach)(struct usb_dev *hub, int hub_port);
+
+  // For usbfs: endpoints a program drives. claim_ep opens one (or takes it
+  // from a kernel driver) in caller-driven mode; xfer is one bulk or interrupt
+  // transfer on it, sleeping, 0 or -errno with the bytes moved in *actual;
+  // cancel stops a transfer in flight (its xfer returns -ENOENT); reset_ep
+  // clears a halt; drop_ep unconfigures one. Process context only.
+  int (*claim_ep)(struct usb_dev *, const struct usb_endpoint_desc *,
+                  const uchar *ss_companion);
+  int (*xfer)(struct usb_dev *, int ep_addr, void *buf, int len, int *actual);
+  int (*cancel)(struct usb_dev *, int ep_addr);
+  int (*reset_ep)(struct usb_dev *, int ep_addr);
+  int (*drop_ep)(struct usb_dev *, int ep_addr);
+  // One isochronous URB: n packets of len[i] bytes end to end in buf; per
+  // packet results in actual[] and status[]. Sleeps.
+  int (*isoch)(struct usb_dev *, int ep_addr, void *buf, int n, const int *len,
+               int *actual, int *status);
+  // A USB reset of the device, and its slot and open endpoints restored.
+  // Not its configuration: that is the caller's to set again.
+  int (*reset_device)(struct usb_dev *);
 };
 
+// Reset downstream port `port` of `hub` and wait for it to enable. 0 or -1.
+// For a device reset; see kernel/drivers/usb/hub/.
+int usb_hub_port_reset(struct usb_dev *hub, int port);
+
 #define USB_MAXCONF 512         // bytes of configuration descriptor we keep
+#define USB_MAXALLCONF 1024     // ...and of all of them, for /sys and usbfs
 
 struct usb_dev {
   const struct usb_hc_ops *ops;
@@ -250,8 +277,16 @@ struct usb_dev {
   struct usb_dev *base;
 
   struct usb_device_desc desc;
+  // The device's own strings, read once at attach, as ASCII ('?' for what is
+  // not). Empty when it has none. /sys/.../manufacturer and friends.
+  char   manufacturer[64], product[64], serial[32];
+  int    maxchild;              // a hub's downstream ports, 0 for anything else
   uchar  conf[USB_MAXCONF];     // the configuration descriptor and everything
   int    conflen;               // that follows it, exactly as the device sent
+  // Every configuration, in index order, end to end; the active one is also
+  // in conf. Read once at attach.
+  uchar  allconf[USB_MAXALLCONF];
+  int    allconflen;
 
   // The first interface, which is all a boot-protocol or bulk-only device
   // needs, and the endpoints belonging to it.

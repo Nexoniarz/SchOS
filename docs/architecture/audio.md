@@ -14,7 +14,7 @@ Three pieces, in the order a sample passes through them:
 | --- | --- |
 | **`/dev/dsp`** | `kernel/dev/audio.c`. A character device: `write()` is audio, and a handful of OSS ioctls say what the samples are. |
 | **AudioEngine** | The same file. Everything above a driver that is not specific to a chip: the format, whether there is room, and what a write does when there is not. |
-| **a driver** | `kernel/drivers/audio/ac97.c` today. Bound by class, exactly as a display driver is — `device_find_class(DEVCLASS_AUDIO)`. |
+| **a driver** | `kernel/drivers/audio/hda.c` (Intel HDA, what every PC since 2004 has) or `ac97.c` (QEMU's other card, and old boards). Bound by class, exactly as a display driver is — `device_find_class(DEVCLASS_AUDIO)`. |
 
 ## Why OSS and not something new
 
@@ -39,8 +39,7 @@ until the speaker has caught up*.
 
 **It is one stream.** Mixing several programs into one device is a real feature
 with a real design behind it, and building it before anything had played a
-single sound would be exactly the mistake [../plan/1.0.md](../plan/1.0.md)
-keeps a register against: work that exists and is connected to nothing. The second
+single sound would be exactly the mistake worth guarding against: work that exists and is connected to nothing. The second
 program that wants to play at the same time is what should cause it to be
 written.
 
@@ -57,18 +56,53 @@ wakes up. The interrupt handler is still there and still accounts for finished
 buffers; the point is that deleting it would cost efficiency and not
 correctness.
 
-## AC'97 first, and HDA later
+## AC'97 first, then HDA
 
 AC'97 is the simplest audio device that exists both on real machines and in
-QEMU. Intel HDA is what a laptop built this century actually has, and it is a
-much larger driver — codec enumeration, CORB/RIRB, stream descriptors. Writing
-it first would have meant writing two unproven things at once: a driver, and
-the interface it is the only user of.
+QEMU, and it was written first so that the engine and its first driver were not
+two unproven things at once. Intel HDA is what a machine built this century
+actually has -- Intel, AMD and NVIDIA chipsets alike -- and it arrived as a
+second `struct audio_ops`, as planned, with nothing above it changed. It is
+matched by PCI class (04/03), not by a list of IDs.
 
-The class is the whole point of the order. HDA arrives as a second
-`struct audio_ops` and nothing above it changes.
+### HDA
 
-### How it plays
+`kernel/drivers/audio/hda.c`. Two halves:
+
+- **The controller** is standard: memory-mapped registers, a command ring to
+  the codecs (CORB) and a response ring back (RIRB), and stream descriptors
+  that play a buffer descriptor list. Commands go through the rings, or through
+  the immediate-command registers when the rings will not run. A controller
+  stops filling the response ring once `RINTCNT` answers are unacknowledged
+  (QEMU's after one, which made the second command of a probe hang): `RIRBSTS`
+  is acknowledged before every command.
+- **The codec** differs on every board: a graph of converters, mixers,
+  selectors and pins. The driver walks it from every output-capable pin whose
+  default configuration says it is wired (line out, speaker, headphone) back to
+  a converter, selecting each connection on the way and unmuting every
+  amplifier at 0 dB, powers it all to D0, enables the pins (the headphone amp
+  on headphone pins, EAPD where a pin has it), and puts every converter it
+  reached on one stream. The first codec with such a path is the one used; an
+  HDMI codec on the same link has none of its own.
+
+**The ring plays for ever.** An HDA stream does not stop at the last valid
+entry as AC'97's does: it loops 32 pages (128 KB) cyclically. So the driver
+keeps the writer's position and the hardware's (`LPIB`), stays a page short of
+a full ring, and **zeroes everything the hardware has passed** -- in every op
+and in the interrupt, whichever looks first. A ring that runs dry loops silence,
+never the last buffer; a writer that comes back after a gap starts just ahead of
+the hardware. 48 kHz, or 44.1 when the converters say they can; 16-bit stereo.
+
+Verified in QEMU (`-device intel-hda -device hda-output`, the default for `make
+qemu` now): `tone 440 1` then `tone 880 1` record as exactly that, at the same
+peak as AC'97's test, with nothing played after either.
+
+**Not yet, on real machines:** codecs whose speaker amplifier is switched by a
+GPIO (some laptops) stay silent on the speaker and play on headphones; jack
+detection (unsolicited responses) is read past, not acted on, so speakers and
+headphones play together.
+
+### How AC'97 plays
 
 The chip reads a *buffer descriptor list*: 32 entries, each naming a physical
 address and a length. It plays the entry at `CIV` and stops when it reaches
@@ -109,7 +143,7 @@ QEMU's `wav` audio backend writes what the guest plays to a file, so the test
 is not "it did not crash":
 
 ```sh
-make qemu            # QEMU_AUDIO puts an AC97 on every target
+make qemu            # QEMU_AUDIO puts an Intel HDA on every target
 tone 440 2
 ```
 
@@ -122,7 +156,7 @@ card, no PulseAudio and no session bus, and it is the only backend whose output
 can be *checked*. To actually hear it:
 
 ```sh
-make qemu QEMU_AUDIO='-audiodev pa,id=snd0 -device AC97,audiodev=snd0'
+make qemu QEMU_AUDIO='-audiodev pa,id=snd0 -device intel-hda -device hda-output,audiodev=snd0'
 ```
 
 ## What it does not do

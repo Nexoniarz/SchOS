@@ -525,9 +525,10 @@ SYSCALL_DEFINE(sendto)
 
     if (len < 0)
         return -EINVAL;
-    char *p = (char *)user_ptr(ubuf, (uint64)len);
-    if (len && !p)
+    // Read straight from the caller's buffer by the socket layer.
+    if (len && !access_ok(ubuf, (uint64)len))
         return -EFAULT;
+    char *p = (char *)ubuf;
 
     // A null address is send(), not an error: the socket already knows where
     // it is pointed, which for TCP is the only possibility anyway.
@@ -560,9 +561,11 @@ SYSCALL_DEFINE(recvfrom)
 
     if (len < 0)
         return -EINVAL;
-    char *p = (char *)user_ptr(ubuf, (uint64)len);
-    if (len && !p)
+    // Written straight into by the socket layer: the caller's mapping must
+    // allow it, or the answer is EFAULT.
+    if (len && !access_ok_write(ubuf, (uint64)len))
         return -EFAULT;
+    char *p = (char *)ubuf;
 
     // As in recvmsg. This one blocked regardless, and musl's resolver -- which
     // sends the A and AAAA queries together and reads its non-blocking socket
@@ -903,7 +906,7 @@ fetch_msghdr(addr_t umsg, struct msghdr *m)
 // One iovec, validated. Returns the byte count, 0 for an empty entry that the
 // caller should skip, or negative on a bad pointer.
 static int
-fetch_iov(struct msghdr *m, uint64 i, char **pp)
+fetch_iov(struct msghdr *m, uint64 i, char **pp, int writing)
 {
     struct iovec iv;
 
@@ -913,8 +916,13 @@ fetch_iov(struct msghdr *m, uint64 i, char **pp)
         return 0;
     if (iv.iov_len > 0x7fffffff)
         return -EINVAL;
-    if (!(*pp = (char *)user_ptr((addr_t)iv.iov_base, iv.iov_len)))
+    // The socket layer copies straight to and from this memory, so a buffer
+    // the kernel will write into must be writable by the program's own
+    // mapping: a read-only one is EFAULT, as on Linux.
+    if (writing ? !access_ok_write((addr_t)iv.iov_base, iv.iov_len)
+                : !access_ok((addr_t)iv.iov_base, iv.iov_len))
         return -EFAULT;
+    *pp = (char *)iv.iov_base;
     return (int)iv.iov_len;
 }
 
@@ -1054,7 +1062,7 @@ SYSCALL_DEFINE(sendmsg)
         for (i = 0; i < m.msg_iovlen; i++) {
             char *p;
             int len;
-            if ((len = fetch_iov(&m, i, &p)) < 0) {
+            if ((len = fetch_iov(&m, i, &p, 0)) < 0) {
                 kfree(buf);
                 r = len;
                 goto fail;
@@ -1101,7 +1109,7 @@ SYSCALL_DEFINE(sendmsg)
         char *p;
         int len, w;
 
-        if ((len = fetch_iov(&m, i, &p)) < 0) {
+        if ((len = fetch_iov(&m, i, &p, 0)) < 0) {
             r = len;
             goto fail;
         }
@@ -1198,7 +1206,7 @@ SYSCALL_DEFINE(recvmsg)
         for (i = 0; i < m.msg_iovlen; i++) {
             char *p;
             int len, rd;
-            if ((len = fetch_iov(&m, i, &p)) < 0)
+            if ((len = fetch_iov(&m, i, &p, 1)) < 0)
                 return len;
             rd = socknl_copy(s, (uint)got, p, len);
             got += rd;
@@ -1217,7 +1225,7 @@ SYSCALL_DEFINE(recvmsg)
         char *p;
         int len, rd;
 
-        if ((len = fetch_iov(&m, i, &p)) < 0)
+        if ((len = fetch_iov(&m, i, &p, 1)) < 0)
             return len;
         if (len == 0)
             continue;
@@ -1281,7 +1289,7 @@ SYSCALL_DEFINE(recvmsg)
         // Check the control buffer is writable *before* installing anything.
         // A descriptor that has been put in the table and then reported to a
         // caller who never learned its number is unclosable.
-        if (room > 0 && !user_ptr((addr_t)m.msg_control, writelen))
+        if (room > 0 && !access_ok_write((addr_t)m.msg_control, writelen))
             room = 0;
 
         for (j = 0; j < room; j++) {

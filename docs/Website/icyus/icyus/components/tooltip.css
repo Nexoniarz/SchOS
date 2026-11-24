@@ -1,0 +1,34 @@
+/* Short, non-interactive descriptions. Embed the trigger and its description
+   in a wrapper that can overflow its parent. The description touches the
+   trigger so the pointer can move onto it without closing it. */
+.nv-tooltip {
+  position: relative;
+  display: inline-flex;
+}
+
+.nv-tooltip__text {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  z-index: 1;
+  display: none;
+  inline-size: max-content;
+  max-inline-size: min(16rem, 76vw);
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border: var(--nv-border-width) solid var(--nv-material-elevated-border);
+  border-radius: var(--nv-radius-md);
+  background-color: var(--nv-material-elevated-bg);
+  box-shadow: var(--nv-bevel), var(--nv-outline), var(--nv-elevation-3);
+  color: var(--nv-color-text-primary);
+  font: var(--nv-font-caption);
+}
+
+.nv-tooltip:not([data-nv-tooltip-dismissed]):focus-within > .nv-tooltip__text {
+  display: block;
+}
+
+@media (hover: hover) {
+  .nv-tooltip:not([data-nv-tooltip-dismissed]):hover > .nv-tooltip__text {
+    display: block;
+  }
+}

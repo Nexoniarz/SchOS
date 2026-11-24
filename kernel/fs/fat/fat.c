@@ -1191,7 +1191,9 @@ fat_iload(struct inode *ip)
   ip->rwmode = RW;
   ip->supermode = 0;
   ip->showmode = 1;
-  ip->atime = ip->mtime = ip->ctime = 0;
+  memset(&ip->atime, 0, sizeof(ip->atime));
+  ip->mtime = ip->ctime = ip->btime = ip->atime;
+  ip->iflags = 0;
   ip->size = 0;
   memset(ip->addrs, 0, sizeof(ip->addrs));
   ip->type = T_FILE;
@@ -1215,12 +1217,14 @@ fat_iload(struct inode *ip)
     ip->addrs[1] = e[11];
   }
   if (have) {
-    ip->mtime = from_fat(le16(e + 24), le16(e + 22));
-    ip->ctime = from_fat(le16(e + 16), le16(e + 14));
-    ip->atime = from_fat(le16(e + 18), 0);
-    if (ip->ctime == 0)
-      ip->ctime = ip->mtime;
-    if (ip->atime == 0)
+    // FAT keeps a creation time where Unix keeps a change time, so it is
+    // the birth time here, as Linux's vfat reports it through statx; ctime
+    // follows mtime, the last time anything about the entry was written.
+    ip->mtime.tv_sec = from_fat(le16(e + 24), le16(e + 22));
+    ip->btime.tv_sec = from_fat(le16(e + 16), le16(e + 14));
+    ip->atime.tv_sec = from_fat(le16(e + 18), 0);
+    ip->ctime = ip->mtime;
+    if (ip->atime.tv_sec == 0)
       ip->atime = ip->mtime;
   }
   releasesleep(&v->lk);
@@ -1241,13 +1245,13 @@ store(struct fvol *v, struct inode *ip)
   uint16 d, t;
   set_clus(e, ip->addrs[0]);
   put32(e + 28, (uint32)ip->size);
-  if (ip->mtime) {
-    to_fat(ip->mtime, &d, &t);
+  if (ip->mtime.tv_sec) {
+    to_fat((uint64)ip->mtime.tv_sec, &d, &t);
     put16(e + 24, d);
     put16(e + 22, t);
   }
-  if (ip->atime) {
-    to_fat(ip->atime, &d, &t);
+  if (ip->atime.tv_sec) {
+    to_fat((uint64)ip->atime.tv_sec, &d, &t);
     put16(e + 18, d);
   }
   vio(v, pos, e, 32, 1);
@@ -1410,7 +1414,8 @@ fat_write(struct inode *ip, int user_src, uint64 src, uint64 off, uint n)
   uint done = put_data(v, ip, user_src, src, off, n, 0);
   if (off + done > ip->size)
     ip->size = off + done;
-  ip->mtime = now();
+  inode_now(&ip->mtime);
+  ip->ctime = ip->mtime;
   store(v, ip);
   write_fsinfo(v);
   int r = flush(v, 0);
@@ -1447,7 +1452,8 @@ fat_truncate(struct inode *ip, uint64 newsize)
     uint gap = (uint)(newsize - ip->size);
     ip->size += put_data(v, ip, 0, 0, ip->size, gap, 1);
   }
-  ip->mtime = now();
+  inode_now(&ip->mtime);
+  ip->ctime = ip->mtime;
   store(v, ip);
   write_fsinfo(v);
   flush(v, 0);
@@ -1876,6 +1882,21 @@ probe(struct fvol *v)
     v->state_off = 37;
   }
   return 0;
+}
+
+// Is block device `bdev` under a mounted FAT volume? (blkdev_rescan)
+int
+fat_bdev_busy(uint bdev)
+{
+  if (!slotinit)
+    return 0;
+  acquire(&slotlk);
+  int busy = 0;
+  for (int i = 0; i < FAT_VOL_SLOTS; i++)
+    if (vols[i].used && vols[i].bdev == bdev)
+      busy = 1;
+  release(&slotlk);
+  return busy;
 }
 
 int

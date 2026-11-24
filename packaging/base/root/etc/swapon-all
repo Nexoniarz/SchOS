@@ -1,0 +1,18 @@
+#!/bin/sh
+# Every swap area on this machine's disks, on: the partition the installer
+# made, and any other that mkswap has written (docs/architecture/power.md).
+#
+# Found by the signature itself -- "SWAPSPACE2" at byte 4086 -- rather than
+# through blkid, which finds nothing here. A swap area holding a hibernation
+# image reads SCHSUSPEND there instead, so it is left alone until the loader
+# has resumed it or set it aside. Areas listed in /etc/fstab are swapon -a's.
+
+swapon -a 2>/dev/null
+while read -r major minor blocks name; do
+    case "$name" in ""|name|liveimg|ram*|loop*) continue ;; esac
+    [ -b "/dev/$name" ] || [ -c "/dev/$name" ] || continue
+    sig=$(dd if="/dev/$name" bs=1 skip=4086 count=10 2>/dev/null)
+    [ "$sig" = SWAPSPACE2 ] || continue
+    grep -q "^/dev/$name " /proc/swaps || swapon "/dev/$name" 2>/dev/null
+done < /proc/partitions
+exit 0

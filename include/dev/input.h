@@ -35,11 +35,18 @@ struct input_event {
 #define EV_REL          0x02
 #define EV_ABS          0x03
 #define EV_MSC          0x04
+#define EV_SW           0x05            // switches: the lid
 #define EV_LED          0x11
 #define EV_REP          0x14
 #define EV_MAX          0x1f
 
 #define SYN_REPORT      0
+
+// The lid, and the keys ACPI's buttons send. Linux's numbers.
+#define SW_LID          0x00
+#define SW_MAX          0x10
+#define KEY_POWER       116
+#define KEY_SLEEP       142
 
 // Relative axes.
 // Absolute axes, for a pointing device that reports where it *is* rather than
@@ -148,10 +155,24 @@ struct input_absinfo {
 };
 
 #define BUS_I8042       0x11
+#define BUS_HOST        0x19            // a platform device: ACPI's buttons and lid
 #define INPUT_PROP_POINTER 0x00
 
 // Which device an event came from. Both are minor numbers under the input
 // major, and both are the index into the driver's array.
 #define INPUT_KBD       0
 #define INPUT_MOUSE     1
-#define NINPUTDEV       2
+// ACPI's power and sleep buttons, as keys; the lid, as a switch. What Linux's
+// acpi button driver makes, so libinput, acpid and a session manager see them.
+#define INPUT_POWER     2
+#define INPUT_LID       3
+#define NINPUTDEV       4
+
+// Is anything reading device `dev`? The kernel handles the power button itself
+// only while nothing does.
+int input_has_reader(int dev);
+
+// Per-descriptor reading (kernel/dev/input.c): the position is the file's offset.
+uint64 input_cursor_now(int dev);
+int    input_ready_at(int dev, uint64 off);
+int    input_read_at(int dev, uint64 *off, char *dst, int n);

@@ -1,3 +1,4 @@
+#include "dev/power.h"
 #include "core/types.h"
 #include "core/defs.h"
 #include "core/param.h"
@@ -82,20 +83,6 @@ fetcharg(int n)
 int argint(int n, int *ip)    { *ip = (int)fetcharg(n); return 0; }
 int argaddr(int n, addr_t *ip) { *ip = fetcharg(n);      return 0; }
 
-int
-argptr(int n, char **pp, int size)
-{
-    addr_t i;
-    if (argaddr(n, &i) < 0)
-        return -1;
-    if (size < 0)
-        return -1;
-    char *p = user_ptr(i, (uint64)size);
-    if (!p)
-        return -1;
-    *pp = p;
-    return 0;
-}
 
 int
 argstr(int n, char **pp)
@@ -135,6 +122,7 @@ syscall(struct trapframe *tf)
     if (myproc()->strace) {
         strace_call(tf);
         stime_charge(myproc());
+        kernel_write_restore();
         return;
     }
     kstack_check_canary("syscall entry");
@@ -157,7 +145,14 @@ syscall(struct trapframe *tf)
     if (myproc()->killed)
         exit(W_EXITCODE(0, myproc()->killsig ? myproc()->killsig : SIGKILL));
 
+    // A system going to sleep stops each program here, on its way out of the
+    // kernel and holding nothing (kernel/core/power.c).
+    if (power_frozen)
+        freeze_point();
     deliver_signals(tf);
+
+    // What this syscall was let write into is read-only again (sys_mem.c).
+    kernel_write_restore();
 
     kstack_check_canary("syscall exit");
 }
@@ -218,6 +213,8 @@ strace_call(struct trapframe *tf)
 
     if (p->killed)
         exit(W_EXITCODE(0, p->killsig ? p->killsig : SIGKILL));
+    if (power_frozen)
+        freeze_point();
     deliver_signals(tf);
     kstack_check_canary("syscall exit");
 }

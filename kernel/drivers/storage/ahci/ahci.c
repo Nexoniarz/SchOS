@@ -22,6 +22,7 @@
 // once a wait goes long.
 
 #include "core/types.h"
+#include "arch/mmu.h"
 #include "core/defs.h"
 #include "core/param.h"
 #include "arch/x86.h"
@@ -121,7 +122,7 @@ struct ahci_port {
   struct cmdhdr  *cl;             // command list, 1 KB
   uint8          *fis;            // received FIS area, 256 bytes
   struct cmdtbl  *ct;             // the one command table
-  uint8          *xfer;           // bounce buffer, BSIZE
+  uint8          *xfer;           // bounce buffer, BLKDEV_MAXXFER
   uint64          nsectors;
   uint32          secsize;
   struct sleeplock lock;          // one command at a time on this port
@@ -132,6 +133,10 @@ struct ahci_port {
 static struct ahci_port disks[AHCI_MAX_DISKS];
 static int ndisks;
 static int nhba;
+
+// Each controller's registers, for ahci_resume().
+#define AHCI_MAX_HBA 4
+static struct { struct pci_dev *d; volatile uint8 *hba; } hbas[AHCI_MAX_HBA];
 
 static inline uint32 rd(volatile uint8 *b, int o)        { return *(volatile uint32 *)(b + o); }
 static inline void   wr(volatile uint8 *b, int o, uint32 v) { *(volatile uint32 *)(b + o) = v; }
@@ -195,8 +200,9 @@ port_link(volatile uint8 *r)
   return 0;
 }
 
-// Issue the command in slot 0 and wait for it. `buf` is BSIZE bytes of the
-// port's bounce buffer, which is where the data goes or comes from.
+// Issue the command in slot 0 and wait for it. The data goes to or comes from
+// the port's bounce buffer: up to BLKDEV_MAXXFER bytes, in the one PRD entry
+// (an entry covers up to 4 MB).
 static int
 port_exec(struct ahci_port *p, uint8 cmd, uint64 lba, uint32 count,
           uint32 bytes, int write)
@@ -239,7 +245,12 @@ port_exec(struct ahci_port *p, uint8 cmd, uint64 lba, uint32 count,
   // Spin for the first few milliseconds, which is when nearly every command
   // finishes; after that give the processor away between looks. yield() only
   // from a process -- the root probe and IDENTIFY run before there is one.
-  uint64 start = rdtsc(), limit = tsc_hz * 10;     // ten seconds
+  // Ten seconds, except a cache flush: that writes out everything the drive
+  // was holding, which on a spinning disk -- or in a VM, where it becomes the
+  // host's fdatasync of the whole image -- can take far longer. Linux gives a
+  // flush up to a minute before calling it failed.
+  uint64 start = rdtsc();
+  uint64 limit = tsc_hz * ((cmd == 0xE7 || cmd == 0xEA) ? 60 : 10);
   while (rd(r, PX_CI) & 1) {
     if (rd(r, PX_IS) & IS_TFES)
       break;
@@ -248,7 +259,7 @@ port_exec(struct ahci_port *p, uint8 cmd, uint64 lba, uint32 count,
       cprintf("ahci: %s: command %x timed out\n", p->name, cmd);
       return -1;
     }
-    if (now > tsc_hz / 200 && myproc())
+    if (now > tsc_hz / 200 && myproc() && (readeflags() & FL_IF))
       yield();
     else
       asm volatile("pause");
@@ -269,7 +280,7 @@ ahci_rw(void *priv, uint64 lba, uint32 count, void *buf, int write)
   uint32 bytes = count * p->secsize;
   int rc;
 
-  if (bytes > BSIZE)
+  if (bytes > BLKDEV_MAXXFER)
     return -1;
   acquiresleep(&p->lock);
   if (write)
@@ -293,8 +304,9 @@ ahci_flush(void *priv)
 }
 
 static const struct blkdev_ops ahci_ops = {
-  .rw    = ahci_rw,
-  .flush = ahci_flush,
+  .rw      = ahci_rw,
+  .flush   = ahci_flush,
+  .maxxfer = BLKDEV_MAXXFER,
 };
 
 // IDENTIFY DEVICE's model string: forty characters, byte-swapped in pairs,
@@ -339,14 +351,14 @@ port_init(volatile uint8 *hba, int port, uint32 cap)
   p->cl   = dma_alloc(1024, 1024);
   p->fis  = dma_alloc(256, 256);
   p->ct   = dma_alloc(sizeof(struct cmdtbl), 128);
-  p->xfer = dma_alloc(BSIZE, 4096);
+  p->xfer = dma_alloc(BLKDEV_MAXXFER, 4096);
   if (!p->cl || !p->fis || !p->ct || !p->xfer) {
     cprintf("ahci: no DMA memory for port %d\n", port);
     return;
   }
   // Without S64A the HBA cannot see above 4 GB. The DMA arena is below it
   // (see include/core/dma.h), so this holds, and says so if that ever changes.
-  if (!(cap & CAP_S64A) && dma_phys(p->xfer) + BSIZE > 0xFFFFFFFFULL) {
+  if (!(cap & CAP_S64A) && dma_phys(p->xfer) + BLKDEV_MAXXFER > 0xFFFFFFFFULL) {
     cprintf("ahci: DMA memory above 4 GB and the HBA is 32-bit\n");
     return;
   }
@@ -464,8 +476,68 @@ ahci_probe(struct pci_dev *d)
     if (pi & (1u << port))
       port_init(hba, port, cap);
 
+  if (nhba < AHCI_MAX_HBA) {
+    hbas[nhba].d = d;
+    hbas[nhba].hba = hba;
+  }
   nhba++;
   return 0;
+}
+
+// Back from hibernation: the controller and the drives were powered off. Each
+// disk's port gets the command list, FIS area and buffers it already had --
+// the block device, and everything mounted from it, carry on unchanged. Nothing
+// was in flight when the image was taken (the block layer's barrier).
+static int
+ahci_resume(struct pci_dev *d)
+{
+  volatile uint8 *hba = 0;
+  for (int i = 0; i < nhba && i < AHCI_MAX_HBA; i++)
+    if (hbas[i].d == d)
+      hba = hbas[i].hba;
+  if (!hba)
+    return 0;                          // a controller with no disks of ours
+
+  pci_enable(d, PCI_CMD_MEMORY | PCI_CMD_BUS_MASTER);
+  bios_handoff(hba);
+  wr(hba, HBA_GHC, (rd(hba, HBA_GHC) | GHC_AE) & ~(1u << 1));
+  uint32 cap = rd(hba, HBA_CAP);
+
+  int bad = 0;
+  for (int i = 0; i < ndisks; i++) {
+    struct ahci_port *p = &disks[i];
+    volatile uint8 *r = p->r;
+    if (r < hba || r >= hba + 0x1100)
+      continue;
+    port_stop(r);
+    if (cap & CAP_SSS)
+      wr(r, PX_CMD, rd(r, PX_CMD) | CMD_POD | CMD_SUD);
+    if (!port_link(r)) {
+      cprintf("ahci: %s: no link after resume\n", p->name);
+      bad = 1;
+      continue;
+    }
+    uint64 cl = dma_phys(p->cl), fb = dma_phys(p->fis), ct = dma_phys(p->ct);
+    memset(p->cl, 0, 1024);
+    memset(p->fis, 0, 256);
+    p->cl[0].ctba  = (uint32)ct;
+    p->cl[0].ctbau = (uint32)(ct >> 32);
+    wr(r, PX_CLB,  (uint32)cl);
+    wr(r, PX_CLBU, (uint32)(cl >> 32));
+    wr(r, PX_FB,   (uint32)fb);
+    wr(r, PX_FBU,  (uint32)(fb >> 32));
+    wr(r, PX_SERR, 0xFFFFFFFF);
+    wr(r, PX_IS,   0xFFFFFFFF);
+    wr(r, PX_IE,   0);
+    wr(r, PX_CMD,  rd(r, PX_CMD) | CMD_FRE);
+    if (waitreg(r, PX_TFD, TFD_BSY | TFD_DRQ, 0, 5000) < 0) {
+      cprintf("ahci: %s: the drive stays busy after resume\n", p->name);
+      bad = 1;
+      continue;
+    }
+    wr(r, PX_CMD, rd(r, PX_CMD) | CMD_ST);
+  }
+  return bad ? -1 : 0;
 }
 
 static const struct pci_match ahci_match[] = {
@@ -478,4 +550,5 @@ const struct pci_driver ahci_driver = {
   .devname = "sata",
   .match   = ahci_match,
   .probe   = ahci_probe,
+  .resume  = ahci_resume,
 };

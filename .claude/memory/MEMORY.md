@@ -1,7 +1,7 @@
 - [SchOS rename + git](schos-rename-and-git.md) — Schunix is SchOS and the kernel is SchIFT; the tree is under local git, and the two bugs the rename caused.
 - [Cross-platform build](schos-cross-platform-build.md) - Windows, Linux, macOS and BSD all build it; clang everywhere, and the four host assumptions that used to break.
 - [Memory sync](schos-memory-sync.md) - memory lives in the repo at .claude/memory/; tools/posix/memory-sync.sh moves it between machines.
-- [The Linux machine](schos-linux-machine.md) - the laptop, NixOS now, at /home/nexoniarz/Dokumenty/SchOS; nix-shell, and stale build/tools after an update.
+- [The Linux machine](schos-linux-machine.md) - NixOS on a B550 desktop (RTL8125B), not the laptop; nix-shell; why VFIO of the NIC is impossible.
 - [Bugs the Fedora move exposed](schos-fedora-move-bugs.md) - mkfs.c's DT_* ordering, and a stack walker that page-faulted on an all-ones frame pointer.
 - [Performance and init](schos-performance-and-init.md) - BSIZE must equal SCHFS_BLKSIZE (4-34x), and why Ctrl-C could kill pid 1.
 - [Trusting bootcheck](schos-bootcheck-trust.md) - it silently stopped running; count the [ok] lines, never just grep FAIL.
@@ -18,6 +18,8 @@
 - [SchFS B-tree, phase 1](schfs-btree-phase1.md) — the CoW B-tree is built and passing; run `make schfs-test` after touching it.
 - [SchFS phase 2: real mount](schfs-phase2-mount.md) — mkschfs writes images, the kernel mounts them read-only; `make schfs-check`, plus four traps worth remembering.
 - [SchFS phase 3: writes](schfs-phase3-writes.md) — full write API, free map derived not stored, and `mount -t schfs` works; the VFS now dispatches through `struct fs_ops`.
+- [SchFS format v2](schfs-format-v2.md) — v1 replaced 2026-11-21; Linux-shaped inode, DIRINDEX readdir, seeded hash, 64K xattrs; FUSE next.
+- [SchFS finished (2026-11-22)](schfs-finished.md) — lib/schfs, live snapshots, scrub, fsck --repair, fuzzer, FUSE statx/tmpfile/reflink; compression/encryption/redundancy still undesigned.
 - [DIRSIZ 14 -> 30](schunix-dirsiz-14.md) — filenames used to truncate silently; fixed by holding the HTree bucket at 256 bytes.
 - [Linux open flags](schunix-linux-open-flags.md) — include/uapi/fcntl.h must hold Linux's values; a mismatch made `>>` truncate.
 - [Shared memory and mmap](schunix-shm-and-mmap.md) — shm + file-backed mmap work; pages you don't own must never reach kfree.
@@ -33,9 +35,9 @@
 - [Crash screen](schunix-crash-screen.md) — PSOGM lives in kernel/core/panic.c; `echo c > /proc/sysrq` to trigger, `make crashshot` to photograph.
 - [QR encoder](schunix-qr-encoder.md) — kernel/core/qr.c for crash reports; `make qrcheck`, and the segno padding bug that is not ours.
 - [Boot splash and logo](schunix-boot-splash-logo.md) — the loader draws the logo, not the kernel; STAGE2_SECTORS was in five places and is now in one.
-- [SchAPI direction](schunix-schapi-direction.md) — Schunix as a macOS-shaped *system*; the stable ABI is a library, not the syscall table.
+- [No SchAPI, no own desktop](no-schapi-no-own-desktop.md) — SchAPI, Schcom, SchWM, SchDE are removed for good; never propose or mention them.
 - [SchFS next + platform roadmap](schfs-next-and-platform-roadmap.md) - snapshots/scrub/compression/encryption, one home for the format, a unified loader, audio; and the 614 MB ceiling that was fixed.
-- [Roadmap and projects/](schunix-roadmap-and-projects.md) — the agreed order through to Schcom/SchWM/SchDE; the GUI and installer live outside the OS tree.
+- [Roadmap and projects/](schunix-roadmap-and-projects.md) — historical 2026-08 notes; projects/ outside the build, .sip scope. Open work is docs/plan/roadmap.md.
 - [Driver infrastructure](schunix-driver-infrastructure.md) — dynamic IRQ registration, a DMA arena, PCI capabilities; PCI interrupts are level/active-low.
 - [Network stack choice](schunix-network-stack-choice.md) — don't write TCP; lwIP over FreeBSD over NetBSD, with the licence evidence.
 - [e1000 and driver layout](schunix-e1000-and-driver-layout.md) — the NIC driver, drivers/ split by device class, and virtio-gpu as the QEMU default.
@@ -51,6 +53,20 @@
 - [Sockets and evdev](schunix-sockets-and-evdev.md) — AF_UNIX with one table lock, /dev/input/eventN, and why keycodes need a table for USB but not PS/2.
 - [The removed acceptance test](schunix-doom-acceptance-test.md) — deleted 2026-08-08 with its trademark references; what it found and the two techniques worth keeping.
 - [Sharing preference](nexoniarz-sharing-preference.md) — never push or publish; unfinished work stays local.
-- [SMP userspace corruption](schos-smp-userspace-corruption.md) — the intermittent `rip 0x0` crash is SMP-only and still open; what is ruled out.
+- [SMP userspace corruption](schos-smp-userspace-corruption.md) — the `rip 0x0` crash: fixed 2026-09-21 (three globals on the syscall entry path); the rule "on the entry path, a global is a bug".
 - [Finch programs](schos-finch-programs.md) — cmd/*/main.fch builds to static musl; httpd is the first; drain TCP input before close.
-- [App bundles](schos-app-bundles.md) — owner wants macOS-style .app and a NeXT+FHS layout; decisions in docs/plan/bundles.md.
+- [App bundles](schos-app-bundles.md) — owner wants macOS-style .app and a NeXT+FHS layout; decisions in docs/architecture/bundles.md.
+- [Niveus and Block S](schos-comet-identity.md) - the look is Niveus again (Comet reverted 2026-11-17); Block S is a violet Niveus key; PSOGM stays purple on the owner's word.
+- [Handoff 2026-11-17](schos-handoff-2026-11-17.md) - Comet/rebrand, terminals and routing are done but uncommitted; what is still open.
+- [Bundles](schos-bundles.md) - steps 1-4 of the bundles plan built: NeXT layout, open (Finch), /System/Applications; testing traps.
+- [Site direction](schos-site-direction.md) - website by philosophy not timeline; started 30 April 2026; GNUstep's way done coherently.
+- [NeXTSTEP direction](schos-nextstep-direction.md) - go NeXT all the way, coherently; built: folders, Files+NiveusKit, Linux bundles. Mach-O dropped (ELF stays).
+- [Next: kernel bugs, then text installer](schos-next-order.md) — owner's order after SchFS; installer is CLI like FreeBSD/old Windows setup, no GUI.
+- [User memory: copy routines only](schos-user-memory-copy.md) — roadmap §7.1 done; eventfd bounce trap; EFAULT for RO maps; ChaCha20 RNG.
+- [Installer (schinst) and .sip](schos-installer.md) — installs from /dev/liveimg (no .sip on the ISO); VMware keyboard and reboot fixes; driving VMware headless.
+- [Team split](schos-team-split.md) — Claude (`claude`) leads drivers/LDLS, Codex has SchFS; run .agents/check.sh claude first; co-lead.
+- [LDLS GPU](schos-ldls-gpu.md) — Linux virtio-gpu+DRM runs under LDLS in QEMU (make ldls-gpu-run); traps found; next is /dev/dri.
+- [Wayland on KMS](schos-wayland-kms.md) — /dev/dri/card0 + sway/foot run (make kms-check); the five fixes Wayland forced.
+- [Power management](schos-power.md) — s2idle, power keys/lid evdev, powerd + logind.conf, swap + hibernation (loader resumes)
+- [Icyus design](schos-icyus-design.md) — Icyus everywhere: IcyusKit (ik_), boot splash/menu, Icyus Dark terminal, icons, wallpapers
+- [App layout](schos-app-layout.md) — bundles live in app/<Name>/ (Info.plist, Resources, Sources, Tests); found by folder, no Makefile list

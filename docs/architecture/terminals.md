@@ -378,6 +378,12 @@ is not repainted by the kernel. If the owner dies, the terminal goes back to the
 whole. This is how Xorg runs on a terminal of its own, with Ctrl+Alt+F-key switching
 between it and the text consoles and Ctrl+Alt+Backspace ending the session.
 
+That terminal is **tty7**, which has no login on it for that reason: `startx`
+starts X there, Xorg switches the screen to it, and on exit switches back to
+the terminal `startx` was typed on. Every other terminal has a login open on it,
+so `VT_OPENQRY` finds none free -- X used to run on the terminal it was started
+from, and started from a pty or the serial line it had nowhere to go.
+
 ## Pseudo-terminals
 
 `/dev/ptmx` makes a pair on every open and hands back the master; the slave is

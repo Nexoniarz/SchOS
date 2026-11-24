@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Niveus — a calm, adaptive interface language.
+   Niveus — a tactile, adaptive interface language.
    Made by Nexoniarz.
    --------------------------------------------------------------------------
    The single entry point. An application links this file and nothing else:
@@ -21,6 +21,9 @@
 
 @layer niveus.tokens, niveus.theme, niveus.base, niveus.continuity,
   niveus.components, niveus.utilities;
+
+/* --- Fonts: the faces Niveus ships, so it reads the same everywhere ---------- */
+@import url("fonts.css");
 
 /* --- Tokens: the values, appearance-agnostic ------------------------------- */
 @import url("tokens/color.css") layer(niveus.tokens);
@@ -45,15 +48,26 @@
 @import url("components/surface.css") layer(niveus.components);
 @import url("components/button.css") layer(niveus.components);
 @import url("components/input.css") layer(niveus.components);
+@import url("components/slider.css") layer(niveus.components);
 @import url("components/card.css") layer(niveus.components);
 @import url("components/dialog.css") layer(niveus.components);
 @import url("components/navigation.css") layer(niveus.components);
 @import url("components/menu.css") layer(niveus.components);
+@import url("components/picker.css") layer(niveus.components);
+@import url("components/calendar.css") layer(niveus.components);
+@import url("components/timepicker.css") layer(niveus.components);
 @import url("components/disclosure.css") layer(niveus.components);
 @import url("components/scroller.css") layer(niveus.components);
 @import url("components/bed.css") layer(niveus.components);
 @import url("components/badge.css") layer(niveus.components);
 @import url("components/table.css") layer(niveus.components);
+@import url("components/window.css") layer(niveus.components);
+@import url("components/tile.css") layer(niveus.components);
+@import url("components/avatar.css") layer(niveus.components);
+@import url("components/stat.css") layer(niveus.components);
+@import url("components/steps.css") layer(niveus.components);
+@import url("components/deck.css") layer(niveus.components);
+@import url("components/skeleton.css") layer(niveus.components);
 
 /* --- Utilities ----------------------------------------------------------------- */
 @import url("utilities.css") layer(niveus.utilities);

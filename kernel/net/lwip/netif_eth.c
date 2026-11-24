@@ -127,11 +127,8 @@ net_eth_attach(struct device *dev)
         return -1;
     }
 
-    // The first one is the default route. With one interface that is the only
-    // possible answer; with two it is a policy decision that belongs to a
-    // routing table this kernel does not have yet, and picking the first is at
-    // least a rule rather than an accident of enumeration order.
-    if (nifs == 0)
+    // Start with a default candidate even before DHCP gives it a gateway.
+    if (!netif_default)
         netif_set_default(&e->netif);
 
     netif_set_up(&e->netif);
@@ -287,5 +284,21 @@ net_eth_link_check(void)
         else
             netif_set_link_down(&e->netif);
         klog("net: %s link %s\n", e->dev->name, up ? "up" : "down");
+    }
+
+    // Keep a usable default, and fail over once another interface has both
+    // a carrier and a gateway. A NULL default can be set by an administrator
+    // deleting the default route, so a periodic link check leaves it alone.
+    struct netif *current = netif_default;
+    if (!current || (netif_is_up(current) && netif_is_link_up(current) &&
+                     netif_addr4(current) && !ip4_addr_isany_val(*netif_ip4_gw(current))))
+        return;
+    for (int k = 0; k < nifs; k++) {
+        struct netif *candidate = &ifs[k].netif;
+        if (ifs[k].used && netif_is_up(candidate) && netif_is_link_up(candidate) &&
+            netif_addr4(candidate) && !ip4_addr_isany_val(*netif_ip4_gw(candidate))) {
+            netif_set_default(candidate);
+            return;
+        }
     }
 }

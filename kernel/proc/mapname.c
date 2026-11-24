@@ -190,8 +190,8 @@ mapname_gen(struct mm *m, char *buf, int cap)
     n = put(buf, n, cap, "\n");
   }
   release(&mnlock);
-  for (int i = 0; i < NVMA; i++) {
-    struct vma *v = &m->vma[i];
+  for (int i = 0; i < vma_end(m); i++) {
+    struct vma *v = &VMA(m, i);
     if (!v->used)
       continue;
     n = puthex(buf, n, cap, v->addr, 8);

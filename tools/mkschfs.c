@@ -33,6 +33,10 @@
 #include <errno.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#if defined(__linux__) || defined(__SCHOS__)
+#include <sys/ioctl.h>
+#define BLKGETSIZE64_NR 0x80081272u      /* Linux's, and SchOS's */
+#endif
 /* major()/minor() for device nodes. glibc puts them here; mingw has no such
    header and no device numbers at all, because Windows has no mknod. On that
    host the macros are stubbed: a device node cannot exist in the source tree
@@ -64,12 +68,29 @@ static long readlink(const char *p, char *b, unsigned long n)
 #include <sys/sysmacros.h>
 #endif
 
-#include "../kernel/fs/schfs/btree.c"
-#include "../kernel/fs/schfs/space.c"
-#include "../kernel/fs/schfs/vol.c"
-#include "../kernel/fs/schfs/obj.c"
-#include "../kernel/fs/schfs/objw.c"
-#include "../kernel/fs/schfs/attr.c"
+/* The nanoseconds of a file's mtime, where the host keeps them. */
+#if defined(__APPLE__)
+#define ST_MTIME_NSEC(st) ((st)->st_mtimespec.tv_nsec)
+#elif defined(__MINGW32__)
+#define ST_MTIME_NSEC(st) 0
+#else
+#define ST_MTIME_NSEC(st) ((st)->st_mtim.tv_nsec)
+#endif
+
+#include "../lib/schfs/btree.c"
+#include "../lib/schfs/space.c"
+#include "../lib/schfs/vol.c"
+#include "../lib/schfs/obj.c"
+#include "../lib/schfs/objw.c"
+#include "../lib/schfs/attr.c"
+
+// .sip packages as a source (--sip): docs/architecture/sip.md. Not on the
+// Windows host build, which has neither pread nor nanosecond mtimes to fill in.
+#ifndef __MINGW32__
+#define MKSCHFS_SIP 1
+#include "../lib/sip/sha256.c"
+#include "../lib/sip/sip.c"
+#endif
 
 /* ------------------------------------------------------------------ */
 /* File-backed block device                                            */
@@ -84,18 +105,93 @@ struct imgdev {
 
 static struct imgdev IMG;
 
+// A write-back cache of recent blocks, direct-mapped by block number.
+//
+// The tree reads a block back about ten times for every block it writes, and
+// rewrites a block several times before a commit. On the build machine the
+// page cache absorbs both; written to a disk device from SchOS's installer
+// there is no cache at all, every one was a disk transfer, and a 450 MB install
+// spent six minutes in them. A dirty block goes out when its slot is wanted for
+// another block, and every dirty block goes out in img_flush -- which the
+// commit calls before it writes the uberblock and again after, so the
+// uberblock still cannot reach the disk ahead of the tree it names.
+#define CACHE_SLOTS 8192                 /* 32 MB */
+static unsigned char *cache_data;
+static uint64_t      *cache_tag;         /* block + 1; 0 is empty */
+static unsigned char *cache_dirty;
+
+static int
+raw_write(struct imgdev *d, uint64_t b, const void *buf)
+{
+    if (fseeko(d->f, (off_t)b * SCHFS_BLKSIZE, SEEK_SET) != 0)
+        return -1;
+    if (fwrite(buf, 1, SCHFS_BLKSIZE, d->f) != SCHFS_BLKSIZE)
+        return -1;
+    d->writes++;
+    return 0;
+}
+
+static int
+cache_writeback(struct imgdev *d)
+{
+    if (!cache_data)
+        return 0;
+    for (unsigned i = 0; i < CACHE_SLOTS; i++)
+        if (cache_dirty[i]) {
+            if (raw_write(d, cache_tag[i] - 1, cache_data + (size_t)i * SCHFS_BLKSIZE))
+                return -1;
+            cache_dirty[i] = 0;
+        }
+    return 0;
+}
+
+// Put a block in the cache; `dirty` when it is a write. Returns -1 only when
+// writing out the block it displaces failed.
+static int
+cache_put(struct imgdev *d, uint64_t b, const void *buf, int dirty)
+{
+    static int tried;
+    if (!cache_data && !tried) {
+        tried = 1;
+        cache_data  = malloc((size_t)CACHE_SLOTS * SCHFS_BLKSIZE);
+        cache_tag   = calloc(CACHE_SLOTS, sizeof *cache_tag);
+        cache_dirty = calloc(CACHE_SLOTS, 1);
+        if (!cache_data || !cache_tag || !cache_dirty) {
+            free(cache_data);
+            free(cache_tag);
+            free(cache_dirty);
+            cache_data = NULL;
+        }
+    }
+    if (!cache_data)
+        return dirty ? raw_write(d, b, buf) : 0;
+    unsigned i = (unsigned)(b % CACHE_SLOTS);
+    unsigned char *slot = cache_data + (size_t)i * SCHFS_BLKSIZE;
+    if (cache_dirty[i] && cache_tag[i] != b + 1 &&
+        raw_write(d, cache_tag[i] - 1, slot) != 0)
+        return -1;
+    memcpy(slot, buf, SCHFS_BLKSIZE);
+    cache_tag[i] = b + 1;
+    cache_dirty[i] = (unsigned char)dirty;
+    return 0;
+}
+
 static int
 img_read(void *ctx, uint64_t b, void *buf)
 {
     struct imgdev *d = ctx;
     if (b >= d->nblocks)
         return -1;
+    if (cache_data && cache_tag[b % CACHE_SLOTS] == b + 1) {
+        memcpy(buf, cache_data + (size_t)(b % CACHE_SLOTS) * SCHFS_BLKSIZE, SCHFS_BLKSIZE);
+        return 0;
+    }
     if (fseeko(d->f, (off_t)b * SCHFS_BLKSIZE, SEEK_SET) != 0)
         return -1;
     if (fread(buf, 1, SCHFS_BLKSIZE, d->f) != SCHFS_BLKSIZE)
         return -1;
     d->reads++;
-    return 0;
+    return cache_put(d, b, buf, 0);
 }
 
 static int
@@ -104,12 +200,7 @@ img_write(void *ctx, uint64_t b, const void *buf)
     struct imgdev *d = ctx;
     if (b >= d->nblocks)
         return -1;
-    if (fseeko(d->f, (off_t)b * SCHFS_BLKSIZE, SEEK_SET) != 0)
-        return -1;
-    if (fwrite(buf, 1, SCHFS_BLKSIZE, d->f) != SCHFS_BLKSIZE)
-        return -1;
-    d->writes++;
-    return 0;
+    return cache_put(d, b, buf, 1);
 }
 
 // Make what has been written actually reach the file.
@@ -120,11 +211,17 @@ img_write(void *ctx, uint64_t b, const void *buf)
 // normally consumed by something else the moment it exits, so this is mostly
 // belt and braces -- but the commit path calls it, and a hook that lies about
 // having flushed is exactly the bug this whole change set is about.
+static int out_is_dev;         /* writing a device rather than an image file */
+
 static int
 img_flush(void *ctx)
 {
     struct imgdev *d = ctx;
-    if (fflush(d->f) != 0)
+    if (cache_writeback(d) != 0 || fflush(d->f) != 0)
+        return -1;
+    // On a device the commit's barrier has to reach the drive: the uberblock
+    // must not land before the tree it points at.
+    if (out_is_dev && fsync(fileno(d->f)) != 0)
         return -1;
     return 0;
 }
@@ -278,8 +375,15 @@ static char             CTX_B[SCHFS_BLKSIZE];
 static char             CTX_C[SCHFS_BLKSIZE];
 static struct schfs_ctx CTX = { CTX_A, CTX_B, CTX_C };
 
-static long nfiles, ndirs, nlinks, nsymlinks, ndevs;
+static long nfiles, ndirs, nlinks, nsymlinks, ndevs, nshared;
 static long long nbytes, ndeduped;
+
+// For installing from a running system rather than building from a staged
+// tree: the files' real owners, nothing below another mount (/proc, /dev and
+// the rest are made as empty directories), and a line per file for a progress
+// bar. See cmd/schinst.
+static int         keep_owners, one_fs, progress;
+static dev_t       root_dev;
 
 static void
 die(const char *what, int r)
@@ -351,16 +455,17 @@ inode_init(struct schfs_inode *in, const struct stat *st, uint16_t type,
            uint64_t parent)
 {
     memset(in, 0, sizeof(*in));
-    in->type   = type;
     in->parent = parent;
     in->nlink  = 1;
     in->mode   = st ? (uint32_t)(st->st_mode & 07777)
                     : (type == SCHFS_T_DIR ? 0755u : 0644u);
-    in->uid    = 0;
-    in->gid    = 0;
+    in->uid    = keep_owners && st ? (uint32_t)st->st_uid : 0;
+    in->gid    = keep_owners && st ? (uint32_t)st->st_gid : 0;
     apply_owners(in);
+    // The owner rules speak in permission bits; the type goes on afterwards.
+    in->mode   = SCHFS_MODE(type, in->mode);
     if (st) {
-        // All three come from mtime, deliberately.
+        // All four come from mtime, deliberately.
         //
         // Copying the host's atime would make the output depend on when the
         // source files were last *read* -- and mkschfs reads every one of them,
@@ -368,9 +473,9 @@ inode_init(struct schfs_inode *in, const struct stat *st, uint16_t type,
         // is similar: it tracks host inode changes that mean nothing inside the
         // image. mtime is the only one that describes the content, which is the
         // only thing being copied.
-        in->atime = (uint64_t)st->st_mtime;
-        in->mtime = (uint64_t)st->st_mtime;
-        in->ctime = (uint64_t)st->st_mtime;
+        in->mtime.sec  = (int64_t)st->st_mtime;
+        in->mtime.nsec = (uint32_t)ST_MTIME_NSEC(st);
+        in->atime = in->ctime = in->btime = in->mtime;
     }
 }
 
@@ -425,17 +530,32 @@ add_file(uint64_t parent, const char *host, const char *name,
         crc = schfs_crc32c(crc, buf, (unsigned)n);
     }
 
+    // Identical content: a file of its own that shares the other's blocks
+    // (a reflink), not a hard link to it. A hard link made the two one file --
+    // the second took the first's owner, mode and times, and an edit in place
+    // to either changed both. That is harmless in a read-mostly image and
+    // wrong on an installed system: /etc/group and its backup /etc/group- are
+    // identical when an image is made, and are anything but afterwards.
     uint64_t existing = dedup_lookup(host, st->st_size, crc);
     if (existing) {
         fclose(f);
-        int r = schfs_dir_add(&VOL, parent, name, (unsigned)strlen(name),
-                              existing, SCHFS_T_FILE);
+        uint64_t ino = schfs_alloc_objectid(&VOL);
+        struct schfs_inode in;
+        inode_init(&in, st, SCHFS_T_FILE, parent);
+        int r = schfs_inode_put(&VOL, ino, &in);
+        if (r != 0) die("writing a file inode", r);
+        r = schfs_file_reflink(&VOL, existing, ino);
+        if (r != 0) die("sharing a deduplicated file's blocks", r);
+        r = schfs_dir_add(&VOL, parent, name, (unsigned)strlen(name),
+                          ino, SCHFS_T_FILE);
         if (r != 0)
-            die("linking a deduplicated file", r);
-        bump_nlink(existing);
-        nlinks++;
+            die("adding a directory entry", r);
+        if (st->st_nlink > 1)               // its own hard links find it
+            dedup_remember(host, st, st->st_size, crc, ino);
+        nshared++;
+        nfiles++;
         ndeduped += st->st_size;
-        return existing;
+        return ino;
     }
 
     // The final size is known before a byte is written, so the block count goes
@@ -512,14 +632,15 @@ add_dev(uint64_t parent, const char *name, const struct stat *st)
 {
     uint64_t ino = schfs_alloc_objectid(&VOL);
     struct schfs_inode in;
-    inode_init(&in, st, SCHFS_T_DEV, parent);
-    in.rdev_major = (uint16_t)major(st->st_rdev);
-    in.rdev_minor = (uint16_t)minor(st->st_rdev);
+    uint16_t type = S_ISBLK(st->st_mode) ? SCHFS_T_BLK : SCHFS_T_CHR;
+    inode_init(&in, st, type, parent);
+    in.rdev_major = (uint32_t)major(st->st_rdev);
+    in.rdev_minor = (uint32_t)minor(st->st_rdev);
     int r = schfs_inode_put(&VOL, ino, &in);
     if (r != 0) die("writing a device inode", r);
 
     r = schfs_dir_add(&VOL, parent, name, (unsigned)strlen(name),
-                      ino, SCHFS_T_DEV);
+                      ino, type);
     if (r != 0) die("adding a device entry", r);
     ndevs++;
 }
@@ -614,15 +735,22 @@ add_entry(uint64_t dirino, const char *hostdir, const char *name)
                           ino, SCHFS_T_DIR);
         if (r != 0) die("adding a subdirectory entry", r);
         ndirs++;
-        add_tree(ino, path);
+        // A mount point under --one-file-system: the directory, empty.
+        if (!(one_fs && st.st_dev != root_dev))
+            add_tree(ino, path);
         return 1;
     }
     if (S_ISLNK(st.st_mode))
         add_symlink(dirino, path, name, &st);
     else if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode))
         add_dev(dirino, name, &st);
-    else if (S_ISREG(st.st_mode))
+    else if (S_ISREG(st.st_mode)) {
         add_file(dirino, path, name, &st);
+        if (progress) {
+            printf("progress %lld\n", (long long)(nbytes + ndeduped));
+            fflush(stdout);
+        }
+    }
     else
         fprintf(stderr, "mkschfs: skipping %s (unsupported file type)\n", path);
     return 0;
@@ -672,6 +800,232 @@ add_tree(uint64_t dirino, const char *hostdir)
 }
 
 /* ------------------------------------------------------------------ */
+/* A .sip image as the source (--sip)                                   */
+/* ------------------------------------------------------------------ */
+
+#ifdef MKSCHFS_SIP
+struct sip_sink { uint64_t ino; char *buf; size_t n; };
+
+static int
+sip_sink(void *ctx, const void *p, size_t n)
+{
+    struct sip_sink *k = ctx;
+    enum { CAP = 256 * 1024 };      // append in large pieces: see add_file
+    const char *c = p;
+    while (n) {
+        size_t take = CAP - k->n < n ? CAP - k->n : n;
+        memcpy(k->buf + k->n, c, take);
+        k->n += take;
+        c += take;
+        n -= take;
+        if (k->n == CAP) {
+            if (schfs_file_append(&VOL, k->ino, k->buf, (unsigned)k->n, DATABLK) != 0)
+                return -1;
+            k->n = 0;
+        }
+    }
+    return 0;
+}
+
+// The stat an entry would have had: what inode_init() reads, owners included.
+static void
+sip_stat(const struct sip_entry *e, struct stat *st)
+{
+    memset(st, 0, sizeof *st);
+    st->st_mode = (mode_t)e->mode;
+    st->st_uid = e->uid;
+    st->st_gid = e->gid;
+    st->st_mtim.tv_sec = (time_t)e->mtime;
+    st->st_mtim.tv_nsec = (long)e->mtime_nsec;
+    st->st_nlink = 1;
+}
+
+static void
+add_sip(const char *file, const char *image)
+{
+    struct sip sp;
+    if (sip_open(&sp, file) != 0) {
+        fprintf(stderr, "mkschfs: %s\n", sp.err);
+        exit(1);
+    }
+    int im = sip_image_find(&sp, image);
+    if (im < 0) {
+        fprintf(stderr, "mkschfs: %s has no image %s\n", file, image ? image : "");
+        exit(1);
+    }
+    uint8_t *ix;
+    size_t len, off = 0;
+    if (sip_index_load(&sp, im, &ix, &len) != 0) {
+        fprintf(stderr, "mkschfs: %s\n", sp.err);
+        exit(1);
+    }
+    uint64_t n = sp.images[im].nentries ? sp.images[im].nentries : 1;
+    const struct sip_entry **ent = calloc(n, sizeof *ent);
+    uint64_t *ino = calloc(n, sizeof *ino);
+    uint32_t *subdirs = calloc(n, sizeof *subdirs);
+    uint64_t *blob_ino = calloc(sp.h.nblobs ? sp.h.nblobs : 1, sizeof *blob_ino);
+    uint64_t *stack = malloc(n * sizeof *stack);         // open directories
+    char *buf = malloc(256 * 1024);
+    if (!ent || !ino || !subdirs || !blob_ino || !stack || !buf) { perror("malloc"); exit(1); }
+    keep_owners = 1;                 // the package says who owns what
+    long long done_bytes = 0;
+    int depth = 0;
+    uint64_t i = 0;
+    const struct sip_entry *e;
+
+    for (; (e = sip_entry_next(&sp, ix, len, &off)) != NULL; i++) {
+        if (i >= n) { fprintf(stderr, "mkschfs: %s: more entries than the image says\n", file); exit(1); }
+        ent[i] = e;
+        const char *path = sip_entry_path(e);
+        struct stat st;
+        sip_stat(e, &st);
+        if (i == 0) {                // the image's root is the volume's
+            if (e->type != SIP_DIR || e->pathlen) {
+                fprintf(stderr, "mkschfs: %s: the image does not begin with its root\n", file);
+                exit(1);
+            }
+            struct schfs_inode in;
+            inode_init(&in, &st, SCHFS_T_DIR, 0);
+            in.nlink = 2;
+            if (schfs_inode_put(&VOL, VOL.root_objectid, &in) != 0) die("writing the root inode", -2);
+            ino[0] = VOL.root_objectid;
+            stack[depth++] = 0;
+            continue;
+        }
+        // The parent: the innermost open directory whose path is this one's
+        // prefix. Entries are in pre-order, so leaving a directory is final.
+        for (;;) {
+            const struct sip_entry *d = ent[stack[depth - 1]];
+            uint32_t dl = d->pathlen;
+            if (dl == 0 || (dl < e->pathlen && !memcmp(sip_entry_path(d), path, dl) && path[dl] == '/'))
+                break;
+            if (--depth == 0) { fprintf(stderr, "mkschfs: %s: entries out of order\n", file); exit(1); }
+        }
+        uint64_t pe = stack[depth - 1], parent = ino[pe];
+        const char *name = path;
+        for (uint32_t k = 0; k < e->pathlen; k++)
+            if (path[k] == '/') name = path + k + 1;
+        unsigned nl = (unsigned)(e->pathlen - (uint32_t)(name - path));
+        if (nl == 0 || nl > SCHFS_NAME_MAX) { fprintf(stderr, "mkschfs: %s: a bad name\n", file); exit(1); }
+        struct schfs_inode in;
+        int r;
+
+        switch (e->type) {
+        case SIP_DIR:
+            ino[i] = schfs_alloc_objectid(&VOL);
+            inode_init(&in, &st, SCHFS_T_DIR, parent);
+            in.nlink = 2;
+            if ((r = schfs_inode_put(&VOL, ino[i], &in)) != 0) die("writing a directory inode", r);
+            if ((r = schfs_dir_add(&VOL, parent, name, nl, ino[i], SCHFS_T_DIR)) != 0) die("adding a directory", r);
+            subdirs[pe]++;
+            stack[depth++] = i;
+            ndirs++;
+            break;
+        case SIP_FILE: {
+            uint64_t blob = e->ref;
+            if (blob != SIP_NOBLOB && (blob >= sp.h.nblobs || sp.blobs[blob].size != e->size)) {
+                fprintf(stderr, "mkschfs: %s: /%.*s names a blob that does not match\n", file, (int)e->pathlen, path);
+                exit(1);
+            }
+            ino[i] = schfs_alloc_objectid(&VOL);
+            inode_init(&in, &st, SCHFS_T_FILE, parent);
+            if (blob != SIP_NOBLOB && blob_ino[blob]) {
+                // Seen before: share its blocks (see add_file).
+                if ((r = schfs_inode_put(&VOL, ino[i], &in)) != 0) die("writing a file inode", r);
+                if ((r = schfs_file_reflink(&VOL, blob_ino[blob], ino[i])) != 0) die("sharing a file's blocks", r);
+                nshared++;
+                ndeduped += (long long)e->size;
+            } else {
+                uint64_t need = (e->size + SCHFS_BLKSIZE - 1) / SCHFS_BLKSIZE;
+                in.blocks = need;
+                if ((r = schfs_inode_put(&VOL, ino[i], &in)) != 0) die("writing a file inode", r);
+                if (need && (r = schfs_file_reserve(&VOL, ino[i], need)) != 0) die("reserving data blocks", r);
+                if (blob != SIP_NOBLOB) {
+                    struct sip_sink k = { ino[i], buf, 0 };
+                    if (sip_blob_read(&sp, blob, sip_sink, &k) != 0) {
+                        fprintf(stderr, "mkschfs: /%.*s: %s\n", (int)e->pathlen, path, sp.err);
+                        exit(1);
+                    }
+                    if (k.n && (r = schfs_file_append(&VOL, ino[i], buf, (unsigned)k.n, DATABLK)) != 0)
+                        die("writing file data", r);
+                    blob_ino[blob] = ino[i];
+                    nbytes += (long long)e->size;
+                }
+            }
+            if ((r = schfs_dir_add(&VOL, parent, name, nl, ino[i], SCHFS_T_FILE)) != 0) die("adding a file", r);
+            nfiles++;
+            done_bytes += (long long)e->size;
+            if (progress) {
+                printf("progress %lld\n", done_bytes);
+                fflush(stdout);
+            }
+            break;
+        }
+        case SIP_LINK:
+            if (e->ref >= i || !ino[e->ref] || ent[e->ref]->type == SIP_DIR) {
+                fprintf(stderr, "mkschfs: %s: /%.*s links to nothing\n", file, (int)e->pathlen, path);
+                exit(1);
+            }
+            ino[i] = ino[e->ref];
+            {
+                const struct sip_entry *t = ent[e->ref];
+                uint16_t ty = t->type == SIP_SYMLINK ? SCHFS_T_SYMLINK : t->type == SIP_CHR ? SCHFS_T_CHR :
+                              t->type == SIP_BLK ? SCHFS_T_BLK : t->type == SIP_FIFO ? SCHFS_T_FIFO : SCHFS_T_FILE;
+                if ((r = schfs_dir_add(&VOL, parent, name, nl, ino[i], ty)) != 0) die("adding a hard link", r);
+            }
+            bump_nlink(ino[i]);
+            nlinks++;
+            break;
+        case SIP_SYMLINK: {
+            uint64_t need = (e->size + SCHFS_BLKSIZE - 1) / SCHFS_BLKSIZE;
+            ino[i] = schfs_alloc_objectid(&VOL);
+            inode_init(&in, &st, SCHFS_T_SYMLINK, parent);
+            in.mode = SCHFS_MODE(SCHFS_T_SYMLINK, 0777);
+            in.blocks = need;
+            if ((r = schfs_inode_put(&VOL, ino[i], &in)) != 0) die("writing a symlink inode", r);
+            if ((r = schfs_file_reserve(&VOL, ino[i], need)) != 0) die("reserving a symlink block", r);
+            if ((r = schfs_file_append(&VOL, ino[i], sip_entry_target(e), (unsigned)e->size, DATABLK)) != 0)
+                die("writing a symlink target", r);
+            if ((r = schfs_dir_add(&VOL, parent, name, nl, ino[i], SCHFS_T_SYMLINK)) != 0) die("adding a symlink", r);
+            nsymlinks++;
+            break;
+        }
+        case SIP_CHR:
+        case SIP_BLK:
+        case SIP_FIFO: {
+            uint16_t ty = e->type == SIP_CHR ? SCHFS_T_CHR : e->type == SIP_BLK ? SCHFS_T_BLK : SCHFS_T_FIFO;
+            ino[i] = schfs_alloc_objectid(&VOL);
+            inode_init(&in, &st, ty, parent);
+            if (e->type != SIP_FIFO) {
+                in.rdev_major = (uint32_t)major((dev_t)e->ref);
+                in.rdev_minor = (uint32_t)minor((dev_t)e->ref);
+            }
+            if ((r = schfs_inode_put(&VOL, ino[i], &in)) != 0) die("writing a device inode", r);
+            if ((r = schfs_dir_add(&VOL, parent, name, nl, ino[i], ty)) != 0) die("adding a device", r);
+            ndevs++;
+            break;
+        }
+        }
+    }
+    if (off != len || i != sp.images[im].nentries) {
+        fprintf(stderr, "mkschfs: %s: %s\n", file, sp.err[0] ? sp.err : "the index ends early");
+        exit(1);
+    }
+    // Directory link counts: 2, plus one per subdirectory (see add_tree).
+    for (uint64_t k = 0; k < i; k++) {
+        if (ent[k]->type != SIP_DIR || !subdirs[k])
+            continue;
+        struct schfs_cursor c;
+        struct schfs_inode in;
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        if (schfs_inode_get(&VOL, &c, ino[k], &in) != 0) die("re-reading a directory inode", -2);
+        in.nlink = 2 + subdirs[k];
+        if (schfs_inode_put(&VOL, ino[k], &in) != 0) die("writing a directory link count", -2);
+    }
+    free(ent); free(ino); free(subdirs); free(blob_ino); free(stack); free(buf); free(ix);
+    sip_close(&sp);
+}
+#endif
 
 int
 main(int argc, char **argv)
@@ -681,19 +1035,40 @@ main(int argc, char **argv)
     // paths end to end -- an image that ships with one is a perfectly ordinary
     // thing to want, and it is one call.
     const char *snapname = NULL;
+    int random_seed = 0;
     uint64_t nblocks = 6000;
+    int size_given = 0;
+    const char *sipfile = NULL, *sipimage = NULL;
+    const char *adds[8];
+    int nadds = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--sysroot") == 0 && i + 1 < argc)
             sysroot = argv[++i];
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc)
-            nblocks = strtoull(argv[++i], NULL, 0);
+            nblocks = strtoull(argv[++i], NULL, 0), size_given = 1;
         else if (strcmp(argv[i], "--label") == 0 && i + 1 < argc)
             label = argv[++i];
         else if (strcmp(argv[i], "--owners") == 0 && i + 1 < argc)
             load_owners(argv[++i]);
         else if (strcmp(argv[i], "--snapshot") == 0 && i + 1 < argc)
             snapname = argv[++i];
+        else if (strcmp(argv[i], "--random-seed") == 0)
+            random_seed = 1;
+        else if (strcmp(argv[i], "--keep-owners") == 0)
+            keep_owners = 1;
+        else if (strcmp(argv[i], "--one-file-system") == 0)
+            one_fs = 1;
+        else if (strcmp(argv[i], "--progress") == 0)
+            progress = 1;
+        else if (strcmp(argv[i], "--sip") == 0 && i + 1 < argc)
+            sipfile = argv[++i];
+        else if (strcmp(argv[i], "--image") == 0 && i + 1 < argc)
+            sipimage = argv[++i];
+        else if (strcmp(argv[i], "--add") == 0 && i + 1 < argc && strchr(argv[i + 1], ':')) {
+            if (nadds >= 8) { fprintf(stderr, "mkschfs: at most 8 --add\n"); return 1; }
+            adds[nadds++] = argv[++i];
+        }
         else if (strcmp(argv[i], "--exclude") == 0 && i + 1 < argc) {
             if (nexcludes >= MAXEXCLUDE) {
                 fprintf(stderr, "mkschfs: too many --exclude paths (max %d)\n",
@@ -720,12 +1095,22 @@ main(int argc, char **argv)
         }
     }
 
-    if (!out || !sysroot) {
+#ifndef MKSCHFS_SIP
+    if (sipfile) { fprintf(stderr, "mkschfs: --sip is not built on this host\n"); return 1; }
+#endif
+    if (!out || (!sysroot) == (!sipfile)) {
         fprintf(stderr,
-            "usage: mkschfs out.img --sysroot DIR [--size BLOCKS] [--label NAME]\n"
+            "usage: mkschfs OUT (--sysroot DIR | --sip FILE [--image NAME])\n"
+            "               [--size BLOCKS] [--label NAME] [--add HOSTFILE:PATH]...\n"
             "                       [--exclude PATH]... [--snapshot NAME]\n"
+            "                       [--random-seed] [--keep-owners]\n"
+            "                       [--one-file-system] [--progress]\n"
+            "  OUT is an image file, made to --size, or a device, filled\n"
             "  BLOCKS are %d-byte SchFS blocks (default 6000 = %d MB)\n"
-            "  --exclude omits a sysroot-relative path and its subtree\n",
+            "  --exclude omits a sysroot-relative path and its subtree\n"
+            "  --random-seed keys the name hash at random instead of from the\n"
+            "      UUID: for a disk people will create files on, not for an\n"
+            "      image that must build reproducibly\n",
             SCHFS_BLKSIZE, (int)(6000 * SCHFS_BLKSIZE / (1024 * 1024)));
         return 1;
     }
@@ -735,8 +1120,31 @@ main(int argc, char **argv)
         return 1;
     }
 
-    FILE *f = fopen(out, "w+b");
+    // A device -- a partition, in an installer -- is written in place, at the
+    // size it has unless --size says less: no truncation, no pre-extending.
+    struct stat ost;
+    int is_dev = stat(out, &ost) == 0 && (S_ISBLK(ost.st_mode) || S_ISCHR(ost.st_mode));
+    FILE *f = fopen(out, is_dev ? "r+b" : "w+b");
     if (!f) { perror(out); return 1; }
+    out_is_dev = is_dev;
+    if (is_dev) {
+        uint64_t bytes = 0;
+#ifdef BLKGETSIZE64_NR
+        ioctl(fileno(f), BLKGETSIZE64_NR, &bytes);
+#endif
+        if (!bytes && fseeko(f, 0, SEEK_END) == 0)
+            bytes = (uint64_t)ftello(f);
+        if (!bytes) {
+            fprintf(stderr, "mkschfs: %s: cannot tell how large it is\n", out);
+            return 1;
+        }
+        if (!size_given || nblocks > bytes / SCHFS_BLKSIZE)
+            nblocks = bytes / SCHFS_BLKSIZE;
+        if (nblocks <= SCHFS_FIRST_BLOCK) {
+            fprintf(stderr, "mkschfs: %s: too small for a volume\n", out);
+            return 1;
+        }
+    } else
     // Pre-extend so every block is readable. The bump allocator hands out
     // blocks in order, but the tree reads a block back the moment it is
     // written, and a short file would fail that read rather than the write.
@@ -759,6 +1167,15 @@ main(int argc, char **argv)
     bd.balloc_run = img_alloc_run;
     bd.bflush = img_flush;
 
+    if (random_seed) {
+        FILE *rnd = fopen("/dev/urandom", "rb");
+        if (!rnd || fread(VOL.hash_seed, 1, sizeof(VOL.hash_seed), rnd)
+                        != sizeof(VOL.hash_seed)) {
+            fprintf(stderr, "mkschfs: cannot read /dev/urandom for --random-seed\n");
+            return 1;
+        }
+        fclose(rnd);
+    }
     int r = schfs_vol_format(&VOL, &bd, nblocks, label, &CTX, img_palloc, img_pfree);
     if (r != 0) die("formatting", r);
 
@@ -766,9 +1183,9 @@ main(int argc, char **argv)
     // except the uberblock's root_objectid.
     struct schfs_inode root;
     struct stat rst;
-    int have_rst = (lstat(sysroot, &rst) == 0);
+    int have_rst = sysroot && (lstat(sysroot, &rst) == 0);
     inode_init(&root, have_rst ? &rst : NULL, SCHFS_T_DIR, 0);
-    root.mode  = 0755;
+    root.mode  = SCHFS_MODE(SCHFS_T_DIR, 0755);
     root.nlink = 2;
     r = schfs_inode_put(&VOL, VOL.root_objectid, &root);
     if (r != 0) die("writing the root inode", r);
@@ -776,9 +1193,37 @@ main(int argc, char **argv)
 
     // add_entry() builds host paths as "<sysroot>/<name>", so this is where the
     // sysroot-relative part of such a path begins.
-    sysroot_prefix = strlen(sysroot) + 1;
+#ifdef MKSCHFS_SIP
+    if (sipfile)
+        add_sip(sipfile, sipimage);
+    else
+#endif
+    {
+        sysroot_prefix = strlen(sysroot) + 1;
+        { struct stat rs; if (lstat(sysroot, &rs) == 0) root_dev = rs.st_dev; }
+        add_tree(VOL.root_objectid, sysroot);
+    }
 
-    add_tree(VOL.root_objectid, sysroot);
+    // Single files placed after the tree, into directories it already has:
+    // how the live image carries the installation package it installs.
+    for (int k = 0; k < nadds; k++) {
+        char host[4096], dest[4096];
+        const char *colon = strchr(adds[k], ':');
+        snprintf(host, sizeof host, "%.*s", (int)(colon - adds[k]), adds[k]);
+        snprintf(dest, sizeof dest, "%s%s", colon[1] == '/' ? "" : "/", colon + 1);
+        char *slash = strrchr(dest, '/');
+        *slash = 0;
+        struct schfs_cursor c;
+        schfs_cursor_init(&c, &VOL.tree, CURBLK);
+        uint64_t dir = dest[0] ? schfs_path_lookup(&VOL, &c, dest) : VOL.root_objectid;
+        struct stat ast;
+        if (!dir || lstat(host, &ast) != 0 || !S_ISREG(ast.st_mode)) {
+            fprintf(stderr, "mkschfs: --add %s: no such file, or %s is not in the image\n", adds[k], dest);
+            return 1;
+        }
+        cur_rel = NULL;
+        add_file(dir, host, slash + 1, &ast);
+    }
 
     // Publish. Everything above this line is invisible to a reader; if the tool
     // died half way through, the image would simply have no valid uberblock and
@@ -797,14 +1242,14 @@ main(int argc, char **argv)
         if (r != 0) die("committing the snapshot", r);
     }
 
-    if (fflush(f) != 0 || fclose(f) != 0) { perror(out); return 1; }
+    if (cache_writeback(&IMG) != 0 || fflush(f) != 0 || fclose(f) != 0) { perror(out); return 1; }
 
     uint64_t used = nblocks - VOL.free_blocks - SCHFS_FIRST_BLOCK;
     printf("mkschfs: %s\n", out);
     printf("  %ld dirs, %ld files, %ld hard links, %ld symlinks, %ld devices\n",
            ndirs, nfiles, nlinks, nsymlinks, ndevs);
-    printf("  %lld bytes of data written, %lld bytes saved by dedup\n",
-           nbytes, ndeduped);
+    printf("  %lld bytes of data written, %lld bytes saved by dedup (%ld files sharing blocks)\n",
+           nbytes, ndeduped, nshared);
     printf("  %llu of %llu blocks used (%llu KB of %llu KB), generation %llu\n",
            (unsigned long long)used, (unsigned long long)nblocks,
            (unsigned long long)used * SCHFS_BLKSIZE / 1024,

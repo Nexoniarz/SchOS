@@ -14,6 +14,7 @@
 #include "core/types.h"
 #include "core/defs.h"
 #include "gfx/gfx.h"
+#include "dev/vt.h"
 #include "core/param.h"
 #include "arch/mmu.h"
 #include "core/proc.h"
@@ -122,11 +123,11 @@ fbwrite(struct inode *ip, uint64 off, char *src, int n)
 //
 // Whatever was drawing has finished, and the screen still holds its final
 // frame -- so the shell prompt underneath is invisible and the machine looks
-// hung. It is not: the process exited cleanly and the console is writing
-// happily into a framebuffer nobody can read any more. There is no character
-// backing store to repaint from (the console draws glyphs straight into the
-// framebuffer and scrolls with a memmove), so the honest recovery is to clear
-// and go home rather than to pretend the old text can be restored.
+// hung. Each terminal keeps its text in a cell grid (kernel/dev/vt.c), so the
+// recovery is to clear and repaint the terminal that is on screen: what was on
+// it before X started is back, prompt and all. It used to clear and say so on
+// the console, from when the console drew straight into the framebuffer and
+// there was nothing to repaint from; the message now goes to the log only.
 void
 fbclose(struct inode *ip)
 {
@@ -134,11 +135,15 @@ fbclose(struct inode *ip)
     return;
   fb_dirty = 0;
 
-  // Said out loud, because a screen clearing on its own is otherwise
-  // indistinguishable from a bug -- and this is the only place in the system
-  // that wipes the display without being asked to.
-  cprintf("fb0: released by pid %d, console restored\n", myproc() ? myproc()->pid : -1);
+  klog("fb0: released by pid %d, console repainted\n", myproc() ? myproc()->pid : -1);
   gfx_screen_reset();
+  // Only a terminal in text mode: one still in KD_GRAPHICS belongs to a
+  // display server that has more to draw, and repainting would scribble on it.
+  struct vt *v = vt_current();
+  if (v && v->kdmode == KD_TEXT) {
+    vt_repaint(v);
+    gfx_flush();
+  }
 }
 
 // FBIO* handling, called from sys_ioctl once it has established that the fd
@@ -176,10 +181,7 @@ fb_ioctl(int request, addr_t arg)
 
   switch (request) {
   case FBIOGET_VSCREENINFO: {
-    struct fb_var_screeninfo *v =
-        (struct fb_var_screeninfo *)user_ptr(arg, sizeof(*v));
-    if (!v)
-      return -EFAULT;
+    struct fb_var_screeninfo vv, *v = &vv;
     memset(v, 0, sizeof(*v));
     v->xres = v->xres_virtual = (unsigned int)w;
     v->yres = v->yres_virtual = (unsigned int)h;
@@ -187,14 +189,11 @@ fb_ioctl(int request, addr_t arg)
     v->activate = FB_ACTIVATE_NOW;
     pixel_format(v, v->bits_per_pixel);
     nominal_timings(v);
-    return 0;
+    return copy_to_user(arg, v, sizeof(*v));
   }
 
   case FBIOGET_FSCREENINFO: {
-    struct fb_fix_screeninfo *f =
-        (struct fb_fix_screeninfo *)user_ptr(arg, sizeof(*f));
-    if (!f)
-      return -EFAULT;
+    struct fb_fix_screeninfo ff, *f = &ff;
     memset(f, 0, sizeof(*f));
     safestrcpy(f->id, "schosfb", sizeof(f->id));
     f->smem_start  = (unsigned long)gfx_fb_phys();
@@ -202,7 +201,7 @@ fb_ioctl(int request, addr_t arg)
     f->type        = FB_TYPE_PACKED_PIXELS;
     f->visual      = FB_VISUAL_TRUECOLOR;
     f->line_length = gfx_fb_stride();
-    return 0;
+    return copy_to_user(arg, f, sizeof(*f));
   }
 
   // The mode came from the loader and there is no way to change it. A
@@ -212,9 +211,8 @@ fb_ioctl(int request, addr_t arg)
   // with it, as on Linux: Xorg's fbdev driver sets the mode it was just told
   // about, every time it starts, and gives up if that fails.
   case FBIOPUT_VSCREENINFO: {
-    struct fb_var_screeninfo *v =
-        (struct fb_var_screeninfo *)user_ptr(arg, sizeof(*v));
-    if (!v)
+    struct fb_var_screeninfo vv, *v = &vv;
+    if (copy_from_user(v, arg, sizeof(*v)) < 0)
       return -EFAULT;
     if (v->xres != (unsigned int)w || v->yres != (unsigned int)h ||
         (v->bits_per_pixel && v->bits_per_pixel != (unsigned int)gfx_fb_bpp()) ||
@@ -229,14 +227,13 @@ fb_ioctl(int request, addr_t arg)
     v->activate = act;
     pixel_format(v, v->bits_per_pixel);
     nominal_timings(v);
-    return 0;
+    return copy_to_user(arg, v, sizeof(*v));
   }
 
   // One screen-sized buffer, so the only pan there is is to the origin.
   case FBIOPAN_DISPLAY: {
-    struct fb_var_screeninfo *v =
-        (struct fb_var_screeninfo *)user_ptr(arg, sizeof(*v));
-    if (!v)
+    struct fb_var_screeninfo vv, *v = &vv;
+    if (copy_from_user(v, arg, sizeof(*v)) < 0)
       return -EFAULT;
     return (v->xoffset || v->yoffset) ? -EINVAL : 0;
   }

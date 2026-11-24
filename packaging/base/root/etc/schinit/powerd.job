@@ -1,0 +1,16 @@
+# What the power button, the sleep button, the lid and an idle machine do
+# (cmd/powerd). Settings: /etc/systemd/logind.conf and sleep.conf, logind's
+# keys; `powerd -p` prints what is in effect. After editing either file,
+# `kill -HUP` the daemon, or restart.
+#
+# Without this job the kernel still powers off on the power button.
+
+Label     = os.schos.powerd
+Program   = /bin/powerd
+Args      = powerd
+RunAtLoad = yes
+KeepAlive = yes
+ThrottleInterval = 3
+
+StandardOut   = /var/log/powerd.log
+StandardError = /var/log/powerd.log

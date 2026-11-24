@@ -136,7 +136,7 @@ its own pid in binary along the bottom. That was scaffolding for
 the out-of-kernel driver work ([devices.md](devices.md)), where a screenshot had to
 answer *did a userspace process put this here* and *did the driver come back*.
 
-Both of those are closed, so the test card became the Shift mark. Which was
+Both of those are closed, so the test card became the mark (Shift then, Block S since 2026-11). Which was
 honest about ownership and useless about everything else: **a second monitor
 showing a logo for ever is indistinguishable from a second monitor that does
 not work**, and that is exactly what it got called.
@@ -145,28 +145,25 @@ It shows the console now.
 
 ### Before vgpud there is, the kernel and the loader do it
 
-`vgpud` starts several seconds into userspace. Until then the second head used
+When `vgpud` ran as a boot job it started several seconds into userspace.
+The live image now uses the kernel display drivers by default. Launch
+`vgpud` manually to exercise its userspace virtio-gpu path. Before the
+kernel-side mirror was added, the second head used
 to be black — through the splash, through the F8 menu, through every boot
 message — which from the outside is indistinguishable from a display that does
 not work. Three stages now cover the whole boot, and they hand over to each
 other without coordinating:
 
-**The loader.** `LocateProtocol()` answers with the first GOP and offers no way
-to ask for the rest, so the rest are found by handle (`LocateHandleBuffer`,
-`ByProtocol`). Each is fed the *primary's framebuffer* as a `Blt` source, at
-the points where a screen is finished: the F8 menu, the resolution chooser,
-system information, the splash, each segment of the kernel load. Blt rather
-than a second framebuffer to draw into, because a virtio GOP does not have one
-— the same fact that made a virtio-only machine reboot-loop.
+**The loader.** It enumerates GOP handles and prefers the physical adapter
+backing the firmware console when it can identify it. A BGRX primary can be
+copied to a device-backed BLT-only head such as QEMU's virtio display. The
+secondary head keeps its firmware mode, with the image centred or cropped as
+needed. Reprogramming another GOP can change the primary panel on hardware
+where two handles drive the same display.
 
-Each stage puts the other displays into the mode the F8 menu chose, rather than
-leaving them in whatever the firmware picked. Without that, choosing 1024×768
-changed the screen it was chosen on and left the other one at 1280×800, showing
-the menu and then the splash as a small rectangle in the middle of a larger
-black one. The loader sets the mode on each mirror GOP; the kernel's virtio
-driver takes `gfx`'s dimensions over `GET_DISPLAY_INFO`'s, for the same reason
-`vgpud` does — the host window's size is a fact about QEMU, not about the
-machine.
+After the firmware exits, the kernel's virtio driver and `vgpud` take their
+dimensions from the active console. QEMU's host window size does not set the
+guest's resolution.
 
 **The kernel.** `display_mirror_console()` copies the console's newly-drawn
 rows to the display class whenever that is a *different screen*. Cheap because
@@ -188,7 +185,8 @@ Two things about that were learned the hard way, and both are load-bearing:
   onto itself through two megabytes of intermediate. `display_ops` grew
   `scanout_phys` to answer it as a fact about the hardware.
 
-**Then vgpud**, from the same console framebuffer, by the mechanism below. The
+**An optional userspace handoff** lets a manually started `vgpud` use
+the same console framebuffer, by the mechanism below. The
 handover needs no coordination in either direction: the moment `vgpud` claims
 the device the kernel's `display_acquire()` returns nothing, and if `vgpud`
 exits the kernel's driver takes it back and the first line of output repaints
@@ -274,7 +272,9 @@ draws with, so a colour a program builds is the colour the kernel would.
 
 Once a program maps the framebuffer the kernel has no way to know when it draws, so
 `fb_mapped()` marks the screen as no longer the text console's and `fbclose()` puts it
-back. A terminal switched to `KD_GRAPHICS` is not repainted ([terminals.md](terminals.md)),
+back: it clears the screen and repaints the terminal that is on it from its cell grid, so
+quitting X shows the prompt you left rather than a black screen (it used to clear only,
+and say so on the console; the line is in the log now). A terminal switched to `KD_GRAPHICS` is not repainted ([terminals.md](terminals.md)),
 and the `VT_PROCESS` handshake tells the server before it loses the screen. `cmd/xready`
 checks every one of these calls before Xorg is started; the picture itself is the proof
 beyond that.
@@ -476,7 +476,7 @@ and half a screen of abandoned work behind the report is a distraction at the
 worst possible moment.
 
 **It is not frightening.** No red, no capitals, no "FATAL". A calm sentence,
-the Shift mark — the same one the machine drew on the splash it started with —
+the mark — the same one the machine drew on the splash it started with —
 then the facts. Whoever is reading this is already having a bad time.
 
 The mark replaced **Guru**, a chamfered face drawn from primitives that lived
@@ -535,7 +535,7 @@ did `panic.c`'s own header. That stopped being true when the kernel log started
 outliving the kernel, and the closing lines changed to match:
 
 ```
-This report is in /proc/kmsg after a restart.
+After a restart, dmesg shows this report.
 schdbg, or Ctrl-G on the console, asks more.
 PSOGM  --  Purple Screen of Guru Meditation
 ```

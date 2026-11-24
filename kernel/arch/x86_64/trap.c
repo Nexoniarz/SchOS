@@ -1,3 +1,4 @@
+#include "dev/power.h"
 #include "core/types.h"
 #include "core/defs.h"
 #include "core/irq.h"
@@ -163,6 +164,21 @@ trap(struct trapframe *tf)
     if(tf->trapno == T_PGFLT && myproc() && (tf->cs&3) == DPL_USER &&
        !(tf->err & 1) && vm_fault(rcr2()) == 0)
       break;
+    // The kernel touching a user page that is not there yet -- a pipe copying
+    // straight from the caller's buffer, say -- is the same fault, taken on
+    // the program's behalf. A page vm_fault() cannot make from here (one that
+    // would have to be read from a file while a spinlock is held) is still a
+    // real fault; fileread()/filewrite() fault their buffers in beforehand so
+    // that it does not arise.
+    if(tf->trapno == T_PGFLT && myproc() && (tf->cs&3) == 0 &&
+       rcr2() < KERNBASE && !(tf->err & 1) && vm_fault(rcr2()) == 0)
+      break;
+    // The kernel storing into a page that is there but read-only: a syscall
+    // writing where the program asked it to. CR0.WP makes that a fault; see
+    // kernel_write_fixup() in kernel/sys/sys_mem.c for why it is let through.
+    if(tf->trapno == T_PGFLT && myproc() && (tf->cs&3) == 0 &&
+       rcr2() < KERNBASE && (tf->err & 3) == 3 && kernel_write_fixup(rcr2()) == 0)
+      break;
     if(myproc() == 0 || (tf->cs&3) == 0){
       // A kernel-mode trap ends in panic() a dozen lines down, so the console
       // can be put into its panic mode *now* -- and it has to be, because the
@@ -186,6 +202,12 @@ trap(struct trapframe *tf)
               tf->trapno, cpunum(), tf->rip, where, rcr2(), tf->err);
       if (myproc())
         cprintf("proc id: %d\n", myproc()->pid);
+      // A jump through a null pointer: what called it is on top of the stack.
+      if (tf->rip < 0x1000 && tf->rsp >= KERNBASE) {
+        char who[72];
+        ksym_fmt(who, sizeof(who), *(uint64 *)tf->rsp);
+        cprintf("  called from %p <%s>, rsp %p\n", *(uint64 *)tf->rsp, who, tf->rsp);
+      }
       if (tf->trapno == T_GPFLT) {
         uint64 *iretframe = (uint64*)tf->rsp;
         cprintf("iretq frame @ %p: rip=%p cs=%p rflags=%p rsp=%p ss=%p\n",
@@ -280,6 +302,15 @@ trap(struct trapframe *tf)
 
   if(myproc() && myproc()->killed && (tf->cs&3) == DPL_USER)
     exit(W_EXITCODE(0, myproc()->killsig ? myproc()->killsig : SIGKILL));
+
+  // A system going to sleep stops a program here, on its way back to user
+  // mode -- preempted, or after an interrupt -- holding nothing.
+  if(power_frozen && myproc() && (tf->cs&3) == DPL_USER)
+    freeze_point();
+
+  // Back to the program: what the kernel was let write into is read-only again.
+  if(myproc() && (tf->cs&3) == DPL_USER)
+    kernel_write_restore();
 
   kstack_check_canary("trap exit");
 }

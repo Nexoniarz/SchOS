@@ -1,0 +1,127 @@
+/* ==========================================================================
+   Icyus — Motion
+   --------------------------------------------------------------------------
+   Motion explains state and spatial relationship. It is short enough to feel
+   immediate and eased enough to feel physical.
+
+   Rule of thumb: the smaller the element, the faster it moves. A button's
+   hover is 110ms, and a large pane gets an extra beat to settle.
+   ========================================================================== */
+
+:root {
+  /* --- Duration ------------------------------------------------------------ */
+  --nv-duration-instant: 0ms;
+  --nv-duration-fast: 110ms; /*   hover, press, color change */
+  --nv-duration-quick: 155ms; /*  small elements entering */
+  --nv-duration-normal: 235ms; /* popovers, menus, expansion */
+  --nv-duration-slow: 295ms; /*   dialogs, sheets, large surfaces */
+  --nv-duration-slower: 480ms; /* extended settling */
+  --nv-duration-busy: 760ms;
+  --nv-duration-overlay-exit: 140ms;
+  --nv-duration-reveal: 370ms;
+
+  /* --- Easing ---------------------------------------------------------------
+     `standard` covers almost everything. Entrance decelerates into place, exit
+     accelerates away, and `spring` is reserved for confirmations — never for
+     anything a user triggers repeatedly. */
+  --nv-ease-standard: cubic-bezier(0.22, 0.65, 0.30, 1);
+  --nv-ease-entrance: cubic-bezier(0.16, 0.82, 0.24, 1);
+  --nv-ease-exit: cubic-bezier(0.55, 0, 0.82, 0.35);
+  --nv-ease-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --nv-ease-linear: linear;
+
+  /* --- Continuity -------------------------------------------------------------
+     Durations for changes the user is meant to *follow*, not merely notice.
+     They are longer than an interaction response because the eye has further
+     to travel: emphasis crossing a navigation bar, a panel growing open, a
+     whole surface changing appearance. */
+  --nv-duration-travel: 245ms; /* emphasis moving from one element to another */
+  --nv-duration-expand: 255ms; /* content growing out of, or back into, place */
+  --nv-duration-theme: 300ms; /*  the entire surface changing appearance */
+
+  /* Leaves quickly, lands softly. The right curve for something travelling a
+     distance the user is meant to follow with their eye. */
+  --nv-ease-emphasized: cubic-bezier(0.24, 0.76, 0.26, 1);
+
+  /* --- Composites ------------------------------------------------------------
+     `translate` and `scale` are listed rather than `transform`, because the
+     components animate the individual properties — a transition on `transform`
+     does not cover them, and the movement snaps. */
+  --nv-transition-colors:
+    color var(--nv-duration-fast) var(--nv-ease-standard),
+    background-color var(--nv-duration-fast) var(--nv-ease-standard),
+    border-color var(--nv-duration-fast) var(--nv-ease-standard);
+  --nv-transition-depth:
+    box-shadow var(--nv-duration-fast) var(--nv-ease-standard),
+    translate var(--nv-duration-fast) var(--nv-ease-standard),
+    scale var(--nv-duration-fast) var(--nv-ease-standard);
+  --nv-transition-control:
+    color var(--nv-duration-fast) var(--nv-ease-standard),
+    background-color var(--nv-duration-fast) var(--nv-ease-standard),
+    border-color var(--nv-duration-fast) var(--nv-ease-standard),
+    box-shadow var(--nv-duration-fast) var(--nv-ease-standard),
+    translate var(--nv-duration-fast) var(--nv-ease-standard),
+    scale var(--nv-duration-fast) var(--nv-ease-standard);
+
+  /* Containers: the same as depth, plus the colors, so a surface glides into
+     its new appearance when the theme changes instead of snapping. */
+  --nv-transition-surface:
+    color var(--nv-duration-fast) var(--nv-ease-standard),
+    background-color var(--nv-duration-fast) var(--nv-ease-standard),
+    border-color var(--nv-duration-fast) var(--nv-ease-standard),
+    box-shadow var(--nv-duration-fast) var(--nv-ease-standard),
+    translate var(--nv-duration-fast) var(--nv-ease-standard),
+    scale var(--nv-duration-fast) var(--nv-ease-standard);
+
+  --nv-transition-expand:
+    block-size var(--nv-duration-expand) var(--nv-ease-standard),
+    grid-template-rows var(--nv-duration-expand) var(--nv-ease-standard),
+    opacity var(--nv-duration-expand) var(--nv-ease-standard);
+
+  /* --- Displacement ----------------------------------------------------------
+     How far things move. Presses sink by 1px; surfaces enter from 8px away. */
+  --nv-lift-hover: -1px;
+  --nv-press-depth: 1px;
+  --nv-press-scale: 1 0.965;
+  --nv-motion-factor: 1;
+  --nv-travel-sm: 4px;
+  --nv-travel-md: 8px;
+  --nv-travel-lg: 16px;
+
+  /* --- Sequence ---------------------------------------------------------------
+     The gap between siblings arriving one after another. Short enough that a
+     group reads as one movement, long enough that the eye sees an order. */
+  --nv-stagger: 36ms;
+
+  /* A loading shimmer is a slow, constant sweep — slow enough to read as
+     "waiting", never fast enough to read as an alert. */
+  --nv-duration-shimmer: 1600ms;
+}
+
+/* Reduced motion is a system-wide contract, not a per-component opt-in: cut
+   duration to near-zero and neutralise displacement, but keep transitions
+   alive so state changes still resolve rather than snapping mid-flight. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --nv-duration-fast: 1ms;
+    --nv-duration-quick: 1ms;
+    --nv-duration-normal: 1ms;
+    --nv-duration-slow: 1ms;
+    --nv-duration-slower: 1ms;
+    --nv-duration-busy: 1ms;
+    --nv-duration-overlay-exit: 1ms;
+    --nv-duration-reveal: 1ms;
+    --nv-duration-travel: 1ms;
+    --nv-duration-expand: 1ms;
+    --nv-duration-theme: 1ms;
+    --nv-ease-spring: var(--nv-ease-standard);
+    --nv-lift-hover: 0px;
+    --nv-press-depth: 0px;
+    --nv-press-scale: 1;
+    --nv-motion-factor: 0;
+    --nv-travel-sm: 0px;
+    --nv-travel-md: 0px;
+    --nv-travel-lg: 0px;
+    --nv-stagger: 0ms;
+  }
+}

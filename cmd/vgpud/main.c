@@ -30,6 +30,7 @@
 #include "net/socket.h"
 #include "gfx/theme.h"   // SCH_BG, SCH_ACCENT -- one palette, see docs/branding
 #include "gfx/logo.h"    // the mark, the same bytes the loader and console draw
+#include "gfx/mark.h"    // ...drawn as a Niveus key
 #include "gfx/fb.h"     // the console framebuffer, which this mirrors
 
 // lib/glue.c has these -- they exist because the compiler emits calls to them
@@ -660,39 +661,18 @@ present(void)
 // there is one mark and one set of bytes.
 // The loader's look (boot/common/ui.c), so the splash does not change style
 // when the kernel takes the display over: the mark at an eighth of the width,
-// clamped to 72-128 px, box-filtered down from the mask, in a brushed-metal
-// gradient lit from above. It was the full-size mask in one flat colour --
-// the old mark, next to the loader's new one.
+// clamped to 72-128 px, drawn as a Niveus key by include/gfx/mark.h -- the
+// same renderer the loader uses.
 #define MARK_W_FRAC  8
 #define MARK_W_MIN   72
 #define MARK_W_MAX   128
-#define METAL_TOP    0xF2F4F8u
-#define METAL_MID    0xB9BEC7u
-#define METAL_BOT    0x6E747Fu
 
-static unsigned
-mix(unsigned a, unsigned b, int num, int den)
+static void
+mark_put(void *ctx, int x, int y, unsigned rgb)
 {
-    if (den <= 0) return a;
-    if (num < 0) num = 0;
-    if (num > den) num = den;
-    unsigned r  = (((a >> 16) & 0xFF) * (den - num) + ((b >> 16) & 0xFF) * num) / den;
-    unsigned g  = (((a >>  8) & 0xFF) * (den - num) + ((b >>  8) & 0xFF) * num) / den;
-    unsigned bl = (((a      ) & 0xFF) * (den - num) + ((b      ) & 0xFF) * num) / den;
-    return (r << 16) | (g << 8) | bl;
-}
-
-// The metal at row i of a mark h rows tall: up into the highlight over the
-// top third, then a long fall to the shadow.
-static unsigned
-metal(int i, int h)
-{
-    if (h <= 1)
-        return METAL_MID;
-    int knee = h / 3;
-    if (i <= knee)
-        return mix(METAL_MID, METAL_TOP, i, knee ? knee : 1);
-    return mix(METAL_TOP, METAL_BOT, i - knee, h - knee);
+    volatile unsigned int *fb = ctx;
+    if (x >= 0 && y >= 0 && x < width && y < height)
+        fb[y * width + x] = rgb;
 }
 
 static void
@@ -708,33 +688,12 @@ draw_mark(void)
     if (w < MARK_W_MIN) w = MARK_W_MIN;
     if (w > MARK_W_MAX) w = MARK_W_MAX;
     if (w > LOGO_W) w = LOGO_W;               // never upscale: it only goes soft
-    int h  = (LOGO_H * w) / LOGO_W;
     int x0 = (width - w) / 2;
-    int y0 = (height - h) / 2;
+    int y0 = (height - w) / 2;
     if (x0 < 0 || y0 < 0)
         return;                               // a display smaller than the mark
 
-    // Box filter: every source pixel that lands in a destination pixel is
-    // averaged, so thin strokes keep their shape at 72 px instead of losing
-    // the half that point sampling would skip.
-    for (int dy = 0; dy < h; dy++) {
-        int sy0 = (dy * LOGO_H) / h, sy1 = ((dy + 1) * LOGO_H) / h;
-        if (sy1 <= sy0) sy1 = sy0 + 1;
-        unsigned shade = metal(dy, h);
-        for (int dx = 0; dx < w; dx++) {
-            int sx0 = (dx * LOGO_W) / w, sx1 = ((dx + 1) * LOGO_W) / w;
-            if (sx1 <= sx0) sx1 = sx0 + 1;
-            unsigned sum = 0, n = 0;
-            for (int sy = sy0; sy < sy1; sy++)
-                for (int sx = sx0; sx < sx1; sx++) {
-                    sum += LOGO_INK(sy * LOGO_W + sx);
-                    n++;
-                }
-            unsigned cov = n ? sum / n : 0;
-            if (cov)
-                fb[(y0 + dy) * width + (x0 + dx)] = mix(SCH_BG, shade, (int)cov, 255);
-        }
-    }
+    mark_draw(x0, y0, w, SCH_BG, mark_put, (void *)fb);
 }
 
 // --- the mirror --------------------------------------------------------------

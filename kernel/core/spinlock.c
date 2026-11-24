@@ -55,6 +55,20 @@ release(struct spinlock *lk)
   popcli();
 }
 
+int
+try_acquire(struct spinlock *lk)
+{
+  pushcli();
+  if(xchg(&lk->locked, 1) != 0){
+    popcli();
+    return 0;
+  }
+  __sync_synchronize();
+  lk->cpu = mycpu();
+  getcallerpcs(&lk, lk->pcs);
+  return 1;
+}
+
 void
 getcallerpcs(void *v, addr_t pcs[])
 {

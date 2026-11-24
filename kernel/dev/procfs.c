@@ -16,6 +16,9 @@
 // files. `ps` and `top` work through the former.
 
 #include "core/types.h"
+#include "dev/swap.h"
+#include "net/route.h"
+#include "core/types.h"
 #include "core/defs.h"
 #include "core/klog.h"
 #include "core/irq.h"
@@ -42,6 +45,7 @@
 #include "core/dbg.h"
 #include "fs/blkdev.h"
 #include "fs/fat.h"
+#include "fs/pagecache.h"
 
 // Every generated file is rendered whole into one buffer and then sliced, so
 // this is the largest any of them can be. It was 2048, which a 24-processor
@@ -85,17 +89,26 @@ gen_meminfo(struct sbuf *sb)
   // 6 GB machine reported 8.
   uint64 total = ram_total_bytes() / 1024;
   uint64 freek = kalloc_free_bytes() / 1024;
+  uint64 cpages, cmapped, reclaimable;
+  pagecache_stats(&cpages, &cmapped, &reclaimable);
   sb_kv(sb, "MemTotal:       ", total, "kB");
   sb_kv(sb, "MemFree:        ", freek, "kB");
-  sb_kv(sb, "MemAvailable:   ", freek, "kB");
+  sb_kv(sb, "MemAvailable:   ", freek + reclaimable * 4, "kB");
   // The buffer cache, which grows to 1/32 of RAM and keeps it: without this
   // line that showed up in free(1) as memory "used" by nothing.
   uint nbuf, maxbuf;
   bcache_size(&nbuf, &maxbuf);
   sb_kv(sb, "Buffers:        ", (uint64)nbuf * (BSIZE / 1024), "kB");
-  sb_kv(sb, "Cached:         ", 0, "kB");
-  sb_kv(sb, "SwapTotal:      ", 0, "kB");
-  sb_kv(sb, "SwapFree:       ", 0, "kB");
+  // The page cache (kernel/fs/pagecache.c): pages of mapped files, one copy
+  // however many processes map them. Those nobody maps any more are free for
+  // the asking, so they count as available as well.
+  sb_kv(sb, "Cached:         ", cpages * 4, "kB");
+  sb_kv(sb, "Mapped:         ", cmapped * 4, "kB");
+  uint64 swt, swf;
+  swap_totals(&swt, &swf);
+  sb_kv(sb, "SwapCached:     ", 0, "kB");
+  sb_kv(sb, "SwapTotal:      ", swt, "kB");
+  sb_kv(sb, "SwapFree:       ", swf, "kB");
 }
 
 
@@ -314,7 +327,22 @@ gen_mounts(struct sbuf *sb)
 
   // Root must be last: df keeps the last mount point that prefixes the path
   // it was asked about, so listing / first made `df /` report /proc instead.
-  sb_puts(sb, "/dev/root / schfs rw 0 0\n");
+  // Named for the device it is on, as Linux names it: /dev/ram0 is the live
+  // system's ramdisk, and that is how the installer tells a live boot from an
+  // installed one.
+  extern uint rootdev;
+  sb_puts(sb, "/dev/");
+  if (rootdev == RAMDISK_DEV)
+    sb_puts(sb, "ram0");
+  else if (rootdev == USBDISK_DEV)
+    sb_puts(sb, "usb0");
+  else if (rootdev >= BLKDEV_FIRST && blkdev_name(rootdev))
+    sb_puts(sb, blkdev_name(rootdev));
+  else if (rootdev < 2)
+    sb_puts(sb, rootdev ? "hdb" : "hda");
+  else
+    sb_puts(sb, "root");
+  sb_puts(sb, " / schfs rw 0 0\n");
 }
 
 // Where the time goes in the filesystem and block paths.
@@ -409,6 +437,9 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_SLAB         20
 #define PROC_PARTITIONS   21
 #define PROC_STRACE       31
+#define PROC_CMDLINE      32
+#define PROC_NETROUTE     33
+#define PROC_SWAPS        34
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
 //
@@ -463,7 +494,7 @@ proc_gen_global(int id, char *buf, int cap)
   case PROC_SLAB:        kmem_stats(&sb);      break;
   case PROC_FILESYSTEMS: gen_filesystems(&sb); break;
   // SchFS renders straight into the buffer rather than through sbuf, because
-  // it lives in kernel/fs/schfs and must not depend on this file's helpers.
+  // it lives with SchFS and must not depend on this file's helpers.
   case PROC_SCHFS:       sb.len = schfs_kinfo(buf, cap); break;
   // Same arrangement as SchFS above: pci.c renders its own lines so that it
   // does not depend on this file's helpers.
@@ -491,6 +522,20 @@ proc_gen_global(int id, char *buf, int cap)
   case PROC_BOOTDEBUG:
     sb_puts(&sb, boot_debug ? "on\n" : "off\n");
     break;
+  // Linux's kernel command line. SchOS's loader passes options as fields in
+  // the boot block, not as a string, so this is written from those fields in
+  // the words Linux would have used: udevd, and anything else that reads it
+  // expecting Linux, parses it rather than complaining it is missing.
+  // /proc/net/route. kernel/net/route.c renders it, in Linux's format.
+  case PROC_NETROUTE:    sb.len = route_proc(buf, cap); break;
+  case PROC_CMDLINE:
+    sb_puts(&sb, "BOOT_IMAGE=/schos/kernel");
+    if (!boot_verbose)
+      sb_puts(&sb, " quiet");
+    if (boot_debug)
+      sb_puts(&sb, " schos.debug=1");
+    sb_putc(&sb, '\n');
+    break;
   case PROC_DEVICES:     gen_devices(&sb);     break;
   case PROC_STRACE:
     sb_puts(&sb, strace_name);
@@ -498,6 +543,7 @@ proc_gen_global(int id, char *buf, int cap)
     break;
   // The block layer renders its own table, like PCI and SchFS above.
   case PROC_PARTITIONS:  sb.len = blkdev_info(buf, cap); break;
+  case PROC_SWAPS:       sb.len = swap_info(buf, cap); break;
   default:               return 0;
   }
   return sb.len;

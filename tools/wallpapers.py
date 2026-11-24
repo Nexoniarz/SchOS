@@ -1,320 +1,212 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-#
-# The SchOS wallpapers, written out as SVG.
-#
-#   tools/wallpapers.py [OUTDIR]          (default: docs/branding/wallpapers)
-#
-# Generated rather than drawn, for the same reason the include rewrite is a
-# script: every one of them is the Shift geometry from docs/branding/shift.svg
-# under a different light, and a hand-edited copy of a path is a copy that
-# drifts. Change the mark there and run this again.
-#
-# All of them are 3840x2160 and lit the way Niveus lights a key -- one light
-# from the upper left, gloss on what faces it, a soft shadow on what is under
-# it -- because they sit behind a desktop built from those keys.
-#
-# The PNGs beside them are renders of these files (see the README there); this
-# script does not write them, since the only renderer that gets the filters
-# right is a browser.
+"""Build the SchOS 4K Glacial wallpapers as self-contained SVGs."""
 
-import math, os, re, sys
+import argparse
+import random
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT  = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "docs/branding/wallpapers")
-W, H = 3840, 2160
+from python.mkbrand import prefix_ids
 
-# --- the mark -----------------------------------------------------------------
+BRANDING = Path(__file__).resolve().parents[1] / "docs" / "branding"
+W, H = 1920, 1080
 
-def shift_parts():
-    """Return (defs, body) of shift.svg, ids prefixed so it can be embedded."""
-    src = open(os.path.join(ROOT, "docs/branding/shift.svg")).read()
-    defs = re.search(r"<defs>(.*?)</defs>", src, re.S).group(1)
-    body = src[src.index("</defs>") + len("</defs>"):src.rindex("</svg>")]
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
-    fix = lambda s: re.sub(r'id="([^"]+)"', r'id="sh-\1"', s).replace("url(#", "url(#sh-")
-    return fix(defs), fix(body)
 
-# The three slabs as plain outlines, for the wallpapers that light the mark
-# themselves rather than using its own shading.
-SLABS = [  # (top face, front face, end wall), bottom slab first
-    ("M54 126 L158 126 L128 156 L24 156 Z", "M24 156 L128 156 L128 167 L24 167 Z",
-     "M158 126 L158 137 L128 167 L128 156 Z"),
-    ("M72 84 L176 84 L146 114 L42 114 Z", "M42 114 L146 114 L146 125 L42 125 Z",
-     "M176 84 L176 95 L146 125 L146 114 Z"),
-    ("M90 42 L194 42 L164 72 L60 72 Z", "M60 72 L164 72 L164 83 L60 83 Z",
-     "M194 42 L194 53 L164 83 L164 72 Z"),
-]
+def embed(name, x, y, width, height):
+    source = (BRANDING / f"{name}.svg").read_text()
+    viewbox = ET.fromstring(source).attrib["viewBox"]
+    artwork = prefix_ids(source.split(">", 1)[1].rsplit("</svg>", 1)[0], name)
+    return f'<svg x="{x}" y="{y}" width="{width}" height="{height}" viewBox="{viewbox}">{artwork}</svg>'
 
-def svg(title, desc, defs, body):
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">
-  <title>{title}</title>
-  <desc>{desc}</desc>
+
+def wordmark(light):
+    name = "schos-wordmark" if light else "schos-wordmark-white"
+    return embed(name, 1512, 901, 285, 78)
+
+
+def frost(seed, light):
+    """A little surface grain, sized for the 4K export."""
+    rng = random.Random(seed)
+    color = "#3E697D" if light else "#CEEBFA"
+    points = []
+    for _ in range(680):
+        x, y = rng.uniform(0, W), rng.uniform(0, H)
+        radius = rng.uniform(0.24, 0.85)
+        points.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{radius:.2f}"/>')
+    return f'<g fill="{color}" opacity=".13">{"".join(points)}</g>'
+
+
+def svg(name, description, defs, body, *, light=False, seed=0):
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="3840" height="2160">
+  <title>SchOS — {name}</title>
+  <desc>{description}</desc>
   <defs>
 {defs}
   </defs>
 {body}
+  {frost(seed, light)}
+  {wordmark(light)}
 </svg>
 '''
 
-GRAIN = '''    <filter id="grain" x="0" y="0" width="100%" height="100%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"/>
-      <feColorMatrix type="saturate" values="0"/>
-      <feComponentTransfer><feFuncA type="table" tableValues="0 {a}"/></feComponentTransfer>
-    </filter>'''
-
-def blur(id_, sd):
-    return f'    <filter id="{id_}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="{sd}"/></filter>'
-
-# --- 1. Graphite ---------------------------------------------------------------
 
 def graphite():
-    d, b = shift_parts()
-    s = 6.2
-    tx, ty = W / 2 - 109 * s, H / 2 - 112 * s
-    defs = d + f'''
-    <radialGradient id="ground" cx="0.32" cy="0.18" r="1.05">
-      <stop offset="0" stop-color="#3A3530"/>
-      <stop offset="0.45" stop-color="#1E1B19"/>
-      <stop offset="1" stop-color="#0B0A09"/>
-    </radialGradient>
-    <radialGradient id="pool" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#7C5CFF" stop-opacity="0.42"/>
-      <stop offset="0.5" stop-color="#5B3FC9" stop-opacity="0.14"/>
-      <stop offset="1" stop-color="#5B3FC9" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="vignette" cx="0.5" cy="0.5" r="0.75">
-      <stop offset="0.6" stop-color="#000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000" stop-opacity="0.55"/>
-    </radialGradient>
-''' + GRAIN.format(a="0.07") + "\n" + blur("far", 60)
-    body = f'''  <rect width="{W}" height="{H}" fill="url(#ground)"/>
-  <ellipse cx="{W/2+60}" cy="{H/2+330}" rx="1500" ry="520" fill="url(#pool)"/>
-  <ellipse cx="{W/2+90}" cy="{H/2+470}" rx="820" ry="70" fill="#000" opacity="0.55" filter="url(#far)"/>
-  <g transform="translate({tx:.1f} {ty:.1f}) scale({s})">{b}</g>
-  <rect width="{W}" height="{H}" fill="url(#vignette)"/>
-  <rect width="{W}" height="{H}" filter="url(#grain)"/>'''
-    return svg("SchOS — Graphite",
-               "Shift on warm graphite, lit from the upper left, casting a violet pool of light on the surface it stands on.",
-               defs, body)
-
-# --- 2. Strata -----------------------------------------------------------------
-
-def slab(x, y, w, d, t, shade, alpha, gid):
-    """One slab in Shift's oblique: top face w wide and d deep, t thick."""
-    k = 30 / 104 * w * (d / (30 / 104 * w)) if w else 0
-    # the back edge is displaced right by the depth, as in the mark
-    top   = f"M{x+d:.1f} {y:.1f} L{x+d+w:.1f} {y:.1f} L{x+w:.1f} {y+d:.1f} L{x:.1f} {y+d:.1f} Z"
-    front = f"M{x:.1f} {y+d:.1f} L{x+w:.1f} {y+d:.1f} L{x+w:.1f} {y+d+t:.1f} L{x:.1f} {y+d+t:.1f} Z"
-    wall  = f"M{x+d+w:.1f} {y:.1f} L{x+d+w:.1f} {y+t:.1f} L{x+w:.1f} {y+d+t:.1f} L{x+w:.1f} {y+d:.1f} Z"
-    edge  = f"M{x+0.6:.1f} {y+d-0.6:.1f} L{x+d+0.4:.1f} {y+0.6:.1f} L{x+d+w-1:.1f} {y+0.6:.1f}"
-    return (f'  <g opacity="{alpha:.2f}">'
-            f'<path d="{top}" fill="url(#{gid}t)"/>'
-            f'<path d="{top}" fill="url(#gloss)"/>'
-            f'<path d="{front}" fill="url(#{gid}f)"/>'
-            f'<path d="{wall}" fill="url(#{gid}w)"/>'
-            f'<path d="{edge}" fill="none" stroke="#fff" stroke-opacity="0.5" stroke-width="{max(1.5, t/9):.1f}" stroke-linecap="round"/>'
-            '</g>\n')
-
-def mix(a, b, f):
-    pa = [int(a[i:i+2], 16) for i in (1, 3, 5)]
-    pb = [int(b[i:i+2], 16) for i in (1, 3, 5)]
-    return "#%02X%02X%02X" % tuple(round(x + (y - x) * f) for x, y in zip(pa, pb))
-
-def strata():
-    defs = ['''    <linearGradient id="sky" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0" stop-color="#1A1438"/>
-      <stop offset="0.55" stop-color="#0C0A1C"/>
-      <stop offset="1" stop-color="#050409"/>
+    return svg("Graphite", "Smoky slabs of ice and silver seams over blue-black graphite.", '''
+    <linearGradient id="ground" x1="0" y1="0" x2=".88" y2="1">
+      <stop stop-color="#002838"/><stop offset=".48" stop-color="#001A26"/><stop offset="1" stop-color="#010F16"/>
     </linearGradient>
-    <radialGradient id="bloom" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#8E72FF" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#7C5CFF" stop-opacity="0"/>
+    <radialGradient id="light" cx=".34" cy=".23" r=".68">
+      <stop stop-color="#4BACD7" stop-opacity=".28"/><stop offset="1" stop-color="#4BACD7" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity="0.34"/>
-      <stop offset="0.5" stop-color="#fff" stop-opacity="0.05"/>
-      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-    </linearGradient>''', GRAIN.format(a="0.05"), blur("far", 7), blur("farther", 18), blur("shadow", 28)]
-    # Five depths of colour, from near (bright violet) to far (indigo, dim).
-    near, far = "#7C5CFF", "#2A2266"
-    for i in range(5):
-        c = mix(near, far, i / 4)
-        defs.append(f'''    <linearGradient id="d{i}t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{mix(c, "#FFFFFF", 0.32)}"/><stop offset="0.55" stop-color="{c}"/><stop offset="1" stop-color="{mix(c, "#000000", 0.12)}"/></linearGradient>
-    <linearGradient id="d{i}f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{mix(c, "#000000", 0.12)}"/><stop offset="1" stop-color="{mix(c, "#000000", 0.38)}"/></linearGradient>
-    <linearGradient id="d{i}w" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{mix(c, "#000000", 0.35)}"/><stop offset="1" stop-color="{mix(c, "#000000", 0.55)}"/></linearGradient>''')
+    <linearGradient id="ice" x1=".18" y1="0" x2=".95" y2=".85">
+      <stop stop-color="#90D1F1" stop-opacity=".54"/><stop offset=".46" stop-color="#3784A6" stop-opacity=".27"/>
+      <stop offset="1" stop-color="#004B68" stop-opacity=".02"/>
+    </linearGradient>
+    <linearGradient id="slate" x1=".08" y1=".1" x2=".88" y2="1">
+      <stop stop-color="#4099BF" stop-opacity=".40"/><stop offset="1" stop-color="#002F46" stop-opacity=".06"/>
+    </linearGradient>
+    <linearGradient id="seam" x1="0" y1=".3" x2="1" y2=".8">
+      <stop stop-color="#9BD7F5" stop-opacity=".08"/><stop offset=".42" stop-color="#BDE4F8" stop-opacity=".76"/>
+      <stop offset="1" stop-color="#45A7D2" stop-opacity=".06"/>
+    </linearGradient>
+''', '''
+  <rect width="1920" height="1080" fill="url(#ground)"/>
+  <rect width="1920" height="1080" fill="url(#light)"/>
+  <path d="M-180 811 421 532 914 218 1253 -44H-180Z" fill="#4D95B6" opacity=".11"/>
+  <path d="M-200 745 440 522 892 188 1123 -85H669L382 178 107 416Z" fill="url(#ice)"/>
+  <path d="M-180 1092 388 810 440 522 892 188 1115 290 775 616 690 893 511 1122Z" fill="url(#slate)"/>
+  <path d="M388 810 690 893 775 616 440 522Z" fill="#006182" opacity=".18"/>
+  <path d="M892 188 1123 -85 1543 -40 1431 167 1115 290Z" fill="#60A3C3" opacity=".16"/>
+  <path d="M690 893 775 616 1115 290 1431 167 1743 -33H1965L1665 336 1312 519 924 891 801 1115H511Z" fill="url(#ice)" opacity=".63"/>
+  <path d="M924 891 1312 519 1665 336 1950 324V639L1608 632 1384 706 1099 945 857 1124H801Z" fill="#007BA4" opacity=".11"/>
+  <path d="M-155 722 440 522 892 188 1123 -85M-172 1088 388 810 440 522M511 1122 690 893 775 616 1115 290 1431 167 1739 -32M805 1119 924 891 1312 519 1665 336 1969 -16" fill="none" stroke="url(#seam)" stroke-width="2"/>
+  <path d="M388 810 690 893M892 188l223 102M1115 290l197 229M107 416l333 106M924 891l175 54" fill="none" stroke="#83CFF3" stroke-opacity=".2"/>
+''', seed=12)
 
-    # A cascade: slabs stepping down and to the left, each displaced from the
-    # one above exactly as Shift's are, at three distances. The near ones are
-    # solid and cast a shadow on what is below them; the far ones are softer
-    # and dimmer, which is all depth of field is.
-    bands = [  # (count, x0, y0, width, depth, thickness, step x, step y, colour, blur, alpha)
-        (9, 1500, -60, 380, 95, 26, -150, 150, 4, "farther", 0.55),
-        (7, 3420, -40, 620, 150, 44, -230, 240, 2, "far", 0.8),
-        (5, 2650, 260, 980, 230, 74, -330, 340, 0, None, 1.0),
-    ]
-    body = [f'  <rect width="{W}" height="{H}" fill="url(#sky)"/>\n',
-            f'  <ellipse cx="2300" cy="1150" rx="1900" ry="1100" fill="url(#bloom)"/>\n']
-    for n, x0, y0, w, d, t, sx, sy, lvl, filt, alpha in bands:
-        body.append(f'  <g filter="url(#{filt})">\n' if filt else "  <g>\n")
-        for i in range(n):
-            x, y = x0 + sx * i, y0 + sy * i
-            sh = f"M{x+d+40:.1f} {y+t+50:.1f} L{x+d+w+40:.1f} {y+t+50:.1f} L{x+w+40:.1f} {y+d+t+70:.1f} L{x+40:.1f} {y+d+t+70:.1f} Z"
-            body.append(f'  <path d="{sh}" fill="#000" opacity="{0.45*alpha:.2f}" filter="url(#shadow)"/>\n')
-            body.append(slab(x, y, w, d, t, None, alpha, f"d{min(4, lvl + i // 3)}"))
-        body.append("  </g>\n")
-    body.append(f'  <rect width="{W}" height="{H}" filter="url(#grain)"/>')
-    return svg("SchOS — Strata",
-               "Shift's slabs, repeated into a cascade that recedes into an indigo dark: near ones sharp and bright, far ones soft.",
-               "\n".join(defs), "".join(body))
-
-# --- 3. Porcelain (light) ------------------------------------------------------
 
 def porcelain():
-    s = 6.0
-    tx, ty = W / 2 - 109 * s, H / 2 - 108 * s
-    faces = []
-    for i, (top, front, wall) in enumerate(SLABS):
-        g = "pv" if i == 2 else "p"     # the top slab carries the accent, as a glaze
-        faces.append(f'<path d="{top}" fill="url(#{g}t)"/><path d="{front}" fill="url(#{g}f)"/><path d="{wall}" fill="url(#{g}w)"/>')
-    defs = '''    <radialGradient id="paper" cx="0.3" cy="0.2" r="1.1">
-      <stop offset="0" stop-color="#F6F4EF"/>
-      <stop offset="0.6" stop-color="#E6E2DA"/>
-      <stop offset="1" stop-color="#D3CEC4"/>
-    </radialGradient>
-    <linearGradient id="pt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECE8E0"/></linearGradient>
-    <linearGradient id="pf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9D3C8"/><stop offset="1" stop-color="#C4BDB0"/></linearGradient>
-    <linearGradient id="pw" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#BDB5A7"/><stop offset="1" stop-color="#A9A092"/></linearGradient>
-    <linearGradient id="pvt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C9BBFF"/><stop offset="0.6" stop-color="#9479FF"/><stop offset="1" stop-color="#7C5CFF"/></linearGradient>
-    <linearGradient id="pvf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6E50E8"/><stop offset="1" stop-color="#5236C8"/></linearGradient>
-    <linearGradient id="pvw" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5338BC"/><stop offset="1" stop-color="#40289A"/></linearGradient>
-    <filter id="lift" x="-30%" y="-30%" width="160%" height="170%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="4"/>
-      <feOffset dx="5" dy="9" result="o"/>
-      <feComponentTransfer><feFuncA type="linear" slope="0.28"/></feComponentTransfer>
-      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
-    <filter id="bevel" x="-10%" y="-10%" width="120%" height="120%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="0.9" result="h"/>
-      <feSpecularLighting in="h" surfaceScale="2.5" specularConstant="0.7" specularExponent="18" lighting-color="#FFFFFF" result="s">
-        <feDistantLight azimuth="225" elevation="42"/>
-      </feSpecularLighting>
-      <feComposite in="s" in2="SourceAlpha" operator="in" result="sa"/>
-      <feComposite in="SourceGraphic" in2="sa" operator="arithmetic" k2="1" k3="0.6"/>
-    </filter>
-    <radialGradient id="accent" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#7C5CFF" stop-opacity="0.22"/>
-      <stop offset="1" stop-color="#7C5CFF" stop-opacity="0"/>
-    </radialGradient>
-''' + GRAIN.format(a="0.06")
-    body = f'''  <rect width="{W}" height="{H}" fill="url(#paper)"/>
-  <ellipse cx="{W/2+120}" cy="{H/2+420}" rx="1100" ry="260" fill="url(#accent)"/>
-  <g transform="translate({tx:.1f} {ty:.1f}) scale({s})" filter="url(#lift)">
-    <g filter="url(#bevel)">{"".join(faces)}</g>
-  </g>
-  <rect width="{W}" height="{H}" filter="url(#grain)"/>'''
-    return svg("SchOS — Porcelain",
-               "The light one: Shift as glazed porcelain on soft paper, with the accent spent on the top slab alone.",
-               defs, body)
+    return svg("Porcelain", "Pale ice folds in silver, lilac, and cloud white.", '''
+    <linearGradient id="ground" x1=".05" y1="0" x2=".9" y2="1">
+      <stop stop-color="#EEF7FF"/><stop offset=".53" stop-color="#D5E5EE"/><stop offset="1" stop-color="#B7D6E6"/>
+    </linearGradient>
+    <linearGradient id="glass" x1=".12" y1=".06" x2=".95" y2=".78">
+      <stop stop-color="#FFF" stop-opacity=".85"/><stop offset=".55" stop-color="#BFE0F1" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#78B7D5" stop-opacity=".31"/>
+    </linearGradient>
+    <linearGradient id="lilac" x1=".94" y1=".1" x2=".08" y2=".9">
+      <stop stop-color="#BCDEEF"/><stop offset=".55" stop-color="#92C2DA" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#5DA4C5" stop-opacity=".18"/>
+    </linearGradient>
+    <linearGradient id="edge" x1=".12" y1="0" x2=".96" y2="1">
+      <stop stop-color="#FFF" stop-opacity=".32"/><stop offset=".5" stop-color="#FFF" stop-opacity=".98"/>
+      <stop offset="1" stop-color="#FFF" stop-opacity="0"/>
+    </linearGradient>
+''', '''
+  <rect width="1920" height="1080" fill="url(#ground)"/>
+  <path d="M-140 415 306 229 594 -44H1399L1102 172 753 242 341 612 -140 872Z" fill="#96C0D5" opacity=".24"/>
+  <path d="M-180 731 304 433 565 153 904 -61H1539L1218 179 905 289 584 619 299 868 -180 987Z" fill="url(#glass)"/>
+  <path d="M-98 1120 299 868 584 619 905 289 1088 409 759 629 663 920 465 1139Z" fill="url(#lilac)"/>
+  <path d="M565 153 905 289 584 619 304 433Z" fill="#FFF" opacity=".25"/>
+  <path d="M663 920 759 629 1088 409 1218 179 1514 -40H1888L1633 304 1354 446 1074 699 914 937 744 1119H465Z" fill="url(#glass)"/>
+  <path d="M1354 446 1633 304 1940 280V592L1673 665 1427 639 1074 699Z" fill="#95C6DE" opacity=".32"/>
+  <path d="M-180 731 304 433 565 153 904 -61M-92 1120 299 868 584 619 905 289 1218 179 1539 -60M465 1139 663 920 759 629 1088 409 1218 179M744 1119 914 937 1074 699 1354 446 1633 304 1888 -25" fill="none" stroke="url(#edge)" stroke-width="2.3"/>
+  <path d="M304 433l280 186M565 153l340 136M905 289l183 120M759 629l315 70M663 920l251 17" fill="none" stroke="#2B89B0" stroke-opacity=".2"/>
+''', light=True, seed=33)
 
-# --- 4. Dial ---------------------------------------------------------------------
 
-def annulus(cx, cy, r0, r1, a0, a1):
-    """An annular sector, angles in degrees clockwise from twelve o'clock."""
-    def pt(r, a):
-        t = math.radians(a)
-        return cx + r * math.sin(t), cy - r * math.cos(t)
-    (x0, y0), (x1, y1) = pt(r1, a0), pt(r1, a1)
-    (x2, y2), (x3, y3) = pt(r0, a1), pt(r0, a0)
-    big = 1 if a1 - a0 > 180 else 0
-    return (f"M{x0:.1f} {y0:.1f} A{r1} {r1} 0 {big} 1 {x1:.1f} {y1:.1f} "
-            f"L{x2:.1f} {y2:.1f} A{r0} {r0} 0 {big} 0 {x3:.1f} {y3:.1f} Z")
+def strata():
+    return svg("Strata", "Translucent ice layers with luminous natural fractures.", '''
+    <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#00283B"/><stop offset=".48" stop-color="#00283C"/><stop offset="1" stop-color="#00141F"/>
+    </linearGradient>
+    <radialGradient id="bloom" cx=".42" cy=".28" r=".58">
+      <stop stop-color="#369AC4" stop-opacity=".35"/><stop offset="1" stop-color="#369AC4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shelf" x1=".16" y1="0" x2="1" y2=".7">
+      <stop stop-color="#62C2EE" stop-opacity=".66"/><stop offset=".63" stop-color="#007CA5" stop-opacity=".23"/>
+      <stop offset="1" stop-color="#00577D" stop-opacity=".05"/>
+    </linearGradient>
+    <linearGradient id="other" x1=".18" y1=".7" x2=".76" y2="0">
+      <stop stop-color="#004869"/><stop offset=".42" stop-color="#00648C" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#58B9E4" stop-opacity=".2"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1=".9" x2="1" y2=".05">
+      <stop stop-color="#47A9D4" stop-opacity=".07"/><stop offset=".54" stop-color="#A9DEF9" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#7CD2FA" stop-opacity=".16"/>
+    </linearGradient>
+''', '''
+  <rect width="1920" height="1080" fill="url(#ground)"/>
+  <rect width="1920" height="1080" fill="url(#bloom)"/>
+  <path d="M-100 76 503 259 774 212 1261 -49H-100Z" fill="#1785AF" opacity=".23"/>
+  <path d="M-190 133 500 286 792 228 1242 -28H1588L1139 325 769 449 386 433 -190 303Z" fill="url(#shelf)"/>
+  <path d="M769 449 1139 325 1588 -28H1745L1421 264 1206 378 852 522 386 433Z" fill="#5ABAE6" opacity=".14"/>
+  <path d="M-177 372 298 506 691 548 1029 451 1434 289 1811 -60H1967L1740 271 1426 491 1139 553 750 719 302 741 -177 619Z" fill="url(#other)"/>
+  <path d="M-176 651 215 773 677 818 1139 624 1446 560 1733 433 1980 160V497L1705 638 1403 707 1117 830 850 945 267 1005 -176 890Z" fill="url(#shelf)" opacity=".66"/>
+  <path d="M-160 925 267 1005 850 945 1117 830 1403 707 1336 778 1188 943 818 1124H-160Z" fill="#005377" opacity=".38"/>
+  <path d="M-190 133 500 286 792 228 1242 -28M-190 303 386 433 769 449 1139 325 1588 -28M-177 372 298 506 691 548 1029 451 1434 289 1811 -60M-177 619 302 741 750 719 1139 553 1426 491 1740 271 1967 -63M-176 651 215 773 677 818 1139 624 1446 560 1733 433 1980 160M-176 890 267 1005 850 945 1117 830 1403 707 1705 638 1980 497" fill="none" stroke="url(#line)" stroke-width="2"/>
+  <path d="M500 286 386 433l-88 73m494-278-23 221-78 99m338-97 110 102v71m-389 95-73 99 173 127m596-385-43 147" fill="none" stroke="#71CCF6" stroke-opacity=".23"/>
+''', seed=53)
+
 
 def dial():
-    cx, cy = W / 2, H / 2
-    R = 520                                  # the machined face
-    # Brushed metal, radially: thin wedges whose lightness follows the angle
-    # to the light, which is what makes a turned surface look turned.
-    wedges = []
-    # Each wedge overlaps the next by more than its own width, so no seam
-    # between two of them is ever a pixel of background -- which is what drew
-    # an interference cross through the middle of the first render.
-    for i in range(360):
-        a0, a1 = i * 1.0, i * 1.0 + 2.2
-        lit = 0.5 + 0.5 * math.cos(math.radians(2 * (a0 - 315)))
-        jitter = ((i * 7919) % 13) / 13 * 0.08
-        v = int(34 + 46 * lit + 30 * jitter)
-        wedges.append(f'<path d="{annulus(cx, cy, 0.1, R, a0, a1)}" fill="#{v:02X}{v:02X}{v+6:02X}"/>')
-    slots = []
-    for k in range(12):
-        a0 = k * 30 - 10
-        if k == 1:
-            continue
-        slots.append(f'<path d="{annulus(cx, cy, R + 120, R + 290, a0, a0 + 20)}"/>')
-    lit_slot = annulus(cx, cy, R + 120, R + 370, 30 - 10, 30 + 10)
-    defs = f'''    <radialGradient id="room" cx="0.5" cy="0.45" r="0.8">
-      <stop offset="0" stop-color="#1D1A26"/>
-      <stop offset="0.6" stop-color="#0D0C12"/>
-      <stop offset="1" stop-color="#050507"/>
-    </radialGradient>
-    <linearGradient id="slot" gradientUnits="userSpaceOnUse" x1="{cx-1000}" y1="{cy-1000}" x2="{cx+1000}" y2="{cy+1000}">
-      <stop offset="0" stop-color="#4B3BA0"/><stop offset="0.5" stop-color="#30246E"/><stop offset="1" stop-color="#1C1548"/>
+    return svg("Dial", "The original SchFS uberblock ring in Glacial colours.", '''
+    <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#0D3343"/><stop offset=".62" stop-color="#001F2D"/><stop offset="1" stop-color="#03141D"/>
     </linearGradient>
-    <linearGradient id="litslot" gradientUnits="userSpaceOnUse" x1="{cx+300}" y1="{cy-1100}" x2="{cx+700}" y2="{cy-700}">
-      <stop offset="0" stop-color="#C4B4FF"/><stop offset="0.5" stop-color="#7C5CFF"/><stop offset="1" stop-color="#5A3BE0"/>
-    </linearGradient>
-    <radialGradient id="gem" cx="0.38" cy="0.32" r="0.72">
-      <stop offset="0" stop-color="#F2EEFF"/><stop offset="0.25" stop-color="#A994FF"/>
-      <stop offset="0.7" stop-color="#7C5CFF"/><stop offset="1" stop-color="#3E24B0"/>
+    <radialGradient id="halo" cx=".36" cy=".43" r=".47">
+      <stop stop-color="#3197C1" stop-opacity=".47"/><stop offset="1" stop-color="#228CB5" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#9F86FF" stop-opacity="0.6"/><stop offset="1" stop-color="#7C5CFF" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="facefall" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0.8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.45"/>
-    </radialGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#F0F0F6"/><stop offset="0.5" stop-color="#5A5A66"/><stop offset="1" stop-color="#1C1C22"/>
-    </linearGradient>
-    <filter id="bevel" x="-10%" y="-10%" width="120%" height="120%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="7" result="h"/>
-      <feSpecularLighting in="h" surfaceScale="5" specularConstant="0.9" specularExponent="28" lighting-color="#FFFFFF" result="s">
-        <feDistantLight azimuth="225" elevation="35"/>
-      </feSpecularLighting>
-      <feComposite in="s" in2="SourceAlpha" operator="in" result="sa"/>
-      <feComposite in="SourceGraphic" in2="sa" operator="arithmetic" k2="1" k3="0.35"/>
-    </filter>
-    <filter id="drop" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="22"/>
-      <feOffset dx="14" dy="26"/>
-      <feComponentTransfer><feFuncA type="linear" slope="0.6"/></feComponentTransfer>
-      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
-''' + GRAIN.format(a="0.05") + "\n" + blur("soft", 40)
-    body = f'''  <rect width="{W}" height="{H}" fill="url(#room)"/>
-  <circle cx="{cx}" cy="{cy}" r="{R+205}" fill="none" stroke="#000" stroke-opacity="0.55" stroke-width="240" filter="url(#soft)"/>
-  <g filter="url(#drop)"><g fill="url(#slot)" filter="url(#bevel)">{"".join(slots)}</g></g>
-  <circle cx="{cx + 0.5*(R+250)}" cy="{cy - 0.866*(R+250)}" r="380" fill="url(#halo)"/>
-  <g filter="url(#drop)"><path d="{lit_slot}" fill="url(#litslot)" filter="url(#bevel)"/></g>
-  <g filter="url(#drop)">
-    <circle cx="{cx}" cy="{cy}" r="{R+18}" fill="url(#rim)"/>
-    <g>{"".join(wedges)}</g>
-    <circle cx="{cx}" cy="{cy}" r="{R}" fill="url(#facefall)"/>
-  </g>
-  <circle cx="{cx}" cy="{cy}" r="330" fill="url(#halo)"/>
-  <circle cx="{cx}" cy="{cy}" r="176" fill="#120C2E"/>
-  <circle cx="{cx}" cy="{cy}" r="160" fill="url(#gem)"/>
-  <ellipse cx="{cx-50}" cy="{cy-62}" rx="56" ry="34" fill="#fff" opacity="0.7"/>
-  <rect width="{W}" height="{H}" filter="url(#grain)"/>'''
-    return svg("SchOS — Dial",
-               "The SchFS uberblock ring as a piece of hardware: a turned metal face, the slots as keys set around it, the newest one and the root lit.",
-               defs, body)
+''', f'''
+  <rect width="1920" height="1080" fill="url(#ground)"/>
+  <rect width="1920" height="1080" fill="url(#halo)"/>
+  <path d="M-79 690 258 478 426 129 1187 -57 1466 103 1288 431 1034 554 878 822 365 1042 -79 993Z" fill="#74B1CF" opacity=".12"/>
+  <path d="M-79 993 365 1042 878 822 1034 554 1288 431 1466 103 1606 241 1377 548 1107 719 950 1013 688 1140H-100Z" fill="#379CC6" opacity=".13"/>
+  <path d="M258 478 603 646 365 1042 -79 993V690Z" fill="#3783A4" opacity=".17"/>
+  <path d="M426 129 809 129 1288 431 1466 103 1187 -57Z" fill="#A7D0E5" opacity=".12"/>
+  <path d="M-79 690 258 478 426 129 1187 -57M365 1042 878 822 1034 554 1288 431 1466 103M258 478 603 646 365 1042M426 129h383l479 302" fill="none" stroke="#8BCBEA" stroke-opacity=".31" stroke-width="2"/>
+  {embed("uberblock", 565, 128, 790, 790)}
+''', seed=70)
 
-WALLS = {"graphite": graphite, "strata": strata, "porcelain": porcelain, "dial": dial}
+
+WALLS = {
+    "graphite": graphite,
+    "porcelain": porcelain,
+    "strata": strata,
+    "dial": dial,
+}
+
+def render_jpeg(source, png):
+    from PIL import Image
+
+    import shutil
+    if shutil.which("inkscape"):
+        subprocess.run(["inkscape", str(source), "--export-type=png", f"--export-filename={png}"], check=True)
+    else:
+        subprocess.run(["rsvg-convert", "-w", "3840", "-h", "2160", "-o", str(png), str(source)], check=True)
+    with Image.open(png) as image:
+        if image.size != (3840, 2160):
+            raise ValueError(f"{source}: expected a 3840×2160 render")
+        image.convert("RGB").save(source.with_suffix(".jpg"), quality=94, subsampling=0, optimize=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", nargs="?", type=Path, default=BRANDING / "wallpapers")
+    parser.add_argument("--jpeg", action="store_true", help="also render JPEGs with Inkscape (or rsvg-convert) and Pillow")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+
+    for name, generate in WALLS.items():
+        path = args.output / f"{name}.svg"
+        path.write_text(generate())
+        print(path)
+        if args.jpeg:
+            with tempfile.TemporaryDirectory(prefix="schos-wallpaper-") as tmp:
+                render_jpeg(path, Path(tmp) / f"{name}.png")
+
 
 if __name__ == "__main__":
-    os.makedirs(OUT, exist_ok=True)
-    for name, fn in WALLS.items():
-        with open(os.path.join(OUT, name + ".svg"), "w") as f:
-            f.write(fn())
-        print(os.path.join(OUT, name + ".svg"))
+    main()

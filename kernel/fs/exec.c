@@ -663,12 +663,14 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   // The interpreter is ordinary memory to everything after this: fork copies
   // it, exit frees it. mmap carries on above it.
   if (interp[0]) {
-    myproc()->mm->vma[0].addr    = INTERP_BASE;
-    myproc()->mm->vma[0].length  = PGROUNDUP(interp_end);
-    myproc()->mm->vma[0].used    = 1;
-    myproc()->mm->vma[0].no_free = 0;
-    myproc()->mm->vma[0].shmid   = -1;
-    myproc()->mm->vma[0].never_write = 0;
+    VMA(myproc()->mm, 0).addr    = INTERP_BASE;
+    VMA(myproc()->mm, 0).length  = PGROUNDUP(interp_end);
+    VMA(myproc()->mm, 0).used    = 1;
+    VMA(myproc()->mm, 0).no_free = 0;
+    VMA(myproc()->mm, 0).shmid   = -1;
+    VMA(myproc()->mm, 0).never_write = 0;
+    VMA(myproc()->mm, 0).ip      = 0;
+    VMA(myproc()->mm, 0).foff    = 0;
     myproc()->mm->mmap_next      = INTERP_BASE + PGROUNDUP(interp_end);
   }
 
@@ -708,6 +710,7 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   // old one's registers.
   memmove(myproc()->fpu, fpu_default, sizeof(myproc()->fpu));
   fxrstor(myproc()->fpu);
+  mm_flush_shared(oldmm);        // shared mappings' stores reach their files first
   mm_put(oldmm);
   proc_exec_done();              // a vfork parent may have its memory back
   kfree((char*)scratch);

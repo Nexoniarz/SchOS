@@ -1,0 +1,39 @@
+--- a/common/rc	2026-11-22 17:12:57.146684410 +0100
++++ b/common/rc	2026-11-22 17:12:57.173685137 +0100
+@@ -867,7 +867,7 @@
+ 	# do nothing for 9p
+ 	;;
+     fuse)
+-	# do nothing for fuse
++	if [ -n "$FUSE_SUBTYP" ] && command -v mkfs$FUSE_SUBTYP >/dev/null; then mkfs$FUSE_SUBTYP $TEST_DEV; fi
+ 	;;
+     virtiofs)
+ 	# do nothing for virtiofs
+@@ -922,7 +922,7 @@
+ 	# do nothing for 9p
+ 	;;
+     fuse)
+-	# do nothing for fuse
++	if [ -n "$FUSE_SUBTYP" ] && command -v mkfs$FUSE_SUBTYP >/dev/null; then mkfs$FUSE_SUBTYP $*; fi
+ 	;;
+     virtiofs)
+ 	# do nothing for virtiofs
+@@ -998,7 +998,17 @@
+ 	local mkfs_status
+ 
+ 	case $FSTYP in
+-	nfs*|afs|cifs|ceph|overlay|glusterfs|pvfs2|9p|fuse|virtiofs)
++	fuse)
++		# A FUSE filesystem that brings its mkfs (mkfs$FUSE_SUBTYP) can
++		# be made afresh, which a test that wrecks the device needs.
++		if [ -n "$FUSE_SUBTYP" ] && command -v mkfs$FUSE_SUBTYP >/dev/null; then
++			mkfs$FUSE_SUBTYP $SCRATCH_DEV
++			return $?
++		fi
++		_scratch_cleanup_files
++		return $?
++		;;
++	nfs*|afs|cifs|ceph|overlay|glusterfs|pvfs2|9p|virtiofs)
+ 		# unable to re-create this fstyp, just remove all files in
+ 		# $SCRATCH_MNT to avoid EEXIST caused by the leftover files
+ 		# created in previous runs

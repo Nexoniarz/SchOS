@@ -312,12 +312,9 @@ declines if the answer is no. The rule that the kernel keeps a minimal driver fo
 everything on the path to a shell is only worth writing down if something
 enforces it.
 
-Coming back is a job, not a kernel feature. `etc/schinit/vgpud.job` carries
-`KeepAlive = yes`, so killing the driver is the entire test: `schinitd` starts
-another one, it claims the device, and the pid of whichever process drew the
-frame is legible in the frame itself: read off the scanout across four generations of
-the driver it said 4, 8, 10, 12, and the DMA arena handed back the same addresses
-every time.
+To test the userspace virtio driver, boot QEMU with
+`QEMU_DISPLAY='-vga std -device virtio-gpu-pci'` and start `vgpud` manually.
+A later `vgpud` process can claim the device again and reuse the DMA arena.
 
 ### What this is not
 
@@ -441,10 +438,16 @@ same bytes in the same order — not weak, *the same*. A program asking for a
 key, a nonce, a temporary filename or a hash seed got one it shared with every
 other SchOS machine that had ever run.
 
-**It is still not a CSPRNG and does not pretend to be.** It is an LCG, re-stirred
-from the cycle counter on each byte so two readers do not continue one
-sequence. What changed is the property that made it dangerous rather than
-merely poor.
+**The generator is ChaCha20 with fast key erasure** (`random_bytes()` in
+`kernel/dev/cdev.c`), built as Linux's and the BSDs' are: a 256-bit key from the
+seeding above, each request answered from the keystream, and the key replaced by
+the stream's first 32 bytes before anything is handed out, so a key read from
+memory later says nothing about earlier output. Each request also folds in fresh
+RDRAND output and the cycle counter. `/dev/urandom`, `/dev/random` and
+`getrandom(2)` all draw from it, and the block function is checked against RFC
+8439's test vector. It was still an LCG after the constant seed was fixed -- and
+`getrandom` a second one, seeded from a pointer and the process id -- whose next
+output anyone could work out from the last.
 
 **For a long time it could not be read at all**, and neither could `/dev/zero`.
 Both are minors of major 1, and `devsw[1]` is `memread`/`memwrite`, which hand
@@ -459,9 +462,9 @@ the console's minors to the console and the rest to their own functions. But
 - **It is a flat list, not a device tree.** There is no parent/child nesting,
   only a bus tag. Nothing yet needs to walk a hierarchy, and a tree nobody
   traverses is just a harder list.
-- **No hot-plug.** Devices are registered at boot and never removed; the
-  `in_use` flag is the hook a hot-unplug path would need, and nothing sets it
-  for that purpose.
+- **The platform and PCI registry is static.** USB maintains its own
+  runtime device table and publishes attach and detach events through
+  [sysfs and udev](udev.md).
 - **`NDEVICE` is 128**, compile-time, like every other table in the kernel.
 - **In-kernel drivers are fixed at link time.** There is no module loader, and
   nothing can be added to the kernel after the build. A driver *outside* the

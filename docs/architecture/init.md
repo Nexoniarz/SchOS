@@ -277,7 +277,9 @@ where the common case is a shell someone just exited on purpose and expects back
 Throttling stops a restart loop from costing CPU. It does not stop it being a
 loop, and a job that can never succeed on this machine will print its reason
 every `ThrottleInterval` for the rest of the uptime — measured at fifteen spawns
-in forty-five seconds for `vgpud` on a machine with no virtio-gpu.
+in forty-five seconds when `vgpud` was a job on a machine with no virtio-gpu.
+The current base image starts no `vgpud` job. The daemon can be run manually
+on a machine with virtio-gpu.
 
 So a `KeepAlive` job that exits **`SCHINIT_EXIT_NORESTART`** (78, sysexits.h's
 `EX_CONFIG`) is not restarted, and the supervisor says which job stopped and
@@ -323,7 +325,6 @@ console anyway.
   loaded and stopped is not in it, so a resurrected supervisor learns what is
   alive and re-reads the manifests for everything else.
 - **A new compatibility surface exists between PID 1 and PID 2** that did not
-  before, and the tree's own [../plan/schapi.md](../plan/schapi.md) §3 spends a
-  section warning about exactly those. `SCHINIT_PROTO` is versioned in the
-  handshake, which is the least that can be done about it.
+  before: two programs that must agree on a protocol. `SCHINIT_PROTO` is
+  versioned in the handshake, which is the least that can be done about it.
 - **32 jobs, 16 arguments, 4 KB manifests**, all compile-time.
