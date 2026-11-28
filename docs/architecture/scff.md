@@ -75,3 +75,16 @@ read of a block.
 `mkscff` uses every core. At `-19` the root takes about 11 seconds on 16
 threads. It decompresses every chunk again before writing it, so an image
 that would not boot fails the build instead.
+
+## Compressed ISO downloads
+
+The live kernel and its SCFF root occupy one extent inside
+`/boot/efiboot.img`. With xorriso, the El Torito catalog and GPT EFI partition
+both refer to that FAT image. A chainloader launching the EFI program from
+the ISO tree reads the kernel through `/boot/kernel.extent`. The build checks
+the extent against the original kernel before writing the ISO.
+
+`make iso-zst` uses the host's `zstd` to build `schos.iso.zst`. Run
+`zstd -d schos.iso.zst` to recover the bootable ISO. Most of the size reduction
+comes from sharing the FAT image. `make usb` builds the single-partition MBR
+image for firmware that needs it.

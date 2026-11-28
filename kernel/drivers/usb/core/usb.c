@@ -2200,3 +2200,36 @@ usbdev_ioctl(struct inode *ip, uint64 request, addr_t argp)
   releasesleep(&usbfs_lock);
   return r;
 }
+
+// ---------------------------------------------------------------------------
+// Hot-plug thread hooks
+// ---------------------------------------------------------------------------
+
+#define NUSBTICK 8
+static void (*tick_fns[NUSBTICK])(int due);
+static int ntick_fns;
+
+int
+usb_tick_register(void (*fn)(int due))
+{
+  for(int i = 0; i < ntick_fns; i++)
+    if(tick_fns[i] == fn)
+      return 0;
+  if(ntick_fns == NUSBTICK)
+    return -1;
+  tick_fns[ntick_fns++] = fn;
+  return 0;
+}
+
+int
+usb_tick_count(void)
+{
+  return ntick_fns;
+}
+
+void
+usb_ticks_run(int due)
+{
+  for(int i = 0; i < ntick_fns; i++)
+    tick_fns[i](due);
+}

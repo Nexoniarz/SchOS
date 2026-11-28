@@ -42,7 +42,7 @@
       ["architecture/networking.md",  "Networking"],
       ["architecture/init.md",        "init"],
       ["architecture/packages.md",    "Packages (apk)"],
-      ["architecture/desktop.md",     "The desktop (Xorg)"],
+      ["architecture/desktop.md",     "The desktop (XPrism)"],
       ["architecture/bundles.md",     "Applications and bundles"],
       ["architecture/finch.md",        "Finch programs"],
       ["architecture/ldls.md",        "Linux drivers (LDLS)"],
@@ -57,7 +57,8 @@
     ]},
     { group: "Plan", items: [
       ["plan/README.md",              "What plan/ is for"],
-      ["plan/roadmap.md",             "Roadmap"],
+      ["plan/last-roadmap.md",        "The Last Roadmap"],
+      ["plan/roadmap.md",             "Implementation status"],
       ["plan/gpu.md",                 "The GPU"]
     ]},
     { group: "History", items: [

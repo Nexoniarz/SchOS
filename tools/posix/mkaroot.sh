@@ -3,7 +3,7 @@
 # it as an apk package.
 #
 #   tools/posix/mkaroot.sh SYSROOT OUTDIR APK_STATIC MINIROOTFS KEYDIR VERSION \
-#                          LOCK ALPINEDIR
+#                          LOCK ALPINEDIR XPRISM_PAYLOAD XPRISM_VERSION XPRISM_DEPS
 #
 # SYSROOT     the staged schos-base payload (normally packaging/staging/)
 # OUTDIR      gets root/ (the tree for mkschfs) and repo/ (the SchOS repository)
@@ -13,6 +13,9 @@
 # VERSION     schos-base's apk version, e.g. 0.1_git20261024-r0
 # LOCK        ports/alpine/world.lock: the Alpine packages to install
 # ALPINEDIR   where those are, already fetched and checked (dist/alpine)
+# XPRISM_PAYLOAD  the server and driver modules built by ports/xprism
+# XPRISM_VERSION  apk version for the payload
+# XPRISM_DEPS     Alpine runtime dependencies for XPrism
 #
 # What comes out is a root apk can manage: `apk add` installs anything from
 # Alpine, and `apk upgrade` updates SchOS from its own repository, which is
@@ -34,7 +37,7 @@
 #
 #   zsh                Alpine's, from world. SchOS keeps its zshrc and zshenv,
 #                      taken over with `replaces`.
-#   pci.ids, usb.ids   Alpine's hwdata-pci and hwdata-usb, from world; Xorg
+#   pci.ids, usb.ids   Alpine's hwdata-pci and hwdata-usb, from world; XPrism
 #                      depends on hwdata-pci and two owners of one file is an
 #                      error apk will not install past.
 #   busybox's commands cat, sed, find and the rest: Alpine's package scripts
@@ -47,11 +50,15 @@
 
 set -eu
 
-[ $# -eq 8 ] || { echo "usage: $0 SYSROOT OUTDIR APK_STATIC MINIROOTFS KEYDIR VERSION LOCK ALPINEDIR" >&2; exit 2; }
+[ $# -eq 11 ] || {
+    echo "usage: $0 SYSROOT OUTDIR APK_STATIC MINIROOTFS KEYDIR VERSION LOCK ALPINEDIR XPRISM_PAYLOAD XPRISM_VERSION XPRISM_DEPS" >&2
+    exit 2
+}
 abs() { case "$1" in /*) echo "$1" ;; *) echo "$(pwd)/$1" ;; esac; }
 SYSROOT=$(abs "$1"); OUT=$(abs "$2"); APK=$(abs "$3")
 MINI=$(abs "$4"); KEYDIR=$(abs "$5"); VERSION=$6
 LOCK=$(abs "$7"); ADIR=$(abs "$8")
+XPRISM_PAYLOAD=$(abs "$9"); XPRISM_VERSION=${10}; XPRISM_DEPS=$(abs "${11}")
 
 KEY=$KEYDIR/schos-local.rsa
 ROOT=$OUT/root
@@ -103,6 +110,7 @@ chmod 4755 "$P/bin/su" "$P/usr/bin/passwd"
 # udev's device permissions for the kernel's own nodes.
 mkdir -p "$P/etc/udev/rules.d"
 mv "$P/etc/udev-schos.rules" "$P/etc/udev/rules.d/90-schos.rules"
+mv "$P/etc/udev-automount.rules" "$P/etc/udev/rules.d/91-automount.rules"
 
 # SchOS's profile without the three lines Alpine's already sets, and sets
 # better: PATH with sbin, HOME from passwd, TERM from the console job -- and
@@ -114,30 +122,22 @@ grep -v '^export \(PATH\|HOME\|TERM\)=' "$P/etc/profile" |
     sed '/^for _p in \/etc\/profile.d\//,/^unset _p/d' > "$P/etc/profile.d/schos.sh"
 rm -f "$P/etc/profile"
 
-# How startx starts the X server for root, on tty7. (It used to add
-# -dumbSched, Xorg's switch for reading input on the main loop, because when SchOS
-# had no threads the server crashed on its way out the first time a client
-# disconnected, in pthread_join on a thread that was never made. SchOS has threads
-# now; X was run without the switch under QEMU -- clients connecting and
-# disconnecting, an xterm starting and exiting -- and it stays up.) The file is
-# root's own rather than /etc/X11/xinit/xserverrc, which belongs to the xinit
-# package.
+# startx uses tty7, which has no login, for sessions started from a console
+# or the serial line. Alpine's xinit package owns the system xserverrc.
 mkdir -p "$P/root"
 cat > "$P/root/.xserverrc" <<'XEOF'
 #!/bin/sh
-# X runs on tty7, which has no login on it for exactly this. Xorg switches
-# the screen there when it starts and back to the terminal startx was typed on
-# when it exits, so startx takes you to the desktop wherever you ran it from:
-# a VT, a pty in an xterm, or the serial line. (It used to run X on the VT
-# startx was started from, which left a desktop nobody could reach when that
-# was not a VT -- every other VT has a login, so Xorg found none free.)
-exec /usr/bin/X -nolisten tcp vt7 "$@"
+exec /usr/bin/XPrism -nolisten tcp vt7 "$@"
 XEOF
+chmod 0755 "$P/root/.xserverrc"
 
-# What startx runs inside it: Window Maker, which world installs. Without this
-# xinit falls back to twm and an xterm, neither of which is in the image.
+# Window Maker is the default session. SchWM is available for bring-up.
 cat > "$P/root/.xinitrc" <<'XEOF'
 #!/bin/sh
+case ${SCHOS_WM:-wmaker} in
+    wmaker|schwm) session_wm=${SCHOS_WM:-wmaker} ;;
+    *) printf 'Unknown SchOS window manager: %s\n' "$SCHOS_WM" >&2; exit 1 ;;
+esac
 # Window Maker keeps its settings in ~/Library/WindowMaker, not ~/GNUstep: one
 # folder in Library like any application's (docs/plan/nextstep.md). Set before
 # lsregister, whose wdwrite writes there too.
@@ -150,12 +150,12 @@ lsregister
 # A session bus for everything the desktop starts: GTK applications register
 # on it, and Epiphany will not open a window without one.
 if command -v dbus-run-session >/dev/null 2>&1; then
-    exec dbus-run-session -- wmaker
+    exec dbus-run-session -- "$session_wm"
 fi
-exec wmaker
+exec "$session_wm"
 XEOF
 mkdir -p "$P/etc/skel"
-cp "$P/root/.xinitrc" "$P/etc/skel/.xinitrc"
+cp "$P/root/.xinitrc" "$P/root/.xserverrc" "$P/etc/skel/"
 
 # Window Maker in Icyus (docs/Website/icyus), the boot manager's palette
 # (boot/common/ui.c) and IcyusKit's (lib/IcyusKit): the Graphite wallpaper
@@ -268,6 +268,12 @@ fi
 # USB hotplug updates the kernel's sources for these same nodes.
 mkdir -p "$P/etc/X11/xorg.conf.d"
 cat > "$P/etc/X11/xorg.conf.d/10-schos.conf" <<'XEOF'
+# The fbdev driver references these modules while musl is loading it.
+Section "Module"
+    Load "fbdevhw"
+    Load "shadow"
+EndSection
+
 Section "ServerFlags"
     Option "AutoAddDevices" "false"
     # Ctrl+Alt+Backspace ends X.
@@ -304,15 +310,6 @@ Section "ServerLayout"
     InputDevice "SchOS keyboard" "CoreKeyboard"
     InputDevice "SchOS pointer" "CorePointer"
 EndSection
-XEOF
-
-# Who may start X. The wrapper's default is "console users", decided by whether
-# a standard descriptor is a Linux VT, which xinit's server child does not
-# keep. SchOS has one seat, and /dev's group permissions (video, input, tty)
-# are what actually guard the hardware, so anyone who can open them may run X.
-cat > "$P/etc/X11/Xwrapper.config" <<'XEOF'
-allowed_users=anybody
-needs_root_rights=no
 XEOF
 
 # bwrap, without the sandbox. glycin -- which loads every image gdk-pixbuf is
@@ -445,7 +442,7 @@ EOF
     --info license:GPL-2.0-or-later \
     --info url:https://github.com/Nexoniarz/SchOS \
     --info origin:schos-base \
-    --info "depends:alpine-baselayout busybox musl apk-tools zsh" \
+    --info "depends:alpine-baselayout busybox musl apk-tools zsh xprism" \
     --info "replaces:alpine-release alpine-baselayout zsh bubblewrap busybox" \
     --files "$P" \
     --script "post-install:$PKG/post-install" \
@@ -454,6 +451,21 @@ EOF
     --trigger /usr/share/applications \
     --sign-key "$KEY" \
     --output "$REPO/schos-base-$VERSION.apk"
+
+mkdir -p "$PKG/xprism"
+tar -xzf "$XPRISM_PAYLOAD" -C "$PKG/xprism"
+test -x "$PKG/xprism/usr/bin/XPrism"
+"$APK" mkpkg \
+    --info name:xprism \
+    --info "version:$XPRISM_VERSION" \
+    --info arch:x86_64 \
+    --info "description:XPrism X11 server and SchOS framebuffer and input modules" \
+    --info license:MIT \
+    --info url:https://github.com/XPrismOrg/xserver \
+    --info "depends:musl !xorg-server $(tr '\n' ' ' < "$XPRISM_DEPS")" \
+    --files "$PKG/xprism" \
+    --sign-key "$KEY" \
+    --output "$REPO/xprism-$XPRISM_VERSION.apk"
 
 "$APK" --keys-dir "$KEYDIR" mkndx --sign-key "$KEY" \
     --output "$REPO/APKINDEX.tar.gz" "$REPO"/*.apk

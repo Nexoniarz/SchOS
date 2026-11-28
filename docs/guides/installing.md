@@ -1,7 +1,8 @@
 # Installing SchOS
 
-The live ISO installs itself. Boot it (`make iso`, then a USB stick or a VM),
-and the first terminal asks:
+Boot the live ISO on a USB stick or in a VM. If you have `schos.iso.zst`,
+run `zstd -d schos.iso.zst` to obtain the bootable file. The first terminal
+offers three choices.
 
 | | |
 |---|---|
@@ -26,7 +27,7 @@ creating or deleting a partition with C or D.
 | Welcome | shows the machine's memory and disks, and what will be installed |
 | Licence | the GPL; **F8** agrees, PAGE DOWN reads on |
 | Keyboard | the layout applies at once, for the rest of Setup |
-| Source | the installation package (the default) or this running system; only shown when the medium has a package |
+| Source | the original live image, an available SIP package, or the running system |
 | Disk | the disks, their partitions and free space, with a map of the selected disk |
 | Computer name | the host name and root's password, typed twice |
 | Your account | optional: leave the name empty for none |
@@ -64,13 +65,16 @@ and restart: the installed system's login prompt shows the name you chose.
 schinst --list
 schinst --auto --disk sata0 --yes --root-password PW \
         [--hostname NAME] [--user NAME [--full-name F] [--user-password PW]] [--keymap pl] \
-        [--source package|live] [--sip FILE]
+        [--source image|package|live] [--sip FILE]
 ```
 
 `--auto` erases the whole disk. It installs SchOS as built, from `/dev/liveimg`
-(`--source live` copies the running system instead; `--sip FILE` with
-`--source package` installs from a `.sip`), prints one line per stage, and exits
-0 when the system is installed.
+(`--source live` selects the running system), prints one line per stage, and
+exits 0 when the system is installed. To install a package from another
+volume, mount it and pass `--source package`: Setup finds a `.sip` at the top
+of any mounted volume. `--sip FILE` names one exactly, and then only that file
+is used -- a missing one is an error. The interactive form is
+`schinst --sip FILE`, or plain `schinst` with the volume mounted.
 
 ## What is installed
 
@@ -85,7 +89,8 @@ Mount points (`/proc`, `/dev`, `/sys`, and anything mounted) arrive empty, as do
 session before installing are copied with the rest.
 
 **From an installation package**, when Setup finds one at
-`/usr/lib/schinst/schos.sip` or is given `--sip FILE`: `mkschfs --sip` checks
+`/usr/lib/schinst/schos.sip` or at the top of a mounted volume (a USB stick,
+another disk), or is given `--sip FILE`: `mkschfs --sip` checks
 every file against its SHA-256, and a damaged package stops the installation
 and names the file ([sip.md](../architecture/sip.md)). The ISO does not carry
 one any more; `make iso ISO_SIP=1` puts one in.

@@ -28,10 +28,12 @@
 #include "dev/pci.h"
 #include "uapi/errno.h"
 #include "core/uaccess.h"
+#include "core/dma.h"
 #include "core/irq.h"
 #include "dev/pciuser.h"
 #include "core/sbuf.h"
 #include "core/dbg.h"
+#include "gfx/gfx.h"
 int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
 
 // Who holds each device, or 0. Indexed the same way pci_get() is, because the
@@ -58,6 +60,7 @@ struct panicfb {
 static struct panicfb panicfb[NPCI];
 
 static struct spinlock pciuser_lock;
+static struct sleeplock claim_lock;
 
 // Interrupt delivery, one device per process.
 //
@@ -276,6 +279,7 @@ void
 pciuser_init(void)
 {
   initlock(&pciuser_lock, "pciuser");
+  initsleeplock(&claim_lock, "pciclaim");
   dbg_register("claims", pciuser_dump,
                "devices, DMA and interrupts held by userspace drivers");
   dbg_register_whose("pcidma", pciuser_whose);
@@ -443,6 +447,7 @@ do_info(uint64 argp)
   ui->revision    = d->revision;
   ui->irq         = d->irq;
   ui->claimed     = owner[idx] ? 1 : 0;
+  ui->boot_display = d->class == 0x03 && (int)idx == pci_boot_display();
 
   if (owner[idx])
     copy_name(ui->driver, "userspace", sizeof(ui->driver));
@@ -463,44 +468,40 @@ do_info(uint64 argp)
 }
 
 static int
-do_claim(uint64 argp)
+claim_device(int idx, int boot)
 {
-  int idx;
-  if (copy_from_user(&idx, argp, sizeof(idx)) < 0)
-    return -EFAULT;
-  if (idx < 0 || idx >= pci_count() || idx >= NPCI)
-    return -ENODEV;
-
-  const struct pci_dev *d = pci_get(idx);
-  if (!d)
-    return -ENODEV;
-
-  // Refuse a device the kernel is already driving.
-  //
-  // Two drivers on one device is not a subtle failure -- it is two writers of
-  // the same registers, and what it looks like from outside is hardware that
-  // has started lying. The eviction path (docs/architecture/devices.md) is for the
-  // kernel to *hand over* a device deliberately; until a driver can be told to
-  // let go, the honest answer to "may I have the one you are using" is no.
-  if (d->driver) {
-    // Ask it to let go. A driver with no release hook keeps its device, which
-    // is always safe and, for anything on the path to a shell, correct: the
-    // rule in docs/architecture/devices.md is that the kernel keeps a minimal driver
-    // for everything needed to reach a prompt and userspace owns the good one.
-    if (!d->drv || !d->drv->release)
-      return -EBUSY;
-    if (d->drv->release((struct pci_dev *)d) != 0)
-      return -EBUSY;
-    released_drv[idx] = d->drv;
-    ((struct pci_dev *)d)->driver = 0;
-    ((struct pci_dev *)d)->drv    = 0;
-  }
-
+  struct pci_dev *d = pci_get(idx);
+  int firmware_display = vga_fb_phys() && idx == pci_boot_display();
+  if (boot && !firmware_display)
+    return -EINVAL;
+  if (!boot && firmware_display)
+    return -EBUSY;
   acquire(&pciuser_lock);
   if (owner[idx]) {
     int result = owner[idx] == proc_leader(myproc()) ? 0 : -EBUSY;
     release(&pciuser_lock);
     return result;
+  }
+  release(&pciuser_lock);
+
+  // The explicit claim can retire the firmware framebuffer once all its
+  // mappings and writers are gone. Its old mode is no longer usable once
+  // the hosted driver starts programming the GPU, even if the driver exits.
+  if (boot) {
+    if (d->driver && strcmp(d->driver, "vga") != 0)
+      return -EBUSY;
+    int r = gfx_scanout_retire();
+    if (r < 0)
+      return r;
+  } else if (d->driver && (!d->drv || !d->drv->release || d->drv->release(d) != 0)) {
+    return -EBUSY;
+  }
+
+  acquire(&pciuser_lock);
+  if (d->driver) {
+    released_drv[idx] = d->drv;
+    d->driver = 0;
+    d->drv = 0;
   }
   owner[idx] = proc_leader(myproc());
   // Silence this device while it is being set up. Other devices may still
@@ -538,6 +539,21 @@ do_claim(uint64 argp)
   }
   release(&pciuser_lock);
   return 0;
+}
+
+static int
+do_claim(uint64 argp, int boot)
+{
+  int idx;
+  if (copy_from_user(&idx, argp, sizeof(idx)) < 0)
+    return -EFAULT;
+  if (idx < 0 || idx >= pci_count() || idx >= NPCI)
+    return -ENODEV;
+
+  acquiresleep(&claim_lock);
+  int r = claim_device(idx, boot);
+  releasesleep(&claim_lock);
+  return r;
 }
 
 static int
@@ -859,9 +875,16 @@ pciuser_ioctl(uint64 request, uint64 argp)
     return 0;
   }
   case PCIIOC_INFO:    return do_info(argp);
-  case PCIIOC_CLAIM:   return do_claim(argp);
+  case PCIIOC_CLAIM:   return do_claim(argp, 0);
+  case PCIIOC_CLAIM_BOOT_DISPLAY: return do_claim(argp, 1);
   case PCIIOC_RELEASE: return do_release(argp);
   case PCIIOC_DMA:     return do_dma(argp);
+  case PCIIOC_DMA_RANGE: {
+    uint64 start, end;
+    dma_bounds(&start, &end);
+    struct pciuser_dma_range range = { start, end };
+    return copy_to_user(argp, &range, sizeof(range));
+  }
   case PCIIOC_IRQ:     return do_irq(argp);
   case PCIIOC_CFG:     return do_cfg(argp);
   case PCIIOC_PANICFB: return do_panicfb(argp);

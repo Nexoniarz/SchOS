@@ -11,6 +11,8 @@
 #include "fs/pagecache.h"
 #include "core/sbuf.h"
 #include "core/dbg.h"
+#include "core/proc.h"
+#include "dev/swap.h"
 
 void freerange(void *vstart, void *vend);
 extern char end[]; // first address after kernel loaded from ELF file
@@ -64,7 +66,7 @@ add_fresh(addr_t lo, addr_t hi)
   kmem.fresh[kmem.nfresh].next = lo;
   kmem.fresh[kmem.nfresh].end = hi;
   kmem.nfresh++;
-  kmem.nfree += (hi - lo) / PGSIZE;
+  __atomic_add_fetch(&kmem.nfree, (hi - lo) / PGSIZE, __ATOMIC_RELAXED);
 }
 
 // Catch kmem.freelist corruption at the point it's touched, rather than
@@ -298,7 +300,7 @@ kfree(char *v)
   r = (struct run*)v;
   r->next = kmem.freelist;
   kmem.freelist = r;
-  kmem.nfree++;
+  __atomic_add_fetch(&kmem.nfree, 1, __ATOMIC_RELAXED);
   if(kmem.use_lock)
     release(&kmem.lock);
 }
@@ -326,11 +328,15 @@ kalloc(void)
       kmem.fresh[kmem.cur].next += PGSIZE;
     }
   }
-  if(r)
-    kmem.nfree--;
+  uint64 left = r ? __atomic_sub_fetch(&kmem.nfree, 1, __ATOMIC_RELAXED)
+                  : kalloc_free_pages();
 
   if(kmem.use_lock)
     release(&kmem.lock);
+  // Under the low watermark: the swapper starts making room. Only a flag, so
+  // this is safe under any lock (kernel/core/swapout.c).
+  if(left < __atomic_load_n(&swap_low_pages, __ATOMIC_RELAXED))
+    swapout_kick();
   if(!r && kmem.use_lock)
     return pagecache_reclaim();
   return (char*)r;
@@ -344,7 +350,42 @@ kalloc(void)
 uint64
 kalloc_free_bytes(void)
 {
-  return kmem.nfree * PGSIZE;
+  return kalloc_free_pages() * PGSIZE;
+}
+
+uint64
+kalloc_free_pages(void)
+{
+  return __atomic_load_n(&kmem.nfree, __ATOMIC_RELAXED);
+}
+
+// A page for a program: its heap, a page it touched, a copy for a fork. When
+// there is none and swap is on, the swapper is asked for room and this waits
+// for it, a tick at a time, for up to a second -- rather than the program
+// being told there is no memory while the disk has plenty. Not under a
+// spinlock (sleeping is impossible there) and not from the swapper itself.
+char *
+kalloc_user(void)
+{
+  // Leave a few frames for the page tables and kernel allocations that
+  // cannot wait for reclaim. Only apply the reserve while swap can help.
+  for (int i = 0; i < HZ; i++) {
+    int may_wait = myproc() && !myproc()->kfn && mycpu()->ncli == 0;
+    if (!may_wait)
+      break;
+    if (kalloc_free_pages() > 32) {
+      char *pg = kalloc();
+      if (pg)
+        return pg;
+    }
+    if (!swapout_possible())
+      break;
+    swapout_kick();
+    acquire(&tickslock);
+    sleep(&ticks, &tickslock);
+    release(&tickslock);
+  }
+  return kalloc();
 }
 
 // Every free page, as physical ranges, to fn: what hibernation leaves out of

@@ -465,62 +465,184 @@ wr64(unsigned long base, unsigned int off, unsigned long v)
 // the one the console's own network is on. Written as `bus:slot.func`, or -1
 // for "any", which is still the default.
 static int sel_bus = -1, sel_slot = -1, sel_func = -1;
+static int g_claim_boot_display;
+static int g_fb_selftest;
 
 static int
-claim_for(unsigned long idtab, unsigned int id_size, unsigned int id_vendor,
-          unsigned int id_device, struct pciuser_info *out)
+hex_field(const char **cursor, int limit, char delimiter)
 {
-    int count = 0, i, n;
+    const char *p = *cursor;
+    int value = 0;
+    for (; *p && *p != delimiter; p++) {
+        int digit;
+        if (*p >= '0' && *p <= '9')      digit = *p - '0';
+        else if (*p >= 'a' && *p <= 'f') digit = *p - 'a' + 10;
+        else if (*p >= 'A' && *p <= 'F') digit = *p - 'A' + 10;
+        else                            return -1;
+        value = value * 16 + digit;
+        if (value > limit)
+            return -1;
+    }
+    if (p == *cursor || *p != delimiter)
+        return -1;
+    *cursor = delimiter ? p + 1 : p;
+    return value;
+}
+
+static int
+set_pci_selection(const char *bdf)
+{
+    int colons = 0;
+    for (const char *p = bdf; *p; p++)
+        if (*p == ':')
+            colons++;
+    if (colons == 2 && hex_field(&bdf, 0, ':') < 0)
+        return -1;                   // the PCI bus exposes domain zero
+    sel_bus = hex_field(&bdf, 255, ':');
+    sel_slot = hex_field(&bdf, 31, '.');
+    sel_func = hex_field(&bdf, 7, 0);
+    return sel_bus >= 0 && sel_slot >= 0 && sel_func >= 0 ? 0 : -1;
+}
+
+static int
+pci_selected(const struct pciuser_info *in)
+{
+    return sel_bus < 0 ||
+           (in->bus == sel_bus && in->slot == sel_slot && in->func == sel_func);
+}
+
+static void
+print_bdf(const struct pciuser_info *in)
+{
+    puts_("0000:"); puthexn(in->bus, 2); puts_(":");
+    puthexn(in->slot, 2); puts_("."); puthexn(in->func, 1);
+}
+
+static int
+list_gpus(void)
+{
+    int fd = open("/dev/pci", O_RDONLY);
+    int count;
+    if (fd < 0 || ioctl(fd, PCIIOC_COUNT, &count) < 0) {
+        if (fd >= 0) close(fd);
+        puts_("ldlsd: cannot enumerate /dev/pci\n");
+        return 1;
+    }
+    for (int i = 0; i < count; i++) {
+        struct pciuser_info in = { .index = (unsigned int)i };
+        if (ioctl(fd, PCIIOC_INFO, &in) < 0) {
+            close(fd);
+            puts_("ldlsd: cannot read PCI device information\n");
+            return 1;
+        }
+        if (in.class != 0x03)
+            continue;
+        print_bdf(&in); puts_(" "); puthexn(in.vendor, 4); puts_(":");
+        puthexn(in.device, 4); puts_(" class="); puthexn(in.class, 2);
+        puthexn(in.subclass, 2); puthexn(in.prog_if, 2);
+        if (in.boot_display) puts_(" boot-display");
+        puts_(" driver="); puts_(in.driver[0] ? in.driver : "unbound"); puts_("\n");
+    }
+    close(fd);
+    return 0;
+}
+
+static int
+claim_device(struct pciuser_info *in)
+{
+    int i = (int)in->index;
+    puts_("  found   "); puthexn(in->vendor, 4); puts_(":");
+    puthexn(in->device, 4); puts_(" at "); print_bdf(in);
+    if (in->driver[0]) { puts_(", held by "); puts_(in->driver); }
+    puts_("\n");
+
+    unsigned long request = g_claim_boot_display ? PCIIOC_CLAIM_BOOT_DISPLAY : PCIIOC_CLAIM;
+    int r = ioctl(kpi.pcifd, request, &i);
+    if (r < 0) {
+        puts_("  PCI claim failed with errno "); putn(-r); puts_("\n");
+        return -1;
+    }
+    if (g_claim_boot_display)
+        puts_("  firmware framebuffer retired until reboot\n");
+    // Claiming enables memory space and bus mastering. Re-read the BARs.
+    in->index = (unsigned int)i;
+    if (ioctl(kpi.pcifd, PCIIOC_INFO, in) < 0) {
+        ioctl(kpi.pcifd, PCIIOC_RELEASE, &i);
+        return -1;
+    }
+    kpi.index = i;
+    for (int b = 0; b < 6; b++) {
+        kpi.bar_base[b] = in->bar[b].base;
+        kpi.bar_size[b] = in->bar[b].size;
+        kpi.bar_flags[b] = in->bar[b].flags;
+    }
+    return 0;
+}
+
+struct pci_id_layout {
+    unsigned int size, vendor, device, subvendor, subdevice, class, mask;
+};
+
+static unsigned int
+pci_class(const struct pciuser_info *in)
+{
+    return ((unsigned int)in->class << 16) | (in->subclass << 8) | in->prog_if;
+}
+
+static unsigned int
+pci_subsystem(const struct pciuser_info *in)
+{
+    struct pciuser_cfg cfg = { .index = in->index, .offset = 0x2c };
+    if ((in->header_type & 0x7f) == 0 && ioctl(kpi.pcifd, PCIIOC_CFG, &cfg) == 0)
+        return cfg.value;
+    return ~0u;
+}
+
+static int
+pci_id_matches(unsigned int pattern, unsigned int value)
+{
+    return pattern == ~0u || pattern == value;
+}
+
+// Return the matching entry, whose driver_data can identify a GPU family.
+static unsigned long
+claim_for(unsigned long idtab, const struct pci_id_layout *id,
+          struct pciuser_info *out, unsigned int *subsystem)
+{
+    int count = 0;
 
     kpi.pcifd = open("/dev/pci", O_RDWR | O_NONBLOCK);
-    if (kpi.pcifd < 0) { puts_("ldlsd: cannot open /dev/pci\n"); return -1; }
-    if (ioctl(kpi.pcifd, PCIIOC_COUNT, &count) < 0) return -1;
+    if (kpi.pcifd < 0) { puts_("ldlsd: cannot open /dev/pci\n"); return 0; }
+    if (ioctl(kpi.pcifd, PCIIOC_COUNT, &count) < 0)
+        return 0;
 
-    for (i = 0; i < count; i++) {
-        struct pciuser_info in;
-        in.index = (unsigned int)i;
-        if (ioctl(kpi.pcifd, PCIIOC_INFO, &in) < 0)
+    for (int i = 0; i < count; i++) {
+        struct pciuser_info in = { .index = (unsigned int)i };
+        if (ioctl(kpi.pcifd, PCIIOC_INFO, &in) < 0 || !pci_selected(&in) || in.claimed)
             continue;
-
-        if (sel_bus >= 0 && ((int)in.bus != sel_bus ||
-                            (int)in.slot != sel_slot ||
-                            (int)in.func != sel_func))
-            continue;
-
-        for (n = 0; n < 4096; n++) {
-            unsigned long e = idtab + (unsigned long)n * id_size;
-            unsigned int v = rd32(e, id_vendor), d = rd32(e, id_device);
-            if (!v && !d) break;
-            if (v != in.vendor || d != in.device) continue;
-
-            puts_("  found   "); puthexn(in.vendor, 4); puts_(":");
-            puthexn(in.device, 4); puts_(" at ");
-            puthexn(in.bus, 2); puts_(":"); puthexn(in.slot, 2);
-            puts_("."); puthexn(in.func, 1);
-            if (in.driver[0]) { puts_(", held by "); puts_(in.driver); }
-            puts_("\n");
-
-            if (ioctl(kpi.pcifd, PCIIOC_CLAIM, &i) < 0) {
-                puts_("  the kernel would not release it\n");
-                return -1;
-            }
-            // Re-read: claiming is what enables memory space and bus
-            // mastering, and a BAR read before that can legitimately be zero.
-            in.index = (unsigned int)i;
-            if (ioctl(kpi.pcifd, PCIIOC_INFO, &in) < 0) return -1;
-
-            kpi.index = i;
-            for (int b = 0; b < 6; b++) {
-                kpi.bar_base[b]  = in.bar[b].base;
-                kpi.bar_size[b]  = in.bar[b].size;
-                kpi.bar_flags[b] = in.bar[b].flags;
-            }
+        unsigned int sub = pci_subsystem(&in), class = pci_class(&in);
+        for (int n = 0; n < 4096; n++) {
+            unsigned long entry = idtab + (unsigned long)n * id->size;
+            unsigned int vendor = rd32(entry, id->vendor);
+            unsigned int subvendor = rd32(entry, id->subvendor);
+            unsigned int mask = rd32(entry, id->mask);
+            if (!vendor && !subvendor && !mask)
+                break;
+            if (!pci_id_matches(vendor, in.vendor) ||
+                !pci_id_matches(rd32(entry, id->device), in.device) ||
+                !pci_id_matches(subvendor, sub & 0xffff) ||
+                !pci_id_matches(rd32(entry, id->subdevice), sub >> 16) ||
+                ((rd32(entry, id->class) ^ class) & mask))
+                continue;
+            if (claim_device(&in) < 0)
+                break;
             *out = in;
-            return 0;
+            *subsystem = sub;
+            return entry;
         }
     }
-    puts_("  no device on this machine matches the driver's id_table\n");
-    return -1;
+    puts_("  no available PCI device matches the driver and PCI selection\n");
+    return 0;
 }
 
 // --- being the PCI core -------------------------------------------------------
@@ -547,6 +669,41 @@ lay(struct btf *b, const char *type, const char *member)
 
 #define LDLS_IORESOURCE_IO  0x00000100
 #define LDLS_IORESOURCE_MEM 0x00000200
+
+// Both probe paths pass a struct device backed by the same PCI bus type
+// exported to the modules. dev_is_pci() compares the pointer.
+static int
+setup_pci_device(struct btf *b, unsigned long pdev, unsigned int pci_size,
+                 unsigned int dev_off, const struct pciuser_info *in, uint64 dma_mask)
+{
+    unsigned int dev_size = lay(b, "device", 0);
+    unsigned int bus_off = lay(b, "device", "bus");
+    unsigned int bus_name = lay(b, "bus_type", "name");
+    unsigned long bus = (unsigned long)kpi_find("pci_bus_type");
+    if (!bus || dev_off > pci_size || dev_size < 8 || dev_size > pci_size - dev_off ||
+        bus_off > dev_size - 8 || bus_name > 4096 - 8)
+        return -1;
+    unsigned long dev = pdev + dev_off;
+    if (kpi_dma_init_device((void *)dev, dma_mask) < 0)
+        return -1;
+
+    wr64(bus, bus_name, (unsigned long)"pci");
+    wr64(dev, bus_off, bus);
+    if (kpi_l.dev_kobj_ok) {
+        static char name[] = "0000:00:00.0";
+        const char *hex = "0123456789abcdef";
+        name[5] = hex[in->bus >> 4];
+        name[6] = hex[in->bus & 15];
+        name[8] = hex[in->slot >> 4];
+        name[9] = hex[in->slot & 15];
+        name[11] = hex[in->func];
+        unsigned int off = kpi_l.dev_kobj + kpi_l.kobj_name;
+        if (off <= dev_size - 8)
+            wr64(dev, off, (unsigned long)name);
+    }
+
+    return 0;
+}
 
 // Fill in the offsets the KPI needs, from the same BTF the PCI ones came from.
 static int
@@ -621,7 +778,9 @@ kpi_layout_from_btf(struct btf *b)
             OPT(fw, "size", kpi_l.fw_size);
             OPT(fw, "data", kpi_l.fw_data);
             kpi_l.fw_size_of = btf_type_size(b, fw);
-            kpi_l.fw_ok = ok;
+            kpi_l.fw_ok = ok && kpi_l.fw_size_of >= 8 &&
+                kpi_l.fw_size <= kpi_l.fw_size_of - 8 &&
+                kpi_l.fw_data <= kpi_l.fw_size_of - 8;
         }
 #undef OPT
         puts_("  kpi     driver core "); puts_(kpi_l.core_ok ? "on" : "off");
@@ -864,6 +1023,42 @@ run_interface(struct btf *b, void *ndev)
     }
 }
 
+static int g_hold;
+
+static void
+hold_driver(void)
+{
+    kpi_driver_leave();
+    for (;;)
+        sleep(100);
+}
+
+static void
+run_fb_selftest(int virtio)
+{
+    extern int kpi_fb_selftest(void);
+    int r = kpi_fb_selftest();
+    if (r < 0) {
+        puts_("ldlsd: framebuffer self-test failed (result "); putn(r); puts_(")\n");
+        exit_group(1);
+    }
+
+    // The driver's damage worker needs the gate while draining the test frame.
+    kpi_driver_leave();
+    sleep(300);
+    kpi_driver_enter();
+    extern long kpi_work_queued, kpi_work_dropped, kpi_work_ran;
+    puts_("  selftest: "); putn(g_calls); puts_(" stub call(s); work queued ");
+    putn(kpi_work_queued); puts_(", ran "); putn(kpi_work_ran);
+    puts_(", dropped "); putn(kpi_work_dropped);
+    if (virtio) {
+        extern long kpi_virtio_added, kpi_virtio_done;
+        puts_("; virtio commands "); putn(kpi_virtio_added);
+        puts_(", completed "); putn(kpi_virtio_done);
+    }
+    puts_("\n");
+}
+
 static void
 drive_probe(const char *btfpath)
 {
@@ -873,10 +1068,10 @@ drive_probe(const char *btfpath)
     unsigned int *boff;
     long nt;
     unsigned int drv_probe, drv_idtable, drv_name;
-    unsigned int id_size, id_vendor, id_device;
+    struct pci_id_layout id;
     unsigned int dev_size, dev_vendor, dev_device, dev_devfn, dev_irq, dev_res;
     unsigned int res_size, res_start, res_end, res_flags;
-    unsigned long idtab, pdev;
+    unsigned long idtab, matched_id, pdev;
     int nid = 0;
 
     bimg = slurp(btfpath, &blen);
@@ -896,9 +1091,13 @@ drive_probe(const char *btfpath)
     drv_probe   = lay(&b, "pci_driver", "probe");
     drv_idtable = lay(&b, "pci_driver", "id_table");
     drv_name    = lay(&b, "pci_driver", "name");
-    id_size     = lay(&b, "pci_device_id", 0);
-    id_vendor   = lay(&b, "pci_device_id", "vendor");
-    id_device   = lay(&b, "pci_device_id", "device");
+    id.size      = lay(&b, "pci_device_id", 0);
+    id.vendor    = lay(&b, "pci_device_id", "vendor");
+    id.device    = lay(&b, "pci_device_id", "device");
+    id.subvendor = lay(&b, "pci_device_id", "subvendor");
+    id.subdevice = lay(&b, "pci_device_id", "subdevice");
+    id.class     = lay(&b, "pci_device_id", "class");
+    id.mask      = lay(&b, "pci_device_id", "class_mask");
     dev_size    = lay(&b, "pci_dev", 0);
     dev_vendor  = lay(&b, "pci_dev", "vendor");
     dev_device  = lay(&b, "pci_dev", "device");
@@ -910,8 +1109,10 @@ drive_probe(const char *btfpath)
     res_end     = lay(&b, "resource", "end");
     res_flags   = lay(&b, "resource", "flags");
 
-    if (drv_probe == 0xffffffffu || dev_size == 0xffffffffu ||
-        res_size == 0xffffffffu) {
+    if (drv_probe == ~0u || dev_size == ~0u || res_size == ~0u ||
+        id.size == ~0u || id.size < 4 || id.vendor > id.size - 4 ||
+        id.device > id.size - 4 || id.subvendor > id.size - 4 ||
+        id.subdevice > id.size - 4 || id.class > id.size - 4 || id.mask > id.size - 4) {
         puts_("ldlsd: this kernel's BTF cannot drive probe()\n");
         return;
     }
@@ -929,9 +1130,9 @@ drive_probe(const char *btfpath)
 
     puts_("\n  devices it claims:\n");
     for (;;) {
-        unsigned long e = idtab + (unsigned long)nid * id_size;
-        unsigned int v = rd32(e, id_vendor), d = rd32(e, id_device);
-        if (!v && !d) break;
+        unsigned long e = idtab + (unsigned long)nid * id.size;
+        unsigned int v = rd32(e, id.vendor), d = rd32(e, id.device);
+        if (!v && !rd32(e, id.subvendor) && !rd32(e, id.mask)) break;
         if (nid < 6) {
             puts_("    "); puthexn(v, 4); puts_(":"); puthexn(d, 4);
             puts_("\n");
@@ -952,36 +1153,18 @@ drive_probe(const char *btfpath)
         // No device: not a failure worth restarting for. schinit's
         // KeepAlive would otherwise start this again every few seconds on
         // every machine without the NIC. See SCHINIT_EXIT_NORESTART.
-        if (claim_for(idtab, id_size, id_vendor, id_device, &in) < 0)
+        unsigned int subsystem;
+        matched_id = claim_for(idtab, &id, &in, &subsystem);
+        if (!matched_id)
             exit_group(78);
 
         pdev = (unsigned long)getmem(dev_size);
         if (!pdev) { puts_("ldlsd: no memory for a pci_dev\n"); return; }
 
-        // A name for the device.
-        //
-        // `pci_name(pdev)` is `pdev->dev.kobj.name`, and a driver copies it
-        // into its interface's name during probe. Left null it is a fault
-        // inside strnlen with nothing to say which field was missing.
-        if (kpi_l.pd_dev && kpi_l.kobj_name) {
-            static char nm[16];
-            unsigned long q;
-            int j = 0;
-            nm[j++] = '0'; nm[j++] = '0'; nm[j++] = '0'; nm[j++] = '0';
-            nm[j++] = ':';
-            nm[j++] = "0123456789abcdef"[(in.bus >> 4) & 0xf];
-            nm[j++] = "0123456789abcdef"[in.bus & 0xf];
-            nm[j++] = ':';
-            nm[j++] = "0123456789abcdef"[(in.slot >> 4) & 0xf];
-            nm[j++] = "0123456789abcdef"[in.slot & 0xf];
-            nm[j++] = '.';
-            nm[j++] = "0123456789abcdef"[in.func & 0xf];
-            nm[j]   = 0;
-            q = (unsigned long)nm;
-            for (int i = 0; i < 8; i++)
-                ((unsigned char *)pdev)[kpi_l.pd_dev + kpi_l.dev_kobj +
-                                        kpi_l.kobj_name + i] =
-                    (unsigned char)(q >> (i * 8));
+        if (setup_pci_device(&b, pdev, dev_size, lay(&b, "pci_dev", "dev"),
+                             &in, 0xffffffffULL) < 0) {
+            puts_("ldlsd: cannot initialize the PCI device layout\n");
+            exit_group(1);
         }
 
         // pdev->bus. pci_domain_nr() and pci_dev_id() are inlines that
@@ -1008,6 +1191,12 @@ drive_probe(const char *btfpath)
         wr16(pdev, dev_device, in.device);
         wr32(pdev, dev_devfn, (unsigned int)((in.slot << 3) | in.func));
         wr32(pdev, dev_irq, in.irq);
+        unsigned int class = lay(&b, "pci_dev", "class");
+        unsigned int subvendor = lay(&b, "pci_dev", "subsystem_vendor");
+        unsigned int subdevice = lay(&b, "pci_dev", "subsystem_device");
+        if (class != ~0u) wr32(pdev, class, pci_class(&in));
+        if (subvendor != ~0u) wr16(pdev, subvendor, subsystem & 0xffff);
+        if (subdevice != ~0u) wr16(pdev, subdevice, subsystem >> 16);
 
         for (int b = 0; b < 6; b++) {
             unsigned long r = pdev + dev_res + (unsigned long)b * res_size;
@@ -1055,7 +1244,7 @@ drive_probe(const char *btfpath)
             (int (*)(void *, void *))(void *)rd64(g_pci_driver, drv_probe);
         if (!probe) { puts_("  the driver has no probe\n"); return; }
         {
-            int r = probe((void *)pdev, (void *)idtab);
+            int r = probe((void *)pdev, (void *)matched_id);
             puts_("\n  probe returned "); putn(r);
             puts_(" after "); putn(g_calls); puts_(" stub call(s)\n");
 
@@ -1066,23 +1255,12 @@ drive_probe(const char *btfpath)
                 run_interface(&b, kpi_netdev());
                 return;
             }
-            if (0) {
-                // The driver is up on real hardware and has registered an
-                // interface. What is *not* built is the path that carries
-                // frames -- ndo_open, ndo_start_xmit and the receive side.
-                //
-                // So the interface is released rather than left up. A link
-                // that reports itself up with nothing draining its queue is a
-                // black hole: the stack would send DHCP into it for ever and
-                // every layer above would believe the network was merely
-                // quiet. Down is the true answer until packets move.
-                puts_("\n  the driver is up on real hardware and has an "
-                      "interface.\n");
-                puts_("  carrying frames is the half of L3 that is not built, "
-                      "so the\n  interface is released rather than left up "
-                      "and silent.\n");
-                kpi_unregister_netdev(0);
-            }
+            if (r != 0)
+                exit_group(1);
+            if (g_fb_selftest)
+                run_fb_selftest(0);
+            if (g_hold)
+                hold_driver();
         }
     }
 }
@@ -1095,7 +1273,6 @@ drive_probe(const char *btfpath)
 // does, and hand it to the transport in ldls/kpi/virtio.c, which negotiates
 // and calls the driver's own probe.
 static struct btf vbtf;
-static int g_fb_selftest;
 
 static void
 drive_virtio(void)
@@ -1110,86 +1287,37 @@ drive_virtio(void)
     if (kpi.pcifd < 0) { puts_("ldlsd: cannot open /dev/pci\n"); return; }
     if (ioctl(kpi.pcifd, PCIIOC_COUNT, &count) < 0) return;
 
-    int found = -1;
     unsigned int dev_id = 0;
-    for (i = 0; i < count && found < 0; i++) {
+    for (i = 0; i < count && !dev_id; i++) {
         in.index = (unsigned int)i;
-        if (ioctl(kpi.pcifd, PCIIOC_INFO, &in) < 0 || in.vendor != 0x1af4)
-            continue;
-        if (sel_bus >= 0 && ((int)in.bus != sel_bus || (int)in.slot != sel_slot ||
-                             (int)in.func != sel_func))
+        if (ioctl(kpi.pcifd, PCIIOC_INFO, &in) < 0 || in.vendor != 0x1af4 ||
+            !pci_selected(&in) || in.claimed)
             continue;
         for (int j = 0; j < nids; j++)
-            if (in.device == ids[j]) { found = i; dev_id = ids[j]; }
+            if (in.device == ids[j]) {
+                if (claim_device(&in) == 0)
+                    dev_id = in.device;
+                break;
+            }
     }
-    if (found < 0) { puts_("  no virtio device on this machine matches the driver\n"); exit_group(78); }
-
-    puts_("  found   1af4:"); puthexn(dev_id, 4); puts_(" at ");
-    puthexn(in.bus, 2); puts_(":"); puthexn(in.slot, 2); puts_("."); puthexn(in.func, 1);
-    if (in.driver[0]) { puts_(", held by "); puts_(in.driver); }
-    puts_("\n");
-    if (ioctl(kpi.pcifd, PCIIOC_CLAIM, &found) < 0) {
-        puts_("  the kernel would not release it\n");
-        return;
-    }
-    in.index = (unsigned int)found;
-    if (ioctl(kpi.pcifd, PCIIOC_INFO, &in) < 0) return;
-    kpi.index = found;
-    for (int k = 0; k < 6; k++) {
-        kpi.bar_base[k]  = in.bar[k].base;
-        kpi.bar_size[k]  = in.bar[k].size;
-        kpi.bar_flags[k] = in.bar[k].flags;
+    if (!dev_id) {
+        puts_("  no available virtio device matches the driver and PCI selection\n");
+        exit_group(78);
     }
 
     unsigned int dev_size = lay(b, "pci_dev", 0), pd_dev = lay(b, "pci_dev", "dev");
-    unsigned int dev_bus = lay(b, "device", "bus"), bus_name = lay(b, "bus_type", "name");
-    unsigned int bus_size = lay(b, "bus_type", 0);
-    unsigned int dev_class = lay(b, "pci_dev", "class");
+    if (!dev_size || dev_size == ~0u)
+        exit_group(1);
     unsigned long pdev = (unsigned long)getmem(dev_size);
-    // The bus is the object LDLS exports as pci_bus_type: drivers test
-    // `dev->bus == &pci_bus_type`, an address comparison, not a name.
-    unsigned long bus = (unsigned long)kpi_find("pci_bus_type");
-    (void)bus_size;
-    if (!pdev || !bus) return;
-    {
-        // DMA as Linux's PCI core leaves it: 64-bit masks, and the
-        // device_dma_parameters dma_set_max_seg_size() writes into.
-        unsigned long *mask = getmem(8);
-        unsigned long parms = (unsigned long)getmem(64);
-        unsigned long all = ~0UL;
-        *mask = ~0UL;
-        bcopy_((void *)(pdev + pd_dev + lay(b, "device", "dma_mask")), &mask, 8);
-        bcopy_((void *)(pdev + pd_dev + lay(b, "device", "coherent_dma_mask")), &all, 8);
-        bcopy_((void *)(pdev + pd_dev + lay(b, "device", "dma_parms")), &parms, 8);
+    if (!pdev || setup_pci_device(b, pdev, dev_size, pd_dev, &in, ~0ULL) < 0) {
+        puts_("ldlsd: cannot initialize the virtio PCI device layout\n");
+        exit_group(1);
     }
     wr16(pdev, lay(b, "pci_dev", "vendor"), in.vendor);
     wr16(pdev, lay(b, "pci_dev", "device"), in.device);
     wr32(pdev, lay(b, "pci_dev", "devfn"), (unsigned int)((in.slot << 3) | in.func));
     wr32(pdev, lay(b, "pci_dev", "irq"), in.irq);
-    {
-        unsigned short cl;
-        extern int kpi_pci_read_config_word(void *, int, unsigned short *);
-        unsigned int c = 0;
-        kpi_pci_read_config_word(0, 0x0a, &cl); c = (unsigned int)cl << 8;
-        kpi_pci_read_config_word(0, 0x08, &cl); c |= cl >> 8;
-        wr32(pdev, dev_class, c);
-    }
-    {
-        static const char pci_name[] = "pci";
-        unsigned long q = (unsigned long)pci_name;
-        bcopy_((void *)(bus + bus_name), &q, 8);
-        bcopy_((void *)(pdev + pd_dev + dev_bus), &bus, 8);
-    }
-    if (kpi_l.dev_kobj_ok || (kpi_l.dev_kobj && kpi_l.kobj_name)) {
-        static char nm[16] = "0000:00:00.0";
-        nm[5] = "0123456789abcdef"[(in.bus >> 4) & 0xf];
-        nm[6] = "0123456789abcdef"[in.bus & 0xf];
-        nm[8] = "0123456789abcdef"[(in.slot >> 4) & 0xf];
-        nm[9] = "0123456789abcdef"[in.slot & 0xf];
-        nm[11] = "0123456789abcdef"[in.func & 0xf];
-        unsigned long q = (unsigned long)nm;
-        bcopy_((void *)(pdev + pd_dev + kpi_l.dev_kobj + kpi_l.kobj_name), &q, 8);
-    }
+    wr32(pdev, lay(b, "pci_dev", "class"), pci_class(&in));
 
     {
         int impl = 0;
@@ -1202,22 +1330,12 @@ drive_virtio(void)
     int r = kpi_virtio_probe((void *)pdev, pd_dev, dev_id);
     puts_("\n  virtio probe returned "); putn(r);
     puts_(" after "); putn(g_calls); puts_(" stub call(s)\n");
-    if (r == 0 && g_fb_selftest) {
-        extern int kpi_fb_selftest(void);
-        if (kpi_fb_selftest() == 0) {
-            // The flush is the driver's damage worker, which needs the gate.
-            kpi_driver_leave();
-            sleep(300);                      // ticks of 10 ms: three seconds
-            kpi_driver_enter();
-            extern long kpi_work_queued, kpi_work_dropped, kpi_work_ran,
-                        kpi_virtio_added, kpi_virtio_done;
-            puts_("  selftest: "); putn(g_calls); puts_(" stub call(s); work queued ");
-            putn(kpi_work_queued); puts_(", ran "); putn(kpi_work_ran);
-            puts_(", dropped "); putn(kpi_work_dropped);
-            puts_("; virtio commands "); putn(kpi_virtio_added);
-            puts_(", completed "); putn(kpi_virtio_done); puts_("\n");
-        }
-    }
+    if (r != 0)
+        exit_group(1);
+    if (g_fb_selftest)
+        run_fb_selftest(1);
+    if (g_hold)
+        hold_driver();
 }
 
 // Read the BTF and fill in the KPI's layouts, before any module runs.
@@ -1254,6 +1372,7 @@ early_layout(const char *btfpath)
     kpi_layout_from_btf(&b);
     kpi_sched_layout(&b);
     kpi_lib_layout(&b);
+    kpi_dma_layout(&b);
     { extern int kpi_fence_layout(struct btf *); kpi_fence_layout(&b); }
     if (kpi_virtio_layout(&b) < 0)
         puts_("  virtio  this BTF lacks the virtio layouts\n");
@@ -1389,6 +1508,9 @@ load_module(const char *path)
 int
 main(int argc, char *argv[])
 {
+    if (argc == 2 && streq(argv[1], "--list-gpus"))
+        return list_gpus();
+
     // --hz N: the HZ the modules were built with. Debian's is 250; jiffies
     // has to count at it or every delay a module computes is off by the ratio.
     if (argc > 2 && streq(argv[1], "--hz")) {
@@ -1400,13 +1522,30 @@ main(int argc, char *argv[])
         argc -= 2;
         argv += 2;
     }
-    // --fb-selftest: after a virtio GPU probes, draw colour bars through the
+    // --fb-selftest: after a GPU probes, draw colour bars through the
     // driver's fbdev. --trace: log each virtio request and answer.
     for (;;) {
+        if (argc > 1 && streq(argv[1], "--hold")) { g_hold = 1; argc--; argv++; continue; }
         if (argc > 1 && streq(argv[1], "--fb-selftest")) { g_fb_selftest = 1; argc--; argv++; continue; }
+        if (argc > 1 && streq(argv[1], "--claim-boot-display")) {
+            g_claim_boot_display = 1;
+            argc--;
+            argv++;
+            continue;
+        }
         if (argc > 1 && streq(argv[1], "--trace")) {
             extern int kpi_virtio_trace;
             kpi_virtio_trace = 1; argc--; argv++; continue;
+        }
+        if (argc > 1 && streq(argv[1], "--firmware-dir")) {
+            if (argc < 3 || !argv[2][0]) {
+                puts_("ldlsd: --firmware-dir requires a directory\n");
+                return 2;
+            }
+            kpi_firmware_dir = argv[2];
+            argc -= 2;
+            argv += 2;
+            continue;
         }
         break;
     }
@@ -1416,7 +1555,18 @@ main(int argc, char *argv[])
         argv++;
     }
     if (argc < 2) {
-        puts_("usage: ldlsd [--hz N] [--fb-selftest] [--trace] [--check] <module.ko>[,<module.ko>...] [vmlinux-btf] [bus:slot.func]\n");
+        puts_("usage: ldlsd [--hz N] [--fb-selftest] [--trace] [--hold] [--firmware-dir DIR]\n"
+              "             [--claim-boot-display | --check]\n"
+              "             <module.ko>[,<module.ko>...] [vmlinux-btf] [domain:bus:slot.func]\n"
+              "       ldlsd --list-gpus\n");
+        return 2;
+    }
+    if (argc > 4 || (argc > 3 && set_pci_selection(argv[3]) < 0)) {
+        puts_("ldlsd: use bus:slot.func or 0000:bus:slot.func for PCI selection\n");
+        return 2;
+    }
+    if (g_claim_boot_display && (sel_bus < 0 || check_only)) {
+        puts_("ldlsd: --claim-boot-display requires an explicit PCI address and a probe\n");
         return 2;
     }
     if (!check_only) {
@@ -1425,29 +1575,6 @@ main(int argc, char *argv[])
             return 1;
         }
         kpi_driver_enter();
-    }
-
-    // An optional bus address, to pick between devices that all match.
-    if (argc > 3) {
-        const char *a = argv[3];
-        int f[3] = {0, 0, 0}, got = 0, v = 0, any = 0;
-        for (;; a++) {
-            int d = -1;
-            if (*a >= '0' && *a <= '9')      d = *a - '0';
-            else if (*a >= 'a' && *a <= 'f') d = *a - 'a' + 10;
-            else if (*a >= 'A' && *a <= 'F') d = *a - 'A' + 10;
-            if (d >= 0) { v = v * 16 + d; any = 1; continue; }
-            if (any && got < 3) f[got++] = v;
-            v = 0; any = 0;
-            if (*a == 0) break;
-        }
-        if (got != 3) {
-            puts_("ldlsd: a device is written bus:slot.func, as /dev/pci prints it\n");
-            exit();
-        }
-        sel_bus = f[0]; sel_slot = f[1]; sel_func = f[2];
-        puts_("  device  only "); puthexn(sel_bus, 2); puts_(":");
-        puthexn(sel_slot, 2); puts_("."); puthexn(sel_func, 1); puts_("\n");
     }
 
     // argv[1] is one module, or a set in dependency order separated by

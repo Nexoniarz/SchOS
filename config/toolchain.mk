@@ -60,7 +60,8 @@ endif
 #
 # GNU is kept as a fallback for hosts without clang, but it is the exception.
 # -----------------------------------------------------------------------
-HAVE_CLANG := $(shell command -v clang 2>/dev/null)
+TARGET_CLANG ?= clang
+HAVE_CLANG := $(shell command -v $(TARGET_CLANG) 2>/dev/null)
 HAVE_LLD   := $(shell command -v ld.lld 2>/dev/null)
 
 ifeq ($(origin USE_GNU), undefined)
@@ -76,7 +77,7 @@ ifdef USE_CLANG
   # host defaults to -- COFF on Windows, Mach-O on macOS. Without it every
   # object is silently the wrong format and the first thing to complain is the
   # linker.
-  CC      = clang --target=x86_64-elf
+  CC      = $(TARGET_CLANG) --target=x86_64-elf
   LD      = ld.lld
   OBJCOPY = llvm-objcopy
   OBJDUMP = llvm-objdump

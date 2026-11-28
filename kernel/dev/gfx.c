@@ -25,6 +25,7 @@
 #include "arch/schboot.h"
 #include "gfx/ttf.h"
 #include "arch/vmap.h"
+#include "uapi/errno.h"
 
 #define BACKSPACE 0x100
 #define COLOR_BG SCH_BG
@@ -104,6 +105,53 @@ static uint64  shadow_bytes;
 static uint64  wc_phys;            // the scanout ioremap_wc() mapped, and where
 static volatile uchar *wc_ptr;
 
+// The retired bit closes the aperture to new users. Each kernel access and
+// exported framebuffer mapping holds a reference until it can no longer
+// reach the hardware. The console's RAM shadow has a separate lifetime.
+#define SCANOUT_RETIRED (1ULL << 63)
+static uint64 scanout_refs;
+
+int
+gfx_scanout_pin(void)
+{
+  uint64 refs = __atomic_load_n(&scanout_refs, __ATOMIC_ACQUIRE);
+  while (!(refs & SCANOUT_RETIRED)) {
+    if (__atomic_compare_exchange_n(&scanout_refs, &refs, refs + 1, 0,
+                                    __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE))
+      return 1;
+  }
+  return 0;
+}
+
+void
+gfx_scanout_unpin(void)
+{
+  __atomic_sub_fetch(&scanout_refs, 1, __ATOMIC_RELEASE);
+}
+
+int
+gfx_scanout_retired(void)
+{
+  return (__atomic_load_n(&scanout_refs, __ATOMIC_ACQUIRE) & SCANOUT_RETIRED) != 0;
+}
+
+int
+gfx_scanout_live(void)
+{
+  return hw && !gfx_scanout_retired();
+}
+
+int
+gfx_scanout_retire(void)
+{
+  uint64 refs = 0;
+  if (!shadow || fb != (volatile uchar *)shadow || !hw)
+    return -ENODEV;
+  if (__atomic_compare_exchange_n(&scanout_refs, &refs, SCANOUT_RETIRED, 0,
+                                  __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    return 0;
+  return refs == SCANOUT_RETIRED ? 0 : -EBUSY;
+}
 // What gfx_flush() still owes the scanout, in pixels, inclusive. Separate from
 // the row span below: that one is for a second screen and is taken by
 // somebody else.
@@ -167,9 +215,11 @@ static int cursor_y = 0;
 // around each character.
 static uint32 gfx_bg = COLOR_BG;
 
-void
+int
 gfx_attach_scanout(const struct fb_info *info)
 {
+  if (!gfx_scanout_pin())
+    return 0;
   scanout = *info;
   hw      = info->ptr;
   // The framebuffer gfx_accelerate() mapped write-combined, coming back --
@@ -188,6 +238,8 @@ gfx_attach_scanout(const struct fb_info *info)
   // set up -- so until this call every grid is the 80x24 fallback. See
   // vt_resize().
   vt_resize();
+  gfx_scanout_unpin();
+  return 1;
 }
 
 void
@@ -729,8 +781,12 @@ gfx_flush(void)
 
   if (!hw || fb != (volatile uchar *)shadow || fl_x0 < 0)
     return;
-  if (xchg(&flushing, 1) != 0)
+  if (!gfx_scanout_pin())
     return;
+  if (xchg(&flushing, 1) != 0) {
+    gfx_scanout_unpin();
+    return;
+  }
 
   x0 = fl_x0; y0 = fl_y0; x1 = fl_x1; y1 = fl_y1;
   fl_x0 = -1;
@@ -758,6 +814,7 @@ gfx_flush(void)
   // them. They would get there; this says when.
   asm volatile("sfence" ::: "memory");
   flushing = 0;
+  gfx_scanout_unpin();
 }
 
 // The crash screen, whatever else was happening. The CPU that was flushing

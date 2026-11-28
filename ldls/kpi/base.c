@@ -25,8 +25,10 @@
 
 #include "core/types.h"
 #include "uapi/user.h"
+#include "uapi/errno.h"
 #include "uapi/fcntl.h"
 #include "uapi/posix.h"
+#include "uapi/stat.h"
 #include "kpi.h"
 
 typedef __builtin_va_list va_list;
@@ -55,10 +57,8 @@ static int slen(const char *s) { int n = 0; while (s && s[n]) n++; return n; }
 
 // --- printf ---------------------------------------------------------------------
 //
-// Linux's format language: C's, plus %p followed by letters that say what the
-// pointer is. Of those, only the MAC address (%pM) is worth expanding here;
-// the rest print as a pointer and consume their letters, as Linux does, so
-// that the text after them is not mistaken for part of the format.
+// Linux extends %p with a suffix for the object being printed. The DRM
+// logging wrappers use %pV to forward the original format and arguments.
 
 struct out { char *buf; unsigned long cap, n; };
 
@@ -90,14 +90,12 @@ putnum(struct out *o, unsigned long long v, int base, int neg, int width,
   if (left) while (pad-- > 0) put(o, ' ');
 }
 
-int
-kpi_vsnprintf(char *buf, unsigned long cap, const char *f, va_list ap)
+static void
+format(struct out *o, const char *f, va_list ap, unsigned int depth)
 {
-  struct out o = { buf, cap, 0 };
-
   if (!f) f = "";
   while (*f) {
-    if (*f != '%') { put(&o, *f++); continue; }
+    if (*f != '%') { put(o, *f++); continue; }
     f++;
     int left = 0, zero = 0, width = 0, prec = -1, lng = 0;
     for (;; f++) {
@@ -124,19 +122,19 @@ kpi_vsnprintf(char *buf, unsigned long cap, const char *f, va_list ap)
     case 'd': case 'i': {
       long long v = lng ? va_arg(ap, long long) : va_arg(ap, int);
       int neg = v < 0;
-      putnum(&o, neg ? (unsigned long long)-v : (unsigned long long)v, 10,
+      putnum(o, neg ? (unsigned long long)-v : (unsigned long long)v, 10,
              neg, width, zero, left, 0, prec);
       break;
     }
     case 'u': case 'x': case 'X': case 'o': {
       unsigned long long v = lng ? va_arg(ap, unsigned long long)
                                  : va_arg(ap, unsigned int);
-      putnum(&o, v, c == 'u' ? 10 : c == 'o' ? 8 : 16, 0, width, zero, left,
+      putnum(o, v, c == 'u' ? 10 : c == 'o' ? 8 : 16, 0, width, zero, left,
              c == 'X', prec);
       break;
     }
     case 'c':
-      put(&o, (char)va_arg(ap, int));
+      put(o, (char)va_arg(ap, int));
       break;
     case 's': {
       const char *s = va_arg(ap, const char *);
@@ -145,25 +143,33 @@ kpi_vsnprintf(char *buf, unsigned long cap, const char *f, va_list ap)
       n = slen(s);
       if (prec >= 0 && n > prec) n = prec;
       pad = width > n ? width - n : 0;
-      if (!left) while (pad-- > 0) put(&o, ' ');
-      for (int i = 0; i < n; i++) put(&o, s[i]);
-      if (left) while (pad-- > 0) put(&o, ' ');
+      if (!left) while (pad-- > 0) put(o, ' ');
+      for (int i = 0; i < n; i++) put(o, s[i]);
+      if (left) while (pad-- > 0) put(o, ' ');
       break;
     }
     case 'p': {
       const unsigned char *p = va_arg(ap, const unsigned char *);
       if ((*f == 'M' || *f == 'm') && p) {
         for (int i = 0; i < 6; i++) {
-          if (i && *f == 'M') put(&o, ':');
-          putnum(&o, p[i], 16, 0, 2, 1, 0, 0, -1);
+          if (i && *f == 'M') put(o, ':');
+          putnum(o, p[i], 16, 0, 2, 1, 0, 0, -1);
+        }
+      } else if (*f == 'V' && p && depth < 8) {
+        const struct { const char *fmt; va_list *args; } *v = (const void *)p;
+        if (v->args) {
+          va_list nested;
+          __builtin_va_copy(nested, *v->args);
+          format(o, v->fmt, nested, depth + 1);
+          va_end(nested);
         }
       } else if (*f == 'e') {
-        put(&o, 'E');
+        put(o, 'E');
         long e = (long)p;
-        putnum(&o, (unsigned long long)(e < 0 ? -e : e), 10, e < 0, 0, 0, 0, 0, -1);
+        putnum(o, (unsigned long long)(e < 0 ? -e : e), 10, e < 0, 0, 0, 0, 0, -1);
       } else {
-        put(&o, '0'); put(&o, 'x');
-        putnum(&o, (unsigned long)p, 16, 0, 0, 0, 0, 0, -1);
+        put(o, '0'); put(o, 'x');
+        putnum(o, (unsigned long)p, 16, 0, 0, 0, 0, 0, -1);
       }
       while ((*f >= 'a' && *f <= 'z') || (*f >= 'A' && *f <= 'Z') ||
              (*f >= '0' && *f <= '9'))
@@ -171,12 +177,19 @@ kpi_vsnprintf(char *buf, unsigned long cap, const char *f, va_list ap)
       break;
     }
     case '%':
-      put(&o, '%');
+      put(o, '%');
       break;
     default:
       break;
     }
   }
+}
+
+int
+kpi_vsnprintf(char *buf, unsigned long cap, const char *f, va_list ap)
+{
+  struct out o = { buf, cap, 0 };
+  format(&o, f, ap, 0);
   if (cap)
     buf[o.n < cap ? o.n : cap - 1] = 0;
   return (int)o.n;
@@ -237,11 +250,14 @@ emit(const char *who, const char *f, va_list ap)
   if (f && (unsigned char)f[0] == 0x01 && f[1])
     f += 2;
   kpi_vsnprintf(line, sizeof(line), f, ap);
+  const char *msg = line;
+  if ((unsigned char)msg[0] == 0x01 && msg[1])
+    msg += 2;
   kpi_log("  ");
   if (who && *who) { kpi_log(who); kpi_log(": "); }
-  kpi_log(line);
-  int n = slen(line);
-  if (n == 0 || line[n - 1] != '\n')
+  kpi_log(msg);
+  int n = slen(msg);
+  if (n == 0 || msg[n - 1] != '\n')
     kpi_log("\n");
 }
 
@@ -365,6 +381,17 @@ now_ns(void)
 }
 
 unsigned long long kpi_ktime_get(void) { return now_ns(); }
+
+static void
+kpi_si_meminfo(void *out)
+{
+  struct sysinfo info = {0};
+  sysinfo(&info);
+  // The x86-64 structures agree through mem_unit. The kernel syscall writes
+  // into our own object so any SchOS tail padding stays off the driver's stack.
+  __builtin_memcpy(out, &info,
+                   __builtin_offsetof(struct sysinfo, mem_unit) + sizeof(info.mem_unit));
+}
 
 // The module's HZ, which ldlsd is told (--hz): 1000 for NixOS's kernels, 250
 // for Debian's. Every "jiffies" in the KPI counts at this rate -- the name
@@ -733,43 +760,182 @@ void *kpi_alloc_workqueue(const char *f, unsigned int flags, int max, ...)
 
 int kpi_disable_work_sync(void *w) { kpi_cancel_work_sync(w); return 0; }
 
-// --- firmware ------------------------------------------------------------------------------
+// --- firmware and ACPI tables -------------------------------------------------------------
 //
-// From /lib/firmware, which is where Alpine's linux-firmware-* packages put
-// it. struct firmware's layout comes from BTF like everything else.
+// Keep a private mapping for each acquired object so release returns the
+// memory even when a driver retries or reloads firmware over suspend.
+
+static int
+load_blob(int fd, unsigned long prefix, unsigned long limit,
+          unsigned char **out, unsigned long *size)
+{
+  struct stat st;
+  int r = fstat(fd, &st);
+  if (r < 0)
+    return r;
+  if ((st.type != T_FILE && st.type != T_EXTENT) || st.size == 0)
+    return -EINVAL;
+  if (st.size > limit)
+    return -EFBIG;
+
+  unsigned char *map = mmap(0, prefix + st.size, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (!map || (long)map < 0)
+    return -ENOMEM;
+
+  for (unsigned long got = 0; got < st.size; got += r) {
+    unsigned long left = st.size - got;
+    do {
+      r = read(fd, map + prefix + got, left > 65536 ? 65536 : left);
+    } while (r == -EINTR);
+    if (r <= 0) {
+      munmap(map, prefix + st.size);
+      return r < 0 ? r : -EIO;
+    }
+  }
+  *out = map;
+  *size = st.size;
+  return 0;
+}
+
+static unsigned long
+firmware_prefix(void)
+{
+  return ((unsigned long)kpi_l.fw_size_of + 15) & ~15UL;
+}
+
+static int
+firmware_name_valid(const char *name)
+{
+  if (!name || !*name)
+    return 0;
+  for (const char *start = name, *p = name; ; p++) {
+    if (*p && *p != '/')
+      continue;
+    int len = p - start;
+    if (!len || (len == 1 && start[0] == '.') ||
+        (len == 2 && start[0] == '.' && start[1] == '.'))
+      return 0;
+    if (!*p)
+      return 1;
+    start = p + 1;
+  }
+}
+
+const char *kpi_firmware_dir = "/lib/firmware";
 
 int
 kpi_request_firmware(void **out, const char *name, void *dev)
 {
   char path[256];
   (void)dev;
-  if (out) *out = 0;
-  if (!kpi_l.fw_ok || !name)
-    return -2;
-  kpi_snprintf(path, sizeof(path), "/lib/firmware/%s", name);
+  if (!out)
+    return -EINVAL;
+  *out = 0;
+  if (!kpi_l.fw_ok)
+    return -ENOSYS;
+  if (!firmware_name_valid(name))
+    return -EINVAL;
+  if (kpi_snprintf(path, sizeof(path), "%s/%s", kpi_firmware_dir, name) >= (int)sizeof(path))
+    return -ENAMETOOLONG;
+
   int fd = open(path, O_RDONLY);
   if (fd < 0) {
     kpi_log("  kpi: no firmware "); kpi_log(path); kpi_log("\n");
-    return -2;
+    return fd;
   }
-  unsigned long cap = 4UL << 20, n = 0;
-  unsigned char *buf = zalloc(cap);
-  if (!buf) { close(fd); return -12; }
-  for (;;) {
-    int r = read(fd, buf + n, (int)(cap - n > 65536 ? 65536 : cap - n));
-    if (r <= 0) break;
-    n += (unsigned long)r;
-    if (n == cap) break;
-  }
+  unsigned char *fw;
+  unsigned long prefix = firmware_prefix(), size;
+  // GPU firmware such as NVIDIA's GSP can occupy tens of megabytes.
+  int r = load_blob(fd, prefix, 128UL << 20, &fw, &size);
   close(fd);
-  void *fw = zalloc(kpi_l.fw_size_of ? kpi_l.fw_size_of : 64);
-  if (!fw) return -12;
-  wrp(fw, kpi_l.fw_size, n);
-  wrp(fw, kpi_l.fw_data, (unsigned long)buf);
-  if (out) *out = fw;
+  if (r < 0)
+    return r;
+
+  wrp(fw, kpi_l.fw_size, size);
+  wrp(fw, kpi_l.fw_data, (unsigned long)(fw + prefix));
+  *out = fw;
   kpi_log("  kpi: firmware "); kpi_log(path); kpi_log(", ");
-  kpi_lognum((long long)n); kpi_log(" bytes\n");
+  kpi_lognum(size); kpi_log(" bytes\n");
   return 0;
+}
+
+static void
+kpi_release_firmware(void *fw)
+{
+  if (fw)
+    munmap(fw, firmware_prefix() + rdp(fw, kpi_l.fw_size));
+}
+
+// ACPICA's table API returns a status, independent of Linux errno values.
+enum { ACPI_ERROR = 1, ACPI_NO_MEMORY = 4, ACPI_NOT_FOUND = 5,
+       ACPI_BAD_PARAMETER = 0x1001 };
+
+static unsigned int
+acpi_table_length(const unsigned char *table)
+{
+  unsigned int len;
+  __builtin_memcpy(&len, table + 4, sizeof(len));
+  return len;
+}
+
+static unsigned int
+kpi_acpi_get_table(const char *sig, unsigned int instance, void **out)
+{
+  if (!out)
+    return ACPI_BAD_PARAMETER;
+  *out = 0;
+  if (!sig)
+    return ACPI_BAD_PARAMETER;
+
+  char name[5], path[64];
+  for (int i = 0; i < 4; i++) {
+    if (sig[i] <= ' ' || sig[i] > '~' || sig[i] == '/')
+      return ACPI_BAD_PARAMETER;
+    name[i] = sig[i];
+  }
+  name[4] = 0;
+  // A singleton is unnumbered in SchOS sysfs. Duplicates start at 1.
+  if (instance == 0)
+    instance = 1;
+  kpi_snprintf(path, sizeof(path), "/sys/firmware/acpi/tables/%s%u", name, instance);
+  int fd = open(path, O_RDONLY);
+  if (fd == -ENOENT && instance == 1) {
+    kpi_snprintf(path, sizeof(path), "/sys/firmware/acpi/tables/%s", name);
+    fd = open(path, O_RDONLY);
+  }
+  if (fd < 0)
+    return fd == -ENOENT ? ACPI_NOT_FOUND : ACPI_ERROR;
+
+  unsigned char *table;
+  unsigned long size;
+  int r = load_blob(fd, 0, 16UL << 20, &table, &size);
+  close(fd);
+  if (r < 0)
+    return r == -ENOMEM ? ACPI_NO_MEMORY : ACPI_ERROR;
+
+  // The SDT checksum covers its complete length. FACS has a length but no
+  // checksum field, and uses the same signature and length offsets.
+  unsigned char sum = 0;
+  int facs = __builtin_memcmp(name, "FACS", 4) == 0;
+  if (!facs)
+    for (unsigned long i = 0; i < size; i++)
+      sum += table[i];
+  if (size < (facs ? 64 : 36) || __builtin_memcmp(table, name, 4) ||
+      acpi_table_length(table) != size || sum ||
+      mprotect(table, size, PROT_READ) < 0) {
+    munmap(table, size);
+    return ACPI_ERROR;
+  }
+  *out = table;
+  return 0;
+}
+
+static void
+kpi_acpi_put_table(const unsigned char *table)
+{
+  if (table)
+    munmap((void *)table, acpi_table_length(table));
 }
 
 // --- small things that must not answer zero ------------------------------------------------
@@ -939,6 +1105,7 @@ const struct kpi_sym kpi_base_table[] = {
 
   // work
   { "mod_delayed_work_on",     (void *)kpi_mod_delayed_work_on },
+  { "alloc_workqueue",         (void *)kpi_alloc_workqueue },
   { "alloc_workqueue_noprof",  (void *)kpi_alloc_workqueue },
   { "destroy_workqueue",       (void *)kpi_flush_workqueue },
   { "flush_workqueue",         (void *)kpi_flush_workqueue },
@@ -952,8 +1119,12 @@ const struct kpi_sym kpi_base_table[] = {
 
   // firmware
   { "firmware_request_nowarn", (void *)kpi_request_firmware },
+  { "request_firmware_direct", (void *)kpi_request_firmware },
   { "request_firmware",        (void *)kpi_request_firmware },
-  { "release_firmware",        (void *)kpi_nop },
+  { "release_firmware",        (void *)kpi_release_firmware },
+  { "acpi_get_table",          (void *)kpi_acpi_get_table },
+  { "acpi_put_table",          (void *)kpi_acpi_put_table },
+  { "si_meminfo",              (void *)kpi_si_meminfo },
 
   // must preserve every register
   { "__SCT__preempt_schedule",         (void *)kpi_ret },

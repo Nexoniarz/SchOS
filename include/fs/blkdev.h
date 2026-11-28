@@ -67,6 +67,7 @@ int  blkdev_rescan(uint dev);
 // disk they are on. Returns the device number of the i'th, or -1 past the end.
 int         blkdev_nth(int i);
 const char *blkdev_name(uint dev);
+int         blkdev_parent(uint dev);   // the disk a partition is on, or -1
 // 1 for a partition typed SCHFS_GPT_TYPE, 0 for anything that might be SchFS,
 // and -1 for one whose type says it cannot be -- an EFI system partition, an
 // MBR FAT type. The root probe takes 1 and then 0, so -1 is never tried: a

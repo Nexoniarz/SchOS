@@ -6,6 +6,7 @@
 #include "core/date.h"
 
 struct stat;
+struct sysinfo;
 struct rtcdate;
 struct mouse_data;
 
@@ -35,6 +36,7 @@ int getpid(void);
 char* sbrk(uint64);
 int sleep(int);
 int uptime(void);
+int sysinfo(struct sysinfo *);
 int vga_sync(void*);  // legacy no-op syscall; the name is ABI, not this layer
 int getmouse(struct mouse_data*);
 int reboot(void);

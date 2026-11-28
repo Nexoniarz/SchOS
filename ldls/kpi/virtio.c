@@ -92,8 +92,7 @@ struct vused  { ushort flags, idx; struct vused_elem ring[]; };
 
 static struct {
   unsigned vd_size, vd_index, vd_dev, vd_id, vd_config, vd_vqs, vd_features, vd_priv;
-  unsigned dev_parent, dev_bus, dev_driver, dev_dma_mask, dev_coherent, dev_kobj_name;
-  unsigned dev_dma_parms;
+  unsigned dev_parent, dev_bus, dev_driver, dev_kobj_name;
   unsigned bus_name, bus_size;
   unsigned drv_driver, drv_name, drv_idtable, drv_ftable, drv_fsize, drv_validate,
            drv_probe, drv_config_changed;
@@ -157,9 +156,6 @@ kpi_virtio_layout(struct btf *b)
   L.dev_parent  = off(b, "device", "parent");
   L.dev_bus     = off(b, "device", "bus");
   L.dev_driver  = off(b, "device", "driver");
-  L.dev_dma_mask = off(b, "device", "dma_mask");
-  L.dev_coherent = off(b, "device", "coherent_dma_mask");
-  L.dev_dma_parms = off(b, "device", "dma_parms");
   L.dev_kobj_name = off(b, "device", "kobj") + off(b, "kobject", "name");
   L.bus_name    = off(b, "bus_type", "name");
   L.bus_size    = off(b, "bus_type", 0);
@@ -446,7 +442,7 @@ kpi_virtqueue_add_sgs(void *lq, void **sgs, uint out_sgs, uint in_sgs, void *dat
     for (; sg; sg = sg_next_entry(sg)) {
       void *va = (void *)(KPI_PAGE_TO_VA(rd64(sg, L.sg_link) & ~3UL) + rd32(sg, L.sg_offset));
       uint len = rd32(sg, L.sg_length);
-      uint64 pa = kpi_phys_of(va);
+      uint64 pa = kpi_dma_translate(va, len ? len : 1);
       struct seg *s = &q->segs[idx];
       s->orig = va; s->bounce = 0; s->len = len; s->in = in;
       if (!pa) {
@@ -710,7 +706,7 @@ kpi_dma_map_sgtable(void *dev, unsigned char *t, int dir, unsigned long attrs)
   uint n = rd32(t, L.sgt_orig);
   for (uint i = 0; i < n && sg; i++, sg = sg_next_entry(sg)) {
     void *va = (void *)(KPI_PAGE_TO_VA(rd64(sg, L.sg_link) & ~3UL) + rd32(sg, L.sg_offset));
-    uint64 pa = kpi_phys_of(va);
+    uint64 pa = kpi_dma_translate(va, rd32(sg, L.sg_length));
     if (!pa) {
       kpi_log("virtio: dma_map_sgtable of memory outside the DMA arena\n");
       return -EIO;
@@ -1003,16 +999,8 @@ kpi_virtio_probe(void *pdev, unsigned pd_dev, uint pci_device)
   wr64(dev, L.dev_bus, (uint64)bus);
   wr64(dev, L.dev_driver, (uint64)((unsigned char *)g_drv + L.drv_driver));
   wr64(dev, L.dev_kobj_name, (uint64)name);
-  {
-    // A 64-bit DMA mask, as Linux's transport leaves it.
-    uint64 *mask = kpi_kmalloc(8, 0);
-    *mask = ~0ULL;
-    wr64(dev, L.dev_dma_mask, (uint64)mask);
-    wr64(dev, L.dev_coherent, ~0ULL);
-    // device_dma_parameters, which dma_set_max_seg_size() writes into and
-    // WARNs without. Three words; a page is plenty.
-    wr64(dev, L.dev_dma_parms, (uint64)kpi_kmalloc(64, 0));
-  }
+  if (kpi_dma_init_device(dev, ~0ULL) < 0)
+    return -1;
 
   // Reset, acknowledge, and say a driver is here.
   op_reset(vdev);

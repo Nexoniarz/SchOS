@@ -14,6 +14,7 @@
 
 #include "core/types.h"
 #include "core/defs.h"
+#include "core/hwinfo.h"
 #include "core/param.h"
 #include "arch/x86.h"
 #include "core/spinlock.h"
@@ -28,6 +29,7 @@
 #include "core/irq.h"
 #include "dev/acpi.h"
 #include "arch/memlayout.h"
+#include "arch/schboot.h"
 #include "core/proc.h"
 #include "core/kmem.h"
 
@@ -446,6 +448,42 @@ pci_get(int i)
   return (i >= 0 && i < ndevs) ? &devs[i] : 0;
 }
 
+// Prefer the device selected by UEFI, then the BAR that owns the framebuffer.
+// With neither hint, use the first display controller.
+static int boot_display = -1;
+
+static int
+find_boot_display(void)
+{
+  uint64 fb = vga_fb_phys();
+  uint32 bdf = fb && boot_is_efi() ? *(uint32 *)P2V(SCHBOOT_FB_PCI) : 0;
+  int first = -1, bar_match = -1;
+
+  for (int i = 0; i < pci_count(); i++) {
+    struct pci_dev *d = pci_get(i);
+    if (d->class != 0x03)
+      continue;
+    if (bdf == (SCHBOOT_FB_PCI_VALID | ((uint32)d->bus << 8) |
+                ((uint32)d->slot << 3) | d->func)) {
+      kinfo("pci: UEFI display at %x:%x.%x\n", d->bus, d->slot, d->func);
+      return i;
+    }
+    if (first < 0)
+      first = i;
+    for (int b = 0; fb && bar_match < 0 && b < 6; b++)
+      if (!d->bar[b].is_io && d->bar[b].base && fb >= d->bar[b].base &&
+          fb - d->bar[b].base < d->bar[b].size)
+        bar_match = i;
+  }
+  return bar_match >= 0 ? bar_match : first;
+}
+
+int
+pci_boot_display(void)
+{
+  return boot_display;
+}
+
 // ---------------------------------------------------------------------------
 // Driver binding
 // ---------------------------------------------------------------------------
@@ -709,6 +747,7 @@ pci_init(void)
   }
 
   scan_bus(0);
+  boot_display = find_boot_display();
   kinfo("pci: %d device%s\n", ndevs, ndevs == 1 ? "" : "s");
   realtek_aspm_off();
 

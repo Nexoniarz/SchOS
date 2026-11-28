@@ -21,11 +21,39 @@ host GPU and presented frames under X11.
 
 LDLS runs Linux drivers on native threads, with kthreads, completions, wait
 queues, spinlocks and threaded MSI interrupts. The threaded path has carried
-Intel e1000 traffic in QEMU, and Linux's r8169 finds the laptop's PHY. Debian
-6.12 AMD, Nouveau and virtio DRM module stacks load, relocate and report their
-unresolved imports under `ldlsd --check`, which stops before module
-initialization. Running one needs the DRM core and the buffer, lock and timer
-pieces [measured below](#where-ldls-stands-measured), then `/dev/dri` nodes.
+Intel e1000 traffic in QEMU, and Linux's r8169 finds the laptop's PHY. The Debian 6.12 AMD and Nouveau
+DRM stacks can be inspected with `ldlsd --check`. The virtio stack runs the
+DRM core and displays its fbdev output under LDLS in QEMU.
+
+Hosted drivers can read ACPI tables through `acpi_get_table` and
+`acpi_put_table`. For the Radeon APU, this provides access to the VFCT table
+from which Linux's `amdgpu` obtains the VBIOS. Drivers also get complete
+reads and releasable mappings for files under `/lib/firmware`. An opt-in
+driver run can select `--firmware-dir DIR` to read raw firmware blobs from
+a separate test volume.
+[Linux 6.12 AMDGPU VBIOS lookup](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_bios.c)
+
+A QEMU boot with synthetic VFCT tables exercised the table and firmware
+paths. The staged Debian 6.12.96 AMDGPU stack also reaches PCI matching in
+QEMU. LDLS returns an error when KFD tries to register its compute device.
+Linux's AMDGPU still registers its graphics driver in that case. The same
+module set entered probe on a synthetic QEMU PCI endpoint with the Radeon
+680M ID, mapped its register BAR and read the discovery registers. With no
+discovery data it returned `-ENOENT`. With a simulated VRAM window it issued
+indexed register reads and rejected the invalid discovery signature. Physical
+firmware initialization and display output still need validation.
+[Linux 6.12 AMDGPU initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c)
+
+PCI and virtio devices now use BTF to initialize Linux's DMA fields. LDLS
+honors streaming and coherent mask requests when the mask covers the
+SchOS DMA arena. A mapped span must fit in a single registered DMA chunk.
+[Linux DMA mapping guide](https://docs.kernel.org/core-api/dma-api-howto.html)
+
+LDLS supports concurrent mappings of claimed PCI BARs through `ioremap`
+and `pci_iomap`. It releases each mapping individually with `iounmap` or
+`pci_iounmap`. `/dev/pci` maps these ranges as uncacheable, including the
+fallback for `ioremap_wc`.
+[Linux device I/O guide](https://docs.kernel.org/6.12/driver-api/device-io.html)
 
 ### 2026-11-23: the first DRM driver runs
 
@@ -55,8 +83,47 @@ What it took, all general LDLS work that amdgpu and nouveau stand on too:
   registers back from the handler's ucontext, which that needs.
 - **Spinlocks hold their lock word**, so `assert_spin_locked()` is true.
 
-Not yet: `/dev/dri` (ioctl forwarding and mmap), dma-buf and sync files, and
-fbcon on the result. Those are step 3 below; the virtio-gpu is the test bed.
+### Multiple adapters
+
+`ldlsd --list-gpus` lists PCI display controllers, their addresses, the boot
+display, and who holds each device. A driver can select an exact address
+such as `0000:00:08.0`. Automatic selection skips devices held by another
+process. Native PCI probes receive the matching Linux PCI ID table entry,
+including its per-device driver data. The inventory labels the firmware
+console separately from PCI vendor and class. On UEFI, the selected GOP's
+PCI address takes priority when available. The kernel can also identify the
+display from the framebuffer's BAR. The VGA fallback binds only the boot
+display. Other display controllers remain available for their own drivers.
+
+Use `--claim-boot-display` with an exact PCI address to probe the adapter
+that owns the firmware console. The handoff requires all `/dev/fb0`
+mappings to be released. It retires the firmware scanout until reboot, so
+serial or a log on persistent storage can carry the results if the panel
+stops updating. `--fb-selftest` draws colour bars through the hosted
+driver's framebuffer once it has registered one, and `--hold` keeps the
+driver running. `make ldls-boot-display-check` exercises the claim and
+mapping lifetime in QEMU.
+
+For the staged Debian 6.12 module set, run from its directory. Set `bdf`
+to the intended address from `ldlsd --list-gpus`, `firmware` to the raw
+firmware directory and `log` to a file on writable persistent storage.
+
+```sh
+ldlsd --hz 250 --claim-boot-display --fb-selftest --hold \
+    --firmware-dir "$firmware" "$(cat modules.list)" btf "$bdf" >"$log" 2>&1
+```
+
+On a stick, `gpu-probe [--check] [03:00.0]` does the same from the address
+alone. It finds the bundle under `/Volumes`, lists the GPUs, and picks the one
+AMD card on its own. It warns before claiming the boot display. Its log goes to the
+bundle's `logs/` folder and is synced every two seconds.
+
+`make ldls-gpu-multi-check` uses two virtio GPUs in QEMU with a separate VGA
+console. It checks that both LDLS processes hold their devices simultaneously
+and draw on separate scanouts, and that a spare VGA adapter stays unbound.
+The kernel's fallback `/dev/dri/card0` serves the firmware display until
+handoff. Hosted KMS and render nodes still need ioctl, mmap, poll and buffer
+sharing support.
 
 ## Why LDLS and not an in-kernel linuxkpi
 
@@ -101,9 +168,9 @@ most of them are the subsystems it is built on. amdgpu's 1,017, by area:
 | locks: `ww_mutex`, rwsems, `spin_trylock` | 13 |
 | everything else: workqueue variants, idr/xarray, seq_file, debugfs, sysfs... | 487 |
 
-nouveau's 753 has the same shape, 258 of them DRM core. **No GPU driver is
-close to running under LDLS today.** The DRM core is the largest single piece,
-and it is shared: providing it moves amdgpu, nouveau, i915 and xe at once.
+nouveau's 753 has the same shape, 258 of them DRM core. These measurements
+precede the working virtio driver and describe the remaining scale of the
+physical GPU ports. The shared DRM work benefits amdgpu, nouveau, i915 and xe.
 `nvidia-open` (out of tree, not in the measured set) stands on the same DRM
 core through `nvidia-drm`, plus its own resource manager and GSP firmware.
 
@@ -137,9 +204,9 @@ callback at a time, under a gate that a blocked callback releases.
    maps them for the GPU. Without an IOMMU, DMA address equals physical
    address, so the `PCIIOC_DMA` arena has to grow to hundreds of megabytes,
    with `struct page` (vmemmap) coverage for all of it.
-7. **ACPI.** On an APU the VBIOS comes from the VFCT table and amdgpu calls
-   ATIF/ATCS; nouveau and i915 use `_DSM` and the backlight methods. A small
-   `/dev/acpi` (read a table, evaluate a method through uACPI) covers them.
+7. **ACPI methods.** Table reads are available, including VFCT for the APU
+   VBIOS. For method evaluation, amdgpu needs ATIF/ATCS, and nouveau and
+   i915 use `_DSM` and backlight methods. These need a bridge to uACPI.
 
 Each of these is general LDLS work, not one driver's.
 
@@ -171,7 +238,9 @@ Each step ends with something you can run.
    `LDLS_LINUX_BTF` and `LDLS_GPU` for an offline kernel tree.
    From the staged directory on SchOS, run
    `ldlsd --check "$(cat modules.list)" btf` to inspect imports and relocations
-   without running module initialization.
+   without running module initialization. `make ldls-amdgpu-init-check`
+   runs the staged stack in QEMU and checks that LDLS reaches PCI matching
+   and returns cleanly when there is no Radeon.
 1. **The pieces under every GPU driver.** The worker and kthread primitives
    are in place. Load the DRM core and dma-buf as Linux modules, then add
    `ww_mutex`, rwsems, timers and ACPI until a closure's missing list holds
@@ -187,18 +256,22 @@ Each step ends with something you can run.
 5. **The desktop.** Xorg's modesetting driver with glamor, then Epiphany with
    GL compositing. Done when the fans stay quiet while a page scrolls.
 
-## The RTX 4050
+## Hybrid graphics on the TUF
 
-Later, and in two parts:
+The Radeon 680M is integrated and shares system RAM. The RTX 4050 is a
+discrete PCIe adapter with its own VRAM. Determine the panel and external
+connector routing on the board before choosing display or render roles.
+On a muxless configuration, the GPU wired to the panel scans out the
+frames. A second GPU can render into an exportable buffer, with PRIME
+dma-buf and fences carrying the buffer and its completion to the display
+GPU. A hardware MUX may change that routing.
 
-- **Powered off, now.** Without a driver the dGPU sits in D0 and draws power.
-  Putting it in D3cold through its ACPI power resources (`_PR3` / `_OFF`) is
-  a few dozen lines in the kernel and helps the heat and the battery today.
-- **Driven, after amdgpu.** nouveau with GSP firmware (Ada needs it), or
-  NVIDIA's own `nvidia-open` modules, which run the same GSP firmware and
-  present themselves through `nvidia-drm`. Either goes through the same LDLS
-  and `/dev/dri` machinery, for PRIME render offload; both need the DRM core
-  first.
+Bring up the Radeon by itself first. Then validate Nouveau with GSP firmware
+and Mesa NVK on the RTX. The NVIDIA open module stack is a later option for
+features that need NVIDIA userspace. Use separate DRM devices for each GPU.
+Test the shared-buffer path across them before enabling runtime D3cold on
+the idle dGPU through its platform power resources. After graphics, the
+next LDLS targets are [Wi-Fi and Bluetooth](wireless.md).
 
 ## Not GPU, but also why the laptop runs hot
 

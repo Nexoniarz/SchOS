@@ -1,0 +1,5 @@
+# name GitHub-repository commit archive-sha256
+# Upstream as published, with no local patches.
+xserver XPrismOrg/xserver c2f99609e7d0f49d03f78df454dd02a97d2df1b6 c9a829c761118c217f99cffc9e3d91c40904a038dd593392a3799877921f1499
+fbdev X11Libre/xf86-video-fbdev 9d7d02e9ff61c111b79a8567c9ecc365320cd858 50df548b0a7b97aeafff7f2b6d8c562c0c675d4f2be437de3930bd7b13022c25
+evdev X11Libre/xf86-input-evdev bb496051010bc71fa35db2a536ade2133d823ec3 f0be6511f1ba533a9de195b582d0f30666127940cda93e1f97c04b4da15c75fa

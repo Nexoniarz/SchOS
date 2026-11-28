@@ -115,6 +115,7 @@ static const struct global_file globals[] = {
   { "partitions",  21 },
   // Active swap areas, in Linux's format. See swap_info().
   { "swaps",       34 },
+  { "vmstat",      35 },
   { "kmsg",        17 },
   // A program's name: from its next exec on, it and everything it starts log
   // every syscall. Empty to stop. See strace_call() in kernel/sys/syscall.c.

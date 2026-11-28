@@ -32,6 +32,7 @@ int vt_active = 0;
 static struct vtcell vt_storage[NVT][VT_MAXCOLS * VT_MAXROWS];
 static struct vt     vts[NVT];
 static int           vt_ready;
+static struct spinlock vt_active_lock;
 
 // The sixteen ANSI colours, then the two theme defaults: "Icyus Dark", the
 // terminal theme of the design system (include/gfx/theme.h). Each is readable
@@ -179,6 +180,7 @@ vt_init(void)
       blank_row(v, r);
   }
 
+  initlock(&vt_active_lock, "vt active");
   vt_active = 0;
   vt_ready  = 1;
 }
@@ -1015,7 +1017,10 @@ switch_now(int i)
 {
   struct vt *to = &vts[i];
 
+  acquire(&vt_active_lock);
   vt_active = i;
+  wakeup(&vt_active);
+  release(&vt_active_lock);
 
   // Repaint from the grid. Nothing was saved on the way out because nothing
   // needed to be: the outgoing terminal's grid has been current all along,
@@ -1027,6 +1032,29 @@ switch_now(int i)
   }
   if (owner_alive(to) && to->acqsig)
     sigsend(to->owner, to->acqsig);
+}
+
+int
+vt_waitactive(int i)
+{
+  if (i < 0 || i >= NVT || !vt_ready)
+    return -EINVAL;
+
+  struct proc *p = myproc();
+  acquire(&vt_active_lock);
+  while (vt_active != i) {
+    if (p->killed || sig_attention(p)) {
+      release(&vt_active_lock);
+      int err = p->killed ? -EINTR : sig_blocking_check();
+      if (err)
+        return err;
+      acquire(&vt_active_lock);
+      continue;
+    }
+    sleep_intr(&vt_active, &vt_active_lock);
+  }
+  release(&vt_active_lock);
+  return 0;
 }
 
 // Switch terminals.
@@ -1123,12 +1151,7 @@ vt_index(struct vt *v)
 // it owns, so that Ctrl+Alt+Shift+F2 reaches its own bindings instead of
 // yanking the screen out from under it.
 //
-// What this does *not* do yet: deliver relsig/acqsig and wait for VT_RELDISP.
-// Linux signals the owning process on every switch request and blocks until it
-// answers, which is how a display server gets to release the GPU first. There
-// is nothing here that needs to release anything, so the kernel simply stops
-// switching rather than negotiating. When a display server needs the handshake
-// (a DRM device to release), this is where it goes, and struct vt_mode already carries the fields for it.
+// An explicit VT_ACTIVATE still uses the release/acquire handshake.
 int
 vt_kernel_switches(void)
 {

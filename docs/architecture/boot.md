@@ -34,8 +34,9 @@ See [building](../guides/building.md) for how to write it.
 
 Six steps, in this order, and the order is load-bearing:
 
-1. Find the kernel on the volume this image was loaded from — `\schos\kernel`,
-   or `\kernel`.
+1. Find the kernel on the volume this image was loaded from at
+   `\schos\kernel` or `\kernel`. When run from the ISO tree, the loader uses
+   `\boot\kernel.extent` to read it from `\boot\efiboot.img`.
 2. Load its ELF `PT_LOAD` segments to their physical addresses.
 3. Record the framebuffer geometry from the Graphics Output Protocol.
 4. Translate `GetMemoryMap()` into the 24-byte E820-shaped entries
@@ -109,7 +110,9 @@ when that association is available, then uses another valid linear framebuffer.
 This keeps a larger mode on an unrelated adapter from winning over the console.
 Without a usable aperture the boot continues on serial. The loader writes the
 framebuffer and font fields, including zeroes for an absent framebuffer, after
-`ExitBootServices`.
+`ExitBootServices`. `SCHBOOT_FB_PCI` carries the selected GOP's PCI address
+when the loader can resolve its handle to a PCI I/O protocol. The PCI bus
+uses that address first when identifying the firmware display.
 
 ### A framebuffer address is sixty-four bits
 
@@ -276,18 +279,13 @@ So the three cases separate:
 ### The loader says which stage it is in
 
 After the splash, `print()` goes to the serial port and nowhere else — writing
-text into the framebuffer would scribble it across the splash. On a laptop with
-no serial port that means the last thing on screen is a progress bar, and a
-loader that stops has no way to say where.
+text into the framebuffer would scribble it across the splash. The status
+label beside the artwork shows the current stage, including *Reading the
+console font*, *Reading the memory map* and *Leaving the firmware*. If boot
+stops, the label identifies the last step the loader entered.
 
-So every stage after the kernel load names itself under the bar:
-*Reading the console font*, *Reading the memory map*, *Leaving the firmware*.
-On a machine that works these are invisible — they take microseconds — and on
-one that stops, the label is the last thing on the screen and names the call
-that did not come back. It costs three strings.
-
-Past `ExitBootServices` there is nothing left to report with, so the final
-label stands for the whole of the jump into the kernel.
+The framebuffer remains writable after `ExitBootServices`, so the loader
+shows *Starting the kernel* immediately before handing over.
 
 ### Secondary displays during the loader
 
@@ -352,18 +350,21 @@ same renderer. The vector version is [schos-mark.svg](../branding/schos-mark.svg
 
 ### The splash
 
-One splash from power-on to the first screen, drawn by two programs from one
-description (`include/gfx/splash.h`), so the hand-over cannot be seen:
+The loader and kernel share one renderer in `include/gfx/splash.h`. The
+SchOS wordmark and current boot phase sit on the left. An arrangement of
+slanted ice facets occupies the right side on wide displays and sits below
+the wordmark on narrow ones.
 
-- **The loader** (`boot/common/ui.c`) draws the ice mark with a faint halo of
-  light through it on the blue-black ground. Under it a hairline track fills as
-  the system is read, with a quiet status line beneath, which also names the
-  stage if a machine stops there.
-- **The kernel** (`kernel/dev/bootsplash.c`), on a quiet boot, keeps exactly
-  those pixels: it does not clear the screen, and it redraws the same splash
-  when its framebuffer moves into RAM. It turns the track into a glint
-  sweeping along it, Icyus's busy highlight, about 30 frames a second from a
-  kernel thread.
+- **The loader** (`boot/common/ui.c`) lights the facets as it reads the
+  kernel or restores a saved session. The phase label also reports later
+  firmware and kernel handoff steps.
+- **The kernel** (`kernel/dev/bootsplash.c`) keeps the layout with all facets
+  lit and sweeps a brighter highlight across them during startup. It also
+  redraws the scene when the framebuffer gets a shadow copy in RAM.
+
+The loader records the splash revision in the boot handoff. When the revision
+matches, the kernel can update the status in place and avoid a full-screen
+repaint on the firmware framebuffer.
 
 The splash ends, and the screen becomes the console, when something wants
 the screen. Linux's Plymouth works the same way:
@@ -743,10 +744,11 @@ in the one process that runs first.
 
 ## What it does not do
 
-- **x64 UEFI boot.** An ISO built with xorriso also carries an MBR EFI system
-  partition (type `0xEF`, FAT16) for firmware that treats a raw-written USB stick
-  as a disk. The mkisofs fallback provides the El Torito optical entry. The
-  unsigned loader requires firmware that permits unsigned EFI applications.
+- **x64 UEFI boot.** xorriso marks the El Torito FAT image as a GPT EFI
+  system partition so the same extent boots optical media and raw-written
+  USB sticks. The mkisofs fallback builds the optical entry and the ISO
+  file tree. The loader requires firmware that permits unsigned EFI
+  applications.
 - **The quiet boot hides a slow one.** With nothing printing between the
   loader and the greeting, a boot that stalls for ten seconds looks the same as
   one that does not. F8 is the answer and it has to be pressed *before* the
@@ -757,15 +759,10 @@ in the one process that runs first.
   with its partitions, but nothing mounts it. See [usb.md](usb.md).
 - **NVMe and AHCI poll for completion**, one command at a time per disk. That
   is enough to boot and run from them, not to be fast.
-- **The live ISO is a ramdisk root.** `make iso` builds the root as a SchFS image,
-  compresses it ([scff.md](scff.md)) and links it into the kernel; nothing is written to
-  the machine's disks, and everything written to the root is gone at reboot. There is
-  no installer, and no kernel that finds a root on a disk by SchFS's GPT type as its
-  *default*. `make ramroot` is the same without compression.
-
-- **The 32-bit multiboot entry is dead code.** It is left in place deliberately:
-  deleting kernel entry code is its own piece of work with its own way of
-  failing silently.
+- **The live ISO uses an in-memory root.** `make iso` compresses SchFS as
+  [SCFF](scff.md) and links it into the kernel. [Setup](../guides/installing.md)
+  installs from the read-only original image and puts the disk-root kernel on
+  the target ESP. Live-session writes to the root last until reboot.
 - **`make qemu-uefi` under OVMF reports less memory than the machine has** in
   some configurations. The loader's map is correct; the fix went in with the
   region list above, and any remaining case is a fragmentation pattern not yet

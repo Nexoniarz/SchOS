@@ -387,14 +387,28 @@ redirect(const char *path, int fd, int flags)
 // Everything this needs arrives in the message. It does not read a file, does
 // not look at a manifest, and does not consult any policy: schinitd worked all
 // of that out and sent the answer.
+// The first file descriptor a socket-activated job is given: sd_listen_fds()'s
+// SD_LISTEN_FDS_START, and the number every such program looks at.
+#define LISTEN_FDS_START 3
+
+static void
+fmt_uint(char *dst, unsigned int v)
+{
+    char t[12];
+    int n = 0;
+    do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n) *dst++ = t[--n];
+    *dst = 0;
+}
+
 static int
-spawn(struct schinit_spawn *s)
+spawn(struct schinit_spawn *s, int lfd)
 {
     // Rebuild argv and envp from the flat buffer. Pointers cannot cross a
     // process boundary, so the message carries offsets and they are turned
     // back into pointers here, on this stack, where they are valid.
     char *argv[SCHINIT_MAXARGS + 1];
-    char *envp[SCHINIT_MAXENVV + 1];
+    char *envp[SCHINIT_MAXENVV + 4];    // + LISTEN_FDS, _PID, _FDNAMES
     unsigned int na = s->nargs, ne = s->nenvs;
 
     if (na > SCHINIT_MAXARGS) na = SCHINIT_MAXARGS;
@@ -406,6 +420,7 @@ spawn(struct schinit_spawn *s)
     s->strbuf[SCHINIT_STRBUF - 1] = 0;
     s->program[SCHINIT_MAXPATH - 1] = 0;
     s->label[SCHINIT_MAXLABEL - 1] = 0;
+    s->fdname[SCHINIT_MAXLABEL - 1] = 0;
 
     for (unsigned int i = 0; i < na; i++) {
         unsigned short off = s->args[i];
@@ -422,8 +437,11 @@ spawn(struct schinit_spawn *s)
         argv[0] = s->program;
 
     int pid = fork();
-    if (pid < 0)
+    if (pid < 0) {
+        if (lfd >= 0)
+            close(lfd);
         return -1;
+    }
 
     if (pid == 0) {
         // A session of its own, so terminal input reaches it. A session with
@@ -441,6 +459,28 @@ spawn(struct schinit_spawn *s)
         // The socket to schinitd is PID 1's and nobody else's.
         close(sock);
 
+        // The listening socket schinitd made for this job, at fd 3, and the
+        // three variables that say so. LISTEN_PID is this process, so a
+        // program that forks before looking can tell the descriptor is not
+        // its child's.
+        char e_fds[] = "LISTEN_FDS=1";
+        char e_pid[24] = "LISTEN_PID=";
+        char e_names[16 + SCHINIT_MAXLABEL] = "LISTEN_FDNAMES=";
+        if (lfd >= 0) {
+            if (lfd != LISTEN_FDS_START) {
+                dup2(lfd, LISTEN_FDS_START);   // dup2 clears close-on-exec
+                close(lfd);
+            } else {
+                fcntl(lfd, F_SETFD, 0);
+            }
+            fmt_uint(e_pid + 11, (unsigned int)getpid());
+            scopy(e_names + 15, s->fdname[0] ? s->fdname : s->label, SCHINIT_MAXLABEL);
+            envp[ne++] = e_fds;
+            envp[ne++] = e_pid;
+            envp[ne++] = e_names;
+            envp[ne] = 0;
+        }
+
         execve(s->program, argv, ne ? envp : 0);
 
         out("schinit: cannot exec ");
@@ -449,6 +489,8 @@ spawn(struct schinit_spawn *s)
         lflush();
         exit();
     }
+    if (lfd >= 0)
+        close(lfd);                    // the child has it; PID 1 keeps nothing
     return pid;
 }
 
@@ -516,10 +558,41 @@ static int
 serve(void)
 {
     union schinit_msg m;
-    int n = read(sock, &m, sizeof(m));
+    // recvmsg rather than read: a SPAWN for a socket-activated job carries the
+    // job's listening socket as SCM_RIGHTS. Any descriptor that arrives on a
+    // message that did not ask for one is closed, so the supervisor cannot
+    // leave PID 1 holding files.
+    struct iovec iov;
+    struct msghdr mh;
+    char cbuf[CMSG_SPACE(SCM_MAXFD * sizeof(int))];
+    int lfd = -1;
+
+    iov.iov_base = &m;
+    iov.iov_len = sizeof(m);
+    for (unsigned int z = 0; z < sizeof(mh); z++) ((char *)&mh)[z] = 0;
+    mh.msg_iov = &iov;
+    mh.msg_iovlen = 1;
+    mh.msg_control = cbuf;
+    mh.msg_controllen = sizeof(cbuf);
+    int n = recvmsg(sock, &mh, 0);
 
     if (n <= 0)
         return 0;                      // supervisor gone
+
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c)) {
+        if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
+            continue;
+        int k = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+        for (int i = 0; i < k; i++) {
+            int fd;
+            unsigned char *src = CMSG_DATA(c) + i * sizeof(int);
+            for (unsigned int z = 0; z < sizeof(int); z++) ((char *)&fd)[z] = (char)src[z];
+            if (lfd < 0 && m.op == SCHINIT_SPAWN && m.spawn.listen_fd)
+                lfd = fd;
+            else
+                close(fd);
+        }
+    }
 
     switch (m.op) {
     case SCHINIT_HELLO: {
@@ -537,7 +610,8 @@ serve(void)
         break;
 
     case SCHINIT_SPAWN: {
-        int pid = spawn(&m.spawn);
+        int pid = spawn(&m.spawn, lfd);
+        lfd = -1;
         if (pid > 0) {
             for (int i = 0; i < MAXJOBS; i++) {
                 if (children[i].pid)
@@ -559,6 +633,8 @@ serve(void)
         // only process that cannot afford to act on a message it misread.
         break;
     }
+    if (lfd >= 0)
+        close(lfd);
     return 1;
 }
 

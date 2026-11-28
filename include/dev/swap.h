@@ -7,6 +7,8 @@
 #include "core/types.h"
 #include "core/pvec.h"
 
+struct mm;
+
 #define NSWAP 8
 
 // In a swap area's first page at 4086 while it holds a hibernation image.
@@ -62,4 +64,28 @@ uint64 swap_alloc(int *area);
 void   swap_free(int area, uint64 slot);
 void   swap_totals(uint64 *total_kb, uint64 *free_kb);
 int    swap_info(char *buf, int cap);
+int    swap_has_room(void);
 int    swap_drain(int area);       // swapout.c: every page of the area back in memory
+
+// Paging (kernel/core/swapout.c).
+//
+// A swap entry leaving a page table (munmap, exit, MADV_DONTNEED): its slot is
+// freed, or -- while the page is still being written or read -- given to
+// whoever is doing that I/O to free when it ends.
+void   swap_pte_free(pte_t e);
+// The page at va of pgdir is a swap entry: bring it back. 0 when it is mapped
+// again (by this call or by someone faster); -1 if it would need to sleep
+// under a spinlock or the read fails.
+int    swapin_pte(pml4e_t *pgdir, uint64 va);
+int    swap_copy_page(pml4e_t *pgdir, uint64 va, char *dst);
+// MADV_PAGEOUT: write the private pages of [va, va+len) of m out now.
+// Under mm_lock(m). How many went.
+long   swapout_range(struct mm *m, uint64 va, uint64 len);
+void   swapout_start(void);        // kswapd, on the first swapon
+void   swapout_kick(void);         // from kalloc: memory is getting low
+// Hibernation: no swap-out in flight from here to swapout_resume().
+int    swapout_pause(void);
+void   swapout_resume(void);
+int    swap_vmstat(char *buf, int cap);  // the swap lines of /proc/vmstat
+extern uint64 swap_low_pages;      // under this many free pages the swapper runs
+int    swapout_possible(void);     // an area is on with a slot free

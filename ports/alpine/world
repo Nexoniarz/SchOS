@@ -13,14 +13,10 @@
 zsh
 # Terminal descriptions for zsh, htop, and everything else that draws.
 ncurses-terminfo-base
-# The PCI and USB ID databases: lspci, fastfetch and Xorg read them.
+# The PCI and USB ID databases: lspci, fastfetch and XPrism read them.
 hwdata-pci
 hwdata-usb
-# X on the framebuffer, with startx. /root/.xserverrc and .xinitrc (from
-# mkaroot.sh) start it with -dumbSched and run Window Maker in it.
-xorg-server
-xf86-video-fbdev
-xf86-input-evdev
+# The X11 session launcher. ports/xprism builds the server and its drivers.
 xinit
 # The desktop: Window Maker, a terminal for it, and a font for both.
 windowmaker
@@ -62,7 +58,7 @@ curl
 # not ALSA's kernel side, and SDL 3 has no OSS backend of its own.
 alsa-lib
 alsa-plugins
-# udev: the daemon that names devices and tells Xorg (and libinput, and every
+# udev: the daemon that names devices and tells libinput and every
 # Wayland compositor) what is plugged in. eudev is udev without systemd.
 # `udevadm`, the rules, and libudev come with it.
 eudev
@@ -75,7 +71,6 @@ doas
 # Input and seats for Wayland: libinput turns the evdev nodes udev tagged into
 # pointer, keyboard and touch events; libseat hands a compositor its devices
 # without making it root, through seatd's socket (or directly when it is root).
-# xf86-input-libinput is the same library for Xorg.
 libinput
 libinput-libs
 libinput-udev

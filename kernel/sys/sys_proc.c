@@ -54,6 +54,8 @@ sys_kill(void)
     int pid, sig;
     argint(0, &pid);
     argint(1, &sig);
+    if (sig < 0 || sig >= KNSIG)
+        return -EINVAL;
 
     // POSIX target selection:
     //   pid  > 0  -> that process
@@ -587,7 +589,7 @@ addr_t sys_tgkill(void)
     argint(0, &tgid); argint(1, &tid); argint(2, &sig);
     // To one thread: musl's pthread_kill, and raise(), which is tgkill on
     // the calling thread.
-    if (tid <= 0) return -EINVAL;
+    if (tid <= 0 || sig < 0 || sig >= KNSIG) return -EINVAL;
     if (sig == 0) return proc_exists(tid) ? 0 : -ESRCH;
     {
         int r = sigsend_user(tid, sig);
@@ -599,7 +601,7 @@ addr_t sys_tkill(void)
 {
     int tid, sig;
     argint(0, &tid); argint(1, &sig);
-    if (tid <= 0) return 0;
+    if (tid <= 0 || sig < 0 || sig >= KNSIG) return -EINVAL;
     if (sig == 0) return proc_exists(tid) ? 0 : -ESRCH;
     {
         int r = sigsend_user(tid, sig);

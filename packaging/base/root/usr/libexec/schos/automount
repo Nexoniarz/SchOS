@@ -1,0 +1,121 @@
+#!/bin/sh
+# SchOS's automounter: what udisks does on a Linux desktop, the plain way.
+#
+#     automount add|remove <kernel name>        (run by udev, 91-automount.rules)
+#
+# The kernel announces a block device when it appears and when it goes
+# (kernel/dev/blkdev.c), udev runs this for the USB ones, and a FAT volume is
+# mounted at /Volumes/<label> -- /media/<label> too, since /media is a link to
+# /Volumes. With no label it is the volume's serial, as Linux names it
+# (/run/media/<user>/BB82-9199). Pulled out, it is unmounted and the folder
+# goes.
+#
+# A disk with a partition table is skipped: its partitions are announced after
+# it and mounted one by one. A stick formatted without one (a "superfloppy",
+# FAT straight on the disk) is mounted from the disk itself.
+#
+# FAT is the one filesystem a stick carries that SchOS reads; exFAT and NTFS
+# are recognised so the log can say why nothing happened.
+
+action=$1
+name=$2
+dev=/dev/$name
+state=/run/automount
+log=/var/log/automount.log
+
+say() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $name: $*" >> "$log" 2>/dev/null
+}
+
+# n bytes at offset off of the boot sector, as text.
+field() {
+    dd if="$state/$name.bs" bs=1 skip="$1" count="$2" 2>/dev/null | tr -d '\000'
+}
+
+# The volume serial, as XXXX-XXXX, from its four little-endian bytes at off.
+serial() {
+    set -- $(dd if="$state/$name.bs" bs=1 skip="$1" count=4 2>/dev/null | od -An -tx1)
+    [ $# -eq 4 ] && echo "$4$3-$2$1" | tr 'a-f' 'A-F'
+}
+
+mounted_from() {
+    while read -r src dir _; do
+        [ "$src" = "$1" ] && return 0
+    done < /proc/mounts
+    return 1
+}
+
+do_add() {
+    [ -e "$dev" ] || exit 0
+    mounted_from "$dev" && exit 0
+    # A disk whose partitions are listed: they are mounted, not it.
+    if grep -q " ${name}p[0-9]*\$" /proc/partitions 2>/dev/null; then
+        exit 0
+    fi
+
+    mkdir -p "$state"
+    dd if="$dev" of="$state/$name.bs" bs=512 count=1 2>/dev/null || exit 0
+    oem=$(field 3 8)
+    case "$oem" in
+    EXFAT*) say "exFAT, which SchOS cannot read yet; not mounted"; rm -f "$state/$name.bs"; exit 0 ;;
+    NTFS*)  say "NTFS, which SchOS cannot read; not mounted"; rm -f "$state/$name.bs"; exit 0 ;;
+    esac
+    if [ "$(field 82 5)" = "FAT32" ]; then
+        label=$(field 71 11); id=$(serial 67)
+    elif [ "$(field 54 4)" = "FAT1" ]; then
+        label=$(field 43 11); id=$(serial 39)
+    else
+        say "no FAT filesystem on it; not mounted"
+        rm -f "$state/$name.bs"
+        exit 0
+    fi
+    rm -f "$state/$name.bs"
+
+    # Trailing spaces off, no slashes, nothing unprintable; "NO NAME" is no name.
+    label=$(printf '%s' "$label" | tr -d '\000-\037/' | sed 's/ *$//')
+    [ "$label" = "NO NAME" ] && label=
+    [ -n "$label" ] || label=$id
+    [ -n "$label" ] || label=$name
+
+    dir=/Volumes/$label
+    n=2
+    while [ -e "$dir" ] && ! rmdir "$dir" 2>/dev/null; do
+        dir="/Volumes/$label $n"
+        n=$((n + 1))
+    done
+    mkdir -p "$dir" || exit 1
+    if mount -t vfat "$dev" "$dir" 2>>"$log"; then
+        printf '%s\n' "$dir" > "$state/$name"
+        say "mounted at $dir"
+    else
+        rmdir "$dir" 2>/dev/null
+        say "mount failed"
+    fi
+}
+
+do_remove() {
+    [ -f "$state/$name" ] || exit 0
+    dir=$(cat "$state/$name")
+    rm -f "$state/$name"
+    # The disk is already gone: whatever was not written is lost either way,
+    # and the mount only has to stop pointing at nothing.
+    umount "$dir" 2>/dev/null || umount -f "$dir" 2>/dev/null || umount -l "$dir" 2>/dev/null
+    rmdir "$dir" 2>/dev/null
+    say "removed; $dir unmounted"
+}
+
+# One at a time per device: udev's event and the boot pass can both get here.
+mkdir -p "$state"
+n=0
+until mkdir "$state/$name.lock" 2>/dev/null; do
+    n=$((n + 1))
+    [ $n -ge 50 ] && rm -rf "$state/$name.lock"     # a holder that died
+    sleep 0.1
+done
+trap 'rmdir "$state/$name.lock" 2>/dev/null' EXIT
+
+case "$action" in
+add)    do_add ;;
+remove) do_remove ;;
+*)      echo "usage: automount add|remove <name>" >&2; exit 2 ;;
+esac

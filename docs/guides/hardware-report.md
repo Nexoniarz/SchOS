@@ -18,7 +18,7 @@ hwreport /mnt       # into a directory of your choosing
 For a boot failure, record whether the USB image appeared in the firmware
 menu, which image you used and whether the screen went blank before or after
 `startx`. If it reached the loader, record the selected resolution and the
-last visible screen. If the issue appears in X, include `Xorg.0.log` from
+last visible screen. If the issue appears in XPrism, include `Xorg.0.log` from
 `/var/log/` or `~/.local/share/xorg/` when present.
 
 It also prints `summary.txt` on the screen. On a machine where even the USB

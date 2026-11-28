@@ -5,10 +5,8 @@
 // is a second, independent answer to the same question, from the bus rather
 // than from the BIOS -- and a complaint when the two disagree.
 //
-// No `attached` hook and no per-instance state, unlike the e1000 and
-// virtio-gpu: there is exactly one framebuffer the loader programmed, however
-// many VGA-class controllers the bus turns up. A second one binding here
-// publishes the same scanout, which is the truth -- it is the same screen.
+// There is one framebuffer from the loader. Bind only its PCI device so the
+// other display controllers remain available to their own drivers.
 //
 // That is worth more than it sounds. Three places in the kernel used to
 // hardcode 0xfd000000 as the framebuffer address, and the only reason nobody
@@ -27,6 +25,7 @@
 #include "fs/file.h"
 #include "dev/pci.h"
 #include "gfx/display.h"
+#include "uapi/errno.h"
 
 // The framebuffer lives in the first memory BAR big enough to hold a screen.
 // Display controllers commonly expose two apertures -- the framebuffer and a
@@ -60,6 +59,9 @@ framebuffer_bar(struct pci_dev *d)
 static int
 vga_pci_probe(struct pci_dev *d)
 {
+  if (d != pci_get(pci_boot_display()))
+    return -ENODEV;
+
   struct pci_bar *bar = framebuffer_bar(d);
   uint64 vbe = vga_fb_phys();
 
@@ -69,9 +71,8 @@ vga_pci_probe(struct pci_dev *d)
     return 0;                           // still ours; nothing more to do
   }
 
-  // On a hybrid system the firmware framebuffer can belong to another GPU.
-  // Preserve the PCI command register of controllers whose memory we do not
-  // use, including systems where firmware supplies no linear framebuffer.
+  // Firmware can supply a framebuffer outside the PCI apertures. Enable
+  // decoding only when the mode actually uses this BAR.
   if (vbe >= bar->base && vbe - bar->base < bar->size)
     pci_enable(d, PCI_CMD_MEMORY);
 

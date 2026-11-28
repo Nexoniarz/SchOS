@@ -183,6 +183,15 @@
 // kernel would then be pointing at ACPI tables that are not there.
 #define SCHBOOT_FW_SUM        (SCHBOOT_BASE + 0x648)   /* uint64           */
 
+// The framebuffer already contains the shared splash at full load progress.
+// Increment the revision if the splash's static pixels change.
+#define SCHBOOT_SPLASH        (SCHBOOT_BASE + 0x650)   /* uint32           */
+#define SCHBOOT_SPLASH_REV    1u
+
+// PCI address of the selected GOP in segment zero. Zero means unavailable.
+#define SCHBOOT_FB_PCI        (SCHBOOT_BASE + 0x654)   /* uint32           */
+#define SCHBOOT_FB_PCI_VALID  0x80000000u
+
 #ifndef __ASSEMBLER__
 
 struct sch64_header {

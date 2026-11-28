@@ -28,9 +28,11 @@ Concretely, code in here:
 |------------|-----------------------------------------------------------------|
 | `schinst/` | The installer, the installation environment, and `.sip` tooling. |
 | `schfs-linux/` | SchFS as a filesystem for Linux. FUSE first, a kernel module later. |
+| `schwm/` | The native X11 window manager. Build it separately with `make schwm`. |
 
-SchOS does not write its own compositor, window manager or desktop. The desktop is Xorg with Window Maker ([`docs/architecture/desktop.md`](../docs/architecture/desktop.md)),
-and the road to Wayland is Alpine's compositors on top of udev and a DRM device ([`docs/plan/roadmap.md`](../docs/plan/roadmap.md) §5).
+SchOS packages XPrism with Window Maker for its [X11 desktop](../docs/architecture/desktop.md).
+Sway tests Wayland on top of udev and the simple DRM device.
+See the [desktop roadmap](../docs/plan/roadmap.md#5-xprism-schwm-and-schde).
 
 **`schfs-linux/` is written to stand on its own.** It does not mention SchOS
 anywhere, and that is deliberate rather than an oversight: it is intended to be

@@ -38,8 +38,13 @@ sleep many current laptops have. The kernel:
 3. blanks the screen;
 4. idles until a wake source fires: the power button, the sleep button, the
    lid opening, a key or the mouse, or the RTC wake alarm;
-5. lets the programs run on and redraws the terminal or the compositor's last
-   frame. `/sys/power/last_wake` says what woke it.
+5. restores the framebuffer or redraws the active terminal, presents the
+   compositor's last frame when using KMS, and thaws the programs.
+   `/sys/power/last_wake` says what woke it.
+
+On the firmware framebuffer, the kernel saves the graphics VT's pixels
+before blanking it. If memory is too tight for the snapshot, the display
+stays visible during sleep. The text console can redraw from its cell grid.
 
 `/sys/class/rtc/rtc0/wakealarm` takes seconds since the epoch, `+N`, or `0`,
 as `rtcwake` writes it.
@@ -113,8 +118,13 @@ up to a gigabyte, unless the disk is too small for that to be sensible.
 `/etc/schinit/swap.job` turns on, at boot, every partition whose swap signature
 (`SWAPSPACE2` at byte 4086) is there.
 
-Swap is used for hibernation. Paging memory out to it when memory runs low is
-not implemented yet.
+Active swap areas also back private anonymous pages. When free memory falls
+below its low watermark, `kswapd` reclaims pages and reads them back on demand.
+`MADV_PAGEOUT` requests eviction of a range, and `/proc/vmstat` reports
+`pswpin` and `pswpout` in pages. Before taking a hibernation image, the kernel
+waits for outstanding evictions. The image preserves the swap map and leaves
+the slots of already swapped pages on disk. Run `make swap-check` to test
+paging, memory pressure, swapoff, and a cold resume with swapped pages.
 
 ## Hibernation
 

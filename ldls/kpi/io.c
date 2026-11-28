@@ -16,43 +16,6 @@
 #include "core/types.h"
 #include "kpi.h"
 
-// Every access is checked against the mapping `pci_iomap` returned.
-//
-// A driver that reaches outside its own BAR would otherwise take the process
-// down with a page fault, and the report would be an address with no context.
-// This turns that into a line naming the offset it wanted -- and since there
-// is no IOMMU, a hosted driver's stray accesses are exactly the class of thing
-// that has to be noticed early or not at all.
-int
-kpi_io_ok(void *addr, int width, int write)
-{
-  unsigned long a = (unsigned long)addr;
-
-  if (kpi.io_base && a >= kpi.io_base &&
-      a + (unsigned long)width <= kpi.io_base + kpi.io_len)
-    return 1;
-
-  kpi.io_stray++;
-  if (kpi.io_stray <= 8) {
-    kpi_log("  kpi: the driver tried to ");
-    kpi_log(write ? "write " : "read ");
-    kpi_lognum(width);
-    kpi_log(" byte(s) at 0x");
-    kpi_loghex(a, 16);
-    if (kpi.io_base && a < kpi.io_base) {
-      kpi_log(", which is ");
-      kpi_lognum((long long)(kpi.io_base - a));
-      kpi_log(" below the mapping");
-    } else if (kpi.io_base) {
-      kpi_log(", which is past the end of the mapping");
-    } else {
-      kpi_log(", but nothing is mapped yet");
-    }
-    kpi_log("\n");
-  }
-  return 0;
-}
-
 unsigned char
 kpi_ioread8(void *addr)
 {

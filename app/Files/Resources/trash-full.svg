@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <desc>The Trash, with something in it, in ice.</desc>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#28566B"/><stop offset="0.55" stop-color="#173846"/><stop offset="1" stop-color="#0B1F28"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EAF7FF" stop-opacity="0.16"/><stop offset="0.5" stop-color="#EAF7FF" stop-opacity="0.03"/><stop offset="1" stop-color="#000" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="facet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B9E6FA" stop-opacity="0.85"/><stop offset="0.5" stop-color="#6FA9C4" stop-opacity="0.45"/><stop offset="1" stop-color="#2E5566" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F0FAFF"/><stop offset="0.45" stop-color="#9AD3EE"/><stop offset="1" stop-color="#3F86AB"/>
+    </linearGradient>
+    <linearGradient id="icev" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E6F7FF"/><stop offset="1" stop-color="#5FA6C9"/>
+    </linearGradient>
+    <linearGradient id="deep" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4A90B5"/><stop offset="1" stop-color="#245A78"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#06141B"/><stop offset="1" stop-color="#0B2029"/>
+    </linearGradient>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="3.4"/></filter>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.6"/></filter>
+  </defs>
+  <path d="M36 44L44 14L68 20L62 46Z" fill="#F4FBFF"/>
+  <path d="M43 22L63 27M41 29L61 34M40 36L56 40" stroke="#5FA6C9" stroke-width="2" opacity="0.7"/>
+  <path d="M60 46L76 10L98 22L86 48Z" fill="#E2F3FC"/>
+  <path d="M75 20L93 30M72 27L89 36" stroke="#5FA6C9" stroke-width="2" opacity="0.7"/>
+  <path d="M30 46C38 32 52 30 58 38C64 28 82 30 96 44Z" fill="#CFEAF7"/>
+  <ellipse cx="64" cy="112" rx="38" ry="7" fill="#000" opacity="0.5" filter="url(#drop)"/>
+  <path d="M28 40H100L93 106C92.6 110 89.6 113 85.6 113H42.4C38.4 113 35.4 110 35 106Z" fill="url(#ice)"/>
+  <path d="M28 40H100L99 50C80 46 48 46 29 50Z" fill="#000" opacity="0.16"/>
+  <path d="M48 52L50 102M64 52V103M80 52L78 102" stroke="#245A78" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+  <path d="M49 52L51 102M65 52V103M81 52L79 102" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" opacity="0.45"/>
+  <path d="M35 44C50 41 78 41 93 44" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1.5" fill="none"/>
+  <g transform="rotate(-14 96 34)">
+    <path d="M60 18C60 14.7 62.7 12 66 12H78C81.3 12 84 14.7 84 18V23H78V18H66V23H60Z" fill="url(#deep)"/>
+    <rect x="28" y="22" width="88" height="14" rx="5" fill="url(#deep)"/>
+    <path d="M33 23.5H111" stroke="#B9E6FA" stroke-opacity="0.8" stroke-width="1.4"/>
+  </g>
+</svg>

@@ -18,6 +18,7 @@
 // either losing them to reparenting or racing the new copy to adopt them --
 // the split-brain failure docs/architecture/init.md rejects the two-init scheme for.
 
+#include "../../config/version.h"
 #include "core/types.h"
 #include "uapi/user.h"
 #include "uapi/fcntl.h"
@@ -214,6 +215,15 @@ struct job {
     int  throttle;          // seconds between respawns
     int  own_tty;           // claim the console as controlling terminal
 
+    // Socket activation: one [Socket name] section. schinitd creates and
+    // binds it at boot; the job starts on the first connection and is handed
+    // the listening socket. Path for AF_UNIX, Port for TCP on every address.
+    char sock_name[MAXLABEL];
+    char sock_path[MAXPATH];
+    int  sock_port;
+    int  has_socket;
+    int  lfd;               // the listening socket, -1 when none
+
     int  pid;               // 0 when not running
     unsigned int cookie;    // PID 1's handle for this job while it runs
     int  last_start;        // uptime() ticks, for throttling
@@ -235,6 +245,10 @@ job_defaults(struct job *j)
     j->disabled    = 0;
     j->throttle    = 1;
     j->own_tty     = 0;
+    j->sock_name[0] = j->sock_path[0] = '\0';
+    j->sock_port   = 0;
+    j->has_socket  = 0;
+    j->lfd         = -1;
     j->pid = 0;
     j->last_start = 0;
     j->starts = 0;
@@ -276,10 +290,10 @@ split_args(struct job *j, const char *value)
 // ---------------------------------------------------------------------------
 // Manifest parsing
 //
-// key = value. Comments start with #. A [section] is skipped, keys and all:
-// [Socket] was parsed for socket activation that was never built (see
-// docs/plan/roadmap.md), and an unknown section from a newer schinit must not
-// have its keys read as the job's.
+// key = value. Comments start with #. [Socket name] describes the job's
+// activation socket; any other [section] is skipped, keys and all, because an
+// unknown section from a newer schinit must not have its keys read as the
+// job's.
 // ---------------------------------------------------------------------------
 
 // One "KEY=VALUE" onto the job's environment. Repeatable, so a manifest reads
@@ -351,13 +365,30 @@ load_job(const char *path)
         if (!*line) continue;
 
         if (line[0] == '[') {
-            // Ignored rather than fatal: a section this schinit does not know
-            // must not stop it booting the machine. [Socket] is said out loud,
-            // because a job that asked for it is waiting on a socket nobody
-            // will create.
+            // [Socket name], or [Socket] with the job's label as its name.
+            // Anything else is ignored rather than fatal: a section this
+            // schinit does not know must not stop it booting the machine.
             in_section = 1;
-            if (line[1] == 'S' || line[1] == 's') {
-                out("schinitd: [Socket] is not supported; the job starts without it\n");
+            char *name = line + 1;
+            int nl = slen(name);
+            if (nl && name[nl - 1] == ']')
+                name[--nl] = '\0';
+            char word[8];
+            int w = 0;
+            while (name[w] && name[w] != ' ' && name[w] != '\t' && w < 7) {
+                word[w] = name[w];
+                w++;
+            }
+            word[w] = '\0';
+            if (sieq(word, "Socket") && (!name[w] || name[w] == ' ' || name[w] == '\t')) {
+                if (j->has_socket) {
+                    out("schinitd: "); out(path);
+                    out(": one [Socket] per job; ignoring the next\n");
+                } else {
+                    in_section = 2;
+                    j->has_socket = 1;
+                    scopy(j->sock_name, trim(name + w), MAXLABEL);
+                }
             }
             continue;
         }
@@ -369,6 +400,11 @@ load_job(const char *path)
         char *key = trim(line);
         char *val = trim(eq + 1);
 
+        if (in_section == 2) {
+            if      (sieq(key, "Path")) scopy(j->sock_path, val, MAXPATH);
+            else if (sieq(key, "Port")) j->sock_port = parse_int(val);
+            continue;
+        }
         if (in_section)
             continue;
 
@@ -402,6 +438,12 @@ load_job(const char *path)
     }
     if (j->throttle <= 0)
         j->throttle = 1;
+    if (j->has_socket && !j->sock_path[0] && (j->sock_port <= 0 || j->sock_port > 65535)) {
+        out("schinitd: "); out(path); out(": [Socket] needs a Path or a Port; ignoring it\n");
+        j->has_socket = 0;
+    }
+    if (j->has_socket && !j->sock_name[0])
+        scopy(j->sock_name, j->label, MAXLABEL);
 
     njobs++;
     return 0;
@@ -502,7 +544,30 @@ ask_spawn(struct job *j)
         out("schinitd: "); out(j->label); out(": job too large to send\n");
         return -1;
     }
-    if (write(sock, &s, sizeof(s)) != sizeof(s))
+    if (j->has_socket && j->lfd >= 0) {
+        // The listening socket rides along with the request.
+        s.listen_fd = 1;
+        scopy(s.fdname, j->sock_name, SCHINIT_MAXLABEL);
+        struct iovec iov;
+        struct msghdr mh;
+        char cbuf[CMSG_SPACE(sizeof(int))];
+        for (unsigned int z = 0; z < sizeof(mh); z++) ((char *)&mh)[z] = 0;
+        for (unsigned int z = 0; z < sizeof(cbuf); z++) cbuf[z] = 0;
+        iov.iov_base = &s;
+        iov.iov_len = sizeof(s);
+        mh.msg_iov = &iov;
+        mh.msg_iovlen = 1;
+        mh.msg_control = cbuf;
+        mh.msg_controllen = CMSG_LEN(sizeof(int));
+        struct cmsghdr *c = (struct cmsghdr *)cbuf;
+        c->cmsg_len   = CMSG_LEN(sizeof(int));
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type  = SCM_RIGHTS;
+        unsigned char *d = CMSG_DATA(c);
+        for (unsigned int z = 0; z < sizeof(int); z++) d[z] = ((unsigned char *)&j->lfd)[z];
+        if (sendmsg(sock, &mh, 0) != sizeof(s))
+            return -1;
+    } else if (write(sock, &s, sizeof(s)) != sizeof(s))
         return -1;
 
     for (;;) {
@@ -541,7 +606,9 @@ note_exit(unsigned int cookie, int pid, int status)
     j->pid = 0;
     j->cookie = 0;
 
-    if (!j->keep_alive)
+    // A socket-activated job is started again by the next connection, not by
+    // KeepAlive: its socket goes back into the poll set now that it has exited.
+    if (!j->keep_alive || j->has_socket)
         return;
 
     // A job that says it cannot run on this machine is believed. The status is
@@ -566,6 +633,80 @@ note_exit(unsigned int cookie, int pid, int status)
 
     out("schinitd: restarting "); out(j->label); out("\n");
     ask_spawn(j);
+}
+
+// ---------------------------------------------------------------------------
+// Activation sockets
+// ---------------------------------------------------------------------------
+
+static unsigned short
+to_net16(int v)
+{
+    return (unsigned short)(((v & 0xff) << 8) | ((v >> 8) & 0xff));
+}
+
+// Create, bind and listen on a job's socket. Created once, at boot, and kept
+// for as long as this supervisor runs: the job gets a copy of the descriptor
+// each time it starts, so connections that arrive while it is starting or
+// between two runs wait in the backlog instead of being refused.
+static int
+open_job_socket(struct job *j)
+{
+    int fd;
+    if (j->sock_path[0]) {
+        struct sockaddr_un a;
+        for (unsigned int z = 0; z < sizeof(a); z++) ((char *)&a)[z] = 0;
+        a.sun_family = AF_UNIX;
+        scopy(a.sun_path, j->sock_path, UNIX_PATH_MAX);
+        fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0)
+            return -1;
+        unlink(j->sock_path);           // a stale socket from the last boot
+        if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
+            close(fd);
+            return -1;
+        }
+    } else {
+        struct sockaddr_in a;
+        int one = 1;
+        for (unsigned int z = 0; z < sizeof(a); z++) ((char *)&a)[z] = 0;
+        a.sin_family = AF_INET;
+        a.sin_port = to_net16(j->sock_port);
+        a.sin_addr = 0;                 // INADDR_ANY
+        fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0)
+            return -1;
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        if (bind(fd, (struct sockaddr *)&a, sizeof(a)) < 0) {
+            close(fd);
+            return -1;
+        }
+    }
+    if (listen(fd, 16) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static void
+open_sockets(void)
+{
+    for (int i = 0; i < njobs; i++) {
+        struct job *j = &jobs[i];
+        if (!j->has_socket || j->disabled)
+            continue;
+        j->lfd = open_job_socket(j);
+        if (j->lfd < 0) {
+            out("schinitd: "); out(j->label); out(": cannot listen on ");
+            if (j->sock_path[0]) out(j->sock_path); else outn(j->sock_port);
+            out("; the job will not be started on demand\n");
+            continue;
+        }
+        vout("schinitd: "); vout(j->label); vout(" listening on ");
+        if (j->sock_path[0]) vout(j->sock_path); else if (verbose_boot) outn(j->sock_port);
+        vout("\n");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -674,6 +815,10 @@ main(void)
 
     // Anything PID 1 is already holding is ours again, not something to start.
     unsigned int highest = adopt();
+
+    // Before anything starts, so a job that connects to another's socket at
+    // boot finds it there whatever order the two start in.
+    open_sockets();
     next_cookie = highest + 1;
 
     // Everything except whatever owns the console. That one waits for the
@@ -715,7 +860,7 @@ main(void)
     // be announcing a boot that already happened -- and it printed twice for
     // real, the day schinitd was replaced during startup.
     if (!verbose_boot && h.generation <= 1)
-        out("\nWelcome to SchOS!"
+        out("\nWelcome to SchOS " SCHOS_VERSION " (" SCHOS_KERNEL_NAME " " SCHOS_KERNEL_VERSION ")."
             "  (F8 at boot for the full log, or dmesg once you are in)\n\n");
 
     // *Now* the shell on the console.
@@ -758,12 +903,50 @@ main(void)
     int last_ping = uptime();
 
     for (;;) {
+        // PID 1's channel first, then every activation socket whose job is
+        // not running. A running job is watching its socket itself; while it
+        // does, this does not, or every connection would wake both.
+        struct pollfd pfs[1 + MAXJOBS];
+        int owner[1 + MAXJOBS];
+        int npf = 1;
+        pfs[0].fd = sock;
+        pfs[0].events = POLLIN;
+        pfs[0].revents = 0;
+        for (int i = 0; i < njobs; i++) {
+            if (jobs[i].lfd < 0 || jobs[i].pid || jobs[i].disabled)
+                continue;
+            pfs[npf].fd = jobs[i].lfd;
+            pfs[npf].events = POLLIN;
+            pfs[npf].revents = 0;
+            owner[npf++] = i;
+        }
         struct pollfd pf;
-        pf.fd = sock;
-        pf.events = POLLIN;
-        pf.revents = 0;
 
-        int pr = poll(&pf, 1, 1000);
+        int pr = poll(pfs, npf, 1000);
+        pf = pfs[0];
+
+        // A connection on an idle job's socket: start the job and hand it the
+        // socket. The connection itself waits in the backlog for it.
+        for (int k = 1; pr > 0 && k < npf; k++) {
+            struct job *j = &jobs[owner[k]];
+            if (!(pfs[k].revents & POLLIN) || j->pid)
+                continue;
+            // A job that fails at once must not turn a waiting connection
+            // into a fork loop: the same ThrottleInterval as KeepAlive.
+            if (j->starts) {
+                int since = uptime() - j->last_start;
+                if (since < j->throttle * 100)
+                    sleep(j->throttle * 100 - since);
+            }
+            vout("schinitd: "); vout(j->label); vout(" activated by its socket\n");
+            if (ask_spawn(j) <= 0) {
+                out("schinitd: "); out(j->label); out(": could not start on demand\n");
+                // Keep the backlog from waking this loop forever.
+                int c = accept(j->lfd, 0, 0);
+                if (c >= 0)
+                    close(c);
+            }
+        }
 
         // The channel is gone. This happens to the *old* supervisor when PID 1
         // has replaced it: PID 1 closes its end, so poll reports a hangup and

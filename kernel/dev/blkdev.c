@@ -11,6 +11,7 @@
 #include "fs/fs.h"
 #include "fs/buf.h"
 #include "fs/blkdev.h"
+#include "dev/kdev.h"
 #include "arch/mmu.h"
 #include "core/proc.h"
 #include "uapi/errno.h"
@@ -71,6 +72,32 @@ add(const char *name, const struct blkdev_ops *ops, void *priv,
   release(&blklock);
   cprintf("blkdev: no slot for %s; it will not be usable\n", name);
   return -1;
+}
+
+// --- hot-plug events ---------------------------------------------------------
+
+// Tell udev a disk came or went, as Linux does: on add the disk and then each
+// of its partitions, so a rule run for the disk already finds them in
+// /proc/partitions; on remove the partitions first. What udev does with them
+// is in /etc/udev/rules.d (the automounter: /usr/libexec/schos/automount).
+static void
+announce(int slot, const char *action, int partitions_only)
+{
+  int add = action[0] == 'a';
+  if (add && !partitions_only)
+    kdev_uevent(KDEV_BLK0 + BLKDEV_FIRST + slot, action);
+  for (int i = 0; i < NBLKDEV; i++)
+    if (devs[i].used && devs[i].parent == slot)
+      kdev_uevent(KDEV_BLK0 + BLKDEV_FIRST + i, action);
+  if (!add && !partitions_only)
+    kdev_uevent(KDEV_BLK0 + BLKDEV_FIRST + slot, action);
+}
+
+int
+blkdev_parent(uint dev)
+{
+  struct blkdev *d = lookup(dev);
+  return d && d->parent >= 0 ? BLKDEV_FIRST + d->parent : -1;
 }
 
 // --- partition tables -------------------------------------------------------
@@ -241,6 +268,7 @@ blkdev_register(const char *name, const struct blkdev_ops *ops, void *priv,
       scan_mbr(dev - BLKDEV_FIRST, sec);
     kfree((char *)sec);
   }
+  announce(dev - BLKDEV_FIRST, "add", 0);
   return dev;
 }
 
@@ -262,6 +290,7 @@ blkdev_rescan(uint dev)
   if (schfs_bdev_busy(dev) || fat_bdev_busy(dev))
     return -EBUSY;
 
+  announce(disk, "remove", 1);
   acquire(&blklock);
   for (int i = 0; i < NBLKDEV; i++) {
     if (devs[i].used && devs[i].parent == disk) {
@@ -281,6 +310,7 @@ blkdev_rescan(uint dev)
   if (scan_gpt(disk, sec) < 0)
     scan_mbr(disk, sec);
   kfree((char *)sec);
+  announce(disk, "add", 1);
   return 0;
 }
 
@@ -292,6 +322,7 @@ blkdev_unregister(int dev)
     return;
   int disk = dev - BLKDEV_FIRST;
 
+  announce(disk, "remove", 0);
   acquire(&blklock);
   for (int i = 0; i < NBLKDEV; i++) {
     if (devs[i].used && (i == disk || devs[i].parent == disk)) {

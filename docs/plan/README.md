@@ -1,13 +1,16 @@
 # What happens next
 
-[The roadmap](roadmap.md) is the one list of open work, hardware checks first.
-[gpu.md](gpu.md) is the one design too large for a roadmap line. Architecture
-pages describe the running system.
+[The Last Roadmap](last-roadmap.md) defines the November 2026 release scope.
+[Implementation status](roadmap.md) tracks the current tree and the work needed
+to reach it. Architecture pages describe the running system.
 
 | Plan | Status |
 |---|---|
-| [Roadmap](roadmap.md) | Hardware checks, storage, graphics, networking, laptop hardware, applications and the kernel's own gaps. |
+| [The Last Roadmap](last-roadmap.md) | Release objectives for SchIFT, LDLS, XPrism, SchWM, SchDE, SchFS, hardware, installation and stabilization. |
+| [Implementation status](roadmap.md) | Working, partial and pending work by subsystem. |
 | [GPU](gpu.md) | Threaded LDLS and module inspection work. Native DRM/KMS, Mesa hardware rendering and DMA isolation remain. |
+| [Swap paging](swap-paging.md) | Anonymous paging and resume with swapped data are exercised in QEMU. |
+| [Wireless](wireless.md) | Hosted Wi-Fi and Bluetooth drivers, firmware and their Linux userland interfaces remain. |
 
 ## What used to be here, and is built
 
@@ -27,8 +30,6 @@ Plans leave this directory when their architecture replaces the design. Earlier 
 | `finch.md` — Finch for SchOS's own programs | [finch.md](../architecture/finch.md) |
 | `1.0.md` — the live release criteria; its open checks are [roadmap.md](roadmap.md) §0 | [boot.md](../architecture/boot.md), [testing.md](../guides/testing.md) |
 
-And one that was **decided against, then reopened**: `wayland.md`. Wayland needs DRM/KMS, libinput, udev and libseat, and
-DRM/KMS alone is a kernel graphics subsystem, so the desktop became X. udev, libinput and libseat have since been built, and
-the road to a compositor is [roadmap.md](roadmap.md) §5; DRM is still the missing piece. The reasoning moved to [desktop.md](../architecture/desktop.md).
-SchOS uses other people's window manager and desktop — Window Maker now; XLibre, Xorg or a Wayland compositor later — and
-puts its work into what they need underneath (udev, DRM).
+The default desktop runs XPrism with Window Maker. The release plan moves
+to SchWM and SchDE and uses WX11 for Wayland applications. Sway remains
+useful for exercising SchOS's simple DRM support.

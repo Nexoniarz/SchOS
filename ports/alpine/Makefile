@@ -61,20 +61,26 @@ clean:
 # and each file is checked against the lock: a build never asks Alpine what
 # is newer. `make alpine-lock` at the top level is what does that.
 WORLD_DIST := $(DISTDIR)/alpine
+PACKAGE_LOCK ?= world.lock
+PACKAGE_DIST ?= $(WORLD_DIST)
 
 world: | $(DISTDIR)
-	mkdir -p $(WORLD_DIST)
-	grep -v '^#' world.lock | while read -r f sum repo; do \
-	    if [ ! -f $(WORLD_DIST)/$$f ]; then \
+	mkdir -p "$(PACKAGE_DIST)"
+	grep -v '^#' "$(PACKAGE_LOCK)" | while read -r f sum repo; do \
+	    if [ ! -f "$(PACKAGE_DIST)/$$f" ]; then \
 	        echo "alpine: fetching $$f"; \
-	        curl -fsSL -o $(WORLD_DIST)/$$f.part $(ALPINE_MIRROR)/$$repo/x86_64/$$f && \
-	        mv $(WORLD_DIST)/$$f.part $(WORLD_DIST)/$$f || exit 1; \
+	        curl -fsSL -o "$(PACKAGE_DIST)/$$f.part" $(ALPINE_MIRROR)/$$repo/x86_64/$$f && \
+	        mv "$(PACKAGE_DIST)/$$f.part" "$(PACKAGE_DIST)/$$f" || exit 1; \
 	    fi; \
-	    sh $(SHA256CHECK) "$$sum" $(WORLD_DIST)/$$f >/dev/null || exit 1; \
+	    sh $(SHA256CHECK) "$$sum" "$(PACKAGE_DIST)/$$f" >/dev/null || exit 1; \
 	done
 
 lock: $(APK_STATIC) $(DISTDIR)/$(MINI)
 	sh $(TOPDIR)/tools/posix/alpine-lock.sh $(APK_STATIC) $(DISTDIR)/$(MINI) \
-	    world world.lock $(WORLD_DIST)
+	    world world.lock $(WORLD_DIST) ../xprism/runtime
 
-.PHONY: world lock
+xprism-lock: $(APK_STATIC) $(DISTDIR)/$(MINI)
+	sh $(TOPDIR)/tools/posix/alpine-lock.sh $(APK_STATIC) $(DISTDIR)/$(MINI) \
+	    ../xprism/build-deps ../xprism/build-deps.lock $(DISTDIR)/xprism-alpine
+
+.PHONY: world lock xprism-lock

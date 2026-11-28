@@ -9,7 +9,7 @@
 //     fallocate        returned 0 and did not grow the file
 //     shmctl           did not exist
 //     clock_settime    did not exist; CLOCK_BOOTTIME read the date
-//     uname/sethostname  release "0.1.0", hostname fixed
+//     uname/sethostname  Linux ABI release, hostname fixed
 //     mprotect         returned 0 and did nothing; PROT_NONE was writable
 //     NX               every page was executable
 //     SO_RCVTIMEO      refused, so a silent peer held a reader for ever
@@ -20,6 +20,7 @@
 // check and "abitest: all checks passed" at the end, or the first failure.
 
 #define _GNU_SOURCE
+#include "../../config/version.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -188,8 +189,25 @@ test_uname(void)
 {
     struct utsname u;
     check(uname(&u) == 0, "uname");
-    check(strncmp(u.release, "4.19.0-schift-", 14) == 0, "uname -r is a Linux release");
-    check(strcmp(u.sysname, "SchIFT") == 0, "uname -s still says SchIFT");
+    check(strcmp(u.release, SCHOS_COMPAT_RELEASE) == 0, "uname -r reports the Linux ABI release");
+    check(strcmp(u.sysname, SCHOS_KERNEL_NAME) == 0, "uname -s reports the kernel name");
+
+    const char banner[] = SCHOS_KERNEL_NAME " version " SCHOS_KERNEL_VERSION " ";
+    char line[192];
+    FILE *version = fopen("/proc/version", "r");
+    check(version && fgets(line, sizeof(line), version) &&
+          strncmp(line, banner, sizeof(banner) - 1) == 0, "/proc/version reports the kernel version");
+    if (version)
+        fclose(version);
+
+    version = fopen("/etc/os-release", "r");
+    int have_release = 0;
+    while (version && fgets(line, sizeof(line), version))
+        if (strcmp(line, "VERSION_ID=\"" SCHOS_VERSION "\"\n") == 0)
+            have_release = 1;
+    check(have_release, "/etc/os-release reports the system version");
+    if (version)
+        fclose(version);
 
     char old[65];
     strncpy(old, u.nodename, sizeof old);

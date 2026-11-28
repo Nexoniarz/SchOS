@@ -675,6 +675,8 @@ addr_t sys_lseek(void)
     int whence;
     if (argfd(0, 0, &f) < 0 || argaddr(1, &off_raw) < 0 || argint(2, &whence) < 0) return (addr_t)-EFAULT;
     if (f->type != FD_INODE && f->type != FD_MEMFD) return (addr_t)-ESPIPE;
+    if (f->type == FD_INODE && f->ip->type == T_DEV && f->ip->major == INPUT_MAJOR)
+        return -ESPIPE;
     int64 off = (int64)off_raw, newoff;
     // SEEK_END needs the length, and a memfd's length is not in an inode.
     int64 end = (f->type == FD_MEMFD) ? (int64)memfd_size(f->memfd_seg)
@@ -2150,15 +2152,8 @@ addr_t sys_ioctl(void)
     if (request == VT_ACTIVATE)
         return vt_switch((int)argp - 1) == 0 ? 0 : -EINVAL;
 
-    if (request == VT_WAITACTIVE) {
-        // Nothing to wait for: vt_switch repaints synchronously, so by the
-        // time VT_ACTIVATE has returned the terminal is already active.
-        // Answering success is honest here; blocking would be a lie about
-        // work that has already happened.
-        int want = (int)argp - 1;
-        if (want < 0 || want >= NVT) return -EINVAL;
-        return vt_active == want ? 0 : -EINVAL;
-    }
+    if (request == VT_WAITACTIVE)
+        return argp >= 1 && argp <= NVT ? vt_waitactive((int)argp - 1) : -EINVAL;
 
     if (request == VT_GETSTATE) {
         struct vt_stat stbuf, *st = &stbuf;

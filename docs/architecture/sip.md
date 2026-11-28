@@ -110,26 +110,20 @@ directories' times last.
 
 ## The live ISO
 
-The ISO does **not** carry a package. It used to: `make iso` put
-`build/schos.sip` into the live image at `/usr/lib/schinst/schos.sip`, and Setup
-installed from it. That was the system twice -- once as the live image inside
-the kernel (SCFF, ~160 MB) and again as the package inside that image
-(~140 MB) -- which doubled the live kernel, the memory a live boot takes, and
-the ISO (907 MB, too big for a CD).
-
-Setup installs from `/dev/liveimg` instead: the live image exactly as built,
-which the kernel holds compressed for the whole boot anyway and serves again as
-a read-only block device (`kernel/dev/ramdisk.c`). Setup mounts it at
-`/mnt/schinst-src` and runs `mkschfs DEV --sysroot /mnt/schinst-src
---keep-owners`, so the result is file-based, fits a partition of any size, and
-has none of this session's changes. The live kernel is about 160 MB and the ISO
-about 480 MB.
+The default ISO has one [SCFF live root](scff.md). Setup installs from
+`/dev/liveimg`, the read-only view of that image provided by the kernel
+(`kernel/dev/ramdisk.c`). Setup mounts it at `/mnt/schinst-src` and runs
+`mkschfs DEV --sysroot /mnt/schinst-src --keep-owners`, so installation uses
+the same files that shipped on the ISO. The resulting filesystem fits the
+target partition and excludes changes made in the live session.
 
 What `.sip` is still for: capturing a system (`sip create` on SchOS), carrying
 SchOS somewhere other than its own medium, and installing from such a package
 -- Setup offers one as a source whenever it finds one at
-`/usr/lib/schinst/schos.sip` or is given `--sip FILE`. `make sip` builds one,
-and `make iso ISO_SIP=1` still embeds it, for testing that path.
+`/usr/lib/schinst/schos.sip` or is given `--sip FILE`. `make sip` builds a
+standalone package from the same staged root. Pass its path to Setup from a
+mounted external volume. `make sip-install-check` tests that route. The
+`ISO_SIP=1` build option embeds an additional package for testing.
 
 ## Using it
 

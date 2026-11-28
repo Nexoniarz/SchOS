@@ -3,12 +3,8 @@
 // The boot splash, from the kernel's first instruction until something wants
 // the screen.
 //
-// The loader draws the splash and fills its track while it reads the system
-// (boot/common/ui.c). On a quiet boot the kernel keeps it -- the same pixels,
-// from the same description (include/gfx/splash.h), so the hand-over cannot be
-// seen -- and turns the track into a glint that sweeps along it while the
-// kernel and the first programs start. Linux calls this Plymouth.
-//
+// The loader lights the facets as it reads the system. The kernel uses the
+// same layout and sends a highlight across the completed facets while starting.
 // It ends, and the screen becomes the console, when:
 //   - a program writes to a terminal (the welcome screen, a login prompt);
 //   - something takes the display (a KMS client, a VT in graphics mode);
@@ -24,10 +20,7 @@
 #include "core/proc.h"
 #include "arch/mmu.h"
 #include "gfx/gfx.h"
-#include "gfx/theme.h"
 #include "gfx/splash.h"
-#include "gfx/logo.h"
-#include "gfx/mark.h"
 #include "dev/vt.h"
 
 extern int boot_verbose;
@@ -39,7 +32,8 @@ static volatile int active;            // the splash owns the screen
 static volatile int want_end;          // ...and has been asked to give it up
 static volatile int want_console;      // ...to the console
 static volatile int thread_running;
-static int W, H, MX, MY, MW, TX, TY, TW, TH, R, CX, CY;
+static struct splash_layout layout;
+static const char status[] = "Starting the system";
 
 static void
 put(void *ctx, int x, int y, unsigned rgb)
@@ -48,63 +42,12 @@ put(void *ctx, int x, int y, unsigned rgb)
   gfx_draw_pixel(x, y, rgb);
 }
 
-// The whole splash, as the loader drew it.
+static const struct splash_painter painter = { gfx_fill_rect, put };
+
 static void
 draw_all(void)
 {
-  for (int y = 0; y < H; y++)
-    gfx_fill_rect(0, y, W, 1, splash_bg(y, H));
-  for (int yy = CY - R; yy < CY + R; yy++) {
-    if (yy < 0 || yy >= H)
-      continue;
-    unsigned g = splash_bg(yy, H);
-    for (int xx = CX - R; xx < CX + R; xx++) {
-      int dx = xx - CX, dy = yy - CY;
-      if (dx * dx + dy * dy < R * R)
-        gfx_draw_pixel(xx, yy, splash_halo(g, dx, dy, R));
-    }
-  }
-  mark_draw(MX, MY, MW, splash_halo(splash_bg(CY, H), 0, 0, R), put, 0);
-}
-
-// The track at phase t (0..999): a dim line with a glint crossing it, eased
-// in and out, and a little light spilling above and below where it is.
-static void
-draw_track(int t)
-{
-  unsigned bg = splash_bg(TY + TH / 2, H);
-  unsigned track = splash_mix(bg, SPLASH_ACC, 14, 100);
-  // Ease in-out on the phase, then map to a position that starts and ends
-  // off the track, so the glint enters and leaves rather than popping.
-  int e = t < 500 ? 2 * t * t / 1000 : 1000 - 2 * (1000 - t) * (1000 - t) / 1000;
-  int gw = TW / 3;
-  int gx = TX - gw + (TW + gw) * e / 1000;
-
-  for (int g = 1; g <= 3 * TH / 3 + 2; g++) {
-    gfx_fill_rect(TX - 12, TY - g, TW + 24, 1, splash_bg(TY - g, H));
-    gfx_fill_rect(TX - 12, TY + TH + g - 1, TW + 24, 1, splash_bg(TY + TH + g - 1, H));
-  }
-  for (int x = 0; x < TW; x++) {
-    int d = TX + x - (gx + gw / 2);
-    if (d < 0) d = -d;
-    int k = d >= gw / 2 ? 0 : 1000 - 2000 * d / gw;      // 1000 at the centre
-    k = k * k / 1000;
-    unsigned c = splash_mix(track, SPLASH_ACC_HI, k, 1000);
-    for (int y = 0; y < TH; y++)
-      gfx_draw_pixel(TX + x, TY + y, c);
-    if (k > 0) {
-      for (int g = 1; g <= 2; g++) {
-        gfx_draw_pixel(TX + x, TY - g, splash_mix(splash_bg(TY - g, H), SPLASH_ACC, k * 18 / g, 100000));
-        gfx_draw_pixel(TX + x, TY + TH + g - 1,
-                       splash_mix(splash_bg(TY + TH + g - 1, H), SPLASH_ACC, k * 18 / g, 100000));
-      }
-    }
-  }
-  // The ends, rounded by a half-covered pixel.
-  for (int y = 0; y < TH; y++) {
-    gfx_draw_pixel(TX - 1, TY + y, splash_mix(bg, track, 1, 2));
-    gfx_draw_pixel(TX + TW, TY + y, splash_mix(bg, track, 1, 2));
-  }
+  splash_draw(&layout, &painter, status, SPLASH_COMPLETE);
 }
 
 // Give the screen to the console: clear it, show what the terminal holds.
@@ -122,16 +65,18 @@ reveal_console(void)
 static void
 splash_thread(void)
 {
-  int frame = 0;
-  draw_all();
-  gfx_flush();
+  int previous = -1;
+  int facet = 0;
   while (!want_end) {
-    // 1.6 s a sweep at about 30 frames a second.
-    draw_track((frame * 1000 / 48) % 1000);
+    if (previous >= 0)
+      splash_draw_facet(&layout, &painter, previous, SPLASH_STEPS);
+    splash_draw_facet(&layout, &painter, facet, 2 * SPLASH_STEPS);
     gfx_flush();
-    frame++;
+    previous = facet;
+    facet = (facet + 1) % SPLASH_FACETS;
+
     acquire(&tickslock);
-    uint until = ticks + (HZ / 30 > 0 ? HZ / 30 : 1);
+    uint until = ticks + (HZ / 12 > 0 ? HZ / 12 : 1);
     while (ticks < until && !want_end)
       sleep(&ticks, &tickslock);
     release(&tickslock);
@@ -147,23 +92,23 @@ splash_thread(void)
   }
 }
 
-// kmain, as soon as the loader's framebuffer is attached: keep the splash
-// rather than clearing it. 0 when there is none (a verbose boot, no screen).
+// Keep the artwork on scanout when the loader already drew this revision.
+// Returns 0 on a verbose boot or when there is no screen.
 int
-bootsplash_begin(void)
+bootsplash_begin(int preserve)
 {
   if (boot_verbose || !gfx_ready())
     return 0;
-  W = (int)gfx_width();
-  H = (int)gfx_height();
-  splash_geometry(W, H, LOGO_W, LOGO_H, &MX, &MY, &MW, &TX, &TY, &TW, &TH);
-  CX = W / 2;
-  CY = MY + LOGO_H * MW / LOGO_W / 2;
-  R = MW * 3 / 2;
+  layout = splash_layout((int)gfx_width(), (int)gfx_height());
   active = 1;
   cons_serial_only = 1;
-  draw_all();
-  draw_track(0);
+  if (preserve) {
+    // Remove kmain's early entry marker without erasing the artwork.
+    gfx_fill_rect(0, 0, layout.width, 8, SPLASH_GROUND);
+    splash_status(&layout, &painter, status);
+  } else {
+    draw_all();
+  }
   gfx_flush();
   return 1;
 }
@@ -175,7 +120,6 @@ bootsplash_redraw(void)
   if (!active)
     return;
   draw_all();
-  draw_track(0);
 }
 
 // Once kernel threads can run: the animation.

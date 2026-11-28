@@ -262,14 +262,16 @@
 <pre class="nv-code cmd"><span class="nv-text-tertiary">$</span> git clone https://pandor.pl/git/nexoniarz/SchOS.git
 <span class="nv-text-tertiary">$</span> cd SchOS
 <span class="nv-text-tertiary">$</span> nix-shell            <span class="nv-text-tertiary"># optional on a host with Nix</span>
-<span class="nv-text-tertiary">$</span> make iso             <span class="nv-text-tertiary"># produces schos.iso</span>
+<span class="nv-text-tertiary">$</span> make iso             <span class="nv-text-tertiary"># produces the bootable single-copy ISO</span>
 <span class="nv-text-tertiary">$</span> make qemu            <span class="nv-text-tertiary"># or just run it, without a stick</span></pre>
     </div>
   </div>
 
   <p class="nv-body nv-text-tertiary section__note">
     <code class="nv-code">make qemu</code> boots the current source in QEMU
-    with a serial console for collecting logs.
+    with a serial console for collecting logs. Build a compressed download with
+    <code class="nv-code">make iso-zst</code> and expand it with
+    <code class="nv-code">zstd -d schos.iso.zst</code> before use.
   </p>
 </section>
 

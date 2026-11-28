@@ -68,6 +68,7 @@ kmain(uint64 fb_addr)
 
   boot_verbose = *(uchar*)P2V(SCHBOOT_VERBOSE_FLAG);
   boot_debug   = *(uchar*)P2V(SCHBOOT_DEBUG_FLAG);
+  int preserve_splash = *(uint32 *)P2V(SCHBOOT_SPLASH) == SCHBOOT_SPLASH_REV;
 
   // The kernel's first act: put a mark on the screen.
   //
@@ -178,7 +179,7 @@ kmain(uint64 fb_addr)
       vt_init();
       // A quiet boot keeps the loader's splash (kernel/dev/bootsplash.c);
       // a verbose one shows the log from here.
-      if (!bootsplash_begin()) {
+      if (!bootsplash_begin(preserve_splash)) {
         gfx_clear(SCH_BG);
         cons_serial_only = 0;
       }
@@ -246,8 +247,10 @@ kmain(uint64 fb_addr)
       fb_info_early.ptr = (volatile uchar *)va;
       gfx_attach_scanout(&fb_info_early);
       vt_init();
-      gfx_clear(SCH_BG);
-      cons_serial_only = 0;
+      if (!bootsplash_begin(preserve_splash)) {
+        gfx_clear(SCH_BG);
+        cons_serial_only = 0;
+      }
       kinfo("gfx: framebuffer at %p is above the direct map; mapped at %p\n",
             (void *)fb_early, va);
     } else {

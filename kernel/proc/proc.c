@@ -17,6 +17,7 @@
 #include "fs/blkdev.h"
 #include "core/uaccess.h"
 #include "dev/acpi.h"
+#include "gfx/gfx.h"
 
 // Verify myproc()->fs_base offset matches the hardcoded 0x688 in trapasm.S.
 _Static_assert(__builtin_offsetof(struct proc, fs_base) == 0x18,
@@ -328,17 +329,42 @@ int
 mm_users(struct mm *m)
 {
   acquire(&objlock);
-  int n = m->ref;
+  int n = m->ref - m->swapref;
   release(&objlock);
   return n;
 }
 
-void
-mm_put(struct mm *m)
+// The next address space after *cursor that has pages to look at, with a
+// reference taken: the swapper's walk over every program. The reference keeps
+// the page tables from being freed under the walk; it is not a user, so
+// mm_users() leaves it out -- exit's flush of shared mappings asks that, and
+// must not be put off because the swapper happened to be looking.
+struct mm *
+mm_next_user(int *cursor)
+{
+  acquire(&objlock);
+  for (int i = *cursor; i < NPROC; i++) {
+    struct mm *m = &mmtab[i];
+    if (m->ref > m->swapref && __atomic_load_n(&m->swappable, __ATOMIC_ACQUIRE)) {
+      m->ref++;
+      m->swapref++;
+      *cursor = i + 1;
+      release(&objlock);
+      return m;
+    }
+  }
+  *cursor = NPROC;
+  release(&objlock);
+  return 0;
+}
+
+static void
+mm_put_ref(struct mm *m, int swapper)
 {
   if (m == 0)
     return;
   acquire(&objlock);
+  m->swapref -= swapper;
   int last = --m->ref == 0;
   if (last)
     m->ref = -1;
@@ -357,10 +383,33 @@ mm_put(struct mm *m)
   release(&objlock);
 }
 
+void
+mm_put_user(struct mm *m)
+{
+  mm_put_ref(m, 1);
+}
+
+void
+mm_put(struct mm *m)
+{
+  mm_put_ref(m, 0);
+}
+
 int
 mm_shared(struct mm *m)
 {
-  return m && m->ref > 1;
+  return m && mm_users(m) > 1;
+}
+
+int
+mm_trylock(struct mm *m)
+{
+  acquire(&mmwait);
+  int got = !m->locked;
+  if (got)
+    m->locked = 1;
+  release(&mmwait);
+  return got;
 }
 
 // One mmap, munmap or brk at a time per address space. Sleeps: an mmap of a
@@ -586,6 +635,8 @@ found:
   p->tgid = p->pid;
   p->clear_child_tid = 0;
   p->futex_key = 0;
+  p->held_pgdir = 0;
+  p->nheld = 0;
   p->futex_woken = 0;
   p->autoreap = 0;
   p->vfork_parent = 0;
@@ -738,21 +789,24 @@ fork(void)
   // from the parent's real, current mappings.
   memset(np->mm->vma_inline, 0, sizeof(np->mm->vma_inline));
   for(i = 0; i < vma_end(myproc()->mm); i++){
-    if(!VMA(myproc()->mm, i).used)
+    struct vma *pv = &VMA(pm, i);
+    if(!pv->used)
       continue;
-    if(copy_vma_range(np->pgdir, myproc()->pgdir, VMA(myproc()->mm, i).addr,
-                       VMA(myproc()->mm, i).length, VMA(myproc()->mm, i).no_free) < 0){
-      mm_unlock(pm);
-      fork_undo(np);
-      return -1;
-    }
-    struct vma *cv = vma_slot(np->mm, i);   // the child's page of records, made
+    struct vma *cv = vma_slot(np->mm, i);
     if(!cv){
       mm_unlock(pm);
       fork_undo(np);
       return -1;
     }
-    *cv = VMA(myproc()->mm, i);
+    if(copy_vma_range(np->pgdir, myproc()->pgdir, pv->addr, pv->length, pv->no_free) < 0 ||
+        (pv->no_free == VMA_FRAMEBUFFER && !gfx_scanout_pin())){
+      if(pv->no_free)
+        vm_unmap_norelease(np->pgdir, pv->addr, pv->length);
+      mm_unlock(pm);
+      fork_undo(np);
+      return -1;
+    }
+    *cv = *pv;
     if(VMA(np->mm, i).shmid >= 0)
       shm_ref(VMA(np->mm, i).shmid);
     // A file mapping's pages not touched yet are read from the file in the
@@ -941,6 +995,27 @@ static void sched_enqueue(struct proc *p);
 
 static int reap_chan;
 
+// Whether any thread of p's group but p still has a slot. With ptable.lock.
+static int
+group_has_others(struct proc *p)
+{
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++)
+    if (q != p && q->tgid == p->pid && q->state != UNUSED)
+      return 1;
+  return 0;
+}
+
+// With ptable.lock, after a child can be reaped by waitpid().
+static void
+notify_parent_exit(struct proc *p)
+{
+  if (p->parent) {
+    p->parent->pending_signals |= 1ULL << SIGCHLD;
+    wakeup1(p->parent);
+  }
+}
+
+
 // Every other live thread of self's group: killed, and woken so it notices.
 // Non-leaders leave as threads; the leader, if it is one of them, leaves as
 // the process. With ptable.lock.
@@ -1047,10 +1122,12 @@ clear_tid(struct proc *p)
 {
   if (p->clear_child_tid == 0 || p->pgdir == 0)
     return;
-  int *k = (int*)uva2ka_w(p->pgdir, (char*)p->clear_child_tid);
-  if (k && ((addr_t)k & 3) == 0) {
+  int *k = (p->clear_child_tid & 3) ? 0 :
+           (int*)uva_pin(p->pgdir, p->clear_child_tid, 1);
+  if (k) {
     *k = 0;
     futex_wake_key(k, 1);
+    uva_unpin();
   }
   p->clear_child_tid = 0;
 }
@@ -1126,9 +1203,8 @@ reapd(void)
     p->pgid = 0;
     p->sid = 0;
     p->state = UNUSED;
-    // The leader may have been waiting on its threads to be reapable.
-    if (l != p && l->state == ZOMBIE && l->parent)
-      wakeup1(l->parent);
+    if (l != p && l->state == ZOMBIE && !group_has_others(l))
+      notify_parent_exit(l);
     release(&ptable.lock);
     mm_put(m);
     sighand_put(s);
@@ -1275,6 +1351,76 @@ clone_proc(uint64 flags, uint64 stack, uint64 ptid, uint64 ctid, uint64 tls)
 // was enough while there was one thread per process. A waiter is keyed by the
 // kernel address of the word -- the physical page, in effect -- so two
 // mappings of one shared page meet on the same key, as they must.
+//
+// Some syscalls dereference validated user VAs directly, including after
+// sleeping or taking a spinlock. Keep those ranges resident until the copy
+// is over. At most eight disjoint ranges are tracked per syscall.
+void
+user_hold(uint64 va, uint64 len)
+{
+  struct proc *p = myproc();
+  if (!p || !len)
+    return;
+  uint64 first = PGROUNDDOWN(va), end = PGROUNDUP(va + len);
+  acquire(&ptable.lock);
+  if (p->held_pgdir != p->pgdir) {
+    p->held_pgdir = p->pgdir;
+    p->nheld = 0;
+  }
+  int i;
+  for (i = 0; i < p->nheld; i++) {
+    if (first > p->held[i].end || end < p->held[i].first)
+      continue;
+    if (first < p->held[i].first)
+      p->held[i].first = first;
+    if (end > p->held[i].end)
+      p->held[i].end = end;
+    break;
+  }
+  if (i == p->nheld) {
+    if (i == NELEM(p->held)) {
+      p->held[0].first = 0;
+      p->held[0].end = KERNBASE;
+      p->nheld = 1;
+    } else {
+      p->held[i].first = first;
+      p->held[i].end = end;
+      p->nheld++;
+    }
+  }
+  release(&ptable.lock);
+}
+
+void
+user_holds_clear(void)
+{
+  struct proc *p = myproc();
+  if (p->nheld) {
+    acquire(&ptable.lock);
+    p->nheld = 0;
+    p->held_pgdir = 0;
+    release(&ptable.lock);
+  }
+}
+
+int
+user_page_held(pml4e_t *pgdir, uint64 va, uint64 pa)
+{
+  int held = 0;
+  acquire(&ptable.lock);
+  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC] && !held; q++) {
+    // A futex's key is a kernel address. Leave its frame alone while
+    // anyone waits, even if that thread has already dropped its copy pin.
+    if (q->futex_key && (uint64)q->futex_key - (uint64)P2V(pa) < PGSIZE)
+      held = 1;
+    if (q->held_pgdir == pgdir && q->state != ZOMBIE && q->state != UNUSED)
+      for (int i = 0; i < q->nheld; i++)
+        if (q->held[i].first <= va && va < q->held[i].end)
+          held = 1;
+  }
+  release(&ptable.lock);
+  return held;
+}
 
 int
 futex_wake_key(void *k, int n)
@@ -1298,8 +1444,9 @@ futex_wake_key(void *k, int n)
 static int *
 futex_word(addr_t uaddr)
 {
-  if (uaddr & 3)
+  if (uaddr & 3 || uaddr >= KERNBASE)
     return 0;
+  user_hold(uaddr, sizeof(int));
   return (int*)uva2ka(myproc()->pgdir, (char*)uaddr);
 }
 
@@ -1308,9 +1455,11 @@ static int
 futex_wait(addr_t uaddr, int val, uint64 timeout)
 {
   struct proc *p = myproc();
-  int *k = futex_word(uaddr);
   int r;
 
+  if (uaddr & 3)
+    return -EFAULT;
+  int *k = (int*)uva_pin(p->pgdir, uaddr, 0);
   if (k == 0)
     return -EFAULT;
   acquire(&ptable.lock);
@@ -1318,10 +1467,12 @@ futex_wait(addr_t uaddr, int val, uint64 timeout)
   // and the sleep cannot be missed.
   if (*(volatile int*)k != val) {
     release(&ptable.lock);
+    uva_unpin();
     return -EAGAIN;
   }
   p->futex_key = k;
   p->futex_woken = 0;
+  uva_unpin();                       // the key holds the page from here
   uint t0 = ticks;
   for (;;) {
     if (p->futex_woken)              { r = 0; break; }
@@ -1401,8 +1552,10 @@ futex_op(addr_t uaddr, int op, int val, addr_t utime, addr_t uaddr2, int val3)
     int *k = futex_word(uaddr), *k2 = futex_word(uaddr2);
     if (!k || !k2)
       return -EFAULT;
-    if (cmd == 4 && *(volatile int*)k != val3)
-      return -EAGAIN;
+    if (cmd == 4) {
+      if (*(volatile int*)k != val3)
+        return -EAGAIN;
+    }
     int n = futex_wake_key(k, val);
     return n + futex_requeue(k, k2, (int)utime);   // val2 rides in utime
   }
@@ -1486,19 +1639,6 @@ exit(int status)
 
   acquire(&ptable.lock);
 
-  // Tell the parent a child exited — needed for mksh's sigsuspend()-based
-  // job-control wait loop to have any chance of making progress (without
-  // this, sigsuspend() can never return for the right reason and the
-  // parent hangs unconditionally). Signal delivery itself is verified
-  // working (handler invocation + sigreturn round-trip is clean); mksh's
-  // own job-control bookkeeping had further gaps (see docs/history/kernel.md
-  // §7) that this alone did not resolve, but
-  // disabling it guarantees no progress, whereas leaving it enabled at
-  // least allows the cases that don't hit those gaps to work.
-  if (myproc()->parent)
-    myproc()->parent->pending_signals |= (1ULL << SIGCHLD);
-  wakeup1(myproc()->parent);
-
   for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
     if(p->parent == myproc()){
       p->parent = initproc;
@@ -1508,6 +1648,10 @@ exit(int status)
   }
 
   myproc()->state = ZOMBIE;
+  // A shell may consume SIGCHLD, check waitpid(WNOHANG), and wait for
+  // another signal. With live threads, reapd signals when the group is ready.
+  if (!group_has_others(myproc()))
+    notify_parent_exit(myproc());
   sched();
   panic("zombie exit");
 }
@@ -1531,16 +1675,6 @@ wait(void)
 // the already-zombie child. mksh then fell back to sigsuspend(), which
 // this kernel can't wake for a real SIGCHLD (no signal delivery), so it
 // silently retried forever: a real, low-CPU hang with no error printed.
-// Whether any thread of p's group but p still has a slot. With ptable.lock.
-static int
-group_has_others(struct proc *p)
-{
-  for (struct proc *q = ptable.proc; q < &ptable.proc[NPROC]; q++)
-    if (q != p && q->tgid == p->pid && q->state != UNUSED)
-      return 1;
-  return 0;
-}
-
 int
 waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
 {
@@ -2417,31 +2551,54 @@ kthread_create(void (*fn)(void), const char *name)
   return p->pid;
 }
 
-void
-sleep(void *chan, struct spinlock *lk)
+static void
+sleep_on(void *chan, struct spinlock *lk, int interruptible)
 {
-  if(myproc() == 0)
+  struct proc *p = myproc();
+  if(p == 0)
     panic("sleep");
 
   if(lk == 0)
     panic("sleep without lk");
 
-  if(lk != &ptable.lock){
+  int separate = lk != &ptable.lock;
+  if(separate)
     acquire(&ptable.lock);
-    release(lk);
+
+  // Signal delivery takes ptable.lock too. Check here so a signal cannot
+  // arrive after the caller's check but before it becomes a sleeping task.
+  if(interruptible && (p->killed || sig_attention(p))){
+    if(separate)
+      release(&ptable.lock);
+    return;
   }
 
-  myproc()->chan = chan;
-  myproc()->state = SLEEPING;
-  myproc()->nvcsw++;              // voluntary: it asked to wait
+  if(separate)
+    release(lk);
+
+  p->chan = chan;
+  p->state = SLEEPING;
+  p->nvcsw++;                     // voluntary: it asked to wait
   sched();
 
-  myproc()->chan = 0;
+  p->chan = 0;
 
-  if(lk != &ptable.lock){
+  if(separate){
     release(&ptable.lock);
     acquire(lk);
   }
+}
+
+void
+sleep(void *chan, struct spinlock *lk)
+{
+  sleep_on(chan, lk, 0);
+}
+
+void
+sleep_intr(void *chan, struct spinlock *lk)
+{
+  sleep_on(chan, lk, 1);
 }
 
 // How many processes are in sleep_until() with a deadline. The timer looks at
@@ -2559,7 +2716,8 @@ sig_default_kills(int sig)
          sig == SIGSEGV || sig == SIGFPE  || sig == SIGBUS  ||
          sig == SIGILL  || sig == SIGINT  || sig == SIGQUIT ||
          sig == SIGHUP  || sig == SIGPIPE || sig == SIGUSR1 ||
-         sig == SIGUSR2 || sig == SIGALRM;
+         sig == SIGUSR2 || sig == SIGALRM ||
+         sig >= 32;          // real-time signals terminate by default
 }
 
 // Whether sending `sig` ends `p` now: no handler, a default action that
@@ -2762,7 +2920,7 @@ sig_attention(struct proc *p)
   uint64 d = p->pending_signals & ~p->signal_mask;
   if(d == 0)
     return 0;
-  for(int sig = 1; sig < 32; sig++)
+  for(int sig = 1; sig < KNSIG; sig++)
     if((d & (1ULL << sig)) &&
        (sig == SIGSTOP || sig_interrupts(p, sig) ||
         (sig_default_stops(sig) && p->sighand->handler[sig] == 0)))
@@ -2783,7 +2941,7 @@ sig_blocking_check(void)
     int stop = 0, caught = 0;
     acquire(&ptable.lock);
     uint64 d = p->pending_signals & ~p->signal_mask;
-    for(int sig = 1; sig < 32 && !stop; sig++){
+    for(int sig = 1; sig < KNSIG && !stop; sig++){
       if(!(d & (1ULL << sig)))
         continue;
       if(sig == SIGSTOP || (sig_default_stops(sig) && p->sighand->handler[sig] == 0)){
@@ -2838,7 +2996,7 @@ sigsend_x(int pid, int sig, int check)
 {
   struct proc *p;
 
-  if(sig <= 0 || sig >= 32)
+  if(sig <= 0 || sig >= KNSIG)
     return -1;
 
   acquire(&ptable.lock);
@@ -2899,7 +3057,7 @@ sigsend_pgrp_x(int pgid, int sig, int check)
   struct proc *p;
   int found = 0, denied = 0;
 
-  if(sig < 0 || sig >= 32)
+  if(sig < 0 || sig >= KNSIG)
     return -1;
 
   acquire(&ptable.lock);
@@ -3062,12 +3220,12 @@ void
 procdump(void)
 {
   static char *states[] = {
-  [UNUSED]    "unused",
-  [EMBRYO]    "embryo",
-  [SLEEPING]  "sleep ",
-  [RUNNABLE]  "runble",
-  [RUNNING]   "run   ",
-  [ZOMBIE]    "zombie"
+  [UNUSED]    = "unused",
+  [EMBRYO]    = "embryo",
+  [SLEEPING]  = "sleep ",
+  [RUNNABLE]  = "runble",
+  [RUNNING]   = "run   ",
+  [ZOMBIE]    = "zombie"
   };
   int i;
   struct proc *p;
@@ -3180,7 +3338,7 @@ proc_snapshot(int idx, struct procinfo *out)
     out->sigblk = p->signal_mask >> 1;
     out->sigign = out->sigcgt = 0;
     if (p->sighand)
-      for (int sig = 1; sig < 32; sig++) {
+      for (int sig = 1; sig < KNSIG; sig++) {
         if (p->sighand->handler[sig] == 1)      out->sigign |= 1ULL << (sig - 1);
         else if (p->sighand->handler[sig] > 1)  out->sigcgt |= 1ULL << (sig - 1);
       }

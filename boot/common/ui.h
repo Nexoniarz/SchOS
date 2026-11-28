@@ -50,25 +50,8 @@ void ui_fill_rect(int x, int y, int w, int h, ui_u32 colour);
 void ui_text(int x, int y, const char *s, ui_u32 colour, ui_u32 bg);
 void ui_text_centered(int y, const char *s, ui_u32 colour);
 
-/* The logo, centred horizontally, top-left at the given y, scaled to `w`
- * pixels wide. Downscaled from the source mask -- never up, which would only
- * make it soft. */
-void ui_logo(int y, int w);
-
-/* The mark's width, which is also the progress bar's. One number, because the
- * two being the same width is the whole arrangement. */
-int  ui_mark_width(void);
-
-/* The splash: the mark, and the bar beneath it.
- *
- * No product name: the name is *in* the mark, and setting it again underneath
- * is the kind of thing that reads as a placeholder nobody removed.
- *
- * Laid out from the centre outwards rather than from the top down, so it looks
- * the same at 800x600 and at 1600x1200 instead of drifting up the screen as the
- * mode grows.
- */
-void ui_splash(const char *subtitle);
+/* The boot wordmark, phase label and progress artwork. */
+void ui_splash(const char *label);
 
 /* A menu, drawn as a panel. The caller owns the keyboard: this draws a state
  * and returns, so the same function serves a firmware with INT 16h and one with
@@ -96,8 +79,7 @@ void ui_notice(const char *title, const char *const *lines, int n,
 void ui_panel(const char *title, const char *const *labels,
               const char *const *values, int n, const char *hint);
 
-/* The progress bar. `total` is whatever unit the caller counts in; ticks are
- * cumulative, and the bar only ever moves forward. */
+/* Progress ticks are cumulative in the units supplied at begin. */
 void ui_progress_begin(const char *label, ui_u32 total);
 void ui_progress_label(const char *label);
 void ui_progress_tick(ui_u32 done);

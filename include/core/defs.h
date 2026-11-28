@@ -80,6 +80,12 @@ int             proc_thread_count(int);
 void            thread_exit(void) __attribute__((noreturn));
 int             futex_wake_key(void*, int);
 int             futex_op(addr_t, int, int, addr_t, addr_t, int);
+void            user_hold(uint64 va, uint64 len);    // raw user access until syscall return
+void            user_holds_clear(void);
+int             user_page_held(pml4e_t*, uint64 va, uint64 pa);
+int             mm_trylock(struct mm*);
+struct mm*      mm_next_user(int *cursor);           // round robin, with a reference; 0 at the end
+void            mm_put_user(struct mm*);             // ...and that reference back
 int             clone_proc(uint64, uint64, uint64, uint64, uint64);
 void            proc_exec_threads(void);
 void            proc_exec_done(void);
@@ -239,6 +245,7 @@ void            pci_disable(struct pci_dev *, uint16 bits);
 uint8           pci_find_cap(struct pci_dev *, uint8 id);
 int             pci_msi_enable(struct pci_dev *, int vector, int cpu);
 int             pci_count(void);
+int             pci_boot_display(void);
 struct pci_dev *pci_get(int);
 void            pci_bind(const struct pci_driver *);
 int             pci_info(char *buf, int cap);
@@ -248,6 +255,9 @@ void            pci_bind_all(void);
 
 // xhci.c — `echo u > /proc/sysrq`
 void            xhci_dump(void);
+void            ehci_dump(void);
+void            uhci_dump(void);
+void            ohci_dump(void);
 
 // ide.c
 void            ideinit(void);
@@ -484,7 +494,11 @@ uint64          dma_free_bytes(void);
 
 // kalloc.c
 char*           kalloc(void);
+// kalloc() for a page a program asked for: when memory is out and the caller
+// may sleep, waits for the swapper to free some (up to a second) first.
+char*           kalloc_user(void);
 uint64          kalloc_free_bytes(void);
+uint64          kalloc_free_pages(void);
 void            kfree(char*);
 void            kinit1(void*, void*);
 void            kinit_high(void);
@@ -621,7 +635,7 @@ void            exit(int status);
 // has no files, no cwd and no parent, and must never return. Returns the pid.
 int             kthread_create(void (*fn)(void), const char *name);
 // kernel/dev/bootsplash.c
-int             bootsplash_begin(void);
+int             bootsplash_begin(int preserve);
 void            bootsplash_start_thread(void);
 int             bootsplash_active(void);
 void            bootsplash_request_end(int console);
@@ -655,6 +669,7 @@ void            procdump(void);
 void            scheduler(void) __attribute__((noreturn));
 void            sched(void);
 void            sleep(void*, struct spinlock*);
+void            sleep_intr(void*, struct spinlock*);
 void            sleep_until(void*, struct spinlock*, uint deadline);
 uint            deadline_after(uint dt);
 int             deadline_passed(uint deadline);
@@ -869,6 +884,9 @@ uint32          inotify_cookie(void);
 int             ev_fionread(struct evobj *o);
 int             pipe_avail(struct pipe *p);
 int             vm_fault(addr_t va);
+void            fault_lock(void);      // sys_mem.c: user PTEs change state under it
+void            fault_unlock(void);
+void            fault_wait(void *chan);
 void            tlb_init(void);
 // keyboard lock keys and their lights: kernel/dev/kbd.c
 void            kbd_set_leds(uint locks);
@@ -882,6 +900,13 @@ char*           uva2ka_w(pml4e_t*, char*);
 int             cache_page_private(pml4e_t*, uint64);
 int             kernel_write_fixup(uint64);
 void            tlb_after_unmap(pml4e_t*);
+int             tlb_flush_pgdir(pml4e_t*);   // every CPU running it, threads or not
+// A user page held still for one copy: the kernel address of uva, pinned so
+// the swapper leaves its frame alone, with interrupts off until uva_unpin().
+// Nests two deep. The swapper asks uva_pinned() after taking a page's entry.
+char*           uva_pin(pml4e_t*, uint64 uva, int write);
+void            uva_unpin(void);
+int             uva_pinned(uint64 pa);
 void            kernel_write_restore(void);
 int             path_identity(char *path, int follow, int onlydir, uint *dev, uint64 *inum);
 int             memfd_rw(int id, int user, uint64 buf, uint64 off, int n, int writing);

@@ -63,6 +63,7 @@ void   dma_free(void *p, uint64 size);
 // just V2P -- but drivers should say what they mean, because on a machine
 // with an IOMMU these stop being the same number.
 addr_t dma_phys(const void *p);
+void   dma_bounds(uint64 *start, uint64 *end);  // physical, end exclusive
 
 uint64 dma_free_bytes(void);
 

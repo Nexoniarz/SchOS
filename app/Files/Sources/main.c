@@ -26,8 +26,10 @@
 // The shelf across the top keeps places and things at hand, as NeXT's did:
 // drop onto it to keep, onto a folder on it to move there.
 //
-// The Trash is ~/.Trash, made when first used. What is in it remembers where it
-// came from (~/.Trash/.putback/<name>), so Put Back returns it. Copying between
+// The Trash is the freedesktop.org one every Linux desktop keeps: the home
+// trash in ~/.local/share/Trash, and each disk's own (.Trash-<uid>) for what
+// was on it, all shown together. Each item remembers where it came from, so
+// Put Back returns it. Copying between
 // windows goes through the X clipboard as text/uri-list and GNOME's
 // copied-files, which other file managers read too.
 //
@@ -97,6 +99,7 @@ struct entry {
     char name[NAME_MAX + 1];
     char label[NAME_MAX + 1];       // what a person sees: a bundle's display name
     int dir, bundle, link, marked;
+    int vt;                         // in the Trash view: which trash (trashes[]); 0 the column's own folder
     off_t size;
     time_t mtime;
     mode_t mode;
@@ -138,7 +141,7 @@ static int drag_armed, dragging, drag_col, drag_x0, drag_y0, drag_x, drag_y;
 
 // Hit areas, filled in by draw().
 struct rect { int x, y, w, h; };
-static struct rect r_back, r_up, r_home, r_trash, r_info;
+static struct rect r_back, r_up, r_home, r_trash, r_info, r_putback;   // the last two: the preview's
 static int seg_x[3];
 static struct rect crumb[MAXCOL], r_ancestors;
 static int crumb_start;
@@ -152,7 +155,7 @@ static void band_draw(void);
 
 // Motion (IcyusKit): the toolbar's buttons, the view switch's marker, and the
 // view itself changing.
-static ik_control btn_ctl[5];
+static ik_control btn_ctl[6];
 static ik_anim seg_marker;
 static ik_anim view_fade;              // 1 when the view has just changed, to 0
 static uint32_t *view_snap;            // the old view's pixels, to fade out
@@ -207,19 +210,18 @@ home_dir(void)
     return h && *h ? h : "/";
 }
 
-static void
-trash_dir(char *out, size_t cap)
-{
-    snprintf(out, cap, "%s/.Trash", strcmp(home_dir(), "/") ? home_dir() : "");
-}
-
-static int
-in_trash(const char *path)
-{
-    char t[PATH_MAX];
-    trash_dir(t, sizeof t);
-    return strcmp(path, t) == 0;
-}
+static void trash_dir(char *out, size_t cap);
+static int in_trash(const char *path);
+static const char *column_name(int i);
+static void find_trashes(void);
+#define MAXTRASH 16
+static char trashes[MAXTRASH][PATH_MAX];  // the trash roots found, the home one first
+static int ntrash;
+static int trash_items;                   // in all of them, for the icon
+static void button_at(struct rect *r, int x, int y, const char *label, int id, int disabled);
+static void places_load(void);
+static int trash_info(const char *path, char *orig, size_t ocap, time_t *when);
+static int in_trash_item(const char *path);
 
 static void
 human(off_t n, char *out, size_t cap)
@@ -383,6 +385,18 @@ kind_of(const struct entry *e, const char *path, char *out, size_t cap)
         snprintf(out, cap, "Document");
 }
 
+// A disk mounted under /Volumes: the folder is the top of another filesystem.
+static int
+is_volume(const char *path)
+{
+    char parent[PATH_MAX];
+    parent_of(path, parent, sizeof parent);
+    if (strcmp(parent, "/Volumes") != 0)
+        return 0;
+    struct stat a, b;
+    return stat(path, &a) == 0 && stat(parent, &b) == 0 && a.st_dev != b.st_dev;
+}
+
 static void
 entry_icon(struct entry *e, const char *path)
 {
@@ -400,6 +414,10 @@ entry_icon(struct entry *e, const char *path)
         }
         if (!e->icon[0])
             snprintf(e->icon, sizeof e->icon, "%s/app.png", res_dir);
+    } else if (e->dir && in_trash(path)) {
+        snprintf(e->icon, sizeof e->icon, "%s/%s", res_dir, trash_items ? "trash-full.png" : "trash.png");
+    } else if (e->dir && is_volume(path)) {
+        snprintf(e->icon, sizeof e->icon, "%s/volume.png", res_dir);
     } else {
         snprintf(e->icon, sizeof e->icon, "%s/%s", res_dir, e->dir ? "folder.png" : "document.png");
     }
@@ -424,6 +442,19 @@ find(struct column *c, const char *name)
         if (strcmp(c->e[i].name, name) == 0)
             return i;
     return -1;
+}
+
+// Where entry e of column c is: in the column's folder, or in the Trash view
+// in whichever trash it is kept.
+static void
+entry_path(const struct column *c, const struct entry *e, char *out, size_t cap)
+{
+    if (e->vt > 0) {
+        char fl[PATH_MAX + 8];
+        snprintf(fl, sizeof fl, "%s/files", trashes[e->vt]);
+        join(fl, e->name, out, cap);
+    } else
+        join(c->path, e->name, out, cap);
 }
 
 // Read c->path. `must` is shown even when it would be hidden: the next folder
@@ -451,9 +482,22 @@ load_column(struct column *c, const char *must, int keep)
     c->anchor = -1;
     if (!keep)
         c->scroll = 0;
-    DIR *d = opendir(c->path);
+    // The Trash view is every trash at once: the home one this column shows,
+    // then the files/ of each mounted disk's (find_trashes).
+    int trash = in_trash(c->path), cap = 0;
+    if (trash)
+        find_trashes();
+    for (int t = 0; t == 0 || (trash && t < ntrash); t++) {
+    char here[PATH_MAX + 8];
+    if (t == 0)
+        snprintf(here, sizeof here, "%s", c->path);
+    else {
+        snprintf(here, sizeof here, "%s/files", trashes[t]);
+        if (strcmp(here, c->path) == 0)
+            continue;
+    }
+    DIR *d = opendir(here);
     if (d) {
-        int cap = 0;
         struct dirent *de;
         int root = strcmp(c->path, "/") == 0;
         while ((de = readdir(d))) {
@@ -461,7 +505,7 @@ load_column(struct column *c, const char *must, int keep)
             if (strcmp(nm, ".") == 0 || strcmp(nm, "..") == 0)
                 continue;
             int wanted = must && strcmp(nm, must) == 0;
-            if (!show_hidden && !wanted && (nm[0] == '.' || (root && hidden_at_root(nm))))
+            if (!show_hidden && !wanted && !trash && (nm[0] == '.' || (root && hidden_at_root(nm))))
                 continue;
             if (c->n == cap) {
                 cap = cap ? cap * 2 : 64;
@@ -470,8 +514,9 @@ load_column(struct column *c, const char *must, int keep)
             struct entry *e = &c->e[c->n++];
             memset(e, 0, sizeof *e);
             snprintf(e->name, sizeof e->name, "%s", nm);
+            e->vt = t;
             char p[PATH_MAX * 2];
-            join(c->path, nm, p, sizeof p);
+            join(here, nm, p, sizeof p);
             struct stat st, lst = { 0 };
             int ok = stat(p, &st) == 0;
             e->link = lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode);
@@ -493,10 +538,15 @@ load_column(struct column *c, const char *must, int keep)
                     e->label[strlen(e->label) - 4] = 0;
             }
             entry_icon(e, p);
+            // In the Trash, the name it had, not the one it is kept under.
+            char orig[PATH_MAX];
+            if (trash && trash_info(p, orig, sizeof orig, 0) == 0)
+                snprintf(e->label, sizeof e->label, "%s", base_name(orig));
         }
         closedir(d);
-        qsort(c->e, c->n, sizeof *c->e, by_kind_then_name);
     }
+    }
+    qsort(c->e, c->n, sizeof *c->e, by_kind_then_name);
     if (keep) {
         c->cursor = cur[0] ? find(c, cur) : -1;
         for (int k = 0; k < nmarks; k++) {
@@ -547,14 +597,19 @@ static int ino = -1;
 static void
 watch(void)
 {
-    static int wds[MAXCOL], nwds;
+    static int wds[MAXCOL + 2], nwds;
     if (ino < 0)
         return;
     for (int i = 0; i < nwds; i++)
         inotify_rm_watch(ino, wds[i]);
     nwds = 0;
-    for (int i = 0; i < ncol; i++) {
-        int wd = inotify_add_watch(ino, col[i].path, IN_CREATE | IN_DELETE | IN_MOVED_FROM |
+    // The columns, and /Volumes and the Trash for the shelf: a disk plugged
+    // in, or something thrown away from another window.
+    char t[PATH_MAX];
+    trash_dir(t, sizeof t);
+    for (int i = -2; i < ncol && nwds < MAXCOL + 2; i++) {
+        const char *p = i == -2 ? "/Volumes" : i == -1 ? t : col[i].path;
+        int wd = inotify_add_watch(ino, p, IN_CREATE | IN_DELETE | IN_MOVED_FROM |
                                    IN_MOVED_TO | IN_ATTRIB | IN_CLOSE_WRITE | IN_ONLYDIR);
         if (wd >= 0)
             wds[nwds++] = wd;
@@ -602,6 +657,8 @@ reload(void)
     }
     if (active >= ncol)
         active = ncol - 1;
+    find_trashes();
+    places_load();
     watch();
     set_title();
     // What went away may have taken the preview with it: the view must not
@@ -614,8 +671,7 @@ reload(void)
 static void
 set_title(void)
 {
-    const char *p = last()->path;
-    ik_window_title(W, strcmp(p, "/") ? base_name(p) : ROOT_LABEL);
+    ik_window_title(W, column_name(ncol - 1));
 }
 
 static int
@@ -827,7 +883,7 @@ pick(int ci, int i, int how)
     struct entry *s = single(c);
     if (!view_icons && s && opens_as_folder(s) && ci + 1 < MAXCOL) {
         char next[PATH_MAX];
-        join(c->path, s->name, next, sizeof next);
+        entry_path(c, s, next, sizeof next);
         if (ci + 1 < ncol && strcmp(col[ci + 1].path, next) == 0) {
             trim_columns(ci + 2);
             for (int k = 0; k < last()->n; k++)
@@ -893,7 +949,7 @@ open_selected(int ci)
     if (s && opens_as_folder(s)) {
         if (view_icons || ci + 1 >= ncol) {
             char p[PATH_MAX];
-            join(c->path, s->name, p, sizeof p);
+            entry_path(c, s, p, sizeof p);
             go(p, 1);
         } else {
             active = ci + 1;
@@ -905,7 +961,7 @@ open_selected(int ci)
     for (int i = 0; i < c->n; i++)
         if (c->e[i].marked) {
             char p[PATH_MAX * 2];
-            join(c->path, c->e[i].name, p, sizeof p);
+            entry_path(c, &c->e[i], p, sizeof p);
             launch(p);
         }
 }
@@ -1112,7 +1168,7 @@ selected_paths(int ci, char ***out)
     for (int i = 0; i < c->n; i++)
         if (c->e[i].marked) {
             char p[PATH_MAX];
-            join(c->path, c->e[i].name, p, sizeof p);
+            entry_path(c, &c->e[i], p, sizeof p);
             v = realloc(v, sizeof *v * (n + 1));
             v[n++] = strdup(p);
         }
@@ -1229,37 +1285,380 @@ duplicate(void)
         select_name(ci, base_name(made));
 }
 
+// --- the Trash -----------------------------------------------------------------------------------
+// The freedesktop.org Trash specification (1.0), as every Linux desktop keeps
+// it, so a stick trashed on in KDE or GNOME shows its trash here and the other
+// way round. Each trash is a folder with files/ (what was thrown away) and
+// info/<name>.trashinfo (where it was, and when):
+//
+//     [Trash Info]
+//     Path=/Users/me/Documents/old%20notes.txt
+//     DeletionDate=2026-11-28T20:15:03
+//
+// The home trash is $XDG_DATA_HOME/Trash (~/.local/share/Trash). Something on
+// another disk goes to that disk's own trash -- $top/.Trash/$uid when the
+// administrator made a shared .Trash (sticky, not a link), else $top/.Trash-$uid
+// -- with its Path relative to the disk's top, so it is moved, never copied,
+// and leaves with the stick. The Trash shown is all of them together.
+
+
+static void
+mkdirs(const char *p, mode_t mode)
+{
+    char t[PATH_MAX];
+    snprintf(t, sizeof t, "%s", p);
+    for (char *q = t + 1; *q; q++)
+        if (*q == '/') {
+            *q = 0;
+            mkdir(t, 0755);
+            *q = '/';
+        }
+    mkdir(t, mode);
+}
+
+static void
+home_trash(char *out, size_t cap)
+{
+    const char *x = getenv("XDG_DATA_HOME");
+    if (x && x[0] == '/')
+        snprintf(out, cap, "%s/Trash", x);
+    else
+        snprintf(out, cap, "%s/.local/share/Trash", strcmp(home_dir(), "/") ? home_dir() : "");
+}
+
+// What the Trash view shows: the home trash's files/.
+static void
+trash_dir(char *out, size_t cap)
+{
+    char h[PATH_MAX];
+    home_trash(h, sizeof h);
+    snprintf(out, cap, "%s/files", h);
+}
+
+// A trash root: a folder holding files/ and info/ that is a trash by name.
+static int
+is_trash_root(const char *root)
+{
+    char h[PATH_MAX], want[64];
+    home_trash(h, sizeof h);
+    if (strcmp(root, h) == 0)
+        return 1;
+    const char *b = base_name(root);
+    snprintf(want, sizeof want, ".Trash-%u", (unsigned)getuid());
+    if (strcmp(b, want) == 0)
+        return 1;
+    snprintf(want, sizeof want, "%u", (unsigned)getuid());
+    char parent[PATH_MAX];
+    parent_of(root, parent, sizeof parent);
+    return strcmp(b, want) == 0 && strcmp(base_name(parent), ".Trash") == 0;
+}
+
+// The Trash view: the home trash's files/, or any trash's files/ walked into.
+static int
+in_trash(const char *path)
+{
+    char root[PATH_MAX];
+    if (strcmp(base_name(path), "files") != 0)
+        return 0;
+    parent_of(path, root, sizeof root);
+    return is_trash_root(root);
+}
+
+// The top of the filesystem p is on: the last folder up from it on its device.
+static void
+top_of(const char *p, char *out, size_t cap)
+{
+    struct stat st, up;
+    char cur[PATH_MAX], par[PATH_MAX];
+    snprintf(cur, sizeof cur, "%s", p);
+    if (lstat(cur, &st) != 0) {
+        snprintf(out, cap, "/");
+        return;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        parent_of(cur, par, sizeof par);
+        snprintf(cur, sizeof cur, "%s", par);
+        stat(cur, &st);
+    }
+    while (strcmp(cur, "/") != 0) {
+        parent_of(cur, par, sizeof par);
+        if (stat(par, &up) != 0 || up.st_dev != st.st_dev)
+            break;
+        snprintf(cur, sizeof cur, "%s", par);
+    }
+    snprintf(out, cap, "%s", cur);
+}
+
+// The trash roots that exist now: home, then every mounted disk's.
+static void
+find_trashes(void)
+{
+    char h[PATH_MAX];
+    home_trash(h, sizeof h);
+    ntrash = 0;
+    snprintf(trashes[ntrash++], PATH_MAX, "%s", h);
+    FILE *f = fopen("/proc/mounts", "r");
+    char line[PATH_MAX * 2];
+    while (f && fgets(line, sizeof line, f) && ntrash < MAXTRASH) {
+        char src[PATH_MAX], dir[PATH_MAX], cand[2][PATH_MAX];
+        if (sscanf(line, "%4095s %4095s", src, dir) != 2 || strcmp(dir, "/") == 0)
+            continue;
+        // /proc/mounts writes a space as \040.
+        for (char *q = dir; (q = strstr(q, "\\040")); )
+            *q = ' ', memmove(q + 1, q + 4, strlen(q + 4) + 1);
+        snprintf(cand[0], PATH_MAX, "%s/.Trash-%u", dir, (unsigned)getuid());
+        snprintf(cand[1], PATH_MAX, "%s/.Trash/%u", dir, (unsigned)getuid());
+        for (int k = 0; k < 2 && ntrash < MAXTRASH; k++) {
+            char fl[PATH_MAX + 8];
+            struct stat st;
+            snprintf(fl, sizeof fl, "%s/files", cand[k]);
+            int dup = 0;
+            for (int j = 0; j < ntrash; j++)
+                dup |= strcmp(trashes[j], cand[k]) == 0;
+            if (!dup && stat(fl, &st) == 0 && S_ISDIR(st.st_mode))
+                snprintf(trashes[ntrash++], PATH_MAX, "%s", cand[k]);
+        }
+    }
+    if (f)
+        fclose(f);
+    trash_items = 0;
+    for (int i = 0; i < ntrash; i++) {
+        char fl[PATH_MAX + 8];
+        snprintf(fl, sizeof fl, "%s/files", trashes[i]);
+        DIR *d = opendir(fl);
+        struct dirent *de;
+        while (d && (de = readdir(d)))
+            if (strcmp(de->d_name, ".") && strcmp(de->d_name, ".."))
+                trash_items++;
+        if (d)
+            closedir(d);
+    }
+}
+
+// The trash something at p goes to, made if need be: its disk's own, or home.
+static int
+trash_for(const char *p, char *root, size_t cap)
+{
+    char h[PATH_MAX], top[PATH_MAX], pd[PATH_MAX];
+    home_trash(h, sizeof h);
+    mkdirs(h, 0700);
+    parent_of(p, pd, sizeof pd);
+    if (same_disk(pd, h)) {
+        snprintf(root, cap, "%s", h);
+        return 0;
+    }
+    top_of(pd, top, sizeof top);
+    // A shared .Trash an administrator made: sticky, and not a link.
+    char shared[PATH_MAX + 16];
+    struct stat st;
+    snprintf(shared, sizeof shared, "%s/.Trash", top);
+    if (lstat(shared, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & S_ISVTX)) {
+        snprintf(root, cap, "%s/%u", shared, (unsigned)getuid());
+        mkdir(root, 0700);
+        if (access(root, W_OK) == 0)
+            return 1;
+    }
+    snprintf(root, cap, "%s/.Trash-%u", strcmp(top, "/") ? top : "", (unsigned)getuid());
+    mkdir(root, 0700);
+    if (lstat(root, &st) == 0 && S_ISDIR(st.st_mode) && access(root, W_OK) == 0)
+        return 1;
+    snprintf(root, cap, "%s", h);         // a read-only disk: home, copied
+    return 0;
+}
+
+// The top a trash root's relative Paths start from.
+static void
+trash_top(const char *root, char *out, size_t cap)
+{
+    char a[PATH_MAX];
+    parent_of(root, a, sizeof a);
+    if (strcmp(base_name(a), ".Trash") == 0) {
+        char b[PATH_MAX];
+        parent_of(a, b, sizeof b);
+        snprintf(out, cap, "%s", b);
+    } else
+        snprintf(out, cap, "%s", a);
+}
+
+static void
+uri_escape(const char *s, char *out, size_t cap)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t n = 0;
+    for (; *s && n + 4 < cap; s++) {
+        unsigned char c = (unsigned char)*s;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            strchr("/-_.~", c))
+            out[n++] = (char)c;
+        else {
+            out[n++] = '%';
+            out[n++] = hex[c >> 4];
+            out[n++] = hex[c & 15];
+        }
+    }
+    out[n] = 0;
+}
+
+static int hexval(int c);
+
+static void
+uri_unescape(char *s)
+{
+    char *w = s;
+    for (char *r = s; *r; r++) {
+        if (*r == '%' && hexval(r[1]) >= 0 && hexval(r[2]) >= 0) {
+            *w++ = (char)(hexval(r[1]) * 16 + hexval(r[2]));
+            r += 2;
+        } else
+            *w++ = *r;
+    }
+    *w = 0;
+}
+
+// For the trashed item at `path` (inside some trash's files/): where it came
+// from, made absolute, and when it was thrown away. 0 when the info is there.
+static int
+trash_info(const char *path, char *orig, size_t ocap, time_t *when)
+{
+    char fdir[PATH_MAX], root[PATH_MAX], info[PATH_MAX * 2];
+    parent_of(path, fdir, sizeof fdir);
+    parent_of(fdir, root, sizeof root);
+    snprintf(info, sizeof info, "%s/info/%s.trashinfo", root, base_name(path));
+    FILE *f = fopen(info, "r");
+    if (!f)
+        return -1;
+    char line[PATH_MAX * 3], p[PATH_MAX * 3] = "";
+    if (when)
+        *when = 0;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncmp(line, "Path=", 5) == 0)
+            snprintf(p, sizeof p, "%s", line + 5);
+        else if (when && strncmp(line, "DeletionDate=", 13) == 0) {
+            struct tm tm = { 0 };
+            if (strptime(line + 13, "%Y-%m-%dT%H:%M:%S", &tm)) {
+                tm.tm_isdst = -1;
+                *when = mktime(&tm);
+            }
+        }
+    }
+    fclose(f);
+    if (!p[0])
+        return -1;
+    uri_unescape(p);
+    if (p[0] == '/')
+        snprintf(orig, ocap, "%s", p);
+    else {
+        char top[PATH_MAX];
+        trash_top(root, top, sizeof top);
+        snprintf(orig, ocap, "%s/%s", strcmp(top, "/") ? top : "", p);
+    }
+    return 0;
+}
+
+static int
+in_trash_item(const char *path)
+{
+    char d[PATH_MAX];
+    parent_of(path, d, sizeof d);
+    return in_trash(d);
+}
+
+// Forget the info of something leaving a trash by other means (dragged out).
+static void
+trash_forget(const char *path)
+{
+    char fdir[PATH_MAX], root[PATH_MAX], info[PATH_MAX * 2];
+    parent_of(path, fdir, sizeof fdir);
+    if (!in_trash(fdir))
+        return;
+    parent_of(fdir, root, sizeof root);
+    snprintf(info, sizeof info, "%s/info/%s.trashinfo", root, base_name(path));
+    unlink(info);
+}
+
+// p into the trash. The info is written first, under a name taken with
+// O_EXCL, so two programs trashing at once never share one (the spec's rule).
+static int
+trash_one(const char *p, const char *orig_override)
+{
+    char root[PATH_MAX], files[PATH_MAX + 8], infod[PATH_MAX + 8];
+    int on_disk = trash_for(p, root, sizeof root);
+    snprintf(files, sizeof files, "%s/files", root);
+    snprintf(infod, sizeof infod, "%s/info", root);
+    mkdir(files, 0700);
+    mkdir(infod, 0700);
+
+    const char *orig = orig_override ? orig_override : p;
+    char rel[PATH_MAX], esc[PATH_MAX * 3];
+    if (on_disk) {
+        char top[PATH_MAX];
+        trash_top(root, top, sizeof top);
+        size_t n = strcmp(top, "/") ? strlen(top) : 0;
+        snprintf(rel, sizeof rel, "%s", strncmp(orig, top, n) == 0 && orig[n] == '/' ? orig + n + 1 : orig);
+    } else
+        snprintf(rel, sizeof rel, "%s", orig);
+    uri_escape(rel, esc, sizeof esc);
+
+    char name[NAME_MAX + 1], info[PATH_MAX * 2], dst[PATH_MAX * 2];
+    int fd = -1;
+    for (int k = 1; k < 10000 && fd < 0; k++) {
+        char stem[NAME_MAX + 1];
+        snprintf(stem, sizeof stem, "%s", base_name(p));
+        if (k == 1)
+            snprintf(name, sizeof name, "%s", stem);
+        else
+            snprintf(name, sizeof name, "%.*s.%d", NAME_MAX - 12, stem, k);
+        snprintf(info, sizeof info, "%s/%s.trashinfo", infod, name);
+        snprintf(dst, sizeof dst, "%s/%s", files, name);
+        struct stat st;
+        if (lstat(dst, &st) == 0)
+            continue;
+        fd = open(info, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0 && errno != EEXIST)
+            break;
+    }
+    if (fd < 0) {
+        say(1, "Could not move %s to the Trash: %s.", base_name(p), strerror(errno));
+        return -1;
+    }
+    char when[32], text[PATH_MAX * 3 + 96];
+    time_t t = time(0);
+    struct tm tm;
+    strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%S", localtime_r(&t, &tm));
+    int len = snprintf(text, sizeof text, "[Trash Info]\nPath=%s\nDeletionDate=%s\n", esc, when);
+    int ok = write(fd, text, (size_t)len) == len;
+    close(fd);
+    int rc = ok ? rename(p, dst) : -1;
+    if (rc != 0 && ok && errno == EXDEV && (rc = copy_tree(p, dst)) == 0)
+        rc = remove_tree(p);
+    if (rc != 0) {
+        int saved = errno;
+        unlink(info);
+        say(1, "Could not move %s to the Trash: %s.", base_name(p), strerror(saved));
+        return -1;
+    }
+    return 0;
+}
+
 static void
 to_trash(void)
 {
-    char t[PATH_MAX], pb[PATH_MAX + 16];
-    trash_dir(t, sizeof t);
     if (in_trash(col[active].path))
         return;
     char **v;
     int n = selected_paths(active, &v), moved = 0;
     if (n == 0)
         return;
-    mkdir(t, 0700);
-    snprintf(pb, sizeof pb, "%s/.putback", t);
-    mkdir(pb, 0700);
+    char h[PATH_MAX];
+    home_trash(h, sizeof h);
     for (int i = 0; i < n; i++) {
-        char made[PATH_MAX];
-        if (within(t, v[i])) {
+        if (within(h, v[i])) {
             say(1, "%s holds the Trash, and stays.", base_name(v[i]));
             continue;
         }
-        if (transfer(v[i], t, 0, made, sizeof made) != 0)
-            continue;
-        // Where it came from, so Put Back can return it.
-        char note[PATH_MAX * 2];
-        snprintf(note, sizeof note, "%s/%s", pb, base_name(made));
-        FILE *f = fopen(note, "w");
-        if (f) {
-            fprintf(f, "%s\n", v[i]);
-            fclose(f);
-        }
-        moved++;
+        if (trash_one(v[i], 0) == 0)
+            moved++;
     }
     free_paths(v, n);
     if (moved)
@@ -1270,28 +1669,21 @@ to_trash(void)
 static void
 put_back(void)
 {
-    char t[PATH_MAX];
-    trash_dir(t, sizeof t);
     char **v;
     int n = selected_paths(active, &v), back_n = 0;
     for (int i = 0; i < n; i++) {
-        char note[PATH_MAX * 2], orig[PATH_MAX] = "";
-        snprintf(note, sizeof note, "%s/.putback/%s", t, base_name(v[i]));
-        FILE *f = fopen(note, "r");
-        if (f) {
-            if (fgets(orig, sizeof orig, f))
-                orig[strcspn(orig, "\n")] = 0;
-            fclose(f);
-        }
-        if (!orig[0]) {
+        char orig[PATH_MAX];
+        if (trash_info(v[i], orig, sizeof orig, 0) != 0) {
             say(1, "Where %s came from is not known; drag it out instead.", base_name(v[i]));
             continue;
         }
         char dir[PATH_MAX], dst[PATH_MAX];
         parent_of(orig, dir, sizeof dir);
         struct stat st;
-        if (stat(dir, &st) != 0 && mkdir(dir, 0755) != 0) {
-            say(1, "%s's folder is gone.", base_name(v[i]));
+        if (stat(dir, &st) != 0)
+            mkdirs(dir, 0755);
+        if (stat(dir, &st) != 0) {
+            say(1, "%s's folder is gone.", base_name(orig));
             continue;
         }
         lstat(v[i], &st);
@@ -1300,10 +1692,10 @@ put_back(void)
         if (rc != 0 && errno == EXDEV && (rc = copy_tree(v[i], dst)) == 0)
             rc = remove_tree(v[i]);
         if (rc != 0) {
-            say(1, "Could not put back %s: %s.", base_name(v[i]), strerror(errno));
+            say(1, "Could not put back %s: %s.", base_name(orig), strerror(errno));
             continue;
         }
-        unlink(note);
+        trash_forget(v[i]);
         back_n++;
     }
     free_paths(v, n);
@@ -1312,55 +1704,113 @@ put_back(void)
     reload();
 }
 
-static struct timeval empty_asked;
+// Asked twice: these are the things here that cannot be undone.
+static struct timeval empty_asked, delete_asked;
+
+static int
+asked_twice(struct timeval *asked, const char *what, int n)
+{
+    struct timeval tv;
+    gettimeofday(&tv, 0);
+    if (tv.tv_sec - asked->tv_sec > 5) {
+        *asked = tv;
+        say(1, "%s again to delete %d item%s for good.", what, n, n == 1 ? "" : "s");
+        return 0;
+    }
+    asked->tv_sec = 0;
+    return 1;
+}
 
 static void
 empty_trash(void)
 {
-    char t[PATH_MAX];
-    trash_dir(t, sizeof t);
-    DIR *d = opendir(t);
-    if (!d) {
+    find_trashes();
+    if (trash_items == 0) {
         say(0, "The Trash is empty.");
         return;
     }
-    int n = 0;
-    struct dirent *de;
-    while ((de = readdir(d)))
-        if (strcmp(de->d_name, ".") && strcmp(de->d_name, "..") && strcmp(de->d_name, ".putback"))
-            n++;
-    if (n == 0) {
-        closedir(d);
-        say(0, "The Trash is empty.");
+    if (!asked_twice(&empty_asked, "Empty Trash", trash_items))
         return;
-    }
-    // Asked twice: this is the one thing here that cannot be undone.
-    struct timeval tv;
-    gettimeofday(&tv, 0);
-    if (tv.tv_sec - empty_asked.tv_sec > 5) {
-        closedir(d);
-        empty_asked = tv;
-        say(1, "Empty Trash again to delete %d item%s for good.", n, n == 1 ? "" : "s");
-        return;
-    }
-    empty_asked.tv_sec = 0;
-    rewinddir(d);
     int gone = 0;
-    while ((de = readdir(d))) {
-        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
-            continue;
-        char p[PATH_MAX];
-        join(t, de->d_name, p, sizeof p);
-        if (strcmp(de->d_name, ".putback") == 0) {
-            remove_tree(p);
-            continue;
+    for (int i = 0; i < ntrash; i++) {
+        static const char *const sub[] = { "files", "info" };
+        for (int k = 0; k < 2; k++) {
+            char dir[PATH_MAX + 8];
+            snprintf(dir, sizeof dir, "%s/%s", trashes[i], sub[k]);
+            DIR *d = opendir(dir);
+            struct dirent *de;
+            while (d && (de = readdir(d))) {
+                if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+                    continue;
+                char p[PATH_MAX];
+                join(dir, de->d_name, p, sizeof p);
+                if (remove_tree(p) == 0 && k == 0)
+                    gone++;
+            }
+            if (d)
+                closedir(d);
         }
-        if (remove_tree(p) == 0)
-            gone++;
+        char ds[PATH_MAX + 16];
+        snprintf(ds, sizeof ds, "%s/directorysizes", trashes[i]);
+        unlink(ds);
     }
-    closedir(d);
     say(0, gone == 1 ? "Deleted 1 item." : "Deleted %d items.", gone);
     reload();
+}
+
+static void
+delete_now(void)
+{
+    char **v;
+    int n = selected_paths(active, &v), gone = 0;
+    if (n && asked_twice(&delete_asked, "Delete Immediately", n))
+        for (int i = 0; i < n; i++)
+            if (remove_tree(v[i]) == 0) {
+                trash_forget(v[i]);
+                gone++;
+            }
+    free_paths(v, n);
+    if (gone) {
+        say(0, gone == 1 ? "Deleted 1 item." : "Deleted %d items.", gone);
+        reload();
+    }
+}
+
+// The old ~/.Trash, with its .putback notes, into the home trash, once.
+static void
+migrate_old_trash(void)
+{
+    char old[PATH_MAX], pb[PATH_MAX + 16];
+    if (!strcmp(home_dir(), "/"))
+        return;
+    snprintf(old, sizeof old, "%s/.Trash", home_dir());
+    snprintf(pb, sizeof pb, "%s/.putback", old);
+    struct stat st;
+    if (stat(pb, &st) != 0)
+        return;                           // not ours: macOS's, or nothing
+    DIR *d = opendir(old);
+    struct dirent *de;
+    while (d && (de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..") || !strcmp(de->d_name, ".putback"))
+            continue;
+        char p[PATH_MAX], note[PATH_MAX * 2], orig[PATH_MAX] = "";
+        join(old, de->d_name, p, sizeof p);
+        snprintf(note, sizeof note, "%s/%s", pb, de->d_name);
+        FILE *f = fopen(note, "r");
+        if (f) {
+            if (fgets(orig, sizeof orig, f))
+                orig[strcspn(orig, "\n")] = 0;
+            fclose(f);
+        }
+        if (!orig[0])
+            join(home_dir(), de->d_name, orig, sizeof orig);
+        if (trash_one(p, orig) == 0)
+            unlink(note);
+    }
+    if (d)
+        closedir(d);
+    rmdir(pb);
+    rmdir(old);
 }
 
 // --- the clipboard -------------------------------------------------------------------------
@@ -1927,7 +2377,7 @@ insp_click(int x, int y)
 struct mitem { const char *label, *keys; int action, enabled; };
 enum {
     M_SEP, M_OPEN, M_INFO, M_RENAME, M_DUP, M_COPY, M_CUT, M_PASTE, M_NEWFOLDER,
-    M_TRASH, M_PUTBACK, M_EMPTY, M_HIDDEN, M_SHOWTRASH, M_OPENWITH, M_KEEP,
+    M_TRASH, M_PUTBACK, M_DELNOW, M_EMPTY, M_HIDDEN, M_SHOWTRASH, M_OPENWITH, M_KEEP,
     M_CONTENTS, M_NEWWIN, M_TERMINAL,
 };
 
@@ -2138,7 +2588,7 @@ open_with(void)
     if (!s)
         return;
     char p[PATH_MAX];
-    join(c->path, s->name, p, sizeof p);
+    entry_path(c, s, p, sizeof p);
     static char out[16384];
     char *argv[] = { "open", "--candidates", p, 0 };
     if (capture_all(argv, out, sizeof out) != 0)
@@ -2195,6 +2645,7 @@ act(int a)
     case M_TRASH: to_trash(); break;
     case M_PUTBACK: put_back(); break;
     case M_EMPTY: empty_trash(); break;
+    case M_DELNOW: delete_now(); break;
     case M_HIDDEN:
         show_hidden = !show_hidden;
         reload();
@@ -2206,7 +2657,7 @@ act(int a)
         struct entry *e = single(&col[active]);
         char p[PATH_MAX];
         if (e && opens_as_folder(e))
-            join(col[active].path, e->name, p, sizeof p);
+            entry_path(&col[active], e, p, sizeof p);
         else
             snprintf(p, sizeof p, "%s", col[active].path);
         pid_t pid = fork();
@@ -2221,7 +2672,7 @@ act(int a)
         struct entry *e = single(&col[active]);
         if (e && e->dir) {
             char p[PATH_MAX];
-            join(col[active].path, e->name, p, sizeof p);
+            entry_path(&col[active], e, p, sizeof p);
             go_inside = 1;
             go(p, 1);
             go_inside = 0;
@@ -2232,7 +2683,7 @@ act(int a)
         struct entry *e = single(&col[active]);
         char p[PATH_MAX], self[PATH_MAX];
         if (e)
-            join(col[active].path, e->name, p, sizeof p);
+            entry_path(&col[active], e, p, sizeof p);
         else
             snprintf(p, sizeof p, "%s", col[active].path);
         ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
@@ -2260,7 +2711,7 @@ act(int a)
     case M_SHOWTRASH: {
         char t[PATH_MAX];
         trash_dir(t, sizeof t);
-        mkdir(t, 0700);
+        mkdirs(t, 0700);
         go(t, 1);
         break;
     }
@@ -2296,9 +2747,10 @@ context_menu(int rx, int ry, int on_item)
         ADD("Copy", "Ctrl+C", M_COPY, sel > 0);
         ADD("Cut", "Ctrl+X", M_CUT, sel > 0 && !trash);
         ADD("", 0, M_SEP, 0);
-        if (trash)
+        if (trash) {
             ADD("Put Back", 0, M_PUTBACK, sel > 0);
-        else
+            ADD("Delete Immediately", 0, M_DELNOW, sel > 0);
+        } else
             ADD("Move to Trash", "Delete", M_TRASH, sel > 0);
     } else {
         ADD("New Folder", "Ctrl+Shift+N", M_NEWFOLDER, !trash && access(col[active].path, W_OK) == 0);
@@ -2446,7 +2898,7 @@ draw_preview(int x)
     int tw = ik_text_w(IK_FONT_BOLD, shown);
     int y = y0 + (compact ? 22 : size + 28);
     ik_text(cv, IK_FONT_BOLD, compact ? text_x : x + (w - tw) / 2, y, shown, IK_TEXT);
-    join(c->path, e->name, p, sizeof p);
+    entry_path(c, e, p, sizeof p);
     kind_of(e, p, kind, sizeof kind);
     ik_fit(IK_FONT_LABEL, kind, label_w, shown, sizeof shown);
     tw = ik_text_w(IK_FONT_LABEL, shown);
@@ -2466,6 +2918,31 @@ draw_preview(int x)
     ik_text(cv, IK_FONT_SMALL, x + 14, y, "Modified", IK_TEXT_2);
     ik_fit(IK_FONT_LABEL, t, w - 90, shown, sizeof shown);
     ik_text(cv, IK_FONT_LABEL, x + 76, y, shown, IK_TEXT);
+
+    // Thrown away: from where, and when.
+    char orig[PATH_MAX];
+    time_t gone = 0;
+    int trashed = in_trash_item(p) && trash_info(p, orig, sizeof orig, &gone) == 0;
+    if (trashed) {
+        char from[PATH_MAX];
+        parent_of(orig, from, sizeof from);
+        y += 17;
+        ik_text(cv, IK_FONT_SMALL, x + 14, y, "From", IK_TEXT_2);
+        ik_fit(IK_FONT_LABEL, from, w - 90, shown, sizeof shown);
+        ik_text(cv, IK_FONT_LABEL, x + 76, y, shown, IK_TEXT);
+        if (gone && localtime_r(&gone, &tm)) {
+            strftime(t, sizeof t, "%Y-%m-%d %H:%M", &tm);
+            y += 17;
+            ik_text(cv, IK_FONT_SMALL, x + 14, y, "Deleted", IK_TEXT_2);
+            ik_text(cv, IK_FONT_LABEL, x + 76, y, t, IK_TEXT);
+        }
+    }
+
+    // Under what it shows: the inspector for more, and Put Back in the Trash.
+    y += 16;
+    button_at(&r_info, x + 14, y, "Get Info", 3, 0);
+    if (trashed)
+        button_at(&r_putback, r_info.x + r_info.w + 6, y, "Put Back", 5, 0);
     ik_unclip(cv);
 }
 
@@ -2489,7 +2966,7 @@ draw_columns(void)
         int x = ci * COL_W - hscroll + (ci == ncol - 1 ? (int)(reveal * 18) : 0);
         if (x + COL_W <= 0 || x >= cv->w)
             continue;
-        draw_header(x, COL_W, ci == 0 ? ROOT_LABEL : base_name(c->path), ci == active);
+        draw_header(x, COL_W, column_name(ci), ci == active);
         c->scroll = scroll_clamp(c->scroll, column_height(c), h);
         ik_clip(cv, x, y0, COL_W, h);
         ik_fill(cv, x, y0, COL_W, h, IK_SURFACE);
@@ -2592,19 +3069,52 @@ in_rect(struct rect *r, int x, int y)
 }
 
 static void
-button(struct rect *r, int x, const char *label, int id, int disabled)
+button_at(struct rect *r, int x, int y, const char *label, int id, int disabled)
 {
     r->x = x;
-    r->y = 10;
+    r->y = y;
     r->h = 28;
     r->w = ik_text_w(IK_FONT_LABEL, label) + BUTTON_PAD;
     ik_control_press(&btn_ctl[id], pressed_btn == id);
     ik_control_key(cv, &btn_ctl[id], r->x, r->y, r->w, r->h, label, disabled, 0);
 }
 
+static void
+button(struct rect *r, int x, const char *label, int id, int disabled)
+{
+    button_at(r, x, 10, label, id, disabled);
+}
+
+// A key with an icon before its label: the key drawn blank, the two on it.
+#define BTN_ICON 18
+static int
+icon_button_w(const char *label)
+{
+    return BTN_ICON + 6 + ik_text_w(IK_FONT_LABEL, label) + BUTTON_PAD;
+}
+
+static void
+icon_button(struct rect *r, int x, const char *label, const char *icon, int id)
+{
+    r->x = x;
+    r->y = 10;
+    r->h = 28;
+    r->w = icon_button_w(label);
+    ik_control_press(&btn_ctl[id], pressed_btn == id);
+    ik_control_key(cv, &btn_ctl[id], r->x, r->y, r->w, r->h, "", 0, 0);
+    int sunk = pressed_btn == id;
+    ik_image *im = ik_image_load(icon, BTN_ICON);
+    int ix = r->x + BUTTON_PAD / 2;
+    if (im)
+        ik_image_draw(cv, im, ix, r->y + (r->h - im->h) / 2 + sunk, 255);
+    ik_text(cv, IK_FONT_LABEL, ix + BTN_ICON + 6, r->y + r->h / 2 + 5 + sunk, label, IK_TEXT);
+}
+
 static const char *
 column_name(int i)
 {
+    if (in_trash(col[i].path))
+        return "Trash";
     return i ? base_name(col[i].path) : ROOT_LABEL;
 }
 
@@ -2714,7 +3224,7 @@ static int nshelf;
 // /etc/profile.d/xdg.sh and xdg-user-dirs make it), ahead of what a person
 // keeps -- Home, Desktop, Documents, Downloads, Pictures, Music, Videos, the
 // ones that exist. Not removable; moving one is done in user-dirs.dirs.
-#define MAXPLACE 8
+#define MAXPLACE 24
 static char places[MAXPLACE][PATH_MAX];
 static int nplaces;
 static struct rect shelf_r[MAXSHELF + MAXPLACE];
@@ -2758,6 +3268,20 @@ places_load(void)
         if (dirs[k][0] && strcmp(dirs[k], home) && stat(dirs[k], &st) == 0 && S_ISDIR(st.st_mode))
             snprintf(places[nplaces++], PATH_MAX, "%s", dirs[k]);
     }
+    // The disks plugged in (the automounter puts them in /Volumes), then the Trash.
+    DIR *d = opendir("/Volumes");
+    struct dirent *de;
+    while (d && (de = readdir(d)) && nplaces < MAXPLACE - 1) {
+        char p[PATH_MAX];
+        if (de->d_name[0] == '.')
+            continue;
+        join("/Volumes", de->d_name, p, sizeof p);
+        if (is_volume(p))
+            snprintf(places[nplaces++], PATH_MAX, "%s", p);
+    }
+    if (d)
+        closedir(d);
+    trash_dir(places[nplaces++], PATH_MAX);
 }
 
 // The shelf as it is shown: places, then what is kept.
@@ -2901,6 +3425,8 @@ shelf_entry(int i, struct entry *e)
     snprintf(e->label, sizeof e->label, "%s", e->name);
     if (strcmp(slot_path(i), home_dir()) == 0)
         snprintf(e->label, sizeof e->label, "Home");
+    if (in_trash(slot_path(i)))
+        snprintf(e->label, sizeof e->label, "Trash");
     if (ok) {
         e->dir = S_ISDIR(st.st_mode);
         e->mode = st.st_mode;
@@ -3037,6 +3563,7 @@ draw(void)
     gettimeofday(&t0, 0);
     ik_frame_begin();
     ik_fill(cv, 0, 0, cv->w, cv->h, IK_BODY);
+    r_info = r_putback = (struct rect){ 0 };   // drawn again with the preview, if it is
     if (view_icons)
         draw_icons();
     else
@@ -3075,13 +3602,12 @@ draw(void)
     bx += r_home.w + 12;
     static const char *const views[] = { "Columns", "Icons" };
     ik_segments_moving(cv, bx, 10, 28, views, 2, view_icons, &seg_marker, seg_x);
-    int right = cv->w - 12;
-    int iw = ik_text_w(IK_FONT_LABEL, "Info") + BUTTON_PAD;
-    int tw = ik_text_w(IK_FONT_LABEL, "Trash") + BUTTON_PAD;
-    right -= iw;
-    button(&r_info, right, "Info", 3, 0);
-    right -= tw + 6;
-    button(&r_trash, right, "Trash", 4, 0);
+    // The Trash, at the right as a Dock keeps it: full or empty at a glance,
+    // and in it, the one thing to do there.
+    const char *tl = in_trash(col[active].path) ? "Empty Trash" : "Trash";
+    char ticon[PATH_MAX + 32];
+    snprintf(ticon, sizeof ticon, "%s/%s", res_dir, trash_items ? "trash-full.png" : "trash.png");
+    icon_button(&r_trash, cv->w - 12 - icon_button_w(tl), tl, ticon, 4);
 
     ik_statusbar(cv, 0, cv->h - STATUS_H, cv->w, STATUS_H);
     char st[512], shown[512];
@@ -3264,7 +3790,7 @@ drop_target(int x, int y, char *dest, size_t cap)
     if (hit(x, y, &ci, &ri) && ci < ncol) {
         struct column *c = &col[ci];
         if (ri >= 0 && opens_as_folder(&c->e[ri]) && !(drag_col == ci && c->e[ri].marked))
-            join(c->path, c->e[ri].name, dest, cap);
+            entry_path(c, &c->e[ri], dest, cap);
         else if (ri < 0 && ci != drag_col)
             snprintf(dest, cap, "%s", c->path);
     }
@@ -3293,12 +3819,24 @@ drop_paths(int x, int y, char **v, int n, int copy)
     }
     if (kind != 2)
         return 0;
+    if (in_trash(dest)) {
+        int moved = 0;
+        for (int i = 0; i < n; i++)
+            if (!in_trash_item(v[i]) && trash_one(v[i], 0) == 0)
+                moved++;
+        if (moved)
+            say(0, moved == 1 ? "Moved 1 item to the Trash." : "Moved %d items to the Trash.", moved);
+        reload();
+        return moved;
+    }
     int done = 0, copied = 0;
     for (int i = 0; i < n; i++) {
         int c = copy || !same_disk(v[i], dest);
         if (transfer(v[i], dest, c, 0, 0) == 0) {
             done++;
             copied += c;
+            if (!c)
+                trash_forget(v[i]);      // dragged out of the Trash: its note goes too
         }
     }
     if (done)
@@ -3845,9 +4383,9 @@ band_draw(void)
 static int
 hover_at(int x, int y)
 {
-    static struct rect *const rs[5] = { &r_back, &r_up, &r_home, &r_info, &r_trash };
+    static struct rect *const rs[6] = { &r_back, &r_up, &r_home, &r_info, &r_trash, &r_putback };
     int changed = 0;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         int over = x >= 0 && in_rect(rs[i], x, y);
         if (over != btn_ctl[i].over) {
             ik_control_hover(&btn_ctl[i], over);
@@ -3914,6 +4452,16 @@ main(int argc, char **argv)
                         (unsigned char *)&version, 1);
     }
     shelf_load();
+    {
+        char h[PATH_MAX], t[PATH_MAX + 8];
+        home_trash(h, sizeof h);
+        snprintf(t, sizeof t, "%s/files", h);
+        mkdirs(t, 0700);
+        snprintf(t, sizeof t, "%s/info", h);
+        mkdirs(t, 0700);
+    }
+    migrate_old_trash();
+    find_trashes();
     places_load();
 
     XSetLocaleModifiers("");
@@ -4153,10 +4701,14 @@ main(int argc, char **argv)
                 if (in_rect(&r_back, bx, by)) pressed_btn = 0;
                 else if (in_rect(&r_up, bx, by)) pressed_btn = 1;
                 else if (in_rect(&r_home, bx, by)) pressed_btn = 2;
-                else if (in_rect(&r_info, bx, by)) pressed_btn = 3;
                 else if (in_rect(&r_trash, bx, by)) pressed_btn = 4;
                 else if (by >= 10 && by < 38 && bx >= seg_x[0] && bx < seg_x[2])
                     set_view(bx >= seg_x[1]);
+                draw();
+                break;
+            }
+            if (b == 1 && (in_rect(&r_info, bx, by) || in_rect(&r_putback, bx, by))) {
+                pressed_btn = in_rect(&r_info, bx, by) ? 3 : 5;
                 draw();
                 break;
             }
@@ -4338,12 +4890,14 @@ main(int argc, char **argv)
             if (e.xbutton.button == 1 && pressed_btn >= 0) {
                 int k = pressed_btn, bx = e.xbutton.x, by = e.xbutton.y;
                 pressed_btn = -1;
-                struct rect *rs[] = { &r_back, &r_up, &r_home, &r_info, &r_trash };
+                struct rect *rs[] = { &r_back, &r_up, &r_home, &r_info, &r_trash, &r_putback };
                 if (in_rect(rs[k], bx, by)) {
                     if (k == 0) back();
                     else if (k == 1) up();
                     else if (k == 2) go(home_dir(), 1);
                     else if (k == 3) insp_open();
+                    else if (k == 5) put_back();
+                    else if (in_trash(col[active].path)) empty_trash();
                     else act(M_SHOWTRASH);
                 }
             } else if (e.xbutton.button == 1) {

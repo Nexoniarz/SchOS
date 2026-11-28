@@ -124,16 +124,27 @@ What a driver needs from a kernel, and all it needs:
 |---|---|
 | find its device, and read what the bus says | `PCIIOC_INFO`, `PCIIOC_CFG` |
 | be given it, exclusively | `PCIIOC_CLAIM` |
+| take over the firmware display | `PCIIOC_CLAIM_BOOT_DISPLAY` |
 | reach its registers | `mmap`, where the offset is a BAR's physical address |
 | memory it can hand to the device | `PCIIOC_DMA` |
+| the arena's physical address range | `PCIIOC_DMA_RANGE` |
 | be told when the device wants attention | `PCIIOC_IRQ`, then `read()` |
 | use its ports, if it has an I/O BAR | nothing — `CLAIM` grants them |
 
 Four of those are worth expanding on, because each encodes a decision:
 
+**The boot display takes an explicit claim.** It returns `EBUSY` while
+the firmware scanout has a kernel writer or a live `/dev/fb0` mapping,
+including ones inherited by a child. On success, the console keeps its RAM
+shadow and serial output. The firmware framebuffer and its fallback DRM
+ioctls stay offline until reboot, even if the hosted driver exits. This
+allows the GPU driver to change the mode without a second writer.
+
 **`mmap` is checked against the caller's claims.** An offset that is not inside
 a BAR of a device this process holds is refused. That is the whole difference
 between this and `/dev/mem` with extra steps.
+
+The mapping uses the uncacheable PAT entry for device registers.
 
 The check is against the *pages* a BAR lies in rather than the BAR itself,
 because a page is the only granularity an MMU has. A BAR smaller than a page

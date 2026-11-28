@@ -131,7 +131,7 @@ is drawn black on transparent and comes out as full coverage.
 
 | | |
 |---|---|
-| Loader splash and boot manager | The Glacial silhouette in `include/gfx/logo.h`, shaded by `mark_draw()` in `include/gfx/mark.h`, called from `ui_logo()` in `boot/common/ui.c`. |
+| Boot splash and boot manager | The Glacial silhouette in `include/gfx/logo.h`, shaded by `mark_draw()` in `include/gfx/mark.h`. The loader and kernel share the splash layout in `include/gfx/splash.h`. |
 | Kernel console / early boot | The same mask, by `gfx_draw_logo`. |
 | A display with no compositor | The same key, by `vgpud` through `mark_draw()`, at the loader's size so nothing changes when the kernel takes the display. |
 | PSOGM | The same mask, flat, by `gfx_draw_logo()` from `kernel/core/panic.c`, at its native 128 px. |

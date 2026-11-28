@@ -27,7 +27,7 @@ or `chvt N` -- each with its own screen, line discipline and foreground process 
 
 ```
       ┌─────────────────────────────────────────────────┐
-      │ Xorg + Window Maker · Alpine's packages (apk)   │   desktop, userland
+      │ XPrism + Window Maker · Alpine packages (apk)   │   desktop, userland
       │ toybox  mksh  musl  first-party cmd/ (C, Finch) │
       ├─────────────────────────────────────────────────┤
       │ vgpud, ldlsd — drivers that are ordinary        │
@@ -98,7 +98,7 @@ Read in this order if you are new:
 | [users.md](users.md) | Accounts, login, and the permissions the kernel enforces. |
 | [udev.md](udev.md) | eudev on SchOS: the device table, the `/sys` tree, uevents, datagram sockets. |
 | [graphics.md](graphics.md) | Framebuffer, `/dev/fb0`, text rendering, the console, PSOGM and GMMOS. |
-| [desktop.md](desktop.md) | Xorg on the framebuffer, Window Maker, and what they stand on. |
+| [desktop.md](desktop.md) | XPrism on the framebuffer with Window Maker. |
 | [packages.md](packages.md) | The apk root: Alpine's packages, and SchOS as one of them. |
 | [scff.md](scff.md) | The compressed image the live root ships as. |
 | [sip.md](sip.md) | `.sip`, the installation package: files, one blob store, zstd, SHA-256. |

@@ -187,26 +187,23 @@ hib_find_once(void)
 /* The build ID in the kernel file's PT_NOTE, compared with the image's. */
 #define PT_NOTE 4
 static int
-hib_same_kernel(EFI_HANDLE image)
+hib_same_kernel(void)
 {
-    EFI_FILE_PROTOCOL *file = open_kernel(image);
+    struct kernel_image kernel = open_kernel();
     struct elf64_ehdr eh;
-    UINTN n = sizeof eh;
     int same = 0;
-    if (EFI_ERROR(file->SetPosition(file, 0)) || EFI_ERROR(file->Read(file, &n, &eh)) ||
-        n != sizeof eh)
+    if (EFI_ERROR(kernel_read(&kernel, 0, &eh, sizeof eh)) ||
+        !kernel_phdrs_ok(&kernel, &eh))
         goto out;
     for (UINT16 i = 0; i < eh.e_phnum && !same; i++) {
         struct elf64_phdr ph;
-        UINTN m = sizeof ph;
-        if (EFI_ERROR(file->SetPosition(file, eh.e_phoff + (UINT64)i * eh.e_phentsize)) ||
-            EFI_ERROR(file->Read(file, &m, &ph)) || m != sizeof ph)
+        if (EFI_ERROR(kernel_read(&kernel, eh.e_phoff + (UINT64)i * eh.e_phentsize,
+                                  &ph, sizeof ph)))
             break;
         if (ph.p_type != PT_NOTE || ph.p_filesz > sizeof hib_page || ph.p_filesz < 16)
             continue;
-        m = (UINTN)ph.p_filesz;
-        if (EFI_ERROR(file->SetPosition(file, ph.p_offset)) ||
-            EFI_ERROR(file->Read(file, &m, hib_page)) || m != ph.p_filesz)
+        UINTN m = (UINTN)ph.p_filesz;
+        if (EFI_ERROR(kernel_read(&kernel, ph.p_offset, hib_page, m)))
             continue;
         for (UINTN o = 0; o + 12 <= m; ) {
             UINT32 namesz = *(UINT32 *)(hib_page + o), descsz = *(UINT32 *)(hib_page + o + 4);
@@ -222,7 +219,7 @@ hib_same_kernel(EFI_HANDLE image)
         }
     }
 out:
-    file->Close(file);
+    kernel.file->Close(kernel.file);
     return same;
 }
 
@@ -323,7 +320,7 @@ try_resume(EFI_HANDLE image)
         return;
     serial_puts("schos: a hibernated session was found\r\n");
 
-    if (!hib_same_kernel(image)) {
+    if (!hib_same_kernel()) {
         hib_spoil();
         hib_say("the kernel has changed since it was saved");
         return;
@@ -489,8 +486,9 @@ try_resume(EFI_HANDLE image)
     {
         EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
         EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = 0;
+        EFI_HANDLE selected = 0;
         BS->LocateProtocol(&gop_guid, 0, (void **)&gop);
-        gop = pick_gop(gop);
+        gop = pick_gop(gop, &selected);
         if (gop && gop->Mode && gop->Mode->Info &&
             (gop->Mode->Info->HorizontalResolution != hib_hdr.fb_width ||
              gop->Mode->Info->VerticalResolution != hib_hdr.fb_height)) {
@@ -505,6 +503,7 @@ try_resume(EFI_HANDLE image)
         }
         struct ui_fb uifb;
         if (gop && gop_framebuffer(gop, &uifb)) {
+            primary_gop_pci = gop_pci_address(selected);
             handoff.base = gop->Mode->FrameBufferBase;
             handoff.size = gop->Mode->FrameBufferSize;
             handoff.width = uifb.width;
@@ -514,13 +513,13 @@ try_resume(EFI_HANDLE image)
             if (ST && ST->ConOut)
                 ST->ConOut->ClearScreen(ST->ConOut);
             ui_init(&uifb);
-            ui_splash(0);
+            ui_splash("Preparing to resume");
             SPLASH_UP = ui_active();
         }
     }
 
     /* Read it. */
-    ui_progress_begin("Resuming SchOS", (ui_u32)(hib_hdr.npages ? hib_hdr.npages : 1));
+    ui_progress_begin("Restoring the saved session", (ui_u32)(hib_hdr.npages ? hib_hdr.npages : 1));
     UINT64 done = 0;
     int need_low = !gb_pages();
     for (UINT64 i = 0; i < hib_hdr.nruns; i++) {

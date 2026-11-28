@@ -17,6 +17,7 @@
 #include "core/uaccess.h"
 #include "uapi/posix.h"
 #include "fs/pagecache.h"
+#include "dev/swap.h"
 #include "dev/pciuser.h"
 
 extern int mappages(pml4e_t *pgdir, void *va, uint64 size, uint64 pa, int perm);
@@ -44,8 +45,28 @@ vma_anon(const struct vma *v)
     return v->used && !v->no_free && v->shmid < 0;
 }
 
-static struct spinlock faultlock;
-static int faultlock_ready;
+static struct spinlock faultlock = { .name = "vmfault" };
+
+// The lock under which a user page table entry changes from missing to
+// present, and -- in kernel/core/swapout.c -- from present to out in a swap
+// area and back. Shared with the swapper through these two.
+void
+fault_lock(void)
+{
+    acquire(&faultlock);
+}
+
+void
+fault_unlock(void)
+{
+    release(&faultlock);
+}
+
+void
+fault_wait(void *chan)
+{
+    sleep(chan, &faultlock);
+}
 
 // --- the kernel writing into user memory ---------------------------------
 //
@@ -71,26 +92,25 @@ cache_page_private(pml4e_t *pgdir, uint64 va)
 {
     va = PGROUNDDOWN(va);
     pte_t *pte = walkpte(pgdir, (void *)va);
-    if (!pte || !(*pte & PTE_P) || (*pte & PTE_W))
+    pte_t e = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0;
+    if (!(e & PTE_P) || (e & PTE_W))
         return 0;
-    uint64 pa = PTE_ADDR(*pte);
+    uint64 pa = PTE_ADDR(e);
     if (!pagecache_is_pa(pa))
         return 0;
     char *mem = kalloc();
     if (!mem)
         return -1;
     memmove(mem, (char *)P2V(pa), PGSIZE);
-    if (!faultlock_ready) {
-        initlock(&faultlock, "vmfault");
-        faultlock_ready = 1;
-    }
-    acquire(&faultlock);
-    if (PTE_ADDR(*pte) != pa) {          // another thread swapped it first
+    fault_lock();
+    e = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+    if (!(e & PTE_P) || PTE_ADDR(e) != pa) {
+        // Another thread made a private copy first.
         release(&faultlock);
         kfree(mem);
         return 0;
     }
-    *pte = (*pte & ~(pte_t)0x000FFFFFFFFFF000ull) | V2P((uint64)mem);
+    *pte = (e & ~PTE_ADDR(e)) | V2P(mem);
     invlpg((void *)va);
     release(&faultlock);
     pagecache_unmap_pa(pa);
@@ -108,14 +128,24 @@ kernel_write_fixup(uint64 va)
         return -1;
     va = PGROUNDDOWN(va);
     pte_t *pte = walkpte(p->pgdir, (void *)va);
-    if (!pte || !(*pte & PTE_P))
+    pte_t e = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0;
+    // A stale read-only TLB entry may have faulted as eviction began.
+    if (pte_is_swap(e))
+        return vm_fault(va);
+    if (!(e & PTE_P))
         return -1;
-    if (*pte & PTE_W)
-        return 0;                        // another thread already did
+    if (e & PTE_W)
+        return 0;
     if (cache_page_private(p->pgdir, va) < 0)
         return -1;
-    pte = walkpte(p->pgdir, (void *)va);
-    *pte |= PTE_W;
+    fault_lock();
+    e = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+    if (!(e & PTE_P)) {
+        fault_unlock();
+        return pte_is_swap(e) ? vm_fault(va) : -1;
+    }
+    __atomic_fetch_or(pte, (pte_t)PTE_W, __ATOMIC_SEQ_CST);
+    fault_unlock();
     invlpg((void *)va);
     // Remembered, to be made read-only again. Past sixteen in one syscall the
     // page stays writable: the program's own memory, its own business.
@@ -132,10 +162,17 @@ kernel_write_restore(void)
         return;
     for (int i = 0; i < p->nwp; i++) {
         pte_t *pte = p->pgdir ? walkpte(p->pgdir, (void *)p->wp_va[i]) : 0;
-        if (pte && (*pte & PTE_P)) {
-            *pte &= ~(pte_t)PTE_W;
+        if (!pte)
+            continue;
+        fault_lock();
+        pte_t e = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+        if (e & PTE_P) {
+            __atomic_fetch_and(pte, ~(pte_t)PTE_W, __ATOMIC_SEQ_CST);
             invlpg((void *)p->wp_va[i]);
+        } else if (pte_is_swap(e)) {
+            __atomic_fetch_and(pte, ~(pte_t)PTE_SWAP_W, __ATOMIC_SEQ_CST);
         }
+        fault_unlock();
     }
     p->nwp = 0;
 }
@@ -369,9 +406,13 @@ range_free(struct proc *p, uint64 va, uint64 len)
         if (v->used && va < v->addr + v->length && v->addr < va + len)
             return 0;
     }
-    for (uint64 a = va; a < va + len; a += PGSIZE)
-        if (uva2ka(p->pgdir, (char *)a))
+    for (uint64 a = va; a < va + len; a += PGSIZE) {
+        pte_t *pte = walkpte(p->pgdir, (void *)a);
+        // A swap entry still occupies the address.
+        pte_t e = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0;
+        if ((e & (PTE_P | PTE_U)) == (PTE_P | PTE_U) || pte_is_swap(e))
             return 0;
+    }
     return 1;
 }
 
@@ -641,11 +682,7 @@ shm_fault(struct proc *p, addr_t va)
     char *mem = shm_page_make(v->shmid, (int)((v->foff + (va - v->addr)) / PGSIZE));
     if (!mem)
         return -1;
-    if (!faultlock_ready) {
-        initlock(&faultlock, "vmfault");
-        faultlock_ready = 1;
-    }
-    acquire(&faultlock);
+    fault_lock();
     pte_t *pte = walkpte(p->pgdir, (void *)va);
     if (pte && (*pte & PTE_P)) {
         int ours = (*pte & PTE_U) != 0;      // another thread mapped it first
@@ -680,6 +717,14 @@ vm_fault(addr_t va)
     if (!p || !p->mm || va >= KERNBASE)
         return -1;
     va = PGROUNDDOWN(va);
+    // Out in a swap area (kernel/core/swapout.c). Before the records: a page of
+    // the heap or the stack has none, and is swapped like any other.
+    pte = walkpte(p->pgdir, (void *)va);
+    pte_t e = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0;
+    if (e & PTE_P)
+        return (e & PTE_U) ? 0 : -1;
+    if (pte_is_swap(e))
+        return (e & PTE_SWAP_NOU) ? -1 : swapin_pte(p->pgdir, va);
     for (int i = 0; i < vma_end(p->mm); i++) {
         struct vma *v = &VMA(p->mm, i);
         if (vma_anon(v) && v->addr <= va && va < v->addr + v->length) {
@@ -754,18 +799,14 @@ vm_fault(addr_t va)
         }
         iput(ip);
     } else {
-        if ((mem = kalloc()) == 0)
+        if ((mem = kalloc_user()) == 0)
             return -1;
         memset(mem, 0, PGSIZE);
     }
     // A cached page is writable only through a shared mapping of a file open
     // for writing; anything else writing to it is the protection fault it is.
     int pte_w = cached ? (shared == 2 && writable) : writable;
-    if (!faultlock_ready) {
-        initlock(&faultlock, "vmfault");
-        faultlock_ready = 1;
-    }
-    acquire(&faultlock);
+    fault_lock();
     pte = walkpte(p->pgdir, (void *)va);
     if (pte && (*pte & PTE_P)) {
         // Another thread got here first, or the page was never missing and
@@ -775,6 +816,14 @@ vm_fault(addr_t va)
         if (!cached || !pagecache_unmap_pa(V2P((uint64)mem)))
             kfree(mem);
         return ours ? 0 : -1;
+    }
+    if (pte && pte_is_swap(*pte)) {
+        // Another thread made it, and the swapper took it, while this one was
+        // reading: the page has contents, and they are in the swap area.
+        release(&faultlock);
+        if (!cached || !pagecache_unmap_pa(V2P((uint64)mem)))
+            kfree(mem);
+        return swapin_pte(p->pgdir, va);
     }
     if (mappages(p->pgdir, (void *)va, PGSIZE, V2P((uint64)mem),
                  pte_w ? PTE_W | PTE_U : PTE_U) < 0) {
@@ -863,6 +912,9 @@ mmap_locked(void)
 
     if (fd >= 0 && fd < NOFILE)
         f = myproc()->files->ofile[fd];
+    int framebuffer = f && f->type == FD_INODE && f->ip->type == T_DEV && f->ip->major == 2;
+    if (framebuffer && gfx_scanout_retired())
+        return -ENODEV;
 
     length = PGROUNDUP(length);
     uint64 va = addr;
@@ -872,6 +924,12 @@ mmap_locked(void)
     if (flags & MAP_FIXED) {
         if (bad_user_range(va, length) || (va % PGSIZE))
             return -EINVAL;
+        for (int i = 0; i < vma_end(myproc()->mm); i++) {
+            struct vma *v = &VMA(myproc()->mm, i);
+            if (v->used && v->no_free == VMA_FRAMEBUFFER &&
+                va < v->addr + v->length && v->addr < va + length)
+                return -EBUSY;
+        }
         struct inode *was[MAXFLUSH];
         int nwas = shared_files(myproc(), va, length, was);
         vm_unmap_range(myproc()->pgdir, va, length);
@@ -968,9 +1026,6 @@ mmap_locked(void)
     va = mmap_va(myproc(), length, mergeable);
     if (va == 0)
         return -ENOMEM;
-
-    int is_fb = 0;
-    int shmid = -1;
 
     // A memfd. The pages already exist and belong to the segment, so this maps
     // them rather than allocating -- which is the entire point: the other
@@ -1110,11 +1165,9 @@ mmap_locked(void)
             return -EACCES;
         if (!v)
             return -ENOMEM;
-        // PTE_PWT: device registers are not memory, and a cached write to a
-        // doorbell arrives whenever the cache feels like it, which for a
-        // driver is indistinguishable from hardware that ignores you.
+        // PAT entry 3 is uncacheable, including BARs above the PCI hole.
         if (mappages(myproc()->pgdir, (void*)va, len, phys,
-                     PTE_W | PTE_U | PTE_PWT) < 0)
+                     PTE_W | PTE_U | PTE_PCD | PTE_PWT) < 0)
             return -ENOMEM;
         v->addr = va; v->length = len; v->used = 1;
         v->no_free = 1;                 // device memory is not ours to free
@@ -1122,55 +1175,59 @@ mmap_locked(void)
         return va;
     }
 
-    if (f && f->type == FD_INODE && f->ip->type == T_DEV && f->ip->major == 2) {
+    if (framebuffer) {
         // Map the framebuffer where it actually is. This used to map a
         // hardcoded 0xfd000000 for a hardcoded length, so a request for more
         // than the screen holds handed out user-writable PTEs to whatever
         // MMIO sits above the framebuffer, and any machine that put the LFB
         // somewhere else got a window onto the wrong device entirely.
-        uint64 fb   = gfx_fb_phys();
-        uint64 fbsz = PGROUNDUP(gfx_fb_size());
-        if (fb == 0 || fbsz == 0)
-            return -ENODEV;
-        if (length > fbsz)
-            length = fbsz;
         if (!v)
             return -ENOMEM;
-        if (mappages(myproc()->pgdir, (void*)va, length, fb, PTE_W | PTE_U) < 0)
-            return -1;
-        is_fb = 1;
+        if (!gfx_scanout_pin())
+            return -ENODEV;
+        uint64 fb   = gfx_fb_phys();
+        uint64 fbsz = PGROUNDUP(gfx_fb_size());
+        if (fb == 0 || fbsz == 0) {
+            gfx_scanout_unpin();
+            return -ENODEV;
+        }
+        if (length > fbsz)
+            length = fbsz;
+        if (mappages(myproc()->pgdir, (void*)va, length, fb, PTE_W | PTE_U) < 0) {
+            vm_unmap_norelease(myproc()->pgdir, va, length);
+            gfx_scanout_unpin();
+            return -ENOMEM;
+        }
+        *v = (struct vma){ .addr = va, .length = length, .used = 1,
+                           .no_free = VMA_FRAMEBUFFER, .shmid = -1 };
         // From here the drawing happens with no further syscalls, so this is
         // the kernel's only chance to notice that the screen no longer belongs
         // to the text console. fbclose() puts it back.
         fb_mapped();
-    } else {
-        if (mmap_lazy(prot, flags, length)) {
-            if (vma_note_anon(myproc(), va, length) < 0)
-                return -ENOMEM;
-            return va;
-        }
-        for (uint64 a = va; a < va + length; a += PGSIZE) {
-            char *mem = kalloc();
-            if (!mem) {
-                vm_unmap_range(myproc()->pgdir, va, a - va);
-                return -ENOMEM;
-            }
-            memset(mem, 0, PGSIZE);
-            if (mappages(myproc()->pgdir, (void*)a, PGSIZE, V2P((uint64)mem), PTE_W | PTE_U) < 0) {
-                kfree(mem);
-                vm_unmap_range(myproc()->pgdir, va, a - va);
-                return -ENOMEM;
-            }
-        }
-        if (vma_note_anon(myproc(), va, length) < 0) {
-            vm_unmap_range(myproc()->pgdir, va, length);
-            return -ENOMEM;
-        }
         return va;
     }
-
-    v->addr = va; v->length = length; v->used = 1;
-    v->no_free = is_fb; v->shmid = shmid; v->never_write = 0;
+    if (mmap_lazy(prot, flags, length)) {
+        if (vma_note_anon(myproc(), va, length) < 0)
+            return -ENOMEM;
+        return va;
+    }
+    for (uint64 a = va; a < va + length; a += PGSIZE) {
+        char *mem = kalloc();
+        if (!mem) {
+            vm_unmap_range(myproc()->pgdir, va, a - va);
+            return -ENOMEM;
+        }
+        memset(mem, 0, PGSIZE);
+        if (mappages(myproc()->pgdir, (void*)a, PGSIZE, V2P((uint64)mem), PTE_W | PTE_U) < 0) {
+            kfree(mem);
+            vm_unmap_range(myproc()->pgdir, va, a - va);
+            return -ENOMEM;
+        }
+    }
+    if (vma_note_anon(myproc(), va, length) < 0) {
+        vm_unmap_range(myproc()->pgdir, va, length);
+        return -ENOMEM;
+    }
     return va;
 }
 
@@ -1201,6 +1258,8 @@ munmap_locked(void)
                 vm_unmap_norelease(p->pgdir, addr, v->length);
             else
                 vm_unmap_range(p->pgdir, addr, v->length);
+            if (v->no_free == VMA_FRAMEBUFFER)
+                gfx_scanout_unpin();
             v->used = v->addr = v->length = 0;
             v->no_free = 0;
             v->shmid = -1;
@@ -1982,15 +2041,18 @@ mm_release_shared(struct mm *m)
             VMA(m, i).ip = 0;
         }
     for (int i = 0; i < vma_end(m); i++) {
-        if (!VMA(m, i).used || !VMA(m, i).no_free)
+        struct vma *v = &VMA(m, i);
+        if (!v->used || !v->no_free)
             continue;
         if (m->pgdir)
-            vm_unmap_norelease(m->pgdir, VMA(m, i).addr, VMA(m, i).length);
-        if (VMA(m, i).shmid >= 0)
-            shm_detach(VMA(m, i).shmid);
-        VMA(m, i).used = 0;
-        VMA(m, i).no_free = 0;
-        VMA(m, i).shmid = -1;
+            vm_unmap_norelease(m->pgdir, v->addr, v->length);
+        if (v->shmid >= 0)
+            shm_detach(v->shmid);
+        if (v->no_free == VMA_FRAMEBUFFER)
+            gfx_scanout_unpin();
+        v->used = 0;
+        v->no_free = 0;
+        v->shmid = -1;
     }
 }
 
@@ -2135,6 +2197,7 @@ sys_shmctl(void)
 // as it is; and the heap below sz is not demand-paged, so it is left too.
 #define MADV_DONTNEED 4
 #define MADV_FREE     8
+#define MADV_PAGEOUT  21
 static addr_t
 madvise_locked(void)
 {
@@ -2151,6 +2214,11 @@ madvise_locked(void)
         return 0;
     if (bad_user_range(addr, len))
         return -ENOMEM;
+    // Write eligible private pages out now, even if recently accessed.
+    if (advice == MADV_PAGEOUT) {
+        swapout_range(p->mm, addr, len);
+        return 0;
+    }
     if (advice != MADV_DONTNEED && advice != MADV_FREE)
         return 0;
     // Only the pages that are there are looked at. This used to ask, for every
@@ -2165,7 +2233,8 @@ madvise_locked(void)
         pte_t *pte = walkpte_skip(p->pgdir, &a);
         if (!pte)
             continue;                    // a missing table: a has moved past it
-        if (!(*pte & PTE_P) || a < PGROUNDUP(p->sz)) {
+        pte_t e = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+        if ((!(e & PTE_P) && !pte_is_swap(e)) || a < PGROUNDUP(p->sz)) {
             a += PGSIZE;
             continue;
         }

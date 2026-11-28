@@ -6,6 +6,8 @@ base-files-install:
 	@# Drop removed job manifests from a previously staged image.
 	@rm -f "$(SYSROOT)/etc/schinit/"*.job
 	@cp -RPp "$(BASE_ROOT)/." "$(SYSROOT)/"
+	@printf '%s\n' 'VERSION="$(SCHOS_RELEASE)"' 'VERSION_ID="$(SCHOS_RELEASE)"' \
+	    'BUILD_ID="$(SCHOS_RELEASE)"' >> "$(SYSROOT)/etc/os-release"
 
 apps-install: base-files-install $(BUILD)/BundleDemo.app/Contents/MacOS/BundleDemo $(APP_BINS) $(IKIT_LIB) lib/IcyusKit/Info.plist \
 		$(foreach a,$(APPS),app/$(a)/Info.plist $(wildcard app/$(a)/Sources/$(a).sh)) \
@@ -86,7 +88,7 @@ schinst-install: $(DISK_KERNEL) $(BUILD)/uefi/BOOTX64.EFI boot/uefi/startup.nsh
 	@cmp -s $(BUILD)/uefi/BOOTX64.EFI $(SYSROOT)/usr/lib/schinst/BOOTX64.EFI || cp $(BUILD)/uefi/BOOTX64.EFI $(SYSROOT)/usr/lib/schinst/BOOTX64.EFI
 	@cmp -s boot/uefi/startup.nsh $(SYSROOT)/usr/lib/schinst/startup.nsh || cp boot/uefi/startup.nsh $(SYSROOT)/usr/lib/schinst/startup.nsh
 
-sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS)) $(SYSROOT)/lib/libdynhello.so etc-install schinst-install | $(LWIPDIR)
+sysroot-install: $(addprefix $(SYSROOT)/bin/, $(CMDS)) $(SYSROOT)/lib/libdynhello.so etc-install schinst-install schwm-install | $(LWIPDIR)
 	@mkdir -p $(addprefix $(SYSROOT)/, $(SYSROOT_DIRS))
 ifdef WINHOST
 	@echo "ports: skipped (Windows host) -- musl/mksh/toybox are used as already staged in $(SYSROOT)"

@@ -86,9 +86,9 @@ something whose failure is survivable, run it for a while, then decide.
 (`struct sockaddr_in { ... };` with no typedef) was defined only if some function
 in the header mentioned it. glibc's `<netinet/in.h>` declares `bindresvport(int,
 struct sockaddr_in *)`, so the struct appeared there. musl's declares no such
-function, so `sockaddr_in` "did not exist". Fixed in Finch's `src/cimport.fch`:
-tag-only records are defined after the whole header has been visited, so a later
-typedef still names them. Finch's 238 tests pass with the fix.
+function, so `sockaddr_in` "did not exist" in affected Finch builds.
+`httpd` imports `socket_abi.h`, which gives the system record a typedef and
+exports its size for `bind`. This lets those compiler builds use musl's layout.
 
 **A bug the C `httpd` always had.** It read the request line and never the
 headers. Closing a TCP socket with unread input sends a **reset**, not a FIN, and

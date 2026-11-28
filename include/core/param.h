@@ -1,9 +1,5 @@
 #pragma once
 
-// SchIFT's own version. uname -r reports it after a Linux release; see
-// sys_uname() in kernel/sys/sys_compat.c.
-#define SCHIFT_VERSION "0.1.0"
-
 // The timer interrupt rate the kernel is built around. Everything that turns
 // ticks into a duration divides by this. It used to be the literal 100 written
 // out at each site, which made it look like a fact about the hardware; it is

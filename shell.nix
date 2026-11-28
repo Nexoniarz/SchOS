@@ -24,6 +24,10 @@ pkgs.mkShell {
   # 'x86_64-unknown-windows-msvc'") and `make` stops at BOOTX64.EFI.
   hardeningDisable = [ "all" ];
 
+  # The freestanding kernel and UEFI loader select their own targets. The
+  # Nix clang wrapper injects flags for the host's glibc and GCC toolchain.
+  TARGET_CLANG = "${pkgs.clang.cc}/bin/clang";
+
   nativeBuildInputs = with pkgs; [
     # The cross-compiler, and the reason this file exists. clang targets
     # bare-metal ELF, 16-bit code and PE/COFF from one install; lld-link is what
@@ -46,8 +50,9 @@ pkgs.mkShell {
 
     bubblewrap          # mkaroot runs Alpine's triggers in the root as /
     xorriso             # make iso
+    zstd                # make iso-zst
     mtools              # ESP staging
-    curl gnutar         # fetching ports
+    curl gnutar patch   # fetching and patching ports
     xz                  # ...some of which are .tar.xz
 
     # The X ports (docs/plan/xorg.md): half of them configure with autotools

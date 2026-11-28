@@ -27,7 +27,7 @@
 #ifndef SCHINIT_H
 #define SCHINIT_H
 
-#define SCHINIT_PROTO   1
+#define SCHINIT_PROTO   2
 
 #define SCHINIT_MAXARGS  16
 #define SCHINIT_MAXENVV  16
@@ -112,6 +112,12 @@ struct schinit_spawn {
     char stderr_path[SCHINIT_MAXPATH];
 
     unsigned int own_tty;            // claim the terminal as controlling
+    // Socket activation. When set, the message travels by sendmsg() with the
+    // job's listening socket attached (SCM_RIGHTS), and PID 1 puts it at fd 3
+    // in the child with LISTEN_FDS=1, LISTEN_PID and LISTEN_FDNAMES=fdname --
+    // systemd's convention, which programs already speak.
+    unsigned int listen_fd;
+    char fdname[SCHINIT_MAXLABEL];
     unsigned int nargs;
     unsigned int nenvs;
     unsigned short args[SCHINIT_MAXARGS];   // offsets into strbuf

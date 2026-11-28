@@ -133,7 +133,7 @@ now_us(void)
 static int
 screen(int *w, int *h)
 {
-  if (!gfx_fb_ptr() || gfx_fb_bpp() != 32)
+  if (!gfx_scanout_live() || gfx_fb_bpp() != 32)
     return -1;
   gfx_dims(w, h);
   return 0;
@@ -181,6 +181,15 @@ present(uint id, int x0, int y0, int x1, int y1)
     return;
   struct dbuf *b = &D.buf[f->handle - 1];
 
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > w) x1 = w;
+  if (y1 > h) y1 = h;
+  if (x1 > (int)f->width) x1 = (int)f->width;
+  if (y1 > (int)f->height) y1 = (int)f->height;
+  if (x0 >= x1 || y0 >= y1 || !gfx_scanout_pin())
+    return;
+
   uint32 stride = 0;
   uchar *dst = 0;
   uint64 sp = display_scanout_phys();
@@ -193,17 +202,10 @@ present(uint id, int x0, int y0, int x1, int y1)
     dst = (uchar *)gfx_hw_ptr();
     stride = gfx_fb_stride();
   }
-  if (!dst)
+  if (!dst) {
+    gfx_scanout_unpin();
     return;
-
-  if (x0 < 0) x0 = 0;
-  if (y0 < 0) y0 = 0;
-  if (x1 > w) x1 = w;
-  if (y1 > h) y1 = h;
-  if (x1 > (int)f->width) x1 = (int)f->width;
-  if (y1 > (int)f->height) y1 = (int)f->height;
-  if (x0 >= x1 || y0 >= y1)
-    return;
+  }
 
   // A row of the buffer can cross pages, which are not contiguous; copy each
   // row in page-sized pieces.
@@ -247,6 +249,9 @@ present(uint id, int x0, int y0, int x1, int y1)
   }
   if (via_display)
     display_present(x0, y0, x1 - x0, y1 - y0);
+  else
+    asm volatile("sfence" ::: "memory");
+  gfx_scanout_unpin();
   D.drew = 1;
   D.n_present++;
 }
@@ -942,6 +947,8 @@ drm_ioctl(struct file *f, uint request, addr_t arg)
 
   if (DRM_IOC_TYPE(request) != 'd')
     return -ENOTTY;
+  if (gfx_scanout_retired())
+    return -ENODEV;
   if (size > sizeof(k))
     return -EINVAL;
   d_init();
@@ -962,6 +969,8 @@ drm_ioctl(struct file *f, uint request, addr_t arg)
 int
 drm_mmap_segment(uint64 offset, uint64 *inner)
 {
+  if (gfx_scanout_retired())
+    return -ENODEV;
   d_init();
   acquiresleep(&D.lock);
   struct dbuf *b = buf_of((uint)(offset >> 32));

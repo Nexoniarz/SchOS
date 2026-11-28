@@ -7,3 +7,10 @@ while [ ! -S /run/udev/control ] && [ $i -lt 100 ]; do
 done
 udevadm trigger --action=add
 udevadm settle --timeout=60
+
+# USB disks that were in before udevd listened: mounted now, as their "add"
+# would have had them (/etc/udev/rules.d/91-automount.rules). The automounter
+# does nothing for one that is mounted already.
+for d in /sys/class/block/usb*; do
+    [ -e "$d" ] && /usr/libexec/schos/automount add "${d##*/}"
+done

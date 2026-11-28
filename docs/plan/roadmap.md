@@ -1,8 +1,24 @@
-# Roadmap
+# Implementation status
 
-Everything that is still open, in one place. What is built is described in
-[../architecture/](../architecture/README.md); a line leaves this file when
-the work is done and its architecture page says so.
+[The Last Roadmap](last-roadmap.md) defines the release scope. This page
+tracks what the SchOS tree can run today, what is partly implemented, and
+what still needs engineering or validation. Subsystem details are in the
+[architecture notes](../architecture/README.md).
+
+## Current state
+
+| Area | Working | Still needs |
+| --- | --- | --- |
+| Live image and installer | UEFI boot, SchFS root, text Setup and installation from the live image or a SIP package it finds on a mounted volume | Rerun raw USB and chainloading on the three target machines. Build graphical Setup and boot entries. Validate updates and recovery. |
+| XPrism | The x86-64 image starts XPrism from `startx`. QEMU exercises control by keyboard and `chvt`, framebuffer restoration after RTC wake, and software OpenGL and Vulkan. | Qualify VT switching and suspend on physical displays. Complete the PAL, device and session management, policy and launcher integration, WX11, and native rendering tests. |
+| GPU and display | Kernel simpledrm and software-rendered sway in QEMU. LDLS can drive two virtio GPU scanouts. The staged AMDGPU stack has reached register reads against an emulated 680M endpoint. | Expose hosted KMS and render nodes, finish DMA-BUF and synchronization, then validate physical AMDGPU and Nouveau initialization, acceleration, hotplug, PRIME and display timing. |
+| SchWM and SchDE | The opt-in SchWM manages X11 placement, focus, move, resize, close, maximization, fullscreen and four virtual workspaces. Files already has columns, previews and drag-and-drop. The bundle loader and native applications are in the image. | Add decorations, minimization, per-monitor placement and XPRISM-SCENE to SchWM. Build the SchDE session, workspace controls, MicroDock, Status Capsule, permissions and settings, and decide which Files code to carry into Workspace. |
+| Icyus | IcyusKit supplies a dark theme, accent derivation, Crystal/Glacial geometry, and reduced-motion primitives. | Apply Icyus across SchWM and SchDE. Finish native light appearance, live theme updates, and accessibility validation. |
+| SchIFT and power | x86-64 SMP, anonymous swap, suspend and hibernation have QEMU coverage, including resume with swapped pages. | Stress memory, scheduling and locking. Validate repeated sleep and hibernation with real storage, graphics, and network drivers. |
+| Network and laptop devices | Ethernet works in QEMU. Hosted r8169 reaches the laptop's PHY. HDA plays in QEMU, and the touchpad sends mouse events. | Test sustained r8169 traffic on the laptop. Bring up Wi-Fi and Bluetooth, then finish HDA jack and amplifier handling, lid events and touchpad gestures. |
+| SchFS on Linux | FUSE passes its semantics, fsx and fsstress tests. Most applicable generic xfstests pass. | Resolve the remaining xfstests failures and coverage gaps before a native Linux module. |
+| Application and service compatibility | Alpine packages run through the Linux ABI. NetSurf ships, Finch builds three bundled commands on the host, and schinit runs jobs, including socket-activated ones. | Stabilize WebKit, upstream Finch's musl C importer fix, and run Finch on SchOS. |
+| ARM64 and RISC-V 64 | Both have entry and exception assembly, low-level CPU and MMU code, and interrupt-controller support in `kernel/arch/`. | Wire each port into a kernel build and boot target. Complete platform initialization, get to QEMU userland, then validate SMP, drivers and physical boards. |
 
 ## 0. Checks on real hardware
 
@@ -10,8 +26,9 @@ The live system boots from USB, mounts SchFS, logs in, starts X with Window
 Maker and fetches over HTTPS. Each piece has been seen working, most of it in
 QEMU/OVMF; what is left is re-running it on the machines it is for.
 
-- **A fresh end-to-end run** of the current USB image on the AMD B550 desktop,
-  the ASUS TUF A15 and the Ivy Bridge HP all-in-one: firmware mode selection,
+- **A fresh end-to-end run** of the single-copy hybrid ISO, including raw USB
+  and a real chainloader, on the AMD B550 desktop, the ASUS TUF A15 and the
+  Ivy Bridge HP all-in-one. Check firmware mode selection,
   the early console, USB input and the touchpad ([boot.md](../architecture/boot.md),
   [usb.md](../architecture/usb.md)). [The hardware guide](../guides/hardware-report.md)
   says how to capture a failure.
@@ -20,8 +37,8 @@ QEMU/OVMF; what is left is re-running it on the machines it is for.
 - **Hibernation on the laptop**, by the checklist in
   [power.md](../architecture/power.md#on-real-hardware): QEMU covers every
   driver SchOS has, real firmware and real disks are what is left.
-- **Automated checks of X's output** in the test harness, beside the serial
-  tests ([testing.md](../guides/testing.md)).
+- **XPrism VT and suspend on physical displays.** QEMU covers both with
+  framebuffer captures ([testing.md](../guides/testing.md)).
 - **A tagged release** after v0.1.0.
 
 ## 1. Storage and the boot path
@@ -31,24 +48,28 @@ what is present ([boot.md](../architecture/boot.md)).
 
 - **Interrupt-driven, queued I/O for AHCI and NVMe.** Both poll for completion, one command at a time
   per disk: enough to boot and run, not to be fast.
-- **An EHCI driver** for USB controllers whose ports cannot be routed to xHCI.
 
 ## 2. Graphics
 
-- **A `/dev/dri` device with mode setting**, so a real panel's resolution stops being whatever the
-  loader's menu chose and Mesa has something to open. This is the GPU plan, [gpu.md](gpu.md).
+- **Per-GPU DRM devices** served by LDLS, with KMS for display controllers
+  and render nodes for acceleration. PCI-address selection and two independent
+  virtio GPU scanouts are the current test bed. See [gpu.md](gpu.md).
+- **Hybrid graphics on the TUF.** Bring up the Radeon 680M, map the panel and
+  external connectors to their owning GPU, and add RTX render offload with
+  shared buffers and explicit synchronization.
 - **Presentation and synchronization** for accelerated scanout, including
   buffer exchange and vblank events.
 - **Text layout** in the native toolkit, including advance widths and kerning.
 - **Physical display validation** on machines with multiple GPUs and unusual
   GOP modes, including the NVIDIA laptop. The loader currently chooses the
-  framebuffer used by the console and Xorg.
+  framebuffer used by the console and XPrism.
 
 ## 3. Networking
 
-- **Wi-Fi.** The laptop has no other way to be wireless. The route is the same as for the NIC: a Linux
-  driver (`iwlwifi`, `mt76`…) through LDLS, which needs `nl80211`, a firmware loader that exists, and a
-  supplicant (`wpa_supplicant` is an Alpine package).
+- **LDLS wireless, after graphics.** Bring up [Wi-Fi, then Bluetooth](wireless.md).
+  Wi-Fi needs the Linux wireless stack and `nl80211` for `wpa_supplicant`.
+  Bluetooth needs USB driver hosting and the HCI and management interfaces
+  used by BlueZ.
 - **IPv6.**
 - **A netlink event stream**, for anything that wants to be told a link changed.
 
@@ -93,24 +114,30 @@ what is present ([boot.md](../architecture/boot.md)).
   display vtable are still in the tree; userspace LDLS replaced them. To delete,
   on the owner's word.
 
-## 5. The desktop, and the road to Wayland
+## 5. XPrism, SchWM and SchDE
 
-The current desktop is [Xorg with Window Maker](../architecture/desktop.md).
-The Wayland plan uses an existing compositor. eudev, libinput and libseat
-are present. Xorg is configured with persistent kernel evdev nodes and Mesa's
-software renderers.
+The current desktop is [XPrism with Window Maker](../architecture/desktop.md).
+The [release desktop](last-roadmap.md#5-xprism-integration) uses SchWM and
+SchDE with XPrism. Sway and foot exercise the kernel's simple DRM device
+through `make kms-check`.
 
-0. **Done (2026-11-23):** the simple-framebuffer DRM device,
-   [`/dev/dri/card0`](../architecture/drm.md). sway with foot runs on it, with
-   pixman rendering; `make kms-check` tests it.
-1. Complete DRM KMS and render-node support for [GPU drivers](gpu.md)
-   (Linux's virtio-gpu already probes and draws under LDLS), served as
-   `/dev/dri` nodes by the driver process.
-2. Implement the remaining graphics ABI for dma-buf, sync files and the
-   relevant ioctls and events.
-3. Test a packaged compositor and its input, display and suspend behavior.
-   The [udev coverage notes](../architecture/udev.md#what-is-not-there)
-   also track missing block-device discovery.
+1. Qualify VT switching and power transitions on the target hardware.
+   `make xprism-check` covers the release/acquire handshake and framebuffer
+   restoration after RTC wake. The current package uses XPrism's Linux ABI
+   paths and static SchOS evdev configuration. Bring up the PAL device and
+   session integration against SchIFT and LDLS.
+2. Complete hosted KMS, render nodes, DMA-BUF and sync files, then qualify
+   XPrism's modesetting and compositor paths. Test OpenGL, Vulkan, multiple
+   GPUs and displays, hotplug, frame timing and supported color modes.
+   See the [GPU plan](gpu.md).
+3. Extend SchWM's ICCCM and EWMH behavior from its current opt-in session.
+   SchWM supports maximize, fullscreen, and four virtual workspaces. Add
+   decorations, minimization and per-monitor placement, then connect visual
+   policy to XPRISM-SCENE. Build the SchDE session and shell around it, including
+   graphical workspace controls.
+4. Bind app bundle identity to XPrism's namespace and capability policy
+   through the launcher. Integrate permission controls and WX11, then test
+   that Wayland clients keep their own identity and permissions.
 
 ## 5b. The boot manager
 
@@ -138,7 +165,8 @@ Scoped in [`projects/schinst/README.md`](../../projects/schinst/README.md), whic
       system with `mkschfs`, configures it and installs the loader ([installing.md](../guides/installing.md)).
 - [x] `.sip` format specification: [sip.md](../architecture/sip.md)
 - [x] `sip create` (`tools/sip.c`) captures a directory tree into a package
-- [x] The apply path: `mkschfs --sip`, which Setup runs; installing from the package is the default
+- [x] Setup installs from the original SCFF live root by default. It applies
+      standalone SIP packages through `mkschfs --sip`.
 
 `.sip` is modelled on WIM, and the thing worth copying from WIM is that it is **file-based, not block-based**: one
 file holds a whole filesystem, applies to a partition of any size, and several images can share their common files.
@@ -147,29 +175,18 @@ The three questions that were open are decided in [sip.md](../architecture/sip.m
 images per package in the format, no direct mount in version 1. Still open:
 
 - [ ] A graphical installer.
-- [ ] Carrying the package outside the live kernel, on media the kernel can read, so it does not double the live image
-      (sip.md, "The live ISO").
+- [x] Setup discovers a standalone SIP package at the top of any mounted volume;
+      `--sip FILE` still names one exactly. `make sip-install-check` installs that way.
 
 Its GUI is the boot manager's (5b) — the installation environment starts in it — or an X client.
 
 ## 5c. Socket activation
 
-launchd's reason for existing, and the half of `schinit` that was never built: a job names a socket, `schinit` creates
-it at boot, and the job starts on the first connection, receiving the listening socket. Nothing waits for services
-to come up, and a service nobody uses never starts.
-
-What it takes, in SchOS's shape:
-
-- `schinitd` creates and binds the socket from the job's `[Socket name]` section (`Path`, and later `Port` for TCP)
-  and adds it to the `poll` it already runs on PID 1's control socket.
-- On the first readable event it asks PID 1 to start the job, sending the listening descriptor over the control
-  socket with `SCM_RIGHTS`, which works today; PID 1 places it at fd 3 in the child.
-- The job learns of it the way systemd's convention says, which programs already support: `LISTEN_FDS=1`,
-  `LISTEN_PID=<pid>`, and `LISTEN_FDNAMES=<name>`.
-- While the job runs, `schinitd` stops watching the socket; when it exits, it watches again.
-
-The first user would be a SchOS service of its own -- `lsregister`'s registry ([bundles.md](../architecture/bundles.md)) is a
-natural one.
+Done: a job's `[Socket name]` section (`Path` or `Port`) makes `schinitd` hold the
+listening socket and start the job on the first connection, handing it over as fd 3
+with `LISTEN_FDS`, `LISTEN_PID` and `LISTEN_FDNAMES` ([init.md](../architecture/init.md#socket-activation)).
+Left: moving a SchOS service onto it -- `lsregister`'s registry
+([bundles.md](../architecture/bundles.md)) is the natural first one.
 
 ## 6. SchFS beyond SchOS
 
@@ -181,10 +198,11 @@ fuzzer feeds damaged images to the mount ([schfs.md](../architecture/schfs.md)).
 
 What is left:
 
-- **xfstests' `generic/quick` group through FUSE**, which has never run: its mounts fail before the first test
-  ([RESULTS.md](../../projects/schfs-linux/test/RESULTS.md) says why and what to try next). Semantics, `fsx`,
-  `fsstress` and the checker afterwards all pass. Then
-  after it a Linux kernel module -- a technical project, SchOS being GPL-2.0-or-later ([../licensing.md](../licensing.md)).
+- **Remaining `generic/quick` failures through FUSE.** The documented run
+  passed 537 tests and failed 19. A later fix passed `generic/103`, leaving
+  18 failures across the harness, FUSE and libfuse limitations, and I/O error
+  handling. See [RESULTS.md](../../projects/schfs-linux/test/RESULTS.md).
+  A native Linux module is a separate follow-up.
 - **Compression, encryption and metadata redundancy**, all asked for on 2026-08-10 and none designed. Each is a
   format feature behind a feature bit, and each wants a decision first: the algorithm and where it runs (the kernel
   has zstd's decompressor only, and compressing in the kernel wants the contiguous allocator in §7); where keys come
@@ -201,8 +219,6 @@ Not phases, and each one improves everything above it:
 - **A garbage collector for descriptors in flight.** An `AF_UNIX` socket passed over itself and never received leaks the pair;
   bounded at thirty-two, and nothing in the tree does it.
 - **A contiguous multi-page allocator**, so `struct proc` and `struct socket` can come from somewhere other than fixed tables.
-- **Paging to swap** when memory runs low. Swap areas exist and hibernation uses them; anonymous memory is never
-  written out. The design, and why it needs page pinning first: [swap-paging.md](swap-paging.md).
 
 ---
 

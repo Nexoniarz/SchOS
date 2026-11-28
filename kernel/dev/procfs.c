@@ -15,6 +15,7 @@
 // kernel/fs/procfs.c; this file only generates the *content* of the global
 // files. `ps` and `top` work through the former.
 
+#include "../../config/version.h"
 #include "core/types.h"
 #include "dev/swap.h"
 #include "net/route.h"
@@ -199,8 +200,7 @@ gen_cpuinfo(struct sbuf *sb)
 static void
 gen_version(struct sbuf *sb)
 {
-  // The kernel's name, not the system's -- same as "Linux version 6.x" here.
-  sb_puts(sb, "SchIFT version 4.19.0-schift-" SCHIFT_VERSION " (schift) #1 SMP x86_64\n");
+  sb_puts(sb, SCHOS_KERNEL_NAME " version " SCHOS_KERNEL_VERSION " #1 SMP x86_64\n");
 }
 
 static void
@@ -440,6 +440,7 @@ gen_filesystems(struct sbuf *sb)
 #define PROC_CMDLINE      32
 #define PROC_NETROUTE     33
 #define PROC_SWAPS        34
+#define PROC_VMSTAT       35
 
 // Render global file `id` (a PROC_* constant) into `buf`. Returns its length.
 //
@@ -544,6 +545,7 @@ proc_gen_global(int id, char *buf, int cap)
   // The block layer renders its own table, like PCI and SchFS above.
   case PROC_PARTITIONS:  sb.len = blkdev_info(buf, cap); break;
   case PROC_SWAPS:       sb.len = swap_info(buf, cap); break;
+  case PROC_VMSTAT:      sb.len = swap_vmstat(buf, cap); break;
   default:               return 0;
   }
   return sb.len;
@@ -597,6 +599,9 @@ proc_sysrq_cmd(char cmd)
     panic("sysrq: crash requested from /proc/sysrq");
   case 'u':
     xhci_dump();
+    ehci_dump();
+    uhci_dump();
+    ohci_dump();
     break;
   case 's':
     usb_storage_dump();

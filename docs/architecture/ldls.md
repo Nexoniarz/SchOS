@@ -216,7 +216,9 @@ What that added to `ldlsd`:
   the way it does in Linux; **devres**; a kernel `printf`; real `udelay`/`msleep`/
   `ktime`; and **1000 Hz `jiffies`**, because the module's `HZ` is compiled in and
   phylib re-arms its link poll `HZ` jiffies out.
-- **Firmware** read from `/lib/firmware`.
+- **Firmware** loaded as raw files from `/lib/firmware`, with mappings released by
+  `release_firmware`. Read-only ACPI tables come from
+  `/sys/firmware/acpi/tables`, including VFCT for AMD APU video BIOS lookup.
 - **phylib's data**, the `link_mode_params` table and its bitmaps.
 - **The symbols whose stub-zero was a lie**: list validity, `try_module_get`,
   `dev_err_probe`, `eth_platform_get_mac_address`, `napi_consume_skb` (as a stub it
@@ -253,10 +255,8 @@ to `/dev/pci`; allocation to `mmap` and `PCIIOC_DMA`; `register_netdev` to
 `/dev/netdev`. Organised under Linux's own header names so a reader who knows
 where something lives in Linux knows where it is here.
 
-`kpi_io_ok()` bounds every `ioread`/`iowrite` against the mapping `pci_iomap`
-returned. A stray access would otherwise be a page fault with no context, and
-with no IOMMU a hosted driver's wild writes have to be caught early or not at
-all.
+`kpi_io_ok()` checks each `ioread` and `iowrite` against the driver's active
+BAR mappings and logs stray accesses with their addresses.
 
 Three pieces of it are not register access and are worth naming, because each
 one is something a driver does that a poll loop does not obviously provide:
@@ -283,6 +283,16 @@ each frame into a ring it allocated coherently up front; e1000 hands the device
 individual buffers. Since a process cannot know the physical address of an
 ordinary page, those buffers come from the arena too, a chunk at a time behind
 a bump pointer.
+
+The PCI and virtio setup paths initialize Linux's DMA fields from BTF.
+`dma_set_mask` and `dma_set_coherent_mask` update those fields when the
+requested limit covers the entire arena reported by `PCIIOC_DMA_RANGE`.
+Mappings validate the whole span against one registered DMA chunk.
+
+Register mappings created by `ioremap` and `pci_iomap` cover byte ranges
+within the claimed device's BARs. Each mapping has its own lifetime, so
+mapping a second BAR leaves access to the first one intact. `ioremap_wc`
+currently uses the uncacheable PCI mapping path.
 
 The address arithmetic for that is not a call at all. `dma_map_single` is a
 static inline, so what reaches the shim is already expanded: the module
@@ -431,9 +441,9 @@ point of having built it against our own:
 - **No config-space writes.** `/dev/pci` has none, deliberately — a write is
   how a BAR gets moved out from under the kernel — so a driver that needs one
   is refused loudly rather than quietly succeeded.
-- **No sysfs and no unload.** Modules depend on each other and firmware is read
-  from `/lib/firmware`, but `module_exit` is never called, and the way to stop a
-  driver is to kill the process.
+- **Module attributes and unload.** Hosted drivers can read SchOS sysfs but
+  cannot publish their own Linux sysfs attributes yet. LDLS stops a driver
+  by ending its process, without calling `module_exit`.
 - **Some symbols are still logging stubs.** Deliberate, per rule 5 — and the
   single most expensive thing in this layer. **A stub that returns zero is not
   safe when zero is a meaningful answer**, and the list of ways that bit is

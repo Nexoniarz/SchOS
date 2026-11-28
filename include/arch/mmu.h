@@ -133,3 +133,25 @@ struct desclong {
 
 #define PTE_ADDR(pte) ((addr_t)(pte) & 0x000FFFFFFFFFF000ull)
 #define PTE_FLAGS(pte)  ((addr_t)(pte) &  0xFFF)
+
+// A page written out to a swap area (kernel/core/swapout.c). The entry is not
+// present, so the processor ignores every other bit, and these say where the
+// page went: the slot in bits 12-51, the area in 52-55, and what the page was
+// allowed to do in two of the bits the processor leaves to software. PTE_U is
+// left clear on purpose -- several paths read it as "something is mapped here".
+// A non-present entry that is not 0 and not this is a bug.
+#define PTE_SWAP_NOU    0x100ULL       // mprotect() made it PROT_NONE while out
+#define PTE_SWAP        0x200ULL       // AVL bit 9: this is a swap entry
+#define PTE_SWAP_W      0x400ULL       // the page was writable
+#define PTE_SWAP_NX     0x800ULL       // the page was not executable
+#define pte_is_swap(e)  (((e) & (PTE_P | PTE_SWAP)) == PTE_SWAP)
+#define pte_swap_slot(e) (((uint64)(e) >> 12) & 0xFFFFFFFFFFULL)
+#define pte_swap_area(e) ((int)(((uint64)(e) >> 52) & 0xF))
+#define pte_mkswap(area, slot, old)                                     \
+  (PTE_SWAP | ((uint64)(slot) << 12) | ((uint64)(area) << 52) |         \
+   (((old) & PTE_W) ? PTE_SWAP_W : 0) | (((old) & PTE_NX) ? PTE_SWAP_NX : 0) | \
+   (((old) & PTE_U) ? 0 : PTE_SWAP_NOU))
+// What a swap entry maps back as, with the frame at pa.
+#define pte_unswap(e, pa)                                               \
+  ((pa) | PTE_P | (((e) & PTE_SWAP_NOU) ? 0 : PTE_U) |                  \
+   (((e) & PTE_SWAP_W) ? PTE_W : 0) | (((e) & PTE_SWAP_NX) ? PTE_NX : 0))

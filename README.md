@@ -9,7 +9,7 @@
 
 **An x86-64 operating system with its own kernel, a Linux-compatible userland and a NeXT-inspired desktop.**
 
-SMP kernel · copy-on-write filesystem · Linux syscall ABI · Alpine packages · Xorg · Linux's own drivers
+SMP kernel · copy-on-write filesystem · Linux syscall ABI · Alpine packages · XPrism · Linux's own drivers
 
 </div>
 
@@ -21,7 +21,7 @@ the scheduler, the memory manager, the trap path and every driver have been
 rewritten for x86-64 and for more than one processor, and the filesystem is a
 different one. The syscall table speaks Linux's numbering, so **real Linux
 programs run on it unmodified** — statically or dynamically linked, straight out
-of Alpine's package repositories — and a desktop (Xorg and Window Maker) and a
+of Alpine's package repositories — and a desktop (XPrism and Window Maker) and a
 web browser (NetSurf) come up on the framebuffer.
 
 The live system has booted from USB on three physical machines. QEMU is the
@@ -33,29 +33,29 @@ hardware and desktop features still under development.
 <!-- stats:begin -->
 | | |
 |---|---|
-| **First-party code** | 106,338 lines, plus 28,538 lines of comments (21%) in 409 files |
-| **Kernel** (`kernel/`, `include/`) | 60,116 lines of code, 17,749 of comments |
+| **First-party code** | 118,463 lines, plus 29,313 lines of comments (20%) in 440 files |
+| **Kernel** (`kernel/`, `include/`) | 62,221 lines of code, 18,047 of comments |
 | **Syscalls** | 232, of which 216 on Linux numbering |
 | **Drivers** | 16 in the kernel |
-| **First-party programs** | 41 command source directories, 0 desktop application bundles |
+| **First-party programs** | 41 command source directories, 7 desktop application bundles |
 | **Alpine packages** | 210 pinned in `world.lock`, from 50 entries in `world` |
-| **History** | 310 commits since 2026-08-09 (107 days) |
+| **History** | 311 commits since 2026-08-09 (107 days) |
 
 <details>
 <summary>Lines by language</summary>
 
 | Language | Code | Comments |
 |---|--:|--:|
-| C | 96,539 | 25,073 |
+| C | 108,267 | 25,882 |
 | Finch | 2,500 | 291 |
-| Python | 2,054 | 288 |
-| Shell | 1,459 | 718 |
+| Python | 2,345 | 296 |
+| Shell | 1,502 | 650 |
 | PowerShell | 1,446 | 686 |
+| Make | 1,110 | 989 |
 | Assembly | 1,055 | 377 |
-| Make | 1,048 | 963 |
 | Perl | 129 | 45 |
 | Linker script | 75 | 69 |
-| Nix | 33 | 28 |
+| Nix | 34 | 28 |
 
 </details>
 
@@ -70,9 +70,10 @@ Source totals exclude third-party ports, generated tables and vendored website a
 | System | **SchOS** | The distribution — kernel, userland, tooling |
 | Kernel | **SchIFT** | Multi-core x86-64 kernel with a modular VFS and Linux's syscall ABI |
 | Filesystem | **SchFS** | Transactional, copy-on-write, the root filesystem |
-| Image format | **SCFF** | The SchOS Compressed File Format the live root ships in |
+| Live image | **SCFF** | Chunk-compressed SchFS for the live boot and the installer |
+| Installer package | **SIP** | Standalone file-based system images with deduplicated content |
 | Packages | **apk** | Alpine's package manager manages the root; SchOS itself is the package `schos-base` |
-| Desktop | **Xorg + Window Maker** | Alpine's desktop on the framebuffer, with first-party `.app` bundles |
+| Desktop | **XPrism + Window Maker** | X11 on the framebuffer, with first-party `.app` bundles |
 | Crash screen | **PSOGM / GMMOS** | The Purple Screen of Guru Meditation, and the micro OS that runs under it |
 
 `uname -s` reports `SchIFT`, the way every Unix reports its kernel rather than
@@ -83,8 +84,8 @@ its distribution.
 **Kernel** — Long mode, 4-level paging, preemptive multitasking, a fair-share
 scheduler with `nice`. **SMP** up to 64 processors, enumerated from the ACPI
 MADT. **Threads** (`clone`, `futex`, TLB shootdowns), **demand paging** for the
-huge reservations browsers make, shared cached pages for file mappings, and
-dynamic linking. ACPI through
+huge reservations browsers make, anonymous swap paging, shared cached pages
+for file mappings, and dynamic linking. ACPI through
 [uACPI](https://github.com/uACPI/uACPI): interrupt routing, the power button,
 clean power-off and reset, batteries and AC through a laptop's embedded
 controller, and deep idle states. Memory sized from the firmware's map, up to 256 GB.
@@ -102,10 +103,10 @@ credential passing, `poll`, `epoll`, `eventfd`, `timerfd`, `signalfd`, `inotify`
 pseudo-terminals. The root is managed by Alpine's **apk**: `ports/alpine/world`
 says what is installed, `world.lock` pins it, and `apk add` fetches more over HTTPS.
 
-**Desktop** — **Xorg with Window Maker**, NetSurf, SDL games and seven bundled
+**Desktop** — **XPrism with Window Maker**, NetSurf, SDL games and seven bundled
 applications, including the NeXT-inspired Files, System Monitor and Volumes.
 [IcyusKit and the bundle layout](docs/architecture/bundles.md) give the apps a
-common toolkit and resource layout. Xorg uses Linux fbdev and persistent evdev
+common toolkit and resource layout. XPrism uses Linux fbdev and persistent evdev
 input devices, with login prompts on eleven virtual terminals and X on tty7. Mesa
 provides software OpenGL 4.6 and Vulkan through llvmpipe and lavapipe. ALSA
 uses the OSS devices backed by AC'97 or Intel HDA.
@@ -145,21 +146,24 @@ USB input and wired networking still need repeat testing on the laptop.
 make          # kernel + UEFI loader + root filesystem
 make qemu     # build it and boot it
 make iso      # UEFI ISO for virtual machines or compatible firmware
+make iso-zst  # build the ISO and a compressed download
 make usb      # raw FAT32 USB image for UEFI removable-media boot
 ./write.sh sdX build/schos-usb.img   # write to the selected USB disk on Linux
 ```
 
-With xorriso, the ISO is a hybrid image that can be written directly to USB.
+The xorriso build shares one compressed live kernel across optical boot, the
+GPT EFI partition, and ISO-filesystem chainloading. The current build is
+about 163 MiB. Expand `schos.iso.zst` with `zstd -d schos.iso.zst` before booting
+or flashing it. `make sip` builds the standalone installation package.
 If the stick is missing from the firmware boot menu, `make usb` builds
 `build/schos-usb.img` with a single FAT32 EFI system partition. It uses
 `sfdisk` and mtools. Write it with `./write.sh sdX build/schos-usb.img`.
 The live system runs from RAM. Log in on the console and type `startx` for
-the desktop.
+the desktop. Set the system version and kernel name, version, and Linux ABI
+release in [config/version.h](config/version.h).
 
-Builds on **Linux, macOS, FreeBSD/OpenBSD/NetBSD and Windows** (Git Bash). The
-toolchain is clang + lld everywhere — it is a cross-compiler by construction, so
-one LLVM install targets the bare-metal kernel, the UEFI loader and musl
-userland from any host; `nix-shell` supplies all of it. See
+The kernel, UEFI loader and SchOS userland use clang and lld. The
+XPrism port builds on x86-64 Linux. `nix-shell` supplies the host tools. See
 **[docs/guides/building.md](docs/guides/building.md)** for prerequisites per platform.
 
 ## Testing
@@ -203,9 +207,10 @@ docs/       architecture/ (what it is)  plan/ (what's next)
 ```
 
 **[docs/README.md](docs/README.md)** is the index. If you are reading the tree
-for the first time, [docs/architecture/README.md](docs/architecture/README.md)
-is the system layer by layer, and [docs/plan/roadmap.md](docs/plan/roadmap.md)
-is everything still open.
+for the first time, [the architecture notes](docs/architecture/README.md)
+describe the system layer by layer. [The Last Roadmap](docs/plan/last-roadmap.md)
+sets the release scope, and [implementation status](docs/plan/roadmap.md) tracks
+progress against it.
 
 One rule worth knowing: **the kernel and the host tools compile the same SchFS
 source**. `mkschfs` cannot disagree with the kernel about the on-disk format,
@@ -217,27 +222,22 @@ Another: **syscalls are declared in exactly one place**,
 
 ## Not there yet
 
-- **`.sip` installation packages.** The live ISO installs to a disk
-  ([installing.md](docs/guides/installing.md)) by copying the running system;
-  the package format it is meant to apply instead is still a design
-  ([projects/schinst](projects/schinst/README.md)).
-- **Native GPU acceleration.** The live image uses software Mesa. Threaded LDLS
-  can inspect the AMD, Nouveau and virtio DRM module stacks, and a separate QEMU
-  VirGL experiment rendered OpenGL on the host GPU. The native path still needs
-  a DRM device, missing Linux interfaces and IOMMU-backed DMA isolation.
+- **Physical GPU acceleration and hybrid render offload.** SchOS enumerates
+  GPUs by PCI address, and LDLS can drive two virtual GPUs independently.
+  AMDGPU has reached register reads on a simulated Radeon PCI endpoint.
+  The desktop uses software Mesa on the boot display while the DRM bridge,
+  physical GPU drivers and cross-GPU buffer sharing are being developed.
   See [the GPU plan](docs/plan/gpu.md).
 - **Device coverage.** eudev sees PCI and USB, including USB hot-plug. Block
   devices still need sysfs coverage.
 - **WebKit sandbox.** Epiphany has rendered a page in a development run with
   its sandbox disabled. NetSurf is the browser shipped in the live image.
-- **USB 2.0 controllers (EHCI)** have no driver. On older machines the ports
-  wired only to EHCI do nothing; xHCI ports work.
 - **Touchpads run in mouse mode**: pointer, click and tap, but no two-finger
   scroll yet.
 - **Laptop support.** Wi-Fi, native HDA speaker and jack handling, and sustained
   traffic through Linux `r8169` on the physical laptop remain open.
-- SchFS has no Linux driver yet; the plan is on-disk format version first, then
-  FUSE, then a kernel module.
+- The SchFS Linux driver is under development. The FUSE reader and writer
+  has its own test suite in [projects/schfs-linux](projects/schfs-linux/README.md).
 - CFF/OpenType outlines and TrueType hinting are deliberately out of scope.
 
 ## Licensing

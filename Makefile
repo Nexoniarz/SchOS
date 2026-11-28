@@ -70,7 +70,7 @@ endif
 # If another file ever starts to use ROOTDEV or RAMDISK_ROOT, add it here.
 RAMROOT_STATE := $(if $(RAMROOT),on,off)
 RAMROOT_STAMP := $(BUILD)/ramroot.state
-ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out ldls ldls-check ldls-stage-gpu,$(MAKECMDGOALS)),all)),)
+ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out ldls ldls-check ldls-stage-gpu swap-check xprism xprism-lock xprism-check schwm,$(MAKECMDGOALS)),all)),)
 $(shell mkdir -p $(BUILD); \
         if [ "$$(cat $(RAMROOT_STAMP) 2>/dev/null)" != "$(RAMROOT_STATE)" ]; then \
             rm -f $(BUILD)/kernel/proc/proc.o $(BUILD)/kernel/dev/ramdisk.o; \
@@ -109,7 +109,7 @@ all: esp $(BUILD)/schfs.img $(BUILD)/usbstick.img ovmf
 
 kernel: $(BUILD)/kernel/kernel
 
-# The three headers at the end are the ones boot/common/ui.c actually includes,
+# The graphics headers at the end are the ones boot/common/ui.c includes,
 # and leaving them out meant a new logo did not rebuild the loader: the splash
 # kept drawing whatever mask was compiled in months earlier, `make` reported
 # nothing to do, and the only symptom was a boot screen that disagreed with the
@@ -131,9 +131,10 @@ kernel: $(BUILD)/kernel/kernel
 # Hence the check and the message. It is worth the four lines.
 $(BUILD)/uefi/BOOTX64.EFI: boot/uefi/main.c boot/uefi/resume.inc include/arch/hibimage.h boot/uefi/efi.h include/arch/schboot.h \
                            boot/common/ui.c boot/common/ui.h \
-                           include/gfx/logo.h include/gfx/mark.h include/gfx/theme.h include/gfx/font.h include/gfx/nvfont.h
+                           include/gfx/logo.h include/gfx/mark.h include/gfx/theme.h include/gfx/font.h \
+                           include/gfx/nvfont.h include/gfx/nvtext.h include/gfx/splash.h
 	@mkdir -p $(BUILD)/uefi
-	@command -v clang >/dev/null 2>&1 || { \
+	@command -v $(TARGET_CLANG) >/dev/null 2>&1 || { \
 	  echo ""; \
 	  echo "  The UEFI loader needs clang and lld-link, and nothing else here does."; \
 	  echo "  It is the only PE/COFF binary in the tree -- gcc cannot target it."; \
@@ -146,8 +147,8 @@ $(BUILD)/uefi/BOOTX64.EFI: boot/uefi/main.c boot/uefi/resume.inc include/arch/hi
 	    echo "  To keep it and build everything else:  make UEFI_KEEP=1"; \
 	    echo ""; }; \
 	  exit 1; }
-	clang $(UEFI_CFLAGS) -c boot/uefi/main.c -o $(BUILD)/uefi/main.obj
-	clang $(UEFI_CFLAGS) -c boot/common/ui.c -o $(BUILD)/uefi/ui.obj
+	$(TARGET_CLANG) $(UEFI_CFLAGS) -c boot/uefi/main.c -o $(BUILD)/uefi/main.obj
+	$(TARGET_CLANG) $(UEFI_CFLAGS) -c boot/common/ui.c -o $(BUILD)/uefi/ui.obj
 	lld-link -subsystem:efi_application -entry:EfiMain -nodefaultlib 	    $(BUILD)/uefi/main.obj $(BUILD)/uefi/ui.obj -out:$@
 
 # Keep the loader that is already built and carry on with the rest.
@@ -246,10 +247,26 @@ iso:
 	$(MAKE) --no-print-directory $(DISK_KERNEL)
 	$(MAKE) RAMROOT=1 schos.iso
 
+# Package the bootable ISO as a compressed download.
+.PHONY: iso-zst
+iso-zst: iso
+	@set -e; tmp=$$(mktemp .schos.iso.zst.XXXXXX); \
+	  trap 'rm -f "$$tmp"' 0; trap 'exit 1' HUP INT TERM; \
+	  zstd -q -f -3 -T1 schos.iso -o "$$tmp"; \
+	  zstd -q -t "$$tmp"; \
+	  mv -f "$$tmp" schos.iso.zst; \
+	  ls -lh schos.iso.zst
+
 # One El Torito entry, pointing at a FAT image holding the loader and kernel.
-# The root is in the kernel, as its ramdisk; the disc carries no other copy.
-schos.iso: $(BUILD)/kernel/kernel $(BUILD)/uefi/BOOTX64.EFI tools/posix/mkiso.sh $(ROOT_STAMP)
-	sh tools/posix/mkiso.sh $@
+# The root is in the kernel as its SCFF ramdisk.
+schos.iso: $(BUILD)/kernel/kernel $(BUILD)/uefi/BOOTX64.EFI tools/posix/mkiso.sh tools/python/iso_kernel_extent.py $(ROOT_STAMP)
+	PYTHON="$(PYTHON)" sh tools/posix/mkiso.sh $@
+
+# The compact ISO's El Torito, raw USB and chainloader file layouts.
+.PHONY: iso-layout-check
+iso-layout-check: $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "iso-layout-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/iso_layout_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/iso-layout-check
 
 # A live USB image with a single EFI system partition, for firmware that
 # does not enumerate the hybrid ISO when it is written to a USB disk.
@@ -652,7 +669,7 @@ finch: $(FINCH)
 	@$(FINCH) version
 
 .SECONDEXPANSION:
-$(addprefix $(BUILD)/cmd/, $(FINCH_CMDS)): $(BUILD)/cmd/%: $$(wildcard cmd/$$*/*.fch) $(FINCH_LIB) $(FINCH) $(MUSLPREFIX)/lib/libc.so
+$(addprefix $(BUILD)/cmd/, $(FINCH_CMDS)): $(BUILD)/cmd/%: $$(wildcard cmd/$$*/*.fch cmd/$$*/*.h) $(FINCH_LIB) $(FINCH) $(MUSLPREFIX)/lib/libc.so
 	@mkdir -p $(BUILD)/cmd
 	FINCH_PATH=$(FINCH_PATH) FINCH_CC='$(FINCH_CC)' FINCH_COLOR=never $(FINCH) build cmd/$*/main.fch -o $@ --target $(FINCH_TARGET)
 	$(OBJCOPY) -S $@
@@ -750,7 +767,7 @@ $(BUILD)/cmd/evtest: cmd/evtest/main.c $(MUSLPREFIX)/lib/libc.so
 # abitest: Linux system calls checked through musl as a program reaches them --
 # preadv/pwritev, fallocate, shmctl, clock_settime, uname. Musl and dynamic,
 # like evtest.
-$(BUILD)/cmd/abitest: cmd/abitest/main.c $(MUSLPREFIX)/lib/libc.so
+$(BUILD)/cmd/abitest: cmd/abitest/main.c $(MUSLPREFIX)/lib/libc.so config/version.h
 	@mkdir -p $(BUILD)/cmd
 	$(DYNCC) -fno-pic -c $< -o $(BUILD)/cmd/abitest.o
 	$(DYNCC) -no-pie -nostdlib $(DYNLD) -o $@ \
@@ -880,9 +897,9 @@ sip-check: $(SIP_TOOL) $(MKSCHFS) $(SCHFS_FSCK)
 # The installation package: the root the live system runs, as files, for
 # the installer to apply (cmd/schinst). The live image carries it -- see
 # fs-ram.img -- and installs from it rather than from the running system.
-$(BUILD)/schos.sip: $(SIP_TOOL) $(ROOT_STAMP)
+$(BUILD)/schos.sip: $(SIP_TOOL) $(ROOT_STAMP) config/version.h
 	$(SIP_TOOL) create $@.new --image SchOS $(ROOT_TREE) --owners $(AROOT_DIR)/owners \
-	    --version "$(SCHOS_PKGVER)" --description "SchOS, as the live system starts" \
+	    --version "$(SCHOS_RELEASE)" --description "SchOS, as the live system starts" \
 	    $(foreach p,$(RAMDISK_EXCLUDE),--exclude $(p))
 	mv -f $@.new $@
 
@@ -1090,7 +1107,33 @@ ldls-gpu-run: $(BUILD)/cmd/ldlsd
 	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
 	    $(BUILD)/cmd/ldlsd "$(LDLS_GPU_SET)" $(BUILD)/ldls-gpu
 
-.PHONY: ldls-gpu-run
+# The same driver set in two processes, each driving one virtio GPU.
+ldls-gpu-multi-check: $(BUILD)/cmd/ldlsd
+	@test -f schos.iso || { echo "ldls-gpu-multi-check: make iso first" >&2; exit 1; }
+	@test -n "$(LDLS_GPU_SET)" || { echo "ldls-gpu-multi-check: no staged virtio_gpu set" >&2; exit 1; }
+	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
+	    $(BUILD)/cmd/ldlsd "$(LDLS_GPU_SET)" $(BUILD)/ldls-gpu-multi --dual
+
+# Run the graphics stack's init before a physical Radeon is available. The
+# absence of a matching PCI device is the expected result.
+LDLS_AMDGPU_SET ?= $(firstword $(wildcard $(BUILD)/ldls/gpu/*-amdgpu))
+ldls-amdgpu-init-check: $(BUILD)/cmd/ldlsd $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "ldls-amdgpu-init-check: make iso first" >&2; exit 1; }
+	@test -n "$(LDLS_AMDGPU_SET)" || { echo "ldls-amdgpu-init-check: no staged amdgpu set" >&2; exit 1; }
+	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
+	    $(BUILD)/cmd/ldlsd "$(LDLS_AMDGPU_SET)" $(BUILD)/ldls-amdgpu-init --amdgpu-init
+
+$(BUILD)/tools/boot-display-test: tools/boot_display_test.c $(ULIB) include/dev/pciuser.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@.o
+	$(LD) $(LDFLAGS) $(LD_LOWBASE) -e _start -Ttext 0x4000 -o $@ $@.o $(ULIB)
+
+ldls-boot-display-check: $(BUILD)/tools/boot-display-test $(BUILD)/cmd/ldlsd $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "ldls-boot-display-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
+	    $(BUILD)/cmd/ldlsd $(BUILD)/tools $(BUILD)/ldls-boot-display-check --boot-display-check
+
+.PHONY: ldls-gpu-run ldls-gpu-multi-check ldls-amdgpu-init-check ldls-boot-display-check
 
 # A Linux driver under LDLS across a hibernation, in QEMU: this machine's
 # 8139too.ko on QEMU's RTL8139, its own .freeze and .restore called by the
@@ -1116,6 +1159,12 @@ kms-check:
 
 .PHONY: kms-check
 
+# XPrism VT handoff and suspend, plus SchWM through the standard X session.
+.PHONY: xprism-check
+xprism-check:
+	@test -f schos.iso || { echo "xprism-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/xprism_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/xprism-check
+
 # The system end to end: every self-testing program, pipes, ptys, /dev/shm,
 # the DRM node (tools/python/smoke_check.py).
 smoke-check:
@@ -1135,6 +1184,20 @@ hibernate-check:
 	$(PYTHON) tools/python/hibernate_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/hibernate-check
 
 .PHONY: smoke-check power-check hibernate-check
+
+# Page contents and slot accounting under explicit pageout, memory pressure,
+# swapoff, and a cold hibernation resume. The probe runs only in the test VM.
+$(BUILD)/tools/swap-test: tools/swap_test.c $(MUSLPREFIX)/lib/libc.so
+	@mkdir -p $(dir $@)
+	$(DYNCC) -fno-pic -pthread -c $< -o $@.o
+	$(DYNCC) -static -no-pie -nostdlib -o $@ \
+	    $(MUSLPREFIX)/lib/crt1.o $(MUSLPREFIX)/lib/crti.o $@.o \
+	    -L$(MUSLPREFIX)/lib -lc $(PORTEND)
+
+.PHONY: swap-check
+swap-check: $(BUILD)/tools/swap-test $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "swap-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/swap_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/tools/swap-test $(BUILD)/swap-check
 
 # The LZ4 block codec hibernation's image is compressed with
 # (include/core/lz4.h), on the build machine: round trips of every kind of
@@ -1167,7 +1230,7 @@ ldls-check: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES) $(LDLS_REFMOD)
 # Build-only headers from Alpine (ports/alpine/dev.lock), unpacked with the
 # runtime libraries they describe into build/xdev: what Files compiles and links
 # against. Nothing here goes into the image -- libX11 there is world.lock's.
-$(XDEV_STAMP): ports/alpine/dev.lock ports/alpine/world.lock
+$(XDEV_STAMP): ports/alpine/dev.lock ports/alpine/world.lock | alpine-port
 	@mkdir -p dist/alpine-dev $(XDEV)
 	@grep -v '^#' ports/alpine/dev.lock | while read -r f sum repo; do \
 	    [ -f dist/alpine-dev/$$f ] || curl -fsSL -o dist/alpine-dev/$$f \
@@ -1181,20 +1244,9 @@ $(XDEV_STAMP): ports/alpine/dev.lock ports/alpine/world.lock
 	@test -f $(XDEV)/usr/include/X11/Xlib.h && test -e $(XDEV)/usr/lib/libX11.so
 	touch $@
 
-# IcyusKit (lib/IcyusKit): the system's look as one shared library, so the
-# applications that draw through it follow the design when it changes
-# (docs/plan/nextstep.md §4). A framework in macOS's shape: the library is
-# IcyusKit.framework/IcyusKit, its soname "IcyusKit", found through the rpath
-# its users carry. Xlib, the Latin font and stb_image's PNG decoder are inside.
-$(IKIT_LIB): lib/IcyusKit/IcyusKit.c lib/IcyusKit/IcyusKit.h include/gfx/uifont.h ports/stb/stb_image.h $(XDEV_STAMP) $(MUSLPREFIX)/lib/libc.so
-	@mkdir -p $(IKIT) $(BUILD)/lib
-	$(DYNCC) -Iinclude -Iports/stb -isystem $(XDEV)/usr/include -fPIC -c lib/IcyusKit/IcyusKit.c -o $(BUILD)/lib/IcyusKit.o
-	$(DYNCC) -shared -nostdlib -Wl,-soname,IcyusKit -o $@ $(BUILD)/lib/IcyusKit.o \
-	    -L$(XDEV)/usr/lib -lXext -lX11 -Wl,--allow-shlib-undefined -L$(MUSLPREFIX)/lib -lc
-	$(OBJCOPY) -S $@
-
 # The applications that come with SchOS: app/<Name>, one folder per bundle.
 include app/app.mk
+include projects/schwm/schwm.mk
 
 # BundleDemo.app: the C bundle API (include/schos/bundle.h) and a bundle's
 # private library in Contents/Frameworks, found through $ORIGIN. A test, so it
@@ -1321,20 +1373,36 @@ $(BUILD)/schfs.img: $(MKSCHFS) $(ROOT_STAMP)
 #
 # The build itself is offline once dist/ has the files world.lock names.
 
-alpine-port:
-	$(MAKE) -C ports/alpine install
+alpine-port: $(APK_STATIC) $(ALPINE_MINI)
+	$(MAKE) -C ports/alpine world
 
 alpine-lock:
 	$(MAKE) -C ports/alpine lock
 
-$(AROOT_DIR)/stamp: $(BUILD)/sysroot.stamp ports/alpine/world.lock tools/posix/mkaroot.sh | alpine-port
+xprism-lock:
+	$(MAKE) -C ports/alpine xprism-lock
+
+$(BUILD)/ports/xprism/payload.tar.gz: $(XPRISM_PORT)/sources.lock $(XPRISM_PORT)/build-deps.lock \
+                                    $(ALPINE_MINI) config/images.mk tools/posix/build-xprism.sh tools/posix/sha256check.sh | $(APK_STATIC)
+	$(MAKE) -C ports/alpine world PACKAGE_LOCK=../xprism/build-deps.lock PACKAGE_DIST=$(abspath dist/xprism-alpine)
+	sh tools/posix/build-xprism.sh "$(APK_STATIC)" "$(ALPINE_MINI)" "$(XPRISM_PORT)/sources.lock" \
+	    "$(XPRISM_PORT)/build-deps.lock" dist/xprism-alpine "$@" "$(XPRISM_JOBS)"
+
+$(APK_STATIC) $(ALPINE_MINI):
+	$(MAKE) -C ports/alpine "$(abspath $@)"
+
+xprism: $(XPRISM_PAYLOAD)
+
+$(AROOT_DIR)/stamp: $(BUILD)/sysroot.stamp ports/alpine/world ports/alpine/world.lock \
+                   $(XPRISM_PORT)/runtime $(XPRISM_PAYLOAD) config/images.mk tools/posix/mkaroot.sh | alpine-port
 	sh tools/posix/mkaroot.sh $(SYSROOT) $(AROOT_DIR) $(APK_STATIC) $(ALPINE_MINI) \
-	    $(AROOT_KEYS) $(SCHOS_PKGVER) ports/alpine/world.lock dist/alpine
+	    $(AROOT_KEYS) $(SCHOS_PKGVER) ports/alpine/world.lock dist/alpine \
+	    "$(XPRISM_PAYLOAD)" "$(XPRISM_PKGVER)" "$(XPRISM_PORT)/runtime"
 	touch $@
 
 aroot: $(BUILD)/schfs.img
 
-.PHONY: alpine-port alpine-lock aroot
+.PHONY: alpine-port alpine-lock xprism xprism-lock aroot
 
 # Boot with a SchFS volume attached as the second disk.
 #
@@ -1444,6 +1512,11 @@ qrtest: $(QRTEST)
 install-check: $(OVMF_CODE) $(OVMF_VARS)
 	@test -f schos.iso || { echo "install-check: no schos.iso -- make iso first" >&2; exit 1; }
 	$(PYTHON) tools/python/install_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)
+
+.PHONY: sip-install-check
+sip-install-check: $(BUILD)/schos.sip $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "sip-install-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/install_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) $(BUILD)/sip-install-check $(BUILD)/schos.sip
 
 .PHONY: install-check
 

@@ -93,61 +93,104 @@ kpi_pci_write_config_word(void *pdev, int where, unsigned short v)
   return -1;
 }
 
-// Map a BAR.
-//
-// The offset passed to mmap is the BAR's *physical address*, which is what
-// makes the kernel able to check it: an offset that is not inside a BAR of a
-// device this process holds is refused, and that check is the whole difference
-// between /dev/pci and /dev/mem with extra steps.
+// The driver's byte range can start partway through the mmap's first page.
+// Remember the visible address and size for both register checks and unmap.
+#define MMIO_PAGE_MASK 4095UL
+struct mmio_map {
+  struct mmio_map *next;
+  unsigned long addr, size;
+};
+static struct mmio_map *mmio_maps;
+
+extern void *kpi_kmalloc(unsigned long n, unsigned int flags);
+
+static int
+mmio_bar(uint64 phys, unsigned long size)
+{
+  for (int b = 0; b < PCIUSER_MAXBAR; b++) {
+    unsigned long off = phys - kpi.bar_base[b];
+    if ((kpi.bar_flags[b] & PCIUSER_BAR_MMIO) && kpi.bar_base[b] &&
+        off < kpi.bar_size[b] && size <= kpi.bar_size[b] - off)
+      return b;
+  }
+  return -1;
+}
+
+void *
+kpi_ioremap(uint64 phys, unsigned long size)
+{
+  unsigned long delta = phys & MMIO_PAGE_MASK;
+  int bar = mmio_bar(phys, size);
+  if (bar < 0 || !size || size > ~0UL - delta - MMIO_PAGE_MASK || kpi.pcifd < 0)
+    return 0;
+
+  struct mmio_map *map = mmio_maps;
+  while (map && map->size)
+    map = map->next;
+  if (!map) {
+    map = kpi_kmalloc(sizeof(*map), 0);
+    if (!map)
+      return 0;
+    map->next = mmio_maps;
+    mmio_maps = map;
+  }
+
+  void *base = mmap(0, delta + size, PROT_READ | PROT_WRITE, MAP_SHARED,
+                    kpi.pcifd, phys - delta);
+  if ((long)base <= 0) {
+    kpi_log("kpi: the kernel refused to map BAR "); kpi_lognum(bar);
+    kpi_log(", error "); kpi_lognum(-(long)base); kpi_log("\n");
+    return 0;
+  }
+  map->addr = (unsigned long)base + delta;
+  map->size = size;
+  if (kpi_verbose) {
+    kpi_log("  kpi: mapped BAR "); kpi_lognum(bar);
+    kpi_log(" -- phys 0x"); kpi_loghex(phys, 16);
+    kpi_log(", "); kpi_lognum((long long)size); kpi_log(" bytes\n");
+  }
+  return (void *)map->addr;
+}
+
+void
+kpi_iounmap(void *addr)
+{
+  for (struct mmio_map *map = mmio_maps; map; map = map->next) {
+    if (!map->size || map->addr != (unsigned long)addr)
+      continue;
+    unsigned long delta = map->addr & MMIO_PAGE_MASK;
+    if (munmap((void *)(map->addr - delta), map->size + delta) == 0)
+      map->size = 0;
+    return;
+  }
+}
+
+int
+kpi_io_ok(void *addr, int width, int write)
+{
+  for (const struct mmio_map *map = mmio_maps; map; map = map->next) {
+    unsigned long off = (unsigned long)addr - map->addr;
+    if (off < map->size && (unsigned long)width <= map->size - off)
+      return 1;
+  }
+  if (++kpi.io_stray <= 8) {
+    kpi_log("kpi: MMIO "); kpi_log(write ? "write" : "read");
+    kpi_log(" outside a mapped BAR at 0x");
+    kpi_loghex((unsigned long)addr, 16); kpi_log("\n");
+  }
+  return 0;
+}
+
 void *
 kpi_pci_iomap(void *pdev, int bar, unsigned long max)
 {
-  unsigned long long len;
-  void *p;
-
   (void)pdev;
-  if (bar < 0 || bar >= 6 || kpi.bar_base[bar] == 0) {
-    kpi_log("kpi: pci_iomap of BAR "); kpi_lognum(bar);
-    kpi_log(", which this device does not have\n");
+  if (bar < 0 || bar >= PCIUSER_MAXBAR)
     return 0;
-  }
-
-  // An I/O-space BAR has no address to map. rtl8139 offers both and its driver
-  // prefers MMIO when it can get it; saying no here is what makes it take that
-  // path rather than issuing port instructions a process cannot execute.
-  if (kpi.bar_flags[bar] & PCIUSER_BAR_IO) {
-    kpi_log("kpi: BAR "); kpi_lognum(bar);
-    kpi_log(" is I/O space, which cannot be mapped\n");
-    return 0;
-  }
-
-  len = kpi.bar_size[bar];
-  if (max && max < len)
-    len = max;
-
-  p = mmap(0, len, PROT_READ | PROT_WRITE, MAP_SHARED, kpi.pcifd,
-           kpi.bar_base[bar]);
-
-  // Any small negative is an error, not an address.
-  //
-  // SchOS returns -errno from mmap rather than MAP_FAILED, so checking only
-  // for -1 lets every other failure through as a pointer. That is not a
-  // theoretical worry: this returned -EACCES, the driver took -13 as its
-  // register base, and the first write landed at 0x4e -- thirteen below where
-  // it meant to be, which is how the real fault below was eventually found.
-  if (p == 0 || ((long)p < 0 && (long)p > -4096)) {
-    kpi_log("kpi: the kernel refused to map BAR "); kpi_lognum(bar);
-    kpi_log(", error "); kpi_lognum(-(long)p); kpi_log("\n");
-    return 0;
-  }
-
-  kpi.io_base = (unsigned long)p;
-  kpi.io_len  = len;
-
-  kpi_log("  kpi: mapped BAR "); kpi_lognum(bar);
-  kpi_log(" -- phys 0x"); kpi_loghex(kpi.bar_base[bar], 16);
-  kpi_log(", "); kpi_lognum((long long)len); kpi_log(" bytes\n");
-  return p;
+  unsigned long size = kpi.bar_size[bar];
+  if (max && max < size)
+    size = max;
+  return kpi_ioremap(kpi.bar_base[bar], size);
 }
 
 // pci_ioremap_bar(pdev, bar) -- the same thing as pci_iomap with no cap. A
@@ -204,5 +247,6 @@ void kpi_pci_restore_state(void *pdev) { (void)pdev; }
 void
 kpi_pci_iounmap(void *pdev, void *addr)
 {
-  (void)pdev; (void)addr;
+  (void)pdev;
+  kpi_iounmap(addr);
 }

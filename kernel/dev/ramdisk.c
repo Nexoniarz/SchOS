@@ -82,7 +82,9 @@ static uint64 rd_total;     // blocks, image and the rest; 0 until sized
 static uint64 rd_pages;     // pages taken for blocks past the image
 static struct spinlock rd_lock;
 
+#ifdef RAMDISK_ROOT
 static void liveimg_register(void);
+#endif
 
 void
 ramdiskinit(void)
@@ -297,6 +299,7 @@ ramdiskrw(struct buf *b)
   b->flags |= B_VALID;
 }
 
+#ifdef RAMDISK_ROOT
 // --- /dev/liveimg: the image as it was built ------------------------------
 //
 // The live root is written to as soon as it is mounted, so the ramdisk is no
@@ -381,3 +384,4 @@ liveimg_register(void)
   blkdev_set_readonly(dev);
   kinfo("ramdisk: the image as built is /dev/liveimg, read-only\n");
 }
+#endif

@@ -11,13 +11,15 @@
 
 #include "core/types.h"
 #include "uapi/user.h"
+#include "uapi/errno.h"
 #include "uapi/fcntl.h"
 #include "uapi/posix.h"
 #include "dev/pciuser.h"
 #include "net/netuser.h"
+#include "btf.h"
 #include "kpi.h"
 
-struct kpi_ctx    kpi;
+struct kpi_ctx    kpi = { .pcifd = -1 };
 struct kpi_layout kpi_l;
 int               kpi_verbose;
 
@@ -261,6 +263,91 @@ kpi_krealloc(void *old, unsigned long n, unsigned int flags)
   }
 }
 
+// Linux's PCI core gives every device writable streaming and coherent
+// masks. Resolve the fields from the module set's BTF before building one.
+static struct {
+  unsigned streaming, coherent, parms, parms_size;
+  int ready;
+} dma_l;
+
+static int
+dma_member(struct btf *b, int dev, const char *name, unsigned int *offset)
+{
+  unsigned int size, total = btf_type_size(b, dev);
+  return dev && btf_member_off(b, dev, name, offset, &size) == 0 &&
+         size == sizeof(uint64) && *offset <= total && size <= total - *offset;
+}
+
+void
+kpi_dma_layout(struct btf *b)
+{
+  int dev = btf_find(b, "device", BTF_KIND_STRUCT);
+  int parms = btf_find(b, "device_dma_parameters", BTF_KIND_STRUCT);
+  dma_l.parms_size = btf_type_size(b, parms);
+  dma_l.ready = dma_l.parms_size &&
+      dma_member(b, dev, "dma_mask", &dma_l.streaming) &&
+      dma_member(b, dev, "coherent_dma_mask", &dma_l.coherent) &&
+      dma_member(b, dev, "dma_parms", &dma_l.parms);
+}
+
+int
+kpi_dma_init_device(void *dev, uint64 mask)
+{
+  if (!dma_l.ready)
+    return -EOPNOTSUPP;
+  uint64 *streaming = kpi_kmalloc(sizeof(*streaming) + dma_l.parms_size, 0);
+  if (!streaming)
+    return -ENOMEM;
+  void *parms = streaming + 1;
+  *streaming = mask;
+  __builtin_memcpy((char *)dev + dma_l.streaming, &streaming, sizeof(streaming));
+  __builtin_memcpy((char *)dev + dma_l.coherent, &mask, sizeof(mask));
+  __builtin_memcpy((char *)dev + dma_l.parms, &parms, sizeof(parms));
+  return 0;
+}
+
+static int
+dma_mask_supported(uint64 mask)
+{
+  static uint64 end;
+  if (!mask || (mask & (mask + 1)) || kpi.pcifd < 0)
+    return 0;
+  if (!end) {
+    struct pciuser_dma_range range;
+    int r = ioctl(kpi.pcifd, PCIIOC_DMA_RANGE, &range);
+    if (r == -ENOTTY)
+      end = 1ULL << 32;    // Older SchOS images also reserve the arena below 4 GiB.
+    else if (r == 0 && range.end > range.start)
+      end = range.end;
+    else
+      return 0;
+  }
+  // Allocations can come from anywhere in the one shared arena.
+  return mask >= end - 1;
+}
+
+static int
+kpi_dma_set_mask(void *dev, uint64 mask)
+{
+  uint64 *streaming;
+  if (!dev || !dma_l.ready || !dma_mask_supported(mask))
+    return -EIO;
+  __builtin_memcpy(&streaming, (char *)dev + dma_l.streaming, sizeof(streaming));
+  if (!streaming)
+    return -EIO;
+  *streaming = mask;
+  return 0;
+}
+
+static int
+kpi_dma_set_coherent_mask(void *dev, uint64 mask)
+{
+  if (!dev || !dma_l.ready || !dma_mask_supported(mask))
+    return -EIO;
+  __builtin_memcpy((char *)dev + dma_l.coherent, &mask, sizeof(mask));
+  return 0;
+}
+
 // dma_alloc_attrs(dev, size, dma_handle, gfp, attrs)
 //
 // The one allocation that cannot be an ordinary mmap: the device is going to
@@ -273,7 +360,13 @@ kpi_dma_alloc_attrs(void *dev, unsigned long size, unsigned long long *handle,
 {
   struct pciuser_dma d;
 
-  (void)dev; (void)gfp; (void)attrs;
+  (void)gfp; (void)attrs;
+  if (dev && dma_l.ready) {
+    uint64 mask;
+    __builtin_memcpy(&mask, (char *)dev + dma_l.coherent, sizeof(mask));
+    if (mask && !dma_mask_supported(mask))
+      return 0;
+  }
   d.size = size;
   if (ioctl(kpi.pcifd, PCIIOC_DMA, &d) < 0) {
     kpi_log("kpi: no DMA memory for "); kpi_lognum(size); kpi_log(" bytes\n");
@@ -408,17 +501,26 @@ int  kpi_spin_trylock(unsigned char *l) { return !__atomic_exchange_n(l, 1, __AT
 unsigned long kpi_spin_lock_irqsave(unsigned char *l) { kpi_spin_lock(l); return 0x200; }
 void kpi_spin_unlock_irqrestore(unsigned char *l, unsigned long f) { (void)f; kpi_spin_unlock(l); }
 
-// The bus address of something the heap handed out, or 0.
+// Translate a span inside one allocation. Adjacent virtual allocations need
+// not be adjacent in the DMA arena.
+uint64
+kpi_dma_translate(const void *va, unsigned long size)
+{
+  uint64 a = (uint64)va;
+  if (!size)
+    return 0;
+  for (int c = 0; c < kpi_nchunk; c++) {
+    uint64 off = a - kpi_chunk[c].uaddr;
+    if (off < kpi_chunk[c].size && size <= kpi_chunk[c].size - off)
+      return kpi_chunk[c].paddr + off;
+  }
+  return 0;
+}
+
 unsigned long long
 kpi_phys_of(const void *va)
 {
-  unsigned long long a = (unsigned long long)(unsigned long)va;
-  int c;
-
-  for (c = 0; c < kpi_nchunk; c++)
-    if (a >= kpi_chunk[c].uaddr && a < kpi_chunk[c].uaddr + kpi_chunk[c].size)
-      return kpi_chunk[c].paddr + (a - kpi_chunk[c].uaddr);
-  return 0;
+  return kpi_dma_translate(va, 1);
 }
 
 // The two globals that make the module's own address arithmetic ours.
@@ -446,10 +548,10 @@ kpi_dma_map_page(void *dev, void *page, unsigned long offset,
                  unsigned long size, int dir, unsigned long attrs)
 {
   unsigned long va = KPI_PAGE_TO_VA(page) + offset;
-  unsigned long long pa = kpi_phys_of((const void *)va);
+  unsigned long long pa = kpi_dma_translate((const void *)va, size);
 
   static int said;
-  (void)dev; (void)size; (void)dir; (void)attrs;
+  (void)dev; (void)dir; (void)attrs;
   if (!said) {
     said = 1;
     kpi_log("kpi: the driver mapped its first buffer for the device\n");
@@ -656,6 +758,8 @@ extern void kpi_netif_carrier_off(void *dev);
 extern void kpi_netif_carrier_on(void *dev);
 extern void *kpi_pci_iomap(void *pdev, int bar, unsigned long max);
 extern void  kpi_pci_iounmap(void *pdev, void *addr);
+extern void *kpi_ioremap(uint64 phys, unsigned long size);
+extern void  kpi_iounmap(void *addr);
 extern int   kpi_pci_enable_device(void *pdev);
 extern int   kpi_pci_request_regions(void *pdev, const char *name);
 extern void  kpi_pci_release_regions(void *pdev);
@@ -715,6 +819,9 @@ const struct kpi_sym kpi_table[] = {
   { "pci_set_master",          (void *)kpi_pci_set_master },
   { "pci_iomap",               (void *)kpi_pci_iomap },
   { "pci_iounmap",             (void *)kpi_pci_iounmap },
+  { "ioremap",                 (void *)kpi_ioremap },
+  { "ioremap_wc",              (void *)kpi_ioremap }, // UC fallback
+  { "iounmap",                 (void *)kpi_iounmap },
   { "pci_ioremap_bar",         (void *)kpi_pci_ioremap_bar },
   { "pci_select_bars",         (void *)kpi_pci_select_bars },
   { "pci_request_selected_regions", (void *)kpi_pci_request_selected_regions },
@@ -773,6 +880,8 @@ const struct kpi_sym kpi_table[] = {
   { "wait_for_completion_interruptible_timeout", (void *)kpi_wait_for_completion_interruptible_timeout },
   { "wait_for_completion_killable_timeout", (void *)kpi_wait_for_completion_interruptible_timeout },
   { "dma_map_page_attrs",      (void *)kpi_dma_map_page },
+  { "dma_set_mask",            (void *)kpi_dma_set_mask },
+  { "dma_set_coherent_mask",   (void *)kpi_dma_set_coherent_mask },
   { "dma_unmap_page_attrs",    (void *)kpi_dma_unmap_page },
   { "__dma_sync_single_for_cpu",    (void *)kpi_dma_sync },
   { "__dma_sync_single_for_device", (void *)kpi_dma_sync },
@@ -782,6 +891,7 @@ const struct kpi_sym kpi_table[] = {
   { "page_offset_base",        (void *)&kpi_page_offset_base },
   { "vmemmap_base",            (void *)&kpi_vmemmap_base },
   { "__kmalloc_noprof",        (void *)kpi_kmalloc },
+  { "__kmalloc_large_noprof",  (void *)kpi_kmalloc },
   { "vzalloc_noprof",          (void *)kpi_vmalloc },
   { "vmalloc_noprof",          (void *)kpi_vmalloc },
   { "vfree",                   (void *)kpi_vfree },

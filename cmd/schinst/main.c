@@ -36,6 +36,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <strings.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -809,9 +810,10 @@ progress(int stage, int pct, const char *detail)
 //              it keeps unchanged and serves read-only as /dev/liveimg
 //              (kernel/dev/ramdisk.c). Mounted at SRCMNT and copied from there.
 //              The default whenever it is there.
-//   SRC_PKG    a .sip installation package, when one is at SCHINST_DIR or named
-//              with --sip. The ISO no longer carries one: it was a second copy
-//              of the files /dev/liveimg already has.
+//   SRC_PKG    a .sip installation package, when one is at SCHINST_DIR, named
+//              with --sip, or at the top of a mounted volume (discover_package).
+//              The ISO no longer carries one: it was a second copy of the files
+//              /dev/liveimg already has.
 //   SRC_LIVE   the running system, with whatever this session changed.
 enum { SRC_IMAGE, SRC_PKG, SRC_LIVE };
 static int src = SRC_LIVE;
@@ -884,13 +886,57 @@ find_image(void)
     logmsg("installing from %s: %llu MB of files", LIVEIMG, (unsigned long long)(img.bytes >> 20));
 }
 
-// The sources this medium has, and the default among them.
+// A standalone package on a mounted volume: a USB stick or a second disk
+// someone copied a .sip onto. Only the top directory of each mount is read --
+// a package is something a person put there, not something to search a disk
+// for -- and the system's own mounts (/, the live image, /proc and the other
+// kernel filesystems) are skipped. The first package with a SchOS image wins;
+// --sip still names one explicitly.
 static void
-find_sources(const char *sipfile)
+discover_package(void)
+{
+    FILE *m = fopen("/proc/mounts", "r");
+    char line[512];
+    if (!m)
+        return;
+    while (!pkg.found && fgets(line, sizeof line, m)) {
+        char dev[128], dir[256], type[32];
+        if (sscanf(line, "%127s %255s %31s", dev, dir, type) != 3)
+            continue;
+        if (!strcmp(dir, "/") || !strcmp(dir, SRCMNT) || dev[0] != '/' ||
+            !strcmp(type, "proc") || !strcmp(type, "sysfs") || !strcmp(type, "devfs") ||
+            !strcmp(type, "tmpfs") || !strcmp(type, "devtmpfs") || !strcmp(dev, LIVEIMG))
+            continue;
+        DIR *d = opendir(dir);
+        if (!d)
+            continue;
+        struct dirent *e;
+        while (!pkg.found && (e = readdir(d))) {
+            size_t n = strlen(e->d_name);
+            if (n < 5 || e->d_name[0] == '.' || strcasecmp(e->d_name + n - 4, ".sip"))
+                continue;
+            char path[512];
+            snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+            find_package(path);
+            if (pkg.found)
+                logmsg("found installation package %s on %s", path, dev);
+        }
+        closedir(d);
+    }
+    fclose(m);
+}
+
+// The sources this medium has, and the default among them. A package named
+// with --sip is the only one looked at: if it is missing, that is an error to
+// report, not a reason to install some other package found on a disk.
+static void
+find_sources(const char *sipfile, int explicit_sip)
 {
     find_image();
     if (!pkg.found)
         find_package(sipfile);
+    if (!pkg.found && !explicit_sip)
+        discover_package();
     src = img.found ? SRC_IMAGE : pkg.found ? SRC_PKG : SRC_LIVE;
 }
 
@@ -2633,7 +2679,7 @@ page_summary(struct plan *plan, const struct settings *s)
             plan->format_esp ? "a new EFI system partition" : "the EFI system partition there");
         if (plan->swap_ent >= 0) {
             struct gpt_ent *w = &d->e[plan->swap_ent];
-            ROW("Swap", "%sp%d, %llu MB, for hibernation", d->name, plan->swap_ent + 1,
+            ROW("Swap", "%sp%d, %llu MB, for paging and hibernation", d->name, plan->swap_ent + 1,
                 (unsigned long long)mb(d, w->last - w->first + 1));
         }
         ROW("Installs", "%s", src == SRC_IMAGE ? "SchOS, as on this medium" :
@@ -2769,7 +2815,7 @@ page_finish(struct plan *plan, const struct settings *s, double took)
 }
 
 static int
-installer(void)
+installer(const char *sipfile)
 {
     struct settings s;
     memset(&s, 0, sizeof s);
@@ -2778,7 +2824,14 @@ installer(void)
     struct plan plan;
     memset(&plan, 0, sizeof plan);
     plan.swap_ent = -1;
-    find_sources(SCHINST_DIR "/schos.sip");
+    find_sources(sipfile ? sipfile : SCHINST_DIR "/schos.sip", sipfile != 0);
+    if (sipfile) {
+        if (!pkg.found) {
+            fprintf(stderr, "schinst: cannot read installation package %s\n", sipfile);
+            return 1;
+        }
+        src = SRC_PKG;
+    }
     header_title = "SchOS Setup";
 
     tui_begin();
@@ -2884,7 +2937,7 @@ welcome(void)
         else if (k == K_ENTER) {
             if (sel == 0) {
                 tui_end();
-                int st = installer();
+                int st = installer(NULL);
                 umount(SRCMNT);              // what find_image() mounted
                 if (st == 0)
                     return 0;
@@ -2949,15 +3002,16 @@ static int
 usage(void)
 {
     fprintf(stderr,
-        "usage: schinst                      the installer\n"
+        "usage: schinst [--sip FILE]         the installer\n"
         "       schinst --welcome            the live system's first screen\n"
         "       schinst --list               disks and partitions\n"
         "       schinst --auto --disk DISK --yes --root-password P [--hostname H]\n"
         "               [--user NAME [--full-name F] [--user-password P]] [--keymap K]\n"
         "               [--source image|package|live] [--sip FILE]\n"
-        "                                    erase DISK and install, without asking:\n"
-        "                                    from the installation package if there is\n"
-        "                                    one, otherwise from the running system\n");
+        "                                    erase DISK and install without asking\n"
+        "                                    --sip selects the external package\n"
+        "                                    without an explicit source, Setup uses the\n"
+        "                                    original live image when available\n");
     return 2;
 }
 
@@ -2973,12 +3027,12 @@ main(int argc, char **argv)
         fprintf(stderr, "schinst: run me as root\n");
         return 1;
     }
-    if (argc == 1) {
+    if (argc == 1 || (argc == 3 && !strcmp(argv[1], "--sip"))) {
         if (getuid() != 0) {
             fprintf(stderr, "schinst: run me as root\n");
             return 1;
         }
-        int st = installer();
+        int st = installer(argc == 3 ? argv[2] : NULL);
         umount(SRCMNT);
         return st;
     }
@@ -2992,7 +3046,7 @@ main(int argc, char **argv)
     struct settings s;
     memset(&s, 0, sizeof s);
     snprintf(s.hostname, sizeof s.hostname, "schos");
-    const char *disk = NULL, *source = NULL, *sipf = SCHINST_DIR "/schos.sip";
+    const char *disk = NULL, *source = NULL, *sipf = NULL;
     int yes = 0;
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -3022,7 +3076,12 @@ main(int argc, char **argv)
     }
     if (!strncmp(disk, "/dev/", 5))
         disk += 5;
-    find_sources(sipf);
+    if (!source && sipf)
+        source = "package";
+    int explicit_sip = sipf != 0;
+    if (!sipf)
+        sipf = SCHINST_DIR "/schos.sip";
+    find_sources(sipf, explicit_sip);
     if (source && strcmp(source, "image") && strcmp(source, "package") && strcmp(source, "live"))
         return usage();
     if (source && !strcmp(source, "image")) {

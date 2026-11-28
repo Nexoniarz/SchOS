@@ -8,7 +8,7 @@
 # Third-party software does NOT go here — see ports/.
 # -----------------------------------------------------------------------
 ULIB    = $(addprefix $(BUILD)/lib/, start.o glue.o usys.o)
-CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest xready locktest su passwd abitest usbtest open lsregister schfs schinst mkschfs sip shutdown zzz powerd
+CMDS    = schinit schinitd fbinfo shmtest socktest inputtest nettest reflink schattr ping chvt loadkeys sigtest memfdtest pcitest vgpud schdbg schdbgd resolvconf httpd schmode netecho ldlsd tone hwreport dynhello evtest xready locktest su passwd abitest usbtest open lsregister schfs schinst mkschfs sip shutdown zzz powerd acttest
 CMDBINS = $(addprefix $(BUILD)/cmd/, $(CMDS))
 
 # -----------------------------------------------------------------------
@@ -39,7 +39,7 @@ FINCH_CMDS   = httpd open lsregister
 # C programs written against POSIX rather than lib/, linked statically with
 # musl, because the same source also builds for Linux: `schfs` manages a SchFS
 # volume on either system (projects/schfs-linux builds it there).
-MUSL_CMDS    = schfs schinst shutdown zzz powerd
+MUSL_CMDS    = schfs schinst shutdown zzz powerd acttest
 FINCH_SRC   ?= $(abspath ../Projects/Finch_IDE/Finch-main)
 FINCH       ?= $(FINCH_SRC)/build/finch
 FINCH_TARGET = x86_64-unknown-linux-musl

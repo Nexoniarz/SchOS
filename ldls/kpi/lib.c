@@ -993,6 +993,20 @@ int  kpi_lib_zero(void) { return 0; }
 int  kpi_lib_one(void) { return 1; }
 void *kpi_err_nodev(void) { return ERR_PTR(-ENODEV); }
 
+static int
+kpi_register_chrdev(unsigned int major, unsigned int baseminor,
+                    unsigned int count, const char *name, const void *fops)
+{
+  (void)baseminor; (void)count; (void)fops;
+  // Until LDLS can publish /dev/kfd and supply compute topology, have KFD
+  // unwind at registration. AMDGPU can register its graphics driver anyway.
+  if (major == 0 && slen(name) == 3 && __builtin_memcmp(name, "kfd", 3) == 0) {
+    kpi_log("  kpi: /dev/kfd is unavailable\n");
+    return -EOPNOTSUPP;
+  }
+  return 0;
+}
+
 void *
 kpi_class_create(const char *name)
 {
@@ -1278,6 +1292,8 @@ kpi_fb_selftest(void)
   if (set_par) {
     int r = set_par(info);
     kpi_log("kpi: fb_set_par returned "); kpi_lognum(r); kpi_log("\n");
+    if (r < 0)
+      return r;
   }
   kpi_log("kpi: drawing colour bars on fb0, "); kpi_lognum(xres); kpi_log("x");
   kpi_lognum(yres); kpi_log("\n");
@@ -1405,7 +1421,7 @@ kpi_ns_to_timespec64(long ns)
 // --- data -----------------------------------------------------------------------------
 
 static unsigned char lib_zero[16][4096] __attribute__((aligned(64)));
-int  kpi_acpi_disabled = 1;          // no ACPI for hosted drivers (yet)
+int  kpi_acpi_disabled = 1;          // table reads work, AML evaluation is unavailable
 int  kpi_overflowuid = 65534;
 unsigned long kpi_sme_me_mask;
 unsigned long kpi_default_pte_mask = ~0UL;
@@ -1545,7 +1561,7 @@ const struct kpi_sym kpi_lib_table[] = {
   { "debugfs_create_symlink",   (void *)kpi_err_nodev },
   { "debugfs_lookup",           (void *)kpi_lib_zero },
   { "debugfs_remove",           (void *)kpi_lib_nop },
-  { "__register_chrdev",        (void *)kpi_lib_zero },
+  { "__register_chrdev",        (void *)kpi_register_chrdev },
   { "__unregister_chrdev",      (void *)kpi_lib_nop },
   { "sysfs_create_link",        (void *)kpi_lib_zero },
   { "sysfs_remove_link",        (void *)kpi_lib_nop },

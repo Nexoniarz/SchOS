@@ -14,6 +14,7 @@
 #include "arch/traps.h"
 #include "uapi/posix.h"        // PROT_*, for vm_protect_range()
 #include "fs/pagecache.h"
+#include "dev/swap.h"
 
 int vma_shared_at(uint64 va);   // kernel/sys/sys_mem.c
 
@@ -664,6 +665,8 @@ switchuvm(struct proc *p)
   cr3_loads[cpunum()]++;
   cpu_pgdir[cpunum()] = p->pgdir;
   lcr3(v2p(p->pgdir));
+  if (p->mm && !p->kfn && !__atomic_load_n(&p->mm->swappable, __ATOMIC_RELAXED))
+    __atomic_store_n(&p->mm->swappable, 1, __ATOMIC_RELEASE);
   popcli();
 }
 
@@ -842,14 +845,16 @@ defer_free(uint64 pa)
 
 static int tlb_irq = -1;
 static volatile int tlb_busy;
-static volatile int tlb_acks;
+static uint64 tlb_epoch;
+static uint64 tlb_acks[NCPU];
 
 static void
 tlb_ipi(void *arg)
 {
   (void)arg;
+  uint64 epoch = __atomic_load_n(&tlb_epoch, __ATOMIC_ACQUIRE);
   lcr3(rcr3());                     // everything but global pages
-  __atomic_add_fetch(&tlb_acks, 1, __ATOMIC_RELEASE);
+  __atomic_store_n(&tlb_acks[cpunum()], epoch, __ATOMIC_RELEASE);
 }
 
 void
@@ -862,42 +867,53 @@ tlb_init(void)
   }
 }
 
-// Every other processor now running pgdir forgets its translations.
-static void
+// A processor can answer a late IPI for an old request. Acknowledgements
+// identify both the processor and the generation it actually flushed for.
+static int
 tlb_shootdown(pml4e_t *pgdir)
 {
-  int targets = 0, me;
+  if (ncpu_online > 1 && tlb_irq < 0)
+    return -1;
 
-  if (tlb_irq < 0 || ncpu_online < 2)
-    return;
-  // Only one shootdown at a time, taken without disabling interrupts: two
-  // processors each waiting with interrupts off for the other to answer
-  // would wait for ever.
+  // A SYSCALL enters with interrupts off. Keep IPIs enabled while waiting
+  // when there is no spinlock, so two callers can shoot down concurrently.
+  int enable = mycpu()->ncli == 0 && !(readeflags() & FL_IF);
+  if (enable)
+    sti();
   while (__atomic_exchange_n(&tlb_busy, 1, __ATOMIC_ACQUIRE))
     __builtin_ia32_pause();
-  __atomic_store_n(&tlb_acks, 0, __ATOMIC_RELAXED);
+  uint64 epoch = __atomic_add_fetch(&tlb_epoch, 1, __ATOMIC_RELEASE);
+  uint64 targets = 0;
   pushcli();
-  me = cpunum();
-  for (int c = 0; c < ncpu; c++) {
-    if (c == me || cpu_pgdir[c] != pgdir || !cpus[c].started)
-      continue;
-    lapic_send_ipi(cpus[c].apicid, T_IRQ0 + tlb_irq);
-    targets++;
-  }
+  int me = cpunum();
+  if (cpu_pgdir[me] == pgdir)
+    lcr3(rcr3());
+  if (ncpu_online > 1)
+    for (int c = 0; c < ncpu; c++) {
+      if (c == me || cpu_pgdir[c] != pgdir || !cpus[c].started)
+        continue;
+      targets |= 1ULL << c;
+      lapic_send_ipi(cpus[c].apicid, T_IRQ0 + tlb_irq);
+    }
   popcli();
-  // A processor that switched away in the meantime still answers: the
-  // reload is harmless. One that never does is said once, not waited on.
+
   uint64 spins = 0;
-  while (__atomic_load_n(&tlb_acks, __ATOMIC_ACQUIRE) < targets) {
-    __builtin_ia32_pause();
-    if (++spins == 200000000ULL) {
+  while (targets) {
+    int c = __builtin_ctzll(targets);
+    if (__atomic_load_n(&tlb_acks[c], __ATOMIC_ACQUIRE) == epoch)
+      targets &= targets - 1;
+    else if (++spins == 200000000ULL) {
       static int said;
       if (!said++)
         cprintf("vm: a processor did not answer a TLB shootdown\n");
       break;
     }
+    __builtin_ia32_pause();
   }
   __atomic_store_n(&tlb_busy, 0, __ATOMIC_RELEASE);
+  if (enable)
+    cli();
+  return targets ? -1 : 0;
 }
 
 // After unmapping from pgdir: shoot down if other threads may hold it.
@@ -907,6 +923,15 @@ tlb_after_unmap(pml4e_t *pgdir)
   struct proc *p = myproc();
   if (p && p->pgdir == pgdir && mm_shared(p->mm))
     tlb_shootdown(pgdir);
+}
+
+// Every other processor running pgdir forgets its translations, whoever is
+// asking: the swapper takes pages from address spaces it is not running, and
+// a single-threaded program's own TLB holds the page as surely as a thread's.
+int
+tlb_flush_pgdir(pml4e_t *pgdir)
+{
+  return tlb_shootdown(pgdir);
 }
 
 // Free a user page just unmapped from pgdir: now, or once no TLB can hold it.
@@ -945,6 +970,8 @@ mappages(pml4e_t *pgdir, void *va, addr_t size, addr_t pa, int perm)
       return -1;
     if(*pte & PTE_P)
       panic("remap");
+    if(pte_is_swap(*pte))
+      return -1;
     *pte = pa | perm | PTE_P | PTE_U;
     invlpg(a);
     if(a == last)
@@ -965,12 +992,13 @@ vm_unmap_range(pml4e_t *pgdir, uint64 va, uint64 length)
     pte_t *pte = walkpte_skip(pgdir, &a);
     if (!pte)
       continue;
-    if (*pte & PTE_P) {
-      uint64 pa = PTE_ADDR(*pte);
-      *pte = 0;
+    pte_t e = __atomic_exchange_n(pte, 0, __ATOMIC_SEQ_CST);
+    if (e & PTE_P) {
       invlpg((void*)a);
-      user_page_free(pgdir, pa);
+      user_page_free(pgdir, PTE_ADDR(e));
       any = 1;
+    } else if (pte_is_swap(e)) {
+      swap_pte_free(e);
     }
     a += PGSIZE;
   }
@@ -1037,12 +1065,19 @@ vm_set_nx(pml4e_t *pgdir, uint64 va, uint64 length, int nx)
     pte_t *pte = walkpte_skip(pgdir, &a);
     if (!pte)
       continue;
-    if (*pte & PTE_P) {
-      pte_t n = nx ? (*pte | PTE_NX) : (*pte & ~PTE_NX);
-      if (n != *pte) {
-        *pte = n;
-        invlpg((void*)a);
-        any = 1;
+    pte_t e = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+    while (e & PTE_P || pte_is_swap(e)) {
+      pte_t bit = (e & PTE_P) ? PTE_NX : PTE_SWAP_NX;
+      pte_t n = nx ? e | bit : e & ~bit;
+      if (n == e)
+        break;
+      if (__atomic_compare_exchange_n(pte, &e, n, 0,
+                                      __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
+        if (e & PTE_P) {
+          invlpg((void*)a);
+          any = 1;
+        }
+        break;
       }
     }
     a += PGSIZE;
@@ -1090,9 +1125,22 @@ vm_protect_range(pml4e_t *pgdir, uint64 va, uint64 length, int prot)
       a -= PGSIZE;                    // already moved on; the loop adds a page
       continue;
     }
-    if (!(*pte & PTE_P))
+    pte_t e = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+    while (pte_is_swap(e)) {
+      pte_t n = e & ~(PTE_SWAP_NOU | PTE_SWAP_W | PTE_SWAP_NX);
+      if (prot == PROT_NONE)
+        n |= PTE_SWAP_NOU | (e & PTE_SWAP_W);
+      else if (prot & PROT_WRITE)
+        n |= PTE_SWAP_W;
+      if (nx_enabled && !(prot & PROT_EXEC))
+        n |= PTE_SWAP_NX;
+      if (__atomic_compare_exchange_n(pte, &e, n, 0,
+                                      __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE))
+        break;
+    }
+    if (!(e & PTE_P))
       continue;
-    pte_t n = *pte;
+    pte_t n = e;
     if (prot == PROT_NONE) {
       n &= ~PTE_U;
     } else {
@@ -1133,6 +1181,24 @@ vm_protect_range(pml4e_t *pgdir, uint64 va, uint64 length, int prot)
     tlb_after_unmap(pgdir);
 }
 
+// Fork copies the disk contents directly into the child's new frame. The
+// parent's mm_lock excludes mprotect and eviction throughout the copy.
+static int
+copy_swapped(pml4e_t *dst, pml4e_t *src, uint64 va, pte_t e)
+{
+  char *mem = kalloc_user();
+  if (!mem)
+    return -1;
+  pte_t flags = pte_unswap(e, 0);
+  if (swap_copy_page(src, va, mem) < 0 ||
+      mappages(dst, (void*)va, PGSIZE, V2P(mem), PTE_FLAGS(flags)) < 0) {
+    kfree(mem);
+    return -1;
+  }
+  copy_keep_u(dst, (void*)va, flags);
+  return 0;
+}
+
 // Duplicate an mmap()'d VMA region from src into dst for fork().
 // Framebuffer mappings are re-pointed at the same physical MMIO range
 // (shared, never copied/freed); anonymous mappings get fresh pages with
@@ -1161,7 +1227,13 @@ copy_vma_range(pml4e_t *dstpgdir, pml4e_t *srcpgdir, uint64 va, uint64 length, i
       continue;
     }
     pte_t *spte = walkpgdir(srcpgdir, (void*)a, 0);
-    if (!spte || !(*spte & PTE_P))
+    pte_t e = spte ? __atomic_load_n(spte, __ATOMIC_ACQUIRE) : 0;
+    if (pte_is_swap(e)) {
+      if (copy_swapped(dstpgdir, srcpgdir, a, e) < 0)
+        return -1;
+      continue;
+    }
+    if (!(e & PTE_P))
       continue;
     // A page of a file's cache is shared, not copied: the child sees the same
     // file through it, and a shared mapping's stores still reach the file.
@@ -1173,7 +1245,7 @@ copy_vma_range(pml4e_t *dstpgdir, pml4e_t *srcpgdir, uint64 va, uint64 length, i
       copy_keep_u(dstpgdir, (void*)a, *spte);
       continue;
     }
-    char *mem = kalloc();
+    char *mem = kalloc_user();
     if (!mem)
       return -1;
     memmove(mem, (char*)P2V(PTE_ADDR(*spte)), PGSIZE);
@@ -1235,7 +1307,7 @@ allocuvm(pml4e_t *pgdir, uint64 oldsz, uint64 newsz)
 
   a = PGROUNDUP(oldsz);
   for(; a < newsz; a += PGSIZE){
-    mem = kalloc();
+    mem = kalloc_user();
     if(mem == 0){
       deallocuvm(pgdir, newsz, oldsz);
       return 0;
@@ -1262,14 +1334,16 @@ deallocuvm(pml4e_t *pgdir, uint64 oldsz, uint64 newsz)
   a = PGROUNDUP(newsz);
   for(; a  < oldsz; a += PGSIZE){
     pte = walkpgdir(pgdir, (char*)a, 0);
-    if(pte && (*pte & PTE_P) != 0){
-      pa = PTE_ADDR(*pte);
+    pte_t e = pte ? __atomic_exchange_n(pte, 0, __ATOMIC_SEQ_CST) : 0;
+    if(e & PTE_P){
+      pa = PTE_ADDR(e);
       if(pa == 0)
         panic("kfree");
-      *pte = 0;
       invlpg((void*)a);
       if(pa < PHYSTOP)
         user_page_free(pgdir, pa);
+    } else if(pte_is_swap(e)){
+      swap_pte_free(e);
     }
   }
   tlb_after_unmap(pgdir);
@@ -1352,6 +1426,8 @@ freevm(pml4e_t *pml4)
                   if(pa < PHYSTOP && pa != 0 && !pagecache_unmap_pa(pa)) {
                     kfree(P2V(pa));
                   }
+                } else if(pte_is_swap(pt[l])) {
+                  swap_pte_free(pt[l]);
                 }
               }
               kfree((char*)pt);
@@ -1389,13 +1465,19 @@ copyuvm(pml4e_t *pgdir, uint64 sz)
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walkpgdir(pgdir, (void*)i, 0)) == 0)
       continue;
-    if(!(*pte & PTE_P))
+    pte_t e = __atomic_load_n(pte, __ATOMIC_ACQUIRE);
+    if(pte_is_swap(e)){
+      if(copy_swapped(d, pgdir, i, e) < 0)
+        goto bad;
       continue;
-    pa = PTE_ADDR(*pte);
-    flags = PTE_FLAGS(*pte);
+    }
+    if(!(e & PTE_P))
+      continue;
+    pa = PTE_ADDR(e);
+    flags = PTE_FLAGS(e);
 
     if(pa < PHYSTOP) {
-      if((mem = kalloc()) == 0)
+      if((mem = kalloc_user()) == 0)
         goto bad;
       memmove(mem, (char*)P2V(pa), PGSIZE);
       if(mappages(d, (void*)i, PGSIZE, V2P(mem), flags) < 0) {
@@ -1425,18 +1507,18 @@ uva2ka(pml4e_t *pgdir, char *uva)
   if((addr_t)uva >= KERNBASE)
     return 0;
 
-  pte_t *pte;
-  pte = walkpgdir(pgdir, uva, 0);
-  // Anonymous memory not touched yet: backed now, as the program's own
-  // access would have done. Only for the running process's own table.
-  if((pte == 0 || (*pte & PTE_P) == 0) && myproc() && pgdir == myproc()->pgdir &&
-     vm_fault((addr_t)uva) == 0)
+  pte_t *pte = walkpgdir(pgdir, uva, 0);
+  pte_t e = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0;
+  // A missing page may be lazy anonymous memory or a swap entry. Only
+  // resolve user faults against the running process's own table.
+  if(!(e & PTE_P) && myproc() && pgdir == myproc()->pgdir &&
+     vm_fault((addr_t)uva) == 0) {
     pte = walkpgdir(pgdir, uva, 0);
-  if(pte == 0 || (*pte & PTE_P) == 0)
+    e = pte ? __atomic_load_n(pte, __ATOMIC_ACQUIRE) : 0;
+  }
+  if((e & (PTE_P | PTE_U)) != (PTE_P | PTE_U))
     return 0;
-  if((*pte & PTE_U) == 0)
-    return 0;
-  addr_t pa = (*pte) & 0x000FFFFFFFFFF000ull;
+  addr_t pa = PTE_ADDR(e);
   // Include uva's in-page offset — callers dereference the returned pointer
   // directly at uva's address, not just somewhere within its page.
   return (char*)P2V(pa) + ((addr_t)uva & 0xFFF);
@@ -1457,6 +1539,71 @@ uva2ka_w(pml4e_t *pgdir, char *uva)
   return ka;
 }
 
+// --- Pages held still for a copy ------------------------------------------
+//
+// copyin() and copyout() reach a user page through the direct map, at the
+// frame its entry names. The swapper (kernel/core/swapout.c) takes frames out
+// from under entries: one taken between the lookup and the memmove would have
+// the store land in a page already on its way to the disk, or already free.
+//
+// So the copy announces the frame first, a hazard pointer per processor, and
+// looks at the entry again; the swapper replaces the entry first and looks at
+// the hazards after. Both are full barriers (xchg, cmpxchg), so one of the two
+// always sees the other: either the copy finds the entry gone and looks the
+// page up again, or the swapper finds the frame announced and puts the entry
+// back. A pin lasts one memmove of at most a page, with interrupts off, so a
+// processor holds at most two (a copy between two user pages) and the whole
+// table is a few hundred words, not a count per frame of memory.
+#define UHAZ 2
+static volatile uint64 uhazard[NCPU][UHAZ];
+static int uhazard_depth[NCPU];
+
+char *
+uva_pin(pml4e_t *pgdir, uint64 uva, int write)
+{
+  for (int tries = 0; tries < 16; tries++) {
+    char *ka = write ? uva2ka_w(pgdir, (char*)uva) : uva2ka(pgdir, (char*)uva);
+    if (!ka)
+      return 0;
+    uint64 pa = V2P((uint64)ka & ~0xFFFull);
+    pushcli();
+    int c = cpunum(), d = uhazard_depth[c];
+    if (d >= UHAZ)
+      panic("uva_pin: nested");
+    __atomic_store_n(&uhazard[c][d], pa, __ATOMIC_SEQ_CST);
+    pte_t *pte = walkpgdir(pgdir, (void*)uva, 0);
+    pte_t e = pte ? __atomic_load_n(pte, __ATOMIC_SEQ_CST) : 0;
+    if ((e & (PTE_P | PTE_U)) == (PTE_P | PTE_U) && PTE_ADDR(e) == pa) {
+      uhazard_depth[c] = d + 1;
+      return ka;
+    }
+    __atomic_store_n(&uhazard[c][d], 0, __ATOMIC_RELEASE);
+    popcli();
+  }
+  return 0;
+}
+
+void
+uva_unpin(void)
+{
+  int c = cpunum(), d = --uhazard_depth[c];
+  if (d < 0)
+    panic("uva_unpin");
+  __atomic_store_n(&uhazard[c][d], 0, __ATOMIC_RELEASE);
+  popcli();
+}
+
+int
+uva_pinned(uint64 pa)
+{
+  pa = PGROUNDDOWN(pa);
+  for (int c = 0; c < ncpu; c++)
+    for (int d = 0; d < UHAZ; d++)
+      if (__atomic_load_n(&uhazard[c][d], __ATOMIC_SEQ_CST) == pa)
+        return 1;
+  return 0;
+}
+
 int
 copyout(pml4e_t *pgdir, addr_t va, void *p, uint64 len)
 {
@@ -1473,16 +1620,15 @@ copyout(pml4e_t *pgdir, addr_t va, void *p, uint64 len)
     va0 = PGROUNDDOWN(va);
     if(own && !user_may_write(va0))
       return -1;
-    pa0 = uva2ka_w(pgdir, (char*)va0);
-
-    if(pa0 == 0) {
+    pa0 = uva_pin(pgdir, va0, 1);
+    if(pa0 == 0)
       return -1;
-    }
 
     n = PGSIZE - (va - va0);
     if(n > len)
       n = len;
     memmove(pa0 + (va - va0), buf, n);
+    uva_unpin();
 
     len -= n;
     buf += n;
@@ -1500,13 +1646,14 @@ copyin(pml4e_t *pgdir, addr_t srcva, void *dst, uint64 len)
 
   while(len > 0){
     va0 = PGROUNDDOWN(srcva);
-    pa0 = uva2ka(pgdir, (char*)va0);
+    pa0 = uva_pin(pgdir, va0, 0);
     if(pa0 == 0)
       return -1;
     n = PGSIZE - (srcva - va0);
     if(n > len)
       n = len;
     memmove(dst_buf, pa0 + (srcva - va0), n);
+    uva_unpin();
     len -= n;
     dst_buf += n;
     srcva += n;

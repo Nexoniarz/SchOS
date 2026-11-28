@@ -2486,6 +2486,7 @@ usb_hotplug_thread(void)
         scan_ports(x);
       }
     }
+    usb_ticks_run(due);
     usb_hub_poll();
     if(due)
       last = now;
@@ -2495,7 +2496,7 @@ usb_hotplug_thread(void)
 void
 usb_hotplug_start(void)
 {
-  if(nxhci == 0)
+  if(nxhci == 0 && usb_tick_count() == 0)
     return;
   if(kthread_create(usb_hotplug_thread, "usbhotplug") < 0)
     cprintf("usb: no hot-plug thread; only boot-time devices will work\n");

@@ -1,9 +1,6 @@
 NAME="SchOS"
 PRETTY_NAME="SchOS"
 ID=schos
-VERSION="0.1.0"
-VERSION_ID=0.1.0
-BUILD_ID=0.1.0
 HOME_URL="https://github.com/Nexoniarz/SchOS"
 LOGO=schos
 ANSI_COLOR="0;35"

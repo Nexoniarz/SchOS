@@ -57,7 +57,8 @@ struct pciuser_info {
 
     unsigned char irq;              // interrupt line, 0xFF when unrouted
     unsigned char claimed;          // 1 when a userspace process holds it
-    unsigned short pad;
+    unsigned char boot_display;     // same device as sysfs boot_vga
+    unsigned char pad;
 
     // The name of whatever owns it: an in-kernel driver, "userspace" when a
     // process has claimed it, or empty when nothing has.
@@ -85,6 +86,11 @@ struct pciuser_dma {
     unsigned long long paddr;       // out: what to program into the device
 };
 
+struct pciuser_dma_range {
+    unsigned long long start;       // out: first physical byte of the arena
+    unsigned long long end;         // out: one past the last physical byte
+};
+
 #define PCIIOC_COUNT    0x9000   // out: int, how many devices the bus has
 #define PCIIOC_INFO     0x9001   // struct pciuser_info
 #define PCIIOC_CLAIM    0x9002   // in: int index -- take it from the kernel
@@ -92,6 +98,8 @@ struct pciuser_dma {
 #define PCIIOC_DMA      0x9004   // struct pciuser_dma
 #define PCIIOC_CFG      0x9006   // struct pciuser_cfg -- read config space
 #define PCIIOC_PANICFB  0x9007   // struct pciuser_panicfb -- see below
+#define PCIIOC_DMA_RANGE 0x9008  // out: struct pciuser_dma_range
+#define PCIIOC_CLAIM_BOOT_DISPLAY 0x9009 // in: int index, retires the firmware scanout
 #define PCIIOC_IRQ      0x9005   // in: int index -- deliver this device's
                                  //     interrupts to this process
 

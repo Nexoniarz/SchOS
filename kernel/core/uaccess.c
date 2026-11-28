@@ -25,6 +25,7 @@ access_ok(addr_t uaddr, uint64 size)
   end = uaddr + size;
   if(end < uaddr || end > KERNBASE)
     return 0;
+  user_hold(uaddr, size);
   for(a = PGROUNDDOWN(uaddr); a < end; a += PGSIZE)
     if(uva2ka(myproc()->pgdir, (char*)a) == 0)
       return 0;
@@ -52,6 +53,7 @@ user_prefault(addr_t uaddr, uint64 size)
   if(!p || size == 0 || uaddr >= KERNBASE || uaddr + size < uaddr)
     return;
   addr_t end = uaddr + size > KERNBASE ? KERNBASE : uaddr + size;
+  user_hold(uaddr, end - uaddr);
   for(addr_t a = PGROUNDDOWN(uaddr); a < end; a += PGSIZE)
     uva2ka(p->pgdir, (char *)a);
 }
@@ -81,16 +83,21 @@ strlen_user(addr_t uaddr)
 {
   addr_t a = uaddr;
 
-  while(a - uaddr < USER_STR_MAX){
+  while(a < KERNBASE && a - uaddr < USER_STR_MAX){
+    user_hold(PGROUNDDOWN(a), PGSIZE);
     // Scan through the per-page kernel alias so an unmapped page is a
     // clean failure instead of a fault.
-    char *ka = uva2ka(myproc()->pgdir, (char*)a);
+    // Pinned for the scan: the swapper must not take the page mid-way.
+    char *ka = uva_pin(myproc()->pgdir, a, 0);
     if(ka == 0)
       return -EFAULT;
     addr_t pgend = PGROUNDDOWN(a) + PGSIZE;
     for(; a < pgend; a++, ka++)
-      if(*ka == 0)
+      if(*ka == 0){
+        uva_unpin();
         return a - uaddr;
+      }
+    uva_unpin();
   }
   return -EFAULT;
 }

@@ -25,3 +25,8 @@ pandor.pl"). Pushing to pandor when asked is wanted; still never push unasked. P
 `git push pandor main` needs the owner's login, which git asks for through KDE's ksshaskpass dialog -- Claude
 cannot and must not supply it, so the push hangs from Claude's shell. Commit locally and ask the owner to run
 `! git push pandor main` themselves.
+
+**Update 2026-11-24:** the owner asked to post the repo on GitHub with gh: https://github.com/Nexoniarz/SchOS,
+public (owner's choice), remote name `github`; `main` tracks github/main. Left out of commits: NXProject (its own
+git repo) and .agents/ (agent board). Pandor is Forgejo now and still needs the owner's login: they run
+`! git push pandor main --tags`.

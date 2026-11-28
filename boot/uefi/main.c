@@ -573,22 +573,71 @@ register_boot_entry(EFI_HANDLE image)
 }
 
 
-static EFI_FILE_PROTOCOL *
-open_kernel(EFI_HANDLE image)
+struct kernel_image {
+    EFI_FILE_PROTOCOL *file;
+    UINT64 base, size;
+};
+
+static EFI_STATUS
+file_read_at(EFI_FILE_PROTOCOL *file, UINT64 offset, void *data, UINTN size)
+{
+    EFI_STATUS st = file->SetPosition(file, offset);
+    if (EFI_ERROR(st))
+        return st;
+    UINTN got = size;
+    st = file->Read(file, &got, data);
+    return EFI_ERROR(st) ? st : got == size ? EFI_SUCCESS : EFI_LOAD_ERROR;
+}
+
+static EFI_STATUS
+kernel_read(const struct kernel_image *kernel, UINT64 offset, void *data, UINTN size)
+{
+    if (offset > kernel->size || size > kernel->size - offset)
+        return EFI_LOAD_ERROR;
+    return file_read_at(kernel->file, kernel->base + offset, data, size);
+}
+
+static int
+kernel_phdrs_ok(const struct kernel_image *kernel, const struct elf64_ehdr *eh)
+{
+    return eh->e_phentsize >= sizeof(struct elf64_phdr) &&
+           eh->e_phoff <= kernel->size &&
+           (UINT64)eh->e_phnum * eh->e_phentsize <= kernel->size - eh->e_phoff;
+}
+
+static struct kernel_image
+open_kernel(void)
 {
     EFI_FILE_PROTOCOL *root = boot_root, *file = 0;
     EFI_STATUS st;
-
-    (void)image;
-    if (!root) die(L"boot volume was not opened", 0);
 
     st = root->Open(root, &file, (CHAR16 *)KERNEL_PATH, EFI_FILE_MODE_READ, 0);
     if (EFI_ERROR(st))
         st = root->Open(root, &file, (CHAR16 *)KERNEL_PATH_ALT,
                         EFI_FILE_MODE_READ, 0);
-    if (EFI_ERROR(st)) die(L"no kernel at \\schos\\kernel or \\kernel", st);
+    if (!EFI_ERROR(st))
+        return (struct kernel_image){ file, 0, ~0ULL };
 
-    return file;
+    // A chainloader can launch us from the ISO filesystem. The build locates
+    // the contiguous kernel inside the FAT image and checks it byte-for-byte.
+    struct { UINT64 magic, offset, size; } extent;
+    st = root->Open(root, &file, L"\\boot\\kernel.extent", EFI_FILE_MODE_READ, 0);
+    if (EFI_ERROR(st)) die(L"no kernel on the boot volume", st);
+    st = file_read_at(file, 0, &extent, sizeof extent);
+    file->Close(file);
+    if (EFI_ERROR(st) || extent.magic != 0x31304f5349484353ULL ||
+        extent.size < sizeof(struct elf64_ehdr))
+        die(L"invalid ISO kernel extent", EFI_LOAD_ERROR);
+
+    st = root->Open(root, &file, L"\\boot\\efiboot.img", EFI_FILE_MODE_READ, 0);
+    if (EFI_ERROR(st)) die(L"cannot open the ISO's EFI boot image", st);
+    UINT64 image_size = 0;
+    if (EFI_ERROR(file->SetPosition(file, ~0ULL)) ||
+        EFI_ERROR(file->GetPosition(file, &image_size)) ||
+        extent.offset > image_size || extent.size > image_size - extent.offset)
+        die(L"ISO kernel extent exceeds the EFI boot image", EFI_LOAD_ERROR);
+    print(L"schos: loading the kernel from the ISO boot image\r\n");
+    return (struct kernel_image){ file, extent.offset, extent.size };
 }
 
 // ---------------------------------------------------------------------------
@@ -898,22 +947,20 @@ tramp_go(UINT64 entry, UINT64 fb)
 // kernel is linked at 0xffff800001000000 but must be *placed* at 0x1000000, and
 // p_paddr is where the linker script says each segment belongs.
 static UINT64
-load_elf(EFI_FILE_PROTOCOL *file)
+load_elf(const struct kernel_image *kernel)
 {
     struct elf64_ehdr eh;
-    UINTN n = sizeof eh;
-    EFI_STATUS st;
-
-    st = file->SetPosition(file, 0);
-    if (EFI_ERROR(st)) die(L"cannot seek the kernel", st);
-    st = file->Read(file, &n, &eh);
-    if (EFI_ERROR(st) || n != sizeof eh) die(L"cannot read the ELF header", st);
+    EFI_STATUS st = kernel_read(kernel, 0, &eh, sizeof eh);
+    if (EFI_ERROR(st)) die(L"cannot read the ELF header", st);
 
     if (eh.e_ident[0] != 0x7f || eh.e_ident[1] != 'E' ||
         eh.e_ident[2] != 'L'  || eh.e_ident[3] != 'F')
         die(L"kernel is not an ELF file", 0);
     if (eh.e_ident[4] != 2)                 // ELFCLASS64
         die(L"kernel is not 64-bit", 0);
+
+    if (!kernel_phdrs_ok(kernel, &eh))
+        die(L"invalid ELF program headers", EFI_LOAD_ERROR);
 
     UINT64 lowest = ~0ULL, highest = 0;
     UINT64 lowest_paddr = ~0ULL, span_hi = 0;
@@ -925,18 +972,21 @@ load_elf(EFI_FILE_PROTOCOL *file)
     UINT64 total = 0, done = 0;
     for (UINT16 i = 0; i < eh.e_phnum; i++) {
         struct elf64_phdr ph;
-        UINTN m = sizeof ph;
-        if (EFI_ERROR(file->SetPosition(file, eh.e_phoff + (UINT64)i * eh.e_phentsize)))
-            break;
-        if (EFI_ERROR(file->Read(file, &m, &ph)) || m != sizeof ph)
-            break;
+        st = kernel_read(kernel, eh.e_phoff + (UINT64)i * eh.e_phentsize,
+                         &ph, sizeof ph);
+        if (EFI_ERROR(st)) die(L"cannot read a program header", st);
         if (ph.p_type == PT_LOAD && ph.p_memsz) {
+            if (ph.p_filesz > ph.p_memsz || ph.p_offset > kernel->size ||
+                ph.p_filesz > kernel->size - ph.p_offset ||
+                ph.p_memsz > ~0ULL - 0xfff ||
+                ph.p_paddr > ~0ULL - 0xfff - ph.p_memsz)
+                die(L"invalid kernel load segment", EFI_LOAD_ERROR);
             total += ph.p_memsz;
             if (ph.p_paddr < lowest_paddr) lowest_paddr = ph.p_paddr;
             if (ph.p_paddr + ph.p_memsz > span_hi) span_hi = ph.p_paddr + ph.p_memsz;
         }
     }
-    ui_progress_begin("Loading SchOS", (ui_u32)(total ? total : 1));
+    ui_progress_begin("Loading the system", (ui_u32)(total ? total : 1));
 
     if (span_hi)
         claim_span(lowest_paddr & ~0xfffULL, (span_hi + 0xfff) & ~0xfffULL);
@@ -944,11 +994,9 @@ load_elf(EFI_FILE_PROTOCOL *file)
 
     for (UINT16 i = 0; i < eh.e_phnum; i++) {
         struct elf64_phdr ph;
-        n = sizeof ph;
-        st = file->SetPosition(file, eh.e_phoff + (UINT64)i * eh.e_phentsize);
-        if (EFI_ERROR(st)) die(L"cannot seek a program header", st);
-        st = file->Read(file, &n, &ph);
-        if (EFI_ERROR(st) || n != sizeof ph) die(L"cannot read a program header", st);
+        st = kernel_read(kernel, eh.e_phoff + (UINT64)i * eh.e_phentsize,
+                         &ph, sizeof ph);
+        if (EFI_ERROR(st)) die(L"cannot read a program header", st);
 
         if (ph.p_type != PT_LOAD || ph.p_memsz == 0)
             continue;
@@ -990,16 +1038,10 @@ load_elf(EFI_FILE_PROTOCOL *file)
         // it stopped is the only clue there is. Old firmware's USB stacks are
         // also happier with reads that size than with one of 30 MB.
         UINT64 left = ph.p_filesz, off = 0;
-        if (left) {
-            st = file->SetPosition(file, ph.p_offset);
-            if (EFI_ERROR(st)) die(L"cannot seek a segment", st);
-        }
         while (left) {
-            n = (UINTN)(left < 0x100000 ? left : 0x100000);
-            UINTN want = n;
-            st = file->Read(file, &n, dst + off);
-            if (EFI_ERROR(st) || n != want)
-                die(L"short read loading a segment", st);
+            UINTN n = (UINTN)(left < 0x100000 ? left : 0x100000);
+            st = kernel_read(kernel, ph.p_offset + off, dst + off, n);
+            if (EFI_ERROR(st)) die(L"short read loading a segment", st);
             off += n;
             left -= n;
             ui_progress_tick((ui_u32)(done + off));
@@ -2272,6 +2314,7 @@ boot_menu(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
 #define MAX_MIRRORS 4
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *mirror_gop[MAX_MIRRORS];
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *primary_gop;
+static UINT32 primary_gop_pci;
 static UINTN mirror_n;
 
 static void describe_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *g, const CHAR16 *tag);
@@ -2419,7 +2462,7 @@ describe_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *g, const CHAR16 *tag)
  * adapter with a larger mode. Use LocateProtocol's answer as a fallback on
  * firmware that does not expose a linear framebuffer through ConsoleOut. */
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *
-pick_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *first)
+pick_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *first, EFI_HANDLE *selected)
 {
     EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
     EFI_GUID path_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
@@ -2437,6 +2480,7 @@ pick_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *first)
         console_base = console->Mode->FrameBufferBase;
         best = console;
         best_score = 2;
+        *selected = ST->ConsoleOutHandle;
     }
     UINT64 best_area = best ? (UINT64)best->Mode->Info->HorizontalResolution *
                              best->Mode->Info->VerticalResolution : 0;
@@ -2466,10 +2510,38 @@ pick_gop(EFI_GRAPHICS_OUTPUT_PROTOCOL *first)
             best = g;
             best_score = score;
             best_area = area;
-        }
+            *selected = handles[i];
+        } else if (!*selected && g == best)
+            *selected = handles[i];
     }
     BS->FreePool(handles);
     return best;
+}
+
+static UINT32
+gop_pci_address(EFI_HANDLE gop_handle)
+{
+    EFI_GUID pci_guid = EFI_PCI_IO_PROTOCOL_GUID;
+    EFI_GUID path_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+    EFI_PCI_IO_PROTOCOL *pci = 0;
+    UINTN segment, bus, device, function;
+
+    if (!gop_handle)
+        return 0;
+    if (EFI_ERROR(BS->HandleProtocol(gop_handle, &pci_guid, (void **)&pci))) {
+        void *path = 0;
+        EFI_HANDLE parent;
+        if (!BS->LocateDevicePath ||
+            EFI_ERROR(BS->HandleProtocol(gop_handle, &path_guid, &path)) || !path ||
+            EFI_ERROR(BS->LocateDevicePath(&pci_guid, &path, &parent)) ||
+            EFI_ERROR(BS->HandleProtocol(parent, &pci_guid, (void **)&pci)))
+            return 0;
+    }
+    if (!pci || !pci->GetLocation ||
+        EFI_ERROR(pci->GetLocation(pci, &segment, &bus, &device, &function)) ||
+        segment || bus > 255 || device > 31 || function > 7)
+        return 0;
+    return SCHBOOT_FB_PCI_VALID | (UINT32)((bus << 8) | (device << 3) | function);
 }
 
 /* Wait briefly for F8, exactly as the BIOS loader does, and show the same
@@ -2505,6 +2577,7 @@ setup_framebuffer(void)
 {
     EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = 0;
+    EFI_HANDLE selected = 0;
 
     BS->LocateProtocol(&gop_guid, 0, (void **)&gop);
 
@@ -2513,12 +2586,13 @@ setup_framebuffer(void)
     // below before the splash is drawn -- so on a boot that works nobody ever
     // sees it, and on a boot that dies before the splash it is the only thing
     // on the screen.
-    gop = pick_gop(gop);
+    gop = pick_gop(gop, &selected);
     if (!gop) {
         print(L"schos: no usable linear framebuffer; continuing on serial\r\n");
         return 0;
     }
     describe_gop(gop, L"schos: display");
+    primary_gop_pci = gop_pci_address(selected);
 
     // The other displays, before anything is drawn: the F8 menu is the first
     // thing on screen and there is no reason for it to be the one screen that
@@ -2560,7 +2634,7 @@ setup_framebuffer(void)
         ST->ConOut->ClearScreen(ST->ConOut);
 
     ui_init(&uifb);
-    ui_splash(0);
+    ui_splash("Preparing to boot");
     mirrors_show();
 
     // From here on, diagnostics go to COM1 rather than the console, or each one
@@ -2725,6 +2799,8 @@ write_handoff_block(UINT64 rsdp, UINT64 smbios)
     *(UINT32 *)SCHBOOT_FB_HEIGHT = handoff.height;
     *(UINT32 *)SCHBOOT_FB_STRIDE = handoff.stride;
     *(UINT32 *)SCHBOOT_FB_FORMAT = handoff.format;
+    if (handoff.base)
+        *(UINT32 *)SCHBOOT_FB_PCI = primary_gop_pci;
     *(UINT64 *)SCHBOOT_FONT_ADDR = handoff.font;
     *(UINT32 *)SCHBOOT_FONT_LEN  = handoff.font_len;
 
@@ -2744,6 +2820,8 @@ write_handoff_block(UINT64 rsdp, UINT64 smbios)
     *(UINT8  *)SCHBOOT_VERBOSE_FLAG = (UINT8)VERBOSE_BOOT;
     *(UINT8  *)SCHBOOT_DEBUG_FLAG   = (UINT8)DEBUG_BOOT;
     *(UINT64 *)SCHBOOT_FW_SUM = fw_sum_now;
+    if (SPLASH_UP)
+        *(UINT32 *)SCHBOOT_SPLASH = SCHBOOT_SPLASH_REV;
 }
 
 /* After ExitBootServices: the page tables the kernel is entered on, identity
@@ -2801,11 +2879,11 @@ EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 
     UINT64 fb = setup_framebuffer();
 
-    EFI_FILE_PROTOCOL *file = open_kernel(image);
-    UINT64 entry = load_elf(file);
+    struct kernel_image kernel = open_kernel();
+    UINT64 entry = load_elf(&kernel);
     tramp_reserve();
     ui_progress_end();
-    file->Close(file);
+    kernel.file->Close(kernel.file);
 
     // After the kernel rather than before it: the font is optional and the
     // kernel is not, so a machine that is going to fail should fail on the

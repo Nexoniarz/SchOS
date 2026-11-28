@@ -92,6 +92,26 @@ TESTS = [
     ('/dev/shm',  'echo x > /dev/shm/probe && test -f /tmp/probe && rm /dev/shm/probe'),
     ('fork storm','for i in $(seq 1 200); do /bin/true || exit 1; done'),
     ('dri node',  'test -c /dev/dri/card0 && modetest -M simpledrm -c > /dev/null'),
+    ('XPrism desktop',
+     'apk info -e xprism && ! apk info -e xorg-server && '
+     'XPrism -version 2>&1 | grep "XPrism X Server" && '
+     'printf "%s\\n" "xmodmap -pm && ! XAUTHORITY=/dev/null xmodmap -pm && echo XPrism cookie enforced" '
+     '>/tmp/sm-xprism.sh && startx /bin/sh /tmp/sm-xprism.sh >/tmp/sm-xprism.log 2>&1 && '
+     'grep "XPrism cookie enforced" /tmp/sm-xprism.log || '
+     '{ cat /tmp/sm-xprism.log; exit 1; }'),
+    ('app libraries',
+     'unset DISPLAY; for app in Calculator Files SystemMonitor Volumes; do '
+     '"/System/Applications/$app.app/Contents/MacOS/$app" >/tmp/app-start 2>&1; '
+     'grep "this session has no graphical desktop" /tmp/app-start || { cat /tmp/app-start; exit 1; }; '
+     'done'),
+    # Socket activation: a job with a [Socket] section, picked up by a
+    # restarted schinitd, started by a connection and started again by the
+    # next one after it exits (cmd/acttest).
+    ('socket activation',
+     'printf "Label = os.schos.acttest\\nProgram = /bin/acttest\\nArgs = acttest serve\\n'
+     '[Socket probe]\\nPort = 7777\\n" > /etc/schinit/zz-acttest.job && '
+     'kill $(pidof schinitd) && sleep 3 && acttest 7777; r=$?; '
+     'rm -f /etc/schinit/zz-acttest.job; exit $r'),
     ('df',        'df / > /dev/null'),
 ]
 

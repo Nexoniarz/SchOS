@@ -158,6 +158,8 @@ static void *
 vga_disp_acquire(struct device *d, uint32 *stride_out)
 {
   (void)d;
+  if (!gfx_scanout_live())
+    return 0;
   if (stride_out)
     *stride_out = fb_stride;
   if (back)
@@ -210,12 +212,15 @@ vga_disp_present(struct device *d, int x, int y, int w, int h)
   if (y + h > (int)fb_height) h = (int)fb_height - y;
   if (w <= 0 || h <= 0)
     return;
+  if (!gfx_scanout_pin())
+    return;
 
   int bytes = w * (int)(fb_bpp / 8);
   uint32 off = (uint32)x * (fb_bpp / 8);
   for (int row = y; row < y + h; row++)
     memmove((void *)(fb + row * fb_stride + off),
             back + row * fb_stride + off, bytes);
+  gfx_scanout_unpin();
 }
 
 // Wait for vertical retrace, by polling the VGA input status register.
@@ -239,12 +244,15 @@ vga_disp_wait_vblank(struct device *d)
   int guard;
 
   (void)d;
+  if (!gfx_scanout_pin())
+    return;
   for (guard = 0; guard < 1000000; guard++)
     if (!(inb(0x3DA) & 0x08))
       break;
   for (guard = 0; guard < 1000000; guard++)
     if (inb(0x3DA) & 0x08)
       break;
+  gfx_scanout_unpin();
 }
 
 // Whatever acquire() handed out, the pixels end up here: the linear
@@ -296,6 +304,5 @@ vga_fb_restore(void)
   info.bpp    = fb_bpp;
   info.width  = fb_width;
   info.height = fb_height;
-  gfx_attach_scanout(&info);
-  return 1;
+  return gfx_attach_scanout(&info);
 }

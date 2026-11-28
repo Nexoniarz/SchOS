@@ -32,7 +32,12 @@ struct fb_info {
 // A driver publishing the framebuffer it owns. Called once, early: the console
 // draws long before any bus is enumerated, so whoever owns the display the
 // loader left running has to say so before then.
-void gfx_attach_scanout(const struct fb_info *);
+int  gfx_attach_scanout(const struct fb_info *);
+int  gfx_scanout_pin(void);
+void gfx_scanout_unpin(void);
+int  gfx_scanout_live(void);
+int  gfx_scanout_retired(void);
+int  gfx_scanout_retire(void);
 
 // The scanout as attached, for the few callers that need the memory itself --
 // /dev/fb0 maps it, and fork copies the mapping. Returns 0 if none.
@@ -76,7 +81,7 @@ void gfx_screen_reset(void);
 void gfx_accelerate(void);
 void gfx_flush(void);
 void gfx_flush_all(void);         // the crash screen: unconditionally
-volatile uchar *gfx_hw_ptr(void);
+volatile uchar *gfx_hw_ptr(void);  // caller holds a scanout reference
 int  gfx_cols(void);
 int  gfx_rows(void);
 

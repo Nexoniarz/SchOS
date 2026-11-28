@@ -1,0 +1,132 @@
+#!/bin/sh
+# gpu-probe: run a Linux GPU driver bundle through LDLS, given only the GPU.
+#
+#     gpu-probe                 list the GPUs; with one AMD card, use it
+#     gpu-probe 03:00.0         that one (3:00.0 and 0000:03:00.0 work too)
+#     gpu-probe --check 03:00.0 only link the modules; nothing is started
+#
+# The bundle is a folder with modules.list, btf, the .ko files and firmware/:
+# the one this script sits in, $GPU_BUNDLE, or the first such folder on a
+# mounted disk (/Volumes/*/ and one level below). The log goes into the
+# bundle's logs/ folder, synced every two seconds, because once the driver
+# takes the screen the log on the stick may be all that is left to read.
+
+set -u
+
+say()  { printf '\033[1m%s\033[0m\n' "$*"; }
+fail() { printf '\033[1;31mgpu-probe: %s\033[0m\n' "$*" >&2; exit 1; }
+
+check_only=0
+case "${1:-}" in
+-h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+--check) check_only=1; shift ;;
+esac
+
+[ "$(id -u)" -eq 0 ] || fail "needs root, to claim the GPU: su -c 'gpu-probe $*'"
+
+# --- the bundle -------------------------------------------------------------
+is_bundle() { [ -f "$1/modules.list" ] && [ -f "$1/btf" ]; }
+bundle=
+here=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+for d in "${GPU_BUNDLE:-}" "$here" "$PWD" /Volumes/*/ /Volumes/*/*/; do
+    [ -n "$d" ] && is_bundle "$d" && { bundle=$(cd "$d" && pwd); break; }
+done
+[ -n "$bundle" ] || fail "no driver bundle found. Plug in the stick with it (it mounts under /Volumes by itself), or set GPU_BUNDLE=/path/to/it"
+
+# The system's ldlsd matches the running kernel; the bundle's is a fallback.
+if command -v ldlsd >/dev/null 2>&1; then ldlsd=$(command -v ldlsd)
+elif [ -f "$bundle/ldlsd" ]; then ldlsd="$bundle/ldlsd"; chmod +x "$ldlsd" 2>/dev/null
+else fail "ldlsd is not installed and the bundle has none"; fi
+
+# --- the GPU ----------------------------------------------------------------
+gpus=$("$ldlsd" --list-gpus 2>&1) || fail "cannot list GPUs: $gpus"
+say "GPUs:"
+echo "$gpus" | sed 's/^/  /'
+
+addr=${1:-}
+if [ -z "$addr" ]; then
+    amd=$(echo "$gpus" | grep -i ' 1002:' )
+    if [ "$(echo "$amd" | grep -c .)" -eq 1 ]; then
+        addr=${amd%% *}
+        say "Using the AMD GPU at $addr."
+    else
+        echo
+        echo "Say which one: gpu-probe <address>, e.g. gpu-probe ${gpus%% *}"
+        exit 2
+    fi
+fi
+
+# 3:00.0 / 03:00.0 / 0000:03:00.0 -> 0000:03:00.0
+case "$addr" in
+*:*:*.*) ;;
+*:*.*)   addr=0000:$addr ;;
+*)       fail "'$addr' is not a PCI address; it looks like 03:00.0" ;;
+esac
+dom=${addr%%:*}; rest=${addr#*:}; bus=${rest%%:*}; rest=${rest#*:}
+slot=${rest%%.*}; fn=${rest#*.}
+addr=$(printf '%04x:%02x:%02x.%x' "0x$dom" "0x$bus" "0x$slot" "0x$fn" 2>/dev/null) ||
+    fail "'$1' is not a PCI address; it looks like 03:00.0"
+
+line=$(echo "$gpus" | grep -i "^$addr ") || fail "no GPU at $addr (see the list above)"
+boot=0
+case "$line" in *boot-display*) boot=1 ;; esac
+
+# --- run --------------------------------------------------------------------
+mkdir -p "$bundle/logs"
+log="$bundle/logs/$(date +%Y%m%d-%H%M%S)-${addr#0000:}.log"
+log=$(echo "$log" | tr ':' '-')
+modules=$(cat "$bundle/modules.list")
+cd "$bundle" || exit 1
+
+{
+    echo "gpu-probe $(date)"
+    echo "bundle   $bundle"
+    echo "ldlsd    $ldlsd"
+    echo "gpu      $line"
+    uname -a 2>/dev/null
+    echo
+} > "$log"
+
+say "Linking the modules (nothing runs yet)..."
+if "$ldlsd" --check "$modules" btf >> "$log" 2>&1; then
+    say "Everything they call is there."
+else
+    # Not fatal: ldlsd runs the driver anyway, and it stops only if it
+    # actually reaches one of these. How far it gets is what the run shows.
+    missing=$(sed -n 's/.*unresolved imports in the module set: //p' "$log" | tail -n 1)
+    say "$missing functions they call are not in LDLS yet (listed in the log)."
+    echo "The driver can still get far; it stops if it reaches one of them."
+fi
+sync
+if [ "$check_only" -eq 1 ]; then echo "Log: $log"; exit 0; fi
+
+flags="--hz 250 --hold"
+fw=$bundle/firmware
+[ -d "$fw" ] && flags="$flags --firmware-dir $fw"
+if [ "$boot" -eq 1 ]; then
+    flags="$flags --claim-boot-display --fb-selftest"
+    echo
+    say "This GPU drives the screen you are looking at."
+    echo "When the driver takes it over, the screen can go black or freeze until"
+    echo "a reboot. Everything is logged to the stick as it happens:"
+    echo "  $log"
+    echo "Colour bars mean it worked. Ctrl+C now to stop; starting in 5 seconds."
+    sleep 5
+fi
+
+say "Starting the driver (Ctrl+C stops it)..."
+echo "ldlsd $flags $modules btf $addr" >> "$log"
+# shellcheck disable=SC2086
+"$ldlsd" $flags "$modules" btf "$addr" >> "$log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null' INT TERM
+( while kill -0 "$pid" 2>/dev/null; do sync; sleep 2; done ) &
+tail -n +1 -f "$log" &
+tp=$!
+wait "$pid"
+rc=$?
+sleep 1
+kill "$tp" 2>/dev/null
+sync
+echo
+say "ldlsd stopped (status $rc). Log: $log"

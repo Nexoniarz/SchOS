@@ -1,4 +1,4 @@
-// xready: the kernel calls Xorg makes before it draws anything, checked one
+// xready: the kernel calls the framebuffer X server makes at startup, checked one
 // by one -- the evdev queries its input driver decides what a device is from,
 // the framebuffer calls its fbdev driver sets the mode with, and the console
 // calls it takes a terminal with, including the switch handshake.
@@ -39,7 +39,7 @@ evdev(void)
     struct input_id id;
     int v, fd;
 
-    fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    fd = open("/dev/input/event0", O_RDWR | O_NONBLOCK);
     CHECK(fd >= 0, "open event0: %s", strerror(errno));
     if (fd < 0)
         return;
@@ -55,6 +55,11 @@ evdev(void)
           HAS(key, KEY_ENTER) && !HAS(key, BTN_LEFT), "keyboard EVIOCGBIT(EV_KEY)");
     CHECK(ioctl(fd, EVIOCGKEY(sizeof key), key) > 0, "EVIOCGKEY");
     CHECK(ioctl(fd, EVIOCSCLOCKID, &(int){CLOCK_MONOTONIC}) == 0, "EVIOCSCLOCKID");
+    struct input_event event = {.type = EV_SYN, .code = SYN_REPORT};
+    CHECK(lseek(fd, 0, SEEK_SET) == -1 && errno == ESPIPE, "evdev is a stream");
+    CHECK(write(fd, &event, sizeof event) == sizeof event, "evdev accepts output events");
+    CHECK(read(fd, &event, sizeof event) == -1 && errno == EAGAIN,
+          "evdev output leaves the read cursor at the end of the input queue");
     close(fd);
 
     fd = open("/dev/input/event1", O_RDONLY | O_NONBLOCK);

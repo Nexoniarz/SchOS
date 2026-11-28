@@ -223,7 +223,8 @@ vars(int i, char *buf, int cap, const char *action, int nl)
     buf[n++] = sep;
   }
   if (k.block) {
-    n = put(buf, cap, n, "DEVTYPE=disk");
+    n = put(buf, cap, n, blkdev_parent((uint)(i - KDEV_BLK0)) >= 0 ?
+                         "DEVTYPE=partition" : "DEVTYPE=disk");
     buf[n++] = sep;
   }
   // A DRM node says which kind of minor it is, as Linux's do.

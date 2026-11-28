@@ -1,20 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/*
- * The loader's user interface. See ui.h for why this can be shared at all.
- *
- * The look is deliberately quiet: a dark ground, the mark centred, one thin
- * bar beneath it, and no text that is not load-bearing. A loader is not a
- * place to be interesting -- it is looked at for four seconds by someone who
- * wants to be somewhere else, and the useful thing it can do is stay still and
- * tell them it is working.
- */
+/* The loader's user interface. */
 
 #include "ui.h"
-#include "../../include/gfx/theme.h"
 #include "../../include/gfx/font.h"
-#include "../../include/gfx/logo.h"
-#include "../../include/gfx/mark.h"
-#include "../../include/gfx/nvfont.h"
 #include "../../include/gfx/splash.h"
 
 /* "Draw the glyph, leave the background alone." Not a colour anyone can mean:
@@ -23,9 +11,6 @@
 
 static struct ui_fb FB;
 static int          ACTIVE;
-
-/* What the mark is blended against: the splash ground, or a window body. */
-static ui_u32       LOGO_BG = SCH_BG;
 
 /* The boot manager's scale and faces. 2 on a screen big enough that a 15 px
  * face would be a speck; the faces are rasterised at both sizes, not doubled. */
@@ -43,54 +28,18 @@ ui_set_scale(void)
     CUR_ON = 0;                         /* a new framebuffer holds no pointer */
 }
 
-/* Progress state. Kept here rather than passed around because the caller ticks
- * it from inside a read loop that has no business carrying UI state. */
-static ui_u32 PROG_TOTAL, PROG_DONE;
-static int    PROG_X, PROG_Y, PROG_W, PROG_H;
-static int    PROG_LAST_PX;             /* pixels already filled */
-static int    PROG_ACTIVE;
+static struct splash_layout SPLASH;
+static int SPLASH_READY, PROG_ACTIVE, PROG_STEP;
+static ui_u32 PROG_TOTAL;
 
-/* Layout constants. One place, because a splash that is laid out by scattered
- * literals is one nobody dares move.
- *
- * The mark and the bar are the same width, and that is the arrangement: a small
- * mark with a short bar directly beneath it, both centred. Everything else --
- * gaps, panel sizes -- is expressed against that width so the whole thing
- * scales as one object.
- */
-#define MARK_W_FRAC     8       /* the mark is width/8 ... */
-#define MARK_W_MIN      72      /* ... clamped, because a mark that tracks the */
-#define MARK_W_MAX      128     /* mode exactly is tiny at 800 and soft at 1600 */
-#define MARK_GAP        30      /* mark bottom to the bar */
-#define SUB_GAP         20      /* bar to the line under it */
-#define BAR_H           4       /* thin: it is a hint, not a gauge */
-#define GLYPH_W         8
-#define GLYPH_H         16
-
-/* --- the mark ---------------------------------------------------------------
- *
- * Block S as a Niveus key: a violet cap lit from the upper left, with the S
- * engraved into it, a wall underneath and a soft shadow on the ground. It is
- * built from the flat coverage mask by include/gfx/mark.h, which vgpud uses
- * too, so the mark does not change style when the kernel takes the display
- * over. docs/branding/schos-mark.svg is the same object as art.
- */
-static ui_u32
-mix(ui_u32 a, ui_u32 b, int num, int den)
-{
-    if (den <= 0) return a;
-    if (num < 0) num = 0;
-    if (num > den) num = den;
-    ui_u32 r = ((((a >> 16) & 0xFF) * (den - num)) + (((b >> 16) & 0xFF) * num)) / den;
-    ui_u32 g = ((((a >>  8) & 0xFF) * (den - num)) + (((b >>  8) & 0xFF) * num)) / den;
-    ui_u32 bl = ((((a      ) & 0xFF) * (den - num)) + (((b      ) & 0xFF) * num)) / den;
-    return (r << 16) | (g << 8) | bl;
-}
+#define GLYPH_W 8
+#define GLYPH_H 16
 
 void
 ui_init(const struct ui_fb *fb)
 {
     ACTIVE = 0;
+    SPLASH_READY = PROG_ACTIVE = 0;
     if (!fb || !fb->base || !fb->width || !fb->height)
         return;
     FB = *fb;
@@ -180,80 +129,26 @@ ui_text_centered(int y, const char *s, ui_u32 colour)
     ui_text(((int)FB.width - w) / 2, y, s, colour, SCH_BG_NONE);
 }
 
-int
-ui_mark_width(void)
-{
-    if (!ACTIVE)
-        return MARK_W_MIN;
-    int w = (int)FB.width / MARK_W_FRAC;
-    if (w < MARK_W_MIN) w = MARK_W_MIN;
-    if (w > MARK_W_MAX) w = MARK_W_MAX;
-    return w;
-}
-
 static void
-logo_put(void *ctx, int x, int y, unsigned rgb)
+ui_pixel(void *ctx, int x, int y, unsigned rgb)
 {
     (void)ctx;
     put(x, y, rgb);
 }
 
-void
-ui_logo(int y, int w)
-{
-    if (!ACTIVE)
-        return;
-    if (w <= 0 || w > LOGO_W)
-        w = LOGO_W;                     /* never upscale: it only goes soft */
-
-    mark_draw(((int)FB.width - w) / 2, y, w, LOGO_BG, logo_put, 0);
-}
-
-static void
-bar_geometry(void)
-{
-    /* include/gfx/splash.h: the kernel draws the same splash after this. */
-    int mx, my, mw;
-    splash_geometry((int)FB.width, (int)FB.height, LOGO_W, LOGO_H,
-                    &mx, &my, &mw, &PROG_X, &PROG_Y, &PROG_W, &PROG_H);
-}
-
-static ui_u32 bg_at(int y);
-static void   nv_backdrop(void);
-static int    nv_width(const struct nvfont *f, const char *s);
-static void   nv_text(const struct nvfont *f, int x, int base, const char *s,
-                      ui_u32 fg, ui_u32 bgtop, ui_u32 bgbot, int y0, int h);
-static void   rrect(int x, int y, int w, int h, int r, ui_u32 top, ui_u32 bot,
-                    ui_u32 bgtop, ui_u32 bgbot, int bgy, int bgh);
+static const struct splash_painter SPLASH_PAINTER = { ui_fill_rect, ui_pixel };
 
 void
-ui_splash(const char *subtitle)
+ui_splash(const char *label)
 {
     if (!ACTIVE)
         return;
 
-    nv_backdrop();
-    bar_geometry();
-
-    int mx, my, w, tx, ty, tw, th;
-    splash_geometry((int)FB.width, (int)FB.height, LOGO_W, LOGO_H,
-                    &mx, &my, &w, &tx, &ty, &tw, &th);
-    int mark_h = (LOGO_H * w) / LOGO_W;
-
-    /* A faint ice halo behind the mark: light coming through the block. */
-    int cx = (int)FB.width / 2, cy = my + mark_h / 2, R = w * 3 / 2;
-    for (int yy = cy - R; yy < cy + R; yy++) {
-        if (yy < 0 || yy >= (int)FB.height)
-            continue;
-        ui_u32 g = bg_at(yy);
-        for (int xx = cx - R; xx < cx + R; xx++)
-            put(xx, yy, splash_halo(g, xx - cx, yy - cy, R));
-    }
-
-    mark_draw(mx, my, w, splash_halo(bg_at(cy), 0, 0, R), logo_put, 0);
-
-    if (subtitle)
-        ui_progress_label(subtitle);
+    SPLASH = splash_layout((int)FB.width, (int)FB.height);
+    splash_draw(&SPLASH, &SPLASH_PAINTER, label, 0);
+    SPLASH_READY = 1;
+    PROG_ACTIVE = 0;
+    PROG_STEP = 0;
 }
 
 /* --- Icyus -------------------------------------------------------------------
@@ -307,7 +202,7 @@ ui_splash(const char *subtitle)
 static ui_u32
 bg_at(int y)
 {
-    return splash_bg(y, (int)FB.height);        /* include/gfx/splash.h */
+    return nvtext_mix(NV_BG_TOP, NV_BG_BOT, y, FB.height > 1 ? (int)FB.height - 1 : 1);
 }
 
 static void
@@ -318,19 +213,11 @@ nv_backdrop(void)
 }
 
 static int
-nv_glyph_index(unsigned c)
-{
-    if (c < NVFONT_FIRST || c > NVFONT_LAST)
-        c = '?';
-    return (int)(c - NVFONT_FIRST);
-}
-
-static int
 nv_width(const struct nvfont *f, const char *s)
 {
     int w = 0;
     for (; *s && *s != '\n'; s++)
-        w += f->g[nv_glyph_index((ui_u8)*s)].adv;
+        w += nvtext_glyph(f, (ui_u8)*s)->adv;
     return (w + 32) >> 6;
 }
 
@@ -346,22 +233,8 @@ static void
 nv_text(const struct nvfont *f, int x, int base, const char *s, ui_u32 fg,
         ui_u32 bgtop, ui_u32 bgbot, int y0, int h)
 {
-    int pen = 0;                        /* 1/64 px: the face's own spacing */
-    for (; *s && *s != '\n'; s++) {
-        const struct nvglyph *g = &f->g[nv_glyph_index((ui_u8)*s)];
-        const ui_u8 *bits = f->bits + g->off;
-        int gx = x + ((pen + 32) >> 6);
-        for (int r = 0; r < g->h; r++) {
-            int py = base + g->oy + r;
-            ui_u32 bg = mix(bgtop, bgbot, py - y0, h > 1 ? h - 1 : 1);
-            for (int c = 0; c < g->w; c++) {
-                ui_u8 a = bits[r * g->w + c];
-                if (a)
-                    put(gx + g->ox + c, py, mix(bg, fg, a, 255));
-            }
-        }
-        pen += g->adv;
-    }
+    struct nvtext_ink ink = { fg, bgtop, bgbot, y0, h };
+    nvtext_draw(f, x, base, s, -1, ink, ui_pixel, 0);
 }
 
 /* How much of the pixel at (dx,dy) from a corner's centre lies inside a circle
@@ -390,7 +263,7 @@ rrect(int x, int y, int w, int h, int r, ui_u32 top, ui_u32 bot,
 
     for (int rr = 0; rr < h; rr++) {
         int yy = y + rr;
-        ui_u32 col = mix(top, bot, rr, h > 1 ? h - 1 : 1);
+        ui_u32 col = nvtext_mix(top, bot, rr, h > 1 ? h - 1 : 1);
         int cy, corner = 1;
         if (rr < r)            cy = y + r;
         else if (rr >= h - r)  cy = y + h - r;
@@ -400,14 +273,14 @@ rrect(int x, int y, int w, int h, int r, ui_u32 top, ui_u32 bot,
             ui_fill_rect(x, yy, w, 1, col);
             continue;
         }
-        ui_u32 bg = mix(bgtop, bgbot, yy - bgy, bgh > 1 ? bgh - 1 : 1);
+        ui_u32 bg = nvtext_mix(bgtop, bgbot, yy - bgy, bgh > 1 ? bgh - 1 : 1);
         ui_fill_rect(x + r, yy, w - 2 * r, 1, col);
         for (int k = 0; k < r; k++) {
             int dy = yy - cy;
             int cl = corner_cov(k - r, dy, r);
             int cr = corner_cov(k, dy, r);
-            if (cl) put(x + k, yy, mix(bg, col, cl, 16));
-            if (cr) put(x + w - r + k, yy, mix(bg, col, cr, 16));
+            if (cl) put(x + k, yy, nvtext_mix(bg, col, cl, 16));
+            if (cr) put(x + w - r + k, yy, nvtext_mix(bg, col, cr, 16));
         }
     }
 }
@@ -443,8 +316,8 @@ shadow(int x, int y, int w, int h, int r)
         int t = spread - i;
         int a = 72 * t * t / (spread * spread);              /* percent black */
         int ty = y - i + dy, th = h + 2 * i - dy / 2;
-        ui_u32 top = mix(bg_at(ty), BLACK, a, 100);
-        ui_u32 bot = mix(bg_at(ty + th), BLACK, a, 100);
+        ui_u32 top = nvtext_mix(bg_at(ty), BLACK, a, 100);
+        ui_u32 bot = nvtext_mix(bg_at(ty + th), BLACK, a, 100);
         rrect(x - i, ty, w + 2 * i, th, r + i, top, bot,
               bg_at(ty), bg_at(ty + th), ty, th);
     }
@@ -540,15 +413,12 @@ window(int x, int y, int w, int h, const char *title)
     rrect(x, y, w, h, r, NV_HILITE, NV_WIN_EDGE, NV_WIN_OUTER, NV_WIN_OUTER, 0, 1);
     rrect(x + SC, y + SC, w - 2 * SC, h - 2 * SC, r > SC ? r - SC : r,
           NV_WIN_BODY, NV_WIN_BODY, NV_WIN_EDGE, NV_WIN_EDGE, 0, 1);
-    ui_fill_rect(x + r, y + SC, w - 2 * r, SC, mix(NV_WIN_BODY, WHITE, 9, 100));
+    ui_fill_rect(x + r, y + SC, w - 2 * r, SC, nvtext_mix(NV_WIN_BODY, WHITE, 9, 100));
 
     /* The header: the mark, the product, and what this screen is, engraved. */
     int my = y + SC + (tb - S(24)) / 2;
-    ui_u32 saved = LOGO_BG;
-    LOGO_BG = NV_WIN_BODY;
     if (ACTIVE)
-        mark_draw(x + S(20), my, S(24), LOGO_BG, logo_put, 0);
-    LOGO_BG = saved;
+        mark_draw(x + S(20), my, S(24), NV_WIN_BODY, ui_pixel, 0);
     int base = y + SC + (tb - nv_height(F_TITLE)) / 2 + F_TITLE->ascent;
     nv_text(F_TITLE, x + S(54), base, "SchOS", NV_TXT, NV_WIN_BODY, NV_WIN_BODY, y, tb);
     if (title) {
@@ -649,15 +519,15 @@ paint_key(int i, int sel)
         /* Lit: the accent's glow, then the key itself with its sheen. */
         for (int g = S(6); g > 0; g -= SC) {
             int a = 22 * (S(6) - g + SC) / S(6);
-            ui_u32 c = mix(ground, NV_ACC, a, 100);
+            ui_u32 c = nvtext_mix(ground, NV_ACC, a, 100);
             rrect(x - g, y - g, w + 2 * g, h + 2 * g, r + g, c, c, ground, ground, 0, 1);
         }
         top = NV_ACC_HI; bot = NV_ACC;
         rrect(x, y, w, h, r, top, bot, ground, ground, 0, 1);
-        ui_fill_rect(x + r, y, w - 2 * r, SC, mix(top, WHITE, 45, 100));
-        ui_fill_rect(x + r, y + h - SC, w - 2 * r, SC, mix(bot, BLACK, 18, 100));
+        ui_fill_rect(x + r, y, w - 2 * r, SC, nvtext_mix(top, WHITE, 45, 100));
+        ui_fill_rect(x + r, y + h - SC, w - 2 * r, SC, nvtext_mix(bot, BLACK, 18, 100));
         fg = NV_ON_ACC; fg2 = NV_ON_ACC2;
-        keycap = mix(bot, NV_ON_ACC, 22, 100); keytxt = NV_ON_ACC;
+        keycap = nvtext_mix(bot, NV_ON_ACC, 22, 100); keytxt = NV_ON_ACC;
     } else {
         /* At rest: flush with the panel, a hairline below to keep the rhythm. */
         top = bot = ground;
@@ -904,91 +774,45 @@ ui_notice(const char *title, const char *const *lines, int n,
     box(title, lines, 0, n, button, hint);
 }
 
-static void
-progress_paint(int px)
-{
-    /* A hairline track cut into the ground, and the accent running along it
-     * with a lit head: Icyus's progress, at the size of a hint. */
-    ui_u32 bg = bg_at(PROG_Y + PROG_H / 2);
-    ui_u32 track = mix(bg, NV_ACC, 14, 100);
-    int r = PROG_H / 2;
-
-    /* The glow of an earlier head, wiped along with the track. */
-    for (int g = 1; g <= S(3); g++) {
-        ui_fill_rect(PROG_X - S(12), PROG_Y - g, PROG_W + S(24), 1, bg_at(PROG_Y - g));
-        ui_fill_rect(PROG_X - S(12), PROG_Y + PROG_H + g - 1, PROG_W + S(24), 1,
-                     bg_at(PROG_Y + PROG_H + g - 1));
-    }
-    rrect(PROG_X, PROG_Y, PROG_W, PROG_H, r, track, track, bg, bg, 0, 1);
-    if (px >= PROG_H) {
-        rrect(PROG_X, PROG_Y, px, PROG_H, r, NV_ACC_HI, NV_ACC, track, track, PROG_Y, PROG_H);
-        /* The head glows into the ground above and below the track. */
-        int hx = PROG_X + px;
-        for (int g = 1; g <= S(3); g++) {
-            ui_u32 above = mix(bg_at(PROG_Y - g), NV_ACC, 30 / g, 100);
-            ui_u32 below = mix(bg_at(PROG_Y + PROG_H + g - 1), NV_ACC, 30 / g, 100);
-            ui_fill_rect(hx - S(10), PROG_Y - g, S(10), 1, above);
-            ui_fill_rect(hx - S(10), PROG_Y + PROG_H + g - 1, S(10), 1, below);
-        }
-    }
-}
-
 void
 ui_progress_begin(const char *label, ui_u32 total)
 {
-    if (!ACTIVE)
+    if (!SPLASH_READY)
         return;
 
-    bar_geometry();
-    PROG_TOTAL   = total ? total : 1;
-    PROG_DONE    = 0;
-    PROG_LAST_PX = 0;
-    PROG_ACTIVE  = 1;
-
-    progress_paint(0);
-    if (label)
-        ui_progress_label(label);
+    splash_progress(&SPLASH, &SPLASH_PAINTER, PROG_STEP, 0);
+    PROG_TOTAL = total ? total : 1;
+    PROG_STEP = 0;
+    PROG_ACTIVE = 1;
+    ui_progress_label(label);
 }
 
 void
 ui_progress_label(const char *label)
 {
-    if (!ACTIVE || !label)
-        return;
-
-    /* Repaint the backdrop under the line first. A shorter label after a longer
-     * one would otherwise leave the tail of the old one behind. */
-    int h = nv_height(F_SMALL) + 4 * SC;
-    int y = PROG_Y + PROG_H + 20 * SC;
-    for (int r = 0; r < h; r++)
-        ui_fill_rect(0, y + r, (int)FB.width, 1, bg_at(y + r));
-
-    int tw = nv_width(F_SMALL, label);
-    nv_text(F_SMALL, ((int)FB.width - tw) / 2, y + F_SMALL->ascent, label, NV_TXT3,
-            bg_at(y), bg_at(y + h), y, h);
+    if (SPLASH_READY && label)
+        splash_status(&SPLASH, &SPLASH_PAINTER, label);
 }
 
 void
 ui_progress_tick(ui_u32 done)
 {
-    if (!ACTIVE || !PROG_ACTIVE)
+    if (!PROG_ACTIVE)
         return;
 
     if (done > PROG_TOTAL)
         done = PROG_TOTAL;
-    PROG_DONE = done;
-
-    int px = (int)(((ui_u64)PROG_DONE * (ui_u64)PROG_W) / PROG_TOTAL);
-    if (px > PROG_LAST_PX) {
-        progress_paint(px);
-        PROG_LAST_PX = px;
+    int step = (int)((ui_u64)done * SPLASH_COMPLETE / PROG_TOTAL);
+    if (step > PROG_STEP) {
+        splash_progress(&SPLASH, &SPLASH_PAINTER, PROG_STEP, step);
+        PROG_STEP = step;
     }
 }
 
 void
 ui_progress_end(void)
 {
-    if (!ACTIVE || !PROG_ACTIVE)
+    if (!PROG_ACTIVE)
         return;
     ui_progress_tick(PROG_TOTAL);
     PROG_ACTIVE = 0;

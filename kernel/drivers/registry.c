@@ -36,6 +36,9 @@
 extern const struct pci_driver vga_pci_driver;
 #endif
 extern const struct pci_driver xhci_driver;
+extern const struct pci_driver ehci_driver;
+extern const struct pci_driver uhci_driver;
+extern const struct pci_driver ohci_driver;
 #ifdef CONFIG_DRV_VIRTIO_GPU
 extern const struct pci_driver virtio_gpu_driver;
 #endif
@@ -87,6 +90,15 @@ static const struct pci_driver *drivers[] = {
     &rtl8139_driver,
 #endif
     &xhci_driver,
+    // After xHCI, always: on Intel's 7-9 series the xHCI probe takes the
+    // shared ports over from the EHCIs, and EHCI then drives what is left.
+    &ehci_driver,
+    // The USB 1.1 companions after their EHCI, as Linux insists: EHCI routes
+    // every port to itself when it starts, and hands the full- and low-speed
+    // devices back; a companion started first would enumerate them, lose
+    // them to that, and find them again.
+    &uhci_driver,
+    &ohci_driver,
 #ifdef CONFIG_DRV_AHCI
     &ahci_driver,
 #endif

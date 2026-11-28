@@ -158,29 +158,6 @@ static const char *const pcifiles[] = {
 // `device` link (KF_DEVICE) points here.
 #define PCI_DRMDIR   17
 
-// The display device: the one whose memory the framebuffer is in, which is
-// what boot_vga means on Linux -- the card firmware brought up and drew on.
-// Failing that, the first display controller. -1 when there is neither.
-static int
-boot_vga_idx(void)
-{
-  uint64 fb = gfx_fb_phys();
-  int first = -1;
-
-  for (int i = 0; i < pci_count(); i++) {
-    struct pci_dev *d = pci_get(i);
-    if (d->class != 0x03)
-      continue;
-    if (first < 0)
-      first = i;
-    for (int b = 0; fb && b < 6; b++)
-      if (!d->bar[b].is_io && d->bar[b].base && fb >= d->bar[b].base &&
-          fb < d->bar[b].base + d->bar[b].size)
-        return i;
-  }
-  return first;
-}
-
 static const char *const usbfiles[] = {
   0, "idVendor", "idProduct", "bcdDevice", "busnum", "devnum", "speed",
   "bDeviceClass", "bDeviceSubClass", "bDeviceProtocol", "bNumConfigurations",
@@ -571,7 +548,7 @@ kd_has(const struct kdev *k, int f)
 {
   if (f == KF_DEVICE)
     return k->subsys[0] == 'd' && k->subsys[1] == 'r' && k->subsys[2] == 'm' &&
-           !k->subsys[3] && boot_vga_idx() >= 0;
+           !k->subsys[3] && pci_boot_display() >= 0;
   switch (f) {
   case KF_DEV:        return k->devname[0] != 0;
   case KF_UEVENT:
@@ -806,10 +783,10 @@ children(uint64 dino, child_fn cb, void *ctx)
     for (int f = 1; f < NPCIFILES; f++)
       if (cb(ctx, INO(K_PCI, idx, f), 0, pcifiles[f]))
         return 1;
-    if (idx == boot_vga_idx() && gfx_fb_phys() &&
+    if (idx == pci_boot_display() && gfx_scanout_live() &&
         cb(ctx, INO(K_PCI, idx, PCI_GRAPHICS), 1, "graphics"))
       return 1;
-    if (idx == boot_vga_idx() && gfx_fb_phys() &&
+    if (idx == pci_boot_display() && gfx_scanout_live() &&
         cb(ctx, INO(K_PCI, idx, PCI_DRMDIR), 1, "drm"))
       return 1;
     if (cb(ctx, INO(K_PCI, idx, PCI_SUBSYS), 2, "subsystem"))
@@ -1022,7 +999,7 @@ gen_pci(struct out *o, struct pci_dev *d, int f)
   case 5: puts_(o, "0x"); putx(o, svid, 4, 0); break;
   case 6: puts_(o, "0x"); putx(o, sdid, 4, 0); break;
   case 7: putu(o, d->irq == 0xFF ? 0 : d->irq); break;
-  case 11: putc_(o, d == pci_get(boot_vga_idx()) ? '1' : '0'); break;
+  case 11: putc_(o, d == pci_get(pci_boot_display()) ? '1' : '0'); break;
   case PCI_ENABLE: {
     // Whether memory or I/O decoding is on: what "enabled" amounts to.
     uint32 cmd = pci_read32(d->bus, d->slot, d->func, 0x04);
@@ -1495,7 +1472,7 @@ text(uint64 ino, char *buf, int cap)
     case KF_DEVICE: {
       // The display's PCI directory, relative to this one: up to /sys, then
       // down through the PCI hierarchy.
-      if (kdev_path(idx, path, sizeof path) < 0 || boot_vga_idx() < 0)
+      if (kdev_path(idx, path, sizeof path) < 0 || pci_boot_display() < 0)
         return -1;
       for (const char *p = path; ; p++) {
         if (*p == '/' || *p == 0)
@@ -1503,7 +1480,7 @@ text(uint64 ino, char *buf, int cap)
         if (*p == 0)
           break;
       }
-      pci_dir(&o, boot_vga_idx());
+      pci_dir(&o, pci_boot_display());
       return o.n;
     }
     case KF_NAME:
@@ -1709,7 +1686,7 @@ exists_dir(uint64 ino)
     return I_IDX(ino) < D_NDIRS && (I_IDX(ino) != D_EFI || boot_is_efi());
   case K_PCI:
     if (I_FILE(ino) == PCI_GRAPHICS || I_FILE(ino) == PCI_FB0 || I_FILE(ino) == PCI_DRMDIR)
-      return I_IDX(ino) == boot_vga_idx() && gfx_fb_phys() != 0;
+      return I_IDX(ino) == pci_boot_display() && gfx_scanout_live();
     return I_IDX(ino) < pci_count();
   case K_USB: {
     struct usb_info u;

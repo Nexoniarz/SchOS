@@ -58,7 +58,12 @@ SCHFS_BLOCKS ?= 262144
 AROOT_KEYS     = $(BUILD)/apk-keys
 APK_STATIC     = $(BUILD)/ports/alpine/apk.static
 ALPINE_MINI    = dist/alpine-minirootfs-3.24.3-x86_64.tar.gz
-SCHOS_PKGVER  ?= 0.1_git$(shell git log -1 --format=%cd --date=format:%Y%m%d%H%M 2>/dev/null || echo 0)-r0
+XPRISM_PORT    = ports/xprism
+XPRISM_PAYLOAD ?= $(BUILD)/ports/xprism/payload.tar.gz
+XPRISM_JOBS    ?= 8
+XPRISM_PKGVER  = 26.11.02-r0
+SCHOS_RELEASE := $(shell awk '$$2 == "SCHOS_VERSION" { gsub(/"/, "", $$3); print $$3 }' config/version.h)
+SCHOS_PKGVER  ?= $(SCHOS_RELEASE)_git$(shell git log -1 --format=%cd --date=format:%Y%m%d%H%M 2>/dev/null || echo 0)-r0
 
 LOGO_ASCII = docs/branding/Ascii/ascii_50.txt
 WALLPAPERS = $(wildcard docs/branding/wallpapers/*.jpg)

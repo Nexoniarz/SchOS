@@ -331,6 +331,13 @@ void usb_detach(struct usb_dev *dev);
 void usb_hub_poll(void);
 // The hot-plug thread. After sinit(); see kernel/drivers/bus/xhci/xhci.c.
 void usb_hotplug_start(void);
+// Work for the hot-plug thread besides xHCI's own: the other host controllers'
+// root ports and missed completions, and the storage driver's look for a card
+// put into a reader. Each runs every tick; `due` is set four times a second.
+// Register before usb_hotplug_start(), from a probe. Returns 0, or -1 if full.
+int  usb_tick_register(void (*fn)(int due));
+int  usb_tick_count(void);
+void usb_ticks_run(int due);
 // Key repeat for USB keyboards, which do not repeat by themselves. Called
 // every tick from the hot-plug thread; see kernel/drivers/usb/hid/.
 void usb_hid_tick(void);

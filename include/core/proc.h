@@ -66,6 +66,7 @@ struct vma {
   // write into every other process's copy. Linux's answer is EACCES.
   int never_write;
 };
+#define VMA_FRAMEBUFFER 2       // no_free value that holds a scanout reference
 #define VMA_PER_PG ((int)(4096 / sizeof(struct vma)))
 
 
@@ -81,6 +82,7 @@ struct vma {
 // only changes at exec, which makes a new mm.
 struct mm {
   int ref;
+  int swapref;                 // of ref, the swapper's (mm_next_user)
   int locked;                  // mm_lock(): one mmap/munmap/brk at a time
   uint64 sz;                   // top of the heap; p->sz mirrors it
   uint64 mmap_next;            // next free mmap VA (bump allocator, see sys_mmap)
@@ -96,6 +98,8 @@ struct mm {
   // not there yet; a page that is there carries it in its PTE. See sys_mem.c.
   struct prot_range *protpg[NPROTPG];
   int nprot;
+  int swappable;               // published after the first switch to this mm
+  uint64 swap_hand;            // where the swapper's clock stopped last time
 };
 
 // Record i of m, read or written in place: VMA(m, i).used, &VMA(m, i). A
@@ -124,13 +128,19 @@ struct files {
   char flags[NOFILE];
 };
 
+// Signals 1..KNSIG-1: the classic thirty-one and the real-time ones from 32.
+// Kernel masks put signal N at bit N, so a uint64 holds up to 63; Linux's 64th
+// (SIGRTMAX) is refused. musl needs 32-34 for itself: SIGTIMER, SIGCANCEL and
+// SIGSYNCCALL, the last being how seteuid() and friends reach every thread.
+#define KNSIG 64
+
 // Signal dispositions: what sigaction() sets.
 struct sighand {
   int ref;
-  uint64 handler[32];          // 0 SIG_DFL, 1 SIG_IGN, else an address
-  uint64 restorer[32];
-  uint64 flags[32];            // sa_flags; SA_RESTART is the one read
-  uint64 mask[32];             // sa_mask, kernel bit order: blocked while the handler runs
+  uint64 handler[KNSIG];       // 0 SIG_DFL, 1 SIG_IGN, else an address
+  uint64 restorer[KNSIG];
+  uint64 flags[KNSIG];         // sa_flags; SA_RESTART is the one read
+  uint64 mask[KNSIG];          // sa_mask, kernel bit order: blocked while the handler runs
 };
 
 // Per-CPU state
@@ -304,6 +314,9 @@ struct proc {
   struct files *files;         // Open files, shared by threads       [+0x50]
   struct inode *cwd;           //                                     follows
   char name[16];               //
+  pml4e_t *held_pgdir;
+  int nheld;
+  struct { uint64 first, end; } held[8];   // user ranges used directly by a syscall
   // The path exec() was given. `name` is only the last component and only 15
   // characters of it, which is what /proc/<pid>/stat wants; this is the whole
   // path, reported by /proc/<pid>/exe.

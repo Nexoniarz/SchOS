@@ -12,11 +12,12 @@ The root filesystem is an apk-managed root:
 | Part | Where it comes from |
 |---|---|
 | musl, busybox, apk-tools, alpine-keys, CA certificates | Alpine's minirootfs (`ports/alpine`) |
-| what `ports/alpine/world` lists (zsh, Xorg, Window Maker, htop, NetSurf …) | Alpine's packages, pinned in `world.lock` |
+| what `ports/alpine/world` lists (zsh, Window Maker, htop, NetSurf …) | Alpine's packages, pinned in `world.lock` |
+| XPrism and the matching fbdev and evdev modules | **xprism**, built from `ports/xprism/sources.lock` |
 | schinit, its jobs, SchOS's tools, toybox, mksh, configuration | **schos-base**, an apk package the build makes from `packaging/staging/` |
 
 `apk add` installs anything from Alpine's main and community repositories.
-`apk upgrade` updates Alpine's packages, and schos-base from the SchOS repository
+`apk upgrade` updates Alpine's packages, and schos-base and xprism from the SchOS repository
 at `/var/lib/schos/repo`.
 
 PID 1 is still schinit. Alpine's OpenRC is not installed, and packages that ship
@@ -33,8 +34,7 @@ what is its own (`tools/posix/mkaroot.sh` says so in its header):
 - `/etc/os-release` and `/etc/motd` are SchOS's (`replaces=`).
 - `passwd`, `group` and `profile` are Alpine's. schos-base's post-install sets root's
   shell to zsh, and SchOS's profile is `/etc/profile.d/schos.sh`.
-- `pci.ids` and `usb.ids` are Alpine's (`hwdata-pci`, `hwdata-usb`): Xorg depends on
-  `hwdata-pci`, and two owners of one file is an error apk will not install past.
+- `pci.ids` and `usb.ids` come from Alpine's `hwdata-pci` and `hwdata-usb`.
 - mksh is `/bin/mksh`. schinit's recovery shell looks for it first because it is static:
   a broken musl cannot take recovery down with it.
 
@@ -42,23 +42,37 @@ what is its own (`tools/posix/mkaroot.sh` says so in its header):
 
     make qemu           boots build/schfs.img, the root as a 1 GB SchFS disk
     make iso            the same root as the live system's compressed ramdisk
-    make alpine-lock    re-resolve world against Alpine (needs the network)
+    make alpine-lock    re-resolve runtime packages against Alpine (needs the network)
+    make xprism-lock    re-resolve the XPrism build toolchain and headers
 
 Static package files live in `packaging/base/root/`, organized by the paths
 they have in the image. The build combines them with compiled programs in
 `packaging/staging/` before making schos-base.
 
-Only `alpine-lock` asks Alpine what is current. A normal build installs exactly what
+Only the lock targets ask Alpine what is current. A normal build installs exactly what
 `world.lock` names — files in `dist/alpine/`, fetched once and checked against the
 lock's sha256, and against Alpine's signatures by apk — and never asks what is newer.
-`world.lock` resolves the thirty-odd names in `world` into about 180 packages, every
-dependency included, so every image after the first is reproducible.
+`world.lock` resolves `world` and `ports/xprism/runtime` together.
+`ports/xprism/build-deps.lock` pins the Alpine build environment separately.
 
-schos-base and its repository index are signed with a key made on the first build
+`ports/xprism/sources.lock` pins XPrism, xf86-video-fbdev and xf86-input-evdev
+to upstream GitHub commits and the sha256 of their archives. They build exactly
+as published: the port carries no patches. To update, point the lock at the new
+commit and its archive's sha256. A problem XPrism hits on SchOS is fixed in
+SchOS -- `Fopen()`'s `seteuid()` once failed with `EAGAIN` because the kernel
+refused musl's real-time `SIGSYNCCALL`, and the cure was real-time signals, not
+a patch to the server.
+
+schos-base, xprism and their repository index are signed with a key made on the first build
 (`build/apk-keys/`, never committed). The root trusts it beside Alpine's keys. The
 install runs as an ordinary user with `--no-scripts`, because apk's scripts want a
 chroot; `mkaroot.sh` does by hand the one change schos-base's post-install would
 have made.
+
+On an older SchOS installation, use the console to switch packages after
+making the updated SchOS repository available to apk. Remove
+`xf86-video-fbdev`, `xf86-input-evdev` and `xorg-server` from the old world
+with `apk del`, then upgrade `schos-base`. Its dependency installs `xprism`.
 
 ## What it took from the kernel
 

@@ -59,14 +59,28 @@ Boot the live build in QEMU and run `startx`. From a terminal in X, run
 `glxinfo -B` to check llvmpipe and `vkcube` to check Vulkan presentation
 through lavapipe. Run `vulkaninfo --summary` to inspect the Vulkan device.
 
+After `make iso`, `make xprism-check` runs the framebuffer and evdev ABI
+probe, exercises virtual-terminal switches, compares the framebuffer before
+sleep and after RTC wake, and opens an xterm in the opt-in SchWM session
+using Alt+Enter. It writes captures and a serial log to `build/xprism-check/`.
+
 Use `make usb` to build the FAT32 image and attach `build/schos-usb.img`
 as a raw disk under OVMF. The host harness's `-Iso` switch exercises the
 optical image instead.
 
+Use `make iso-layout-check` after `make iso` to verify that El Torito and
+GPT share the same EFI image. QEMU boots the optical image, the raw USB
+image, and a FAT volume containing just the extracted ISO file tree to
+exercise the chainloader fallback.
+
 `make ldls-check` exercises the loader and Linux kernel API implementations on
 the host. [GPU staging](../plan/gpu.md#order) documents the separate DRM module
 inspection test. A successful inspection verifies relocations and reports
-missing imports.
+missing imports. With the staged virtio GPU set, `make ldls-gpu-multi-check`
+checks PCI selection, ownership and visible scanout on two devices at once.
+`make ldls-boot-display-check` uses QEMU's VGA adapter to check the explicit
+firmware display claim, inherited framebuffer mappings and the retired
+framebuffer and DRM interfaces. It uses the repo's own test program.
 
 ## `bootcheck` — the boot suite
 
@@ -124,9 +138,13 @@ link, symlink, setuid file, empty file, identical files, FIFO), then:
 make iso && make install-check
 ```
 
+`make sip-install-check` repeats the install using the standalone SIP from a
+separate virtual disk. It checks that an explicit missing package stops Setup
+and that the selected package gets installed and boots.
+
 Boots `schos.iso` with a blank 8 GB SATA disk, picks Shell on the welcome
-screen, installs with `schinst --auto` from the ISO's installation package (and
-checks that is what it used) over the serial line, then boots the
+screen, installs with `schinst --auto` from the ISO's read-only live image,
+and checks the selected source over the serial line. It then boots the
 disk alone -- no ISO -- logs in as the account the install made, and checks the
 host name, that `/` is the installed partition, that the account has its own
 group and is in `wheel`, and that `su` takes root's password. About three
@@ -150,7 +168,7 @@ can; the rest are run by hand or by a script:
 | `pcitest` | `/dev/pci`: claim, map, DMA, interrupts, release |
 | `evtest`, `locktest`, `sigtest` | the event descriptors; `flock` and record locks; signals |
 | `dynhello` | dynamic linking: TLS, the heap, a forked child that still has its libraries |
-| `xready` | every kernel call Xorg makes, before Xorg is started — the evdev queries, the fbdev ioctls, the console calls, the `/sys` files |
+| `xready` | evdev queries, framebuffer ioctls, console calls and `/sys` files used by the framebuffer desktop |
 | `tools/python/ldls_check.py` | what LDLS needs from a kernel's BTF |
 
 ## Pixel assertions
@@ -218,8 +236,10 @@ leak.
 - **No automated test runs on real hardware.** Everything above is QEMU.
 - **SMP is exercised but not stressed** — boots on 1, 2 and 4 processors are
   checked; nothing hunts for races.
-- **Nothing asserts the desktop by pixel.** `xready` checks the calls Xorg makes; whether Window Maker
-  and an `xterm` appear on a real screen is looked at in screenshots, not asserted.
+- **X11 client connection and cookies.** `make smoke-check` starts XPrism
+  through `startx`, queries the modifier map with the session cookie, and
+  checks that a client without the cookie is refused. `make xprism-check`
+  covers VT, suspend and SchWM display output in QEMU.
 - **Only SchFS is fuzzed.** Nothing else in the tree -- the ELF loader, the
   network stack, the syscall layer -- has a fuzzer.
 - **The SchFS round-trip test needs symlinks and hard links**, so it skips on a

@@ -77,9 +77,7 @@ ordinary user may have dropped them.
 - **No PAM and no `/etc/securetty`.** `login` is busybox's and checks
   `/etc/shadow` itself.
 - **No capabilities.** Root is `euid == 0`, all of it.
-- **No per-user `/run`, no logind.** X as a non-root user works (`startx` as `schos`, under
-  QEMU: Window Maker up) by group permission alone — video, input and tty — and
-  `/etc/X11/Xwrapper.config` lets anyone start it, because the wrapper's "console users" test
-  looks for a Linux VT on a standard descriptor that xinit's server child does not keep.
+- **X11 device access.** XPrism runs directly and uses the device permissions
+  of the user who launches `startx` (the `video`, `input` and `tty` groups).
 - **`/proc` and `/sys` hide nothing from other users.**
 - **Memory protection is enforced**: `mprotect` and NX ([kernel.md](kernel.md)). A syscall told to write into read-only memory still succeeds (`CR0.WP` is clear).

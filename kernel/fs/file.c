@@ -328,7 +328,9 @@ k_dev_write(struct file *f, char *k, int n)
 {
   ilock(f->ip);
   int r = devsw[f->ip->major].write(f->ip, f->off, k, n);
-  if(r > 0)
+  // An evdev file's offset is its read cursor. Writes such as keyboard
+  // LED updates do not enqueue an input event or move that cursor.
+  if(r > 0 && f->ip->major != INPUT_MAJOR)
     f->off += r;
   iunlock(f->ip);
   return r;
@@ -454,6 +456,13 @@ filewrite(struct file *f, addr_t uaddr, int n)
   if(f->type == FD_PIPE)
     return bounce_write(uaddr, n, k_pipe_write, f);
 
+  // write(fd, buf, 0) on a datagram socket sends an empty datagram, as on
+  // Linux: the bounce loop below would never call the socket for zero bytes.
+  // udevd's workers report "done" exactly so (eudev's worker_message is an
+  // empty struct); dropped, udevd thought every worker busy for ever and
+  // stopped handling events after its twelfth -- coldplug, unplugs, all.
+  if(f->type == FD_SOCKET && n == 0)
+    return sockwrite(f->sock, "", 0);
   if(f->type == FD_SOCKET)
     return bounce_write(uaddr, n, k_sock_write, f);
 

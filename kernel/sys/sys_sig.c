@@ -158,7 +158,7 @@ sys_rt_sigaction(void)
     argint(0, &sig);
     argaddr(1, &actp);
     argaddr(2, &oldactp);
-    if (sig <= 0 || sig >= 32) return -1;
+    if (sig <= 0 || sig >= KNSIG) return -EINVAL;
 
     struct proc *p = myproc();
     if (oldactp) {
@@ -270,7 +270,7 @@ deliver_signals(struct trapframe *tf)
     uint64 deliverable = myproc()->pending_signals & ~myproc()->signal_mask;
     if (!deliverable) goto no_handler;
 
-    for (int sig = 1; sig < 32; sig++) {
+    for (int sig = 1; sig < KNSIG; sig++) {
         if (!(deliverable & (1ULL << sig))) continue;
 
         // SIG_DFL is 0 and SIG_IGN is 1 -- neither is an address to jump to.
@@ -329,8 +329,6 @@ deliver_signals(struct trapframe *tf)
         }
         uint64 tramp_addr = (base - 256) & ~0xFULL;
         uint64 sp = tramp_addr - 8;
-        uint64 *retaddr = (uint64*)uva2ka(myproc()->pgdir, (char*)sp);
-        if (!retaddr) continue;
 
         // The handler returns into the C library's restorer when it gave one.
         // musl always does -- its sigaction() sets SA_RESTORER and points it
@@ -345,11 +343,10 @@ deliver_signals(struct trapframe *tf)
         // does: its driver threads run on stacks that are not executable).
         if (restorer > 1 && (myproc()->syscall_map ||
                              (myproc()->sighand->flags[sig] & 0x04000000))) {
-            *retaddr = restorer;
+            if (copy_to_user(sp, &restorer, 8) < 0) continue;
             goto frame_ready;
         }
-        uint8 *tramp = (uint8*)uva2ka(myproc()->pgdir, (char*)tramp_addr);
-        if (!tramp) continue; // can't deliver safely; try another pending signal
+        uint8 tramp[7];
 
         // The return trampoline: `mov eax, <rt_sigreturn> ; syscall`.
         //
@@ -371,7 +368,10 @@ deliver_signals(struct trapframe *tf)
         tramp[3] = (uint8)(sret >> 16);
         tramp[4] = (uint8)(sret >> 24);
         tramp[5] = 0x0f; tramp[6] = 0x05;           // syscall
-        *retaddr = tramp_addr;
+        // Can't deliver safely: try another pending signal.
+        if (copy_to_user(tramp_addr, tramp, sizeof tramp) < 0 ||
+            copy_to_user(sp, &tramp_addr, 8) < 0)
+            continue;
     frame_ready:
         if (with_info) {
             // Built in a page of its own: 1 KB is too much for the kernel
@@ -542,7 +542,7 @@ addr_t sys_rt_sigsuspend(void)
     // waited for ever for a SIGUSR1 it had blocked, timeout(1)'s SIGALRM
     // never came, and no trap ran. deliver_signals() also puts the mask back
     // whenever no handler is set up, so no other path can strand it.
-    for (int sig = 1; sig < 32; sig++)
+    for (int sig = 1; sig < KNSIG; sig++)
         if ((deliverable & (1ULL << sig)) && myproc()->sighand->handler[sig] > 1)
             { will_deliver = 1; break; }
 

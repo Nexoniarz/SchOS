@@ -36,6 +36,7 @@ typedef UINT64             EFI_PHYSICAL_ADDRESS;
 typedef UINT64             EFI_VIRTUAL_ADDRESS;
 
 #define EFI_SUCCESS               0
+#define EFI_LOAD_ERROR            ((EFI_STATUS)(0x8000000000000000ULL | 1))
 #define EFI_BUFFER_TOO_SMALL      ((EFI_STATUS)(0x8000000000000000ULL | 5))
 #define EFI_NOT_FOUND             ((EFI_STATUS)(0x8000000000000000ULL | 14))
 #define EFI_ERROR(s)              (((INTN)(s)) < 0)
@@ -151,7 +152,8 @@ typedef struct {
     void       *Reserved;
     void       *RegisterProtocolNotify;
     void       *LocateHandle;
-    void       *LocateDevicePath;
+    EFI_STATUS (*LocateDevicePath)(EFI_GUID *Protocol, void **DevicePath,
+                                  EFI_HANDLE *Device);
     void       *InstallConfigurationTable;
 
     EFI_STATUS (*LoadImage)(BOOLEAN BootPolicy, EFI_HANDLE ParentImage,
@@ -186,6 +188,15 @@ typedef struct {
     EFI_STATUS (*LocateProtocol)(EFI_GUID *Protocol, void *Registration,
                                  void **Interface);
 } EFI_BOOT_SERVICES;
+
+#define EFI_PCI_IO_PROTOCOL_GUID \
+    { 0x4cf5b200, 0x68b8, 0x4ca5, { 0x9e, 0xec, 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a } }
+
+typedef struct EFI_PCI_IO_PROTOCOL {
+    void *before_get_location[14];
+    EFI_STATUS (*GetLocation)(struct EFI_PCI_IO_PROTOCOL *This, UINTN *Segment,
+                              UINTN *Bus, UINTN *Device, UINTN *Function);
+} EFI_PCI_IO_PROTOCOL;
 
 // --- runtime services -----------------------------------------------------
 //

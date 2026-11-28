@@ -123,9 +123,12 @@ field by field, each through its own translation, or use `copyin`/`copyout`.
   work on read, write, send, receive and `connect` for both families; `accept` waits
   without one, since its in-kernel interface has no way to say `EAGAIN`.
 - **`sched_setaffinity` is accepted and ignored.**
-- **`uname -r` is a Linux release**, `4.19.0-schift-0.1.0`: what programs reading it are asking is
-  which Linux interfaces they may use, and 4.19 is the Linux whose headers SchOS's ports are built
-  against. `uname -s` stays `SchIFT`. It was `0.1.0`, which libusb refused.
+- **Kernel version and Linux ABI release.** Native `uname -r` and
+  `/proc/version` report the configured kernel version. Linux `uname -r`
+  reports the compatibility release, currently `4.19.0-schift-0.1.0`,
+  for applications such as libusb that use it to gate Linux interfaces.
+  `uname -s` reports the configured kernel name on both ABIs. Set these
+  values in [config/version.h](../../config/version.h).
 - **`sendfile` and `mremap` answer `ENOSYS`/`ENOMEM`**, and every caller falls back. `sendfile`
   was registered under Linux 187 (`readahead`) until 2026-11-16.
 - **`shmctl` frees a segment at its last detach**, as this kernel always has; Linux keeps an

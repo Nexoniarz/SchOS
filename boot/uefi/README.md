@@ -15,12 +15,14 @@ It loads the ELF kernel, selects a GOP framebuffer, records the memory
 map and calls `ExitBootServices` before handing off to the kernel.
 See [the boot contract](../README.md) and [boot architecture](../../docs/architecture/boot.md).
 
-`make iso` packages the loader in an EFI El Torito image. `make usb` puts
-`EFI/BOOT/BOOTX64.EFI` on a raw FAT32 EFI system partition for removable boot.
+`make iso` packages the live kernel and loader in a single FAT image. El Torito
+and the GPT EFI partition refer to the same image. A loader launched from
+the ISO file tree reads the kernel through `/boot/kernel.extent`.
+`make usb` builds a raw MBR image with a FAT32 EFI partition.
 
 ## The boot manager
 
-`F8` (or `o` on a serial line) opens a Niveus-styled boot manager, drawn by
+`F8` (or `o` on a serial line) opens a Icyus-styled boot manager, drawn by
 `../common/ui.c` in Instrument Sans (`include/gfx/nvfont.h`, regenerate with
 `make nvfont`). It takes keyboard and pointer, lists other systems it finds on
 the disks and can chain-load them, and has working Firmware Setup, Restart and

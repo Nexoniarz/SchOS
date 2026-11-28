@@ -65,25 +65,6 @@ pixel_format(struct fb_var_screeninfo *v, unsigned int bpp)
   }
 }
 
-int
-fbread(struct inode *ip, uint64 off, char *dst, int n)
-{
-  volatile uchar *fb = gfx_hw_ptr();
-  uint64 size = gfx_fb_size();
-
-  if (!fb)
-    return -ENODEV;
-  if (n < 0)
-    return -EINVAL;
-  if ((uint64)off >= size)
-    return 0;                       // past the end of the screen: EOF
-  if ((uint64)off + (uint64)n > size)
-    n = (int)(size - (uint64)off);
-
-  memmove(dst, (void*)(fb + off), n);
-  return n;
-}
-
 // Set once something has drawn through this device, so that fbclose knows
 // whether the screen still belongs to the text console. Reading the
 // framebuffer, or asking it its geometry, does not count -- `fbinfo` with no
@@ -99,24 +80,44 @@ fb_mapped(void)
   fb_dirty = 1;
 }
 
+static int
+fbcopy(uint64 off, char *buf, int n, int write)
+{
+  if (n < 0)
+    return -EINVAL;
+  if (!gfx_scanout_pin())
+    return -ENODEV;
+
+  volatile uchar *fb = gfx_hw_ptr();
+  uint64 size = gfx_fb_size();
+  if (!fb)
+    n = -ENODEV;
+  else if (off >= size)
+    n = write ? -ENOSPC : 0;
+  else {
+    if ((uint64)n > size - off)
+      n = (int)(size - off);
+    if (write) {
+      memmove((void *)(fb + off), buf, n);
+      asm volatile("sfence" ::: "memory");
+      fb_dirty = 1;
+    } else
+      memmove(buf, (void *)(fb + off), n);
+  }
+  gfx_scanout_unpin();
+  return n;
+}
+
+int
+fbread(struct inode *ip, uint64 off, char *dst, int n)
+{
+  return fbcopy(off, dst, n, 0);
+}
+
 int
 fbwrite(struct inode *ip, uint64 off, char *src, int n)
 {
-  volatile uchar *fb = gfx_hw_ptr();
-  uint64 size = gfx_fb_size();
-
-  if (!fb)
-    return -ENODEV;
-  if (n < 0)
-    return -EINVAL;
-  if ((uint64)off >= size)
-    return -ENOSPC;                 // a screen cannot be extended
-  if ((uint64)off + (uint64)n > size)
-    n = (int)(size - (uint64)off);
-
-  memmove((void*)(fb + off), src, n);
-  fb_dirty = 1;
-  return n;
+  return fbcopy(off, src, n, 1);
 }
 
 // The last descriptor on /dev/fb0 is going away.
@@ -174,7 +175,7 @@ fb_ioctl(int request, addr_t arg)
 {
   int w, h;
 
-  if (!gfx_fb_ptr())
+  if (!gfx_scanout_live())
     return -ENODEV;
 
   gfx_dims(&w, &h);

@@ -109,10 +109,10 @@ Linux's numbers, because they do Linux's job.
 | | |
 |---|---|
 | `VT_ACTIVATE` | switch. Argument is a 1-based number **by value**, not a pointer |
-| `VT_WAITACTIVE` | returns immediately: `vt_switch` repaints synchronously, so there is nothing left to wait for |
+| `VT_WAITACTIVE` | waits for the requested terminal to become active, including while a graphics owner is handling the release |
 | `VT_GETSTATE` | active terminal and a bitmask of those in use |
 | `VT_OPENQRY` | the first terminal nobody has open |
-| `VT_GETMODE`/`VT_SETMODE` | accepted and ignored — the kernel drives switching and there is no process mode to set |
+| `VT_GETMODE`/`VT_SETMODE` | query and select kernel-controlled or process-controlled switching |
 | `VT_GETCHORD`/`VT_SETCHORD` | SchOS's own: which key combination switches. See below |
 | `KB_GETLAYOUT`/`KB_SETLAYOUT`/`KB_LISTLAYOUT` | SchOS's own: the keyboard layout, by name |
 
@@ -375,11 +375,11 @@ and from then on switching away from it is a **request**: the kernel sends the o
 `relsig` and waits for `VT_RELDISP`, so the server stops drawing and only then says
 yes; switching back sends `acqsig` and the server redraws. A terminal in graphics mode
 is not repainted by the kernel. If the owner dies, the terminal goes back to the kernel
-whole. This is how Xorg runs on a terminal of its own, with Ctrl+Alt+F-key switching
+whole. This is how XPrism runs on a terminal of its own, with Ctrl+Alt+F-key switching
 between it and the text consoles and Ctrl+Alt+Backspace ending the session.
 
 That terminal is **tty7**, which has no login on it for that reason: `startx`
-starts X there, Xorg switches the screen to it, and on exit switches back to
+starts X there, XPrism switches the screen to it, and on exit switches back to
 the terminal `startx` was typed on. Every other terminal has a login open on it,
 so `VT_OPENQRY` finds none free -- X used to run on the terminal it was started
 from, and started from a pty or the serial line it had nowhere to go.

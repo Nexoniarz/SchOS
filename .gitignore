@@ -2,6 +2,8 @@
 build/
 schos.img
 schos.iso
+/schos.iso.zst
+/.schos.iso.zst.*
 *.o
 *.d
 # The base package includes configuration directories such as conf.d.
@@ -55,6 +57,8 @@ docs/Website/releases/
 # remembering.
 core
 core.*
+!/include/core/
+!/kernel/core/
 
 # Reference material: somebody else's source tree, read and never shipped.
 #

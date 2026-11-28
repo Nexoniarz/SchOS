@@ -9,14 +9,24 @@ change that only works on one of them is a bug.
 make          # kernel + UEFI loader + root filesystem
 make qemu     # build and boot it
 make iso      # a bootable live ISO for virtual machines or compatible firmware
+make iso-zst  # also produce the compressed ISO download
 make usb      # a raw FAT32 live image for UEFI removable-media boot
 ./write.sh sdX build/schos-usb.img   # write the image to a USB disk on Linux
 ```
 
-The first build downloads what it needs (musl, toybox, Alpine's packages -- a few
-hundred megabytes, kept in `dist/`) and compiles Xorg's dependencies not at all: the
-packages are Alpine's binaries, pinned in `ports/alpine/world.lock`. See
-[packages](../architecture/packages.md).
+The first build downloads ports and Alpine packages into `dist/`.
+The runtime packages are pinned in `ports/alpine/world.lock`.
+The XPrism port builds the X11 server and its two driver modules in an
+x86-64 Alpine build root using bubblewrap. The host also needs `patch`
+to apply the SchOS port patches. Build the port separately with
+`make xprism`. The first build of the port needs additional downloads
+for the Alpine toolchain and headers. Set `XPRISM_JOBS` to change the
+parallel build limit.
+
+For a host that cannot run that build root, prepare `build/ports/xprism/payload.tar.gz`
+on x86-64 Linux and pass `XPRISM_PAYLOAD=/path/to/payload.tar.gz` when building
+the image. The payload must match the source pins and version in the checkout.
+See [packages](../architecture/packages.md).
 
 Which drivers go into the kernel is `config/drivers.conf` (all of the optional ones by default);
 `make DRV_E1000=n` leaves one out for a build. See [devices](../architecture/devices.md).
@@ -36,6 +46,9 @@ Which drivers go into the kernel is `config/drivers.conf` (all of the optional o
 
 On NixOS, `nix-shell` supplies the development tools and mtools. Use the
 host's `sfdisk` for `make usb`.
+
+Set the system and kernel versions in [config/version.h](../../config/version.h).
+The compressed download target requires the host's `zstd` command.
 
 ## NixOS
 

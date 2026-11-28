@@ -1,6 +1,7 @@
 // POSIX and Linux-ABI calls that belong nowhere else: uname and the host
 // name, resource limits, prctl, the kernel log, getrandom and the like.
 
+#include "../../config/version.h"
 #include "core/types.h"
 #include "core/defs.h"
 #include "core/param.h"
@@ -158,17 +159,8 @@ set_uts(char *dst)
 addr_t sys_sethostname(void)   { return set_uts(hostname); }
 addr_t sys_setdomainname(void) { return set_uts(domainname); }
 
-// uname(2).
-//
-// The release is a Linux one, with SchIFT's own version after it, because that
-// is what the programs reading it are asking: "which Linux interfaces may I
-// use". It was "0.1.0", which libusb refuses outright (it wants 2.6.32 or
-// newer) and which every version check reads as a kernel from before Linux 1.
-// FreeBSD's Linux layer answers the same way. 4.19 is the Linux whose headers
-// SchOS's own ports are built against (ports/linux-headers), so a program that
-// gates a feature on a version sees an old kernel and stays conservative;
-// anything newer it wants is found by asking for it, and gets ENOSYS.
-#define UTS_RELEASE "4.19.0-schift-" SCHIFT_VERSION
+// Linux applications use the compatibility release to gate interfaces.
+// Native programs report the actual kernel version.
 addr_t
 sys_uname(void)
 {
@@ -184,8 +176,9 @@ sys_uname(void)
     argaddr(0, &ubuf);
     struct utsname uv, *u = &uv;                // 390 bytes; the stack has 8 KiB
     memset(u, 0, sizeof(*u));
-    memmove(u->sysname,    "SchIFT",   7);
-    memmove(u->release,    UTS_RELEASE, sizeof(UTS_RELEASE));
+    safestrcpy(u->sysname, SCHOS_KERNEL_NAME, sizeof(u->sysname));
+    safestrcpy(u->release, myproc()->syscall_map ? SCHOS_COMPAT_RELEASE : SCHOS_KERNEL_VERSION,
+               sizeof(u->release));
     memmove(u->version,    "#1 SMP",   7);
     memmove(u->machine,    "x86_64",   7);
     if (utslock_ready) acquire(&utslock);

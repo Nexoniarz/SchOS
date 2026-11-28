@@ -4,14 +4,12 @@ Getting SchOS from an ISO onto a disk.
 
 Three separate things live here:
 
-1. **The installation environment.** A SchOS that boots from the ISO into a
-   known state with the installer running instead of a login shell. The ISO
-   already boots to userspace without a hard disk (`make iso`), so this is a
-   different init and a different root, not a different kernel.
-2. **`.sip` tooling.** `mksip` to capture a tree into a package, and the apply
-   path that unpacks one onto a filesystem.
-3. **The installer itself.** Partition, make a filesystem, apply the `.sip`,
-   install the bootloader, reboot.
+1. **The installation environment.** The live ISO boots the SCFF root and
+   offers Setup, a shell, or the live login.
+2. **SIP tooling.** `sip create` captures a tree into a portable, compressed
+   package. The apply path installs it into a SchFS volume.
+3. **The installer.** Setup partitions the disk, creates SchFS, installs from
+   the live image or a supplied SIP, and installs the UEFI loader.
 
 ## Status
 
@@ -20,8 +18,8 @@ as files, not as the live root's blocks:
 
 1. writes a GPT, and has the kernel reread it (`BLKRRPART`);
 2. formats a new ESP with `mkfs.vfat`;
-3. builds the SchFS partition with `mkschfs`, either from the installation
-   package (`--sip`, the default) or from the running system (`--sysroot /`);
+3. builds the SchFS partition with `mkschfs`. The default source is
+   `/dev/liveimg`. Setup can also install the running system or a SIP package;
 4. configures the result in a chroot;
 5. puts the loader and the disk kernel on the ESP.
 
@@ -98,6 +96,6 @@ is the format, with the decisions on the three questions that were open here:
 - several images per package in the format, with one shipped;
 - no direct mounting in version 1.
 
-`sip` makes, inspects, verifies and extracts packages, `mkschfs --sip` applies
-one to a SchFS volume, and the live ISO carries `schos.sip`, which Setup
-installs by default.
+`sip` creates, inspects, verifies and extracts packages. Build a standalone
+package with `make sip`, then provide its path to Setup with
+`schinst --sip FILE`. The default ISO reuses its SCFF root for installation.

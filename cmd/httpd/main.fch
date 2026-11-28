@@ -27,7 +27,7 @@
 import "unistd.h"
 import "fcntl.h"
 import "sys/socket.h"
-import "netinet/in.h"
+import "socket_abi.h"
 import "sys/wait.h"
 import "sys/time.h"
 import fs
@@ -398,7 +398,7 @@ fn main([]str args) -> int {
     sa.sin_family = u16(AF_INET)
     sa.sin_port = htons(u16(port))
     sa.sin_addr.s_addr = address
-    if bind(lfd, ptr(addr(sa)), 16) < 0 {
+    if bind(lfd, ptr(addr(sa)), HTTPD_SOCKADDR_LEN) < 0 {
         reserved := if port < 1024 { " (ports below 1024 may be reserved)" } else { "" }
         print("httpd: cannot bind port " + str(port) + reserved)
         return 1

@@ -9,7 +9,7 @@
 #   2. Boot the disk alone -- no ISO -- log in as the account the install made,
 #      and check the host name, the root device, the groups and `su`.
 #
-#   install_check.py ISO OVMF_CODE OVMF_VARS WORKDIR
+#   install_check.py ISO OVMF_CODE OVMF_VARS WORKDIR [SIP]
 #
 # The serial line is the console, so the test reads what a person would see.
 # About two minutes with KVM. Markers are computed ($((40+2))) so a line's own
@@ -18,6 +18,7 @@
 import os, re, subprocess, sys, threading, time
 
 iso, code, vars_src, work = sys.argv[1:5]
+sip = sys.argv[5] if len(sys.argv) == 6 else None
 os.makedirs(work, exist_ok=True)
 disk = os.path.join(work, 'install-target.img')
 vars_copy = os.path.join(work, 'install-vars.fd')
@@ -25,6 +26,15 @@ with open(disk, 'wb') as f:
     f.truncate(8 << 30)
 with open(vars_src, 'rb') as a, open(vars_copy, 'wb') as b:
     b.write(a.read())
+
+if sip:
+    media = os.path.join(work, 'packages.img')
+    sectors = (os.path.getsize(sip) // (1 << 20) + 16) * 2048
+    with open(media, 'wb') as f:
+        f.truncate(sectors * 512)
+    subprocess.run(['mformat', '-i', media, '-h', '64', '-s', '32',
+                    '-T', str(sectors), '::'], check=True)
+    subprocess.run(['mcopy', '-i', media, sip, '::schos.sip'], check=True)
 
 accel = ['-enable-kvm', '-cpu', 'host'] if os.access('/dev/kvm', os.W_OK) else []
 
@@ -40,6 +50,9 @@ def boot(with_iso):
     if with_iso:
         cmd += ['-drive', f'if=none,format=raw,media=cdrom,id=cd,file={iso}',
                 '-device', 'ide-cd,drive=cd,bus=ahci.1,bootindex=1']
+    if with_iso and sip:
+        cmd += ['-drive', f'if=none,format=raw,readonly=on,id=sip,file={media}',
+                '-device', 'nvme,drive=sip,serial=package']
     return VM(cmd)
 
 
@@ -94,7 +107,7 @@ class VM:
 
 
 t0 = time.time()
-print('install-check: installing from the ISO')
+print(f'install-check: installing from {sip or "the ISO"}', flush=True)
 vm = boot(True)
 vm.expect(r'Welcome to SchOS', 300)
 vm.send('\x1b[B', 0)
@@ -102,9 +115,18 @@ time.sleep(0.5)
 vm.send('\r', 0)                                      # Shell
 vm.expect(r'schinst. runs Setup', 30)
 time.sleep(2)
+if sip:
+    vm.line('mkdir -p /mnt/pkg && mount -t vfat -o ro /dev/nvme0n1 /mnt/pkg && echo SIP-$((40+2))')
+    vm.expect(r'SIP-42', 60)
+    # Verify a missing explicit package fails before Setup inspects any disk.
+    vm.line('schinst --auto --disk sata0 --root-password test --yes --sip /mnt/pkg/missing.sip; echo BAD-$?')
+    vm.expect(r'BAD-1', 60)
 vm.line('schinst --auto --disk sata0 --hostname checkbox --root-password rootpw '
-        '--user tester --full-name "Test User" --user-password userpw --yes; echo RC-$((40+2))-$?')
-vm.expect(r'schinst: installing from /dev/liveimg', 60)   # the image, not a copy of /
+        '--user tester --full-name "Test User" --user-password userpw --yes'
+        # No path: Setup has to find the package on the mounted volume itself.
+        + (' --source package' if sip else '') + '; echo RC-$((40+2))-$?')
+source = '/mnt/pkg/schos.sip' if sip else '/dev/liveimg'
+vm.expect(rf'schinst: installing from {re.escape(source)}', 60)
 m = vm.expect(r'RC-42-(\d+)', 900)
 if m.group(1) != '0':
     tail = vm.text()[-2500:]

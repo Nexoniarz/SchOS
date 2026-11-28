@@ -1,23 +1,22 @@
-# The desktop: Xorg on the framebuffer
+# The desktop: XPrism on the framebuffer
 
-The desktop is X11, on the framebuffer: Alpine's `xorg-server` with the `fbdev` video
-driver and the `evdev` input driver, Window Maker as the window manager, and `xterm`.
-`startx` launches the session. SchOS adds the kernel interfaces, session configuration,
-and [its own desktop applications and toolkit](bundles.md).
+The desktop uses XPrism on the framebuffer with Window Maker as the window
+manager. `startx` launches the session. SchOS builds the server and the
+`fbdev` video and `evdev` input modules together against XPrism's SDK.
+Alpine supplies the X11 clients and libraries, including `xterm`.
+SchOS supplies the kernel interfaces, session configuration and
+[its own desktop applications and toolkit](bundles.md).
 
-**Xorg is the desktop for now, not for ever.** SchOS does not write its own compositor, window manager or desktop.
-What comes next is whichever of XLibre (the Xorg fork), Xorg or a Wayland compositor from Alpine suits the machine; the groundwork
-Wayland needs — udev, `/sys/devices`, libinput, a DRM device — is in [../plan/roadmap.md](../plan/roadmap.md) §5.
+The server's Xorg DDX keeps the usual `/usr/bin/X` and `/usr/bin/Xorg`
+entry points. Both run XPrism. See [XPrism](https://github.com/XPrismOrg/xserver).
 
-## Why X and not Wayland
+## The framebuffer and DRM
 
-Every Wayland compositor worth running — labwc, and everything built on wlroots — needs
-DRM/KMS, libinput, udev and libseat. DRM/KMS is the largest of them by far: a kernel graphics
-subsystem, and in practice a great deal taken from Linux. Xorg runs on a plain framebuffer
-through `fbdev`, which SchOS already had. That is the shorter road to a desktop by a long way,
-and it brings the window managers with it. udev, libinput and libseat are now in the image
-([udev.md](udev.md)); DRM/KMS is the part still missing, and it is the GPU plan
-([../plan/gpu.md](../plan/gpu.md)).
+XPrism uses the framebuffer supplied by the boot display. Sway has a separate
+test path through the kernel's simple DRM device, libinput and libseat.
+Hosted per-GPU KMS and hardware rendering are tracked in the [GPU plan](../plan/gpu.md).
+SchWM and SchDE are the planned release desktop, with WX11 for Wayland
+applications. See [The Last Roadmap](../plan/last-roadmap.md#5-xprism-integration).
 
 ## What it stands on
 
@@ -26,30 +25,20 @@ and it brings the window managers with it. udev, libinput and libseat are now in
 | **fbdev** | `/dev/fb0` speaks Linux's fbdev ([graphics.md](graphics.md#devfb0-and-how-xorg-draws)) |
 | **evdev** | `/dev/input/event0` (every keyboard) and `event1` (every mouse and touchpad) with Linux's queries, LED writes and key/button/relative-axis bits |
 | **VTs** | `/dev/tty0`, `VT_SETMODE(VT_PROCESS)`, `KD_GRAPHICS`, the release/acquire handshake ([terminals.md](terminals.md)) |
-| **dlopen** | Xorg loads its drivers as modules, so `exec` does dynamic linking ([kernel.md](kernel.md)) |
+| **dlopen** | XPrism loads its drivers as modules ([kernel.md](kernel.md)) |
 | **sysfs** | `/sys/bus/pci/devices/*/{boot_vga,enable,graphics/fb0}`, which libpciaccess reads |
 | **ptys** | `xterm` runs its shell on a pseudo-terminal |
 | **Unix sockets** | the X11 socket, abstract names, `SO_PEERCRED`, `flock` |
 | **headers** | `<linux/*.h>` in the build sysroot, as `ports/linux-headers` |
 
-`cmd/xready` checks every one of the kernel calls Xorg makes before it draws anything — the
-evdev queries, the fbdev calls, the console calls, and the `/sys` files — one at a time, on a
-terminal of its own, and puts everything back. The calls were written against what the
-programs are documented to do; each step past it found one that was not, which is what running
-the real program is for.
+`cmd/xready` checks the evdev queries, framebuffer ioctls, console calls and
+`/sys` files that the framebuffer desktop depends on.
 
 ## The files
 
-- **`/root/.xserverrc`** starts `X` on **tty7**, which has no login on it for this: Xorg
-  switches the screen there when it starts and back to where `startx` was typed when it
-  exits, so `startx` takes you to the desktop from a VT, an xterm's pty or the serial line
-  alike. It used to start X on the VT `startx` was started from, which was nowhere when that
-  was not a VT -- every other terminal has a login, so Xorg found none free. It used to add **`-dumbSched`**,
-  Xorg's switch for reading input on the main loop, because Xorg normally reads input on a
-  thread of its own and, when SchOS had no threads, the server crashed the first time a client
-  disconnected, in `pthread_join` on a thread that was never made. Threads exist now and the switch
-  is gone: under QEMU, X starts with Window Maker, `xclock` and `xeyes` connect and disconnect, an
-  `xterm` runs and exits, and the server stays up.
+- **`~/.xserverrc`** starts `/usr/bin/XPrism` on **tty7** with TCP listening
+  disabled. It ships in root's home and in `/etc/skel` for new users.
+  `startx` creates the session's Xauthority cookie.
 - **`/root/.xinitrc`** prepares the session and starts Window Maker under
   `dbus-run-session` when available.
 - **`/etc/X11/xorg.conf.d/10-schos.conf`** enables Ctrl+Alt+Backspace, sets up the framebuffer,
@@ -94,9 +83,31 @@ presentation. On the terminal, `vulkaninfo --summary` lists the Vulkan device.
 These renderers run on the CPU. Native acceleration depends on
 [the GPU driver and DRM work](../plan/gpu.md).
 
+### Trying SchWM
+
+`SCHOS_WM=schwm startx` starts the early SchWM session. With a custom
+`~/.xinitrc`, use `startx /usr/bin/schwm`. Use Alt+Enter to open xterm
+and Alt+F4 to close the active window. Click to focus, hold Alt and drag
+with the left button to move, or use the right button to resize.
+Alt+F10 toggles maximization and Alt+F11 toggles fullscreen. A maximized
+window returns to its maximized size after leaving fullscreen and to its
+floating size and position after leaving maximization. Ctrl+Alt+Backspace
+ends the session.
+
+Alt+1 through Alt+4 switch workspaces. Add Shift to move the focused
+window to that workspace and stay where you are. When you return to a
+workspace, SchWM restores focus to its last active window when available.
+
+SchWM publishes its managed windows, focus, workspace membership, and
+maximized and fullscreen states through EWMH. X11 clients can request a
+workspace change, fullscreen, or maximization on either axis. Maximized
+and fullscreen windows use the X screen's geometry. Window decorations
+and XPRISM-SCENE integration are tracked in the
+[implementation status](../plan/roadmap.md#5-xprism-schwm-and-schde).
+
 ## What it does not do
 
-- **Device discovery.** eudev sees PCI, USB and USB hot-plug. The shipped Xorg
+- **Device discovery.** eudev sees PCI, USB and USB hot-plug. The shipped XPrism
   setup opens two persistent evdev devices directly, with keyboard and pointer
   events routed to them by the kernel. See [udev](udev.md).
 - **Touchpads are mice**: no two-finger scroll, no gestures, no palm rejection.

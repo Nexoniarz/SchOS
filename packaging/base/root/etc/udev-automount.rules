@@ -1,0 +1,7 @@
+# USB disks and card readers mount themselves under /Volumes, and unmount when
+# pulled out. Installed as 91-automount.rules; the work is in
+# /usr/libexec/schos/automount. Only USB: an internal disk is mounted the way
+# its owner said to, in /etc/fstab.
+
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="usb*", RUN+="/usr/libexec/schos/automount add %k"
+ACTION=="remove", SUBSYSTEM=="block", KERNEL=="usb*", RUN+="/usr/libexec/schos/automount remove %k"

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <desc>A removable disk, in ice.</desc>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#28566B"/><stop offset="0.55" stop-color="#173846"/><stop offset="1" stop-color="#0B1F28"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EAF7FF" stop-opacity="0.16"/><stop offset="0.5" stop-color="#EAF7FF" stop-opacity="0.03"/><stop offset="1" stop-color="#000" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="facet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B9E6FA" stop-opacity="0.85"/><stop offset="0.5" stop-color="#6FA9C4" stop-opacity="0.45"/><stop offset="1" stop-color="#2E5566" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F0FAFF"/><stop offset="0.45" stop-color="#9AD3EE"/><stop offset="1" stop-color="#3F86AB"/>
+    </linearGradient>
+    <linearGradient id="icev" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E6F7FF"/><stop offset="1" stop-color="#5FA6C9"/>
+    </linearGradient>
+    <linearGradient id="deep" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4A90B5"/><stop offset="1" stop-color="#245A78"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#06141B"/><stop offset="1" stop-color="#0B2029"/>
+    </linearGradient>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="3.4"/></filter>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.6"/></filter>
+  </defs>
+  <rect x="14" y="44" width="100" height="62" rx="10" fill="#000" opacity="0.45" filter="url(#drop)"/>
+  <rect x="40" y="18" width="48" height="30" rx="4" fill="url(#deep)"/>
+  <rect x="50" y="26" width="9" height="8" rx="1.5" fill="#0B2029"/><rect x="69" y="26" width="9" height="8" rx="1.5" fill="#0B2029"/>
+  <rect x="12" y="44" width="104" height="60" rx="10" fill="url(#ice)"/>
+  <path d="M22 45H106" stroke="#FFFFFF" stroke-opacity="0.75"/>
+  <path d="M12 60C44 52 84 52 116 60V54C116 48.5 111.5 44 106 44H22C16.5 44 12 48.5 12 54Z" fill="#FFFFFF" opacity="0.14"/>
+  <circle cx="98" cy="90" r="4" fill="#7FF0C0" filter="url(#glow)"/><circle cx="98" cy="90" r="2.6" fill="#D6FFF0"/>
+  <path d="M30 80H70M30 90H58" stroke="#245A78" stroke-width="4" stroke-linecap="round" opacity="0.5"/>
+</svg>

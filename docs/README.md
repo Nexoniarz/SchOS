@@ -31,7 +31,7 @@ files are.
 
 **Trying to build it** → [guides/building.md](guides/building.md).
 
-**Checking progress** → [the roadmap](plan/roadmap.md).
+**Checking progress** → [implementation status](plan/roadmap.md) and [The Last Roadmap](plan/last-roadmap.md).
 
 **Something is broken and it feels familiar** → [history/](history/). There is a
 good chance it is in there.
@@ -66,7 +66,7 @@ good chance it is in there.
 | [networking.md](architecture/networking.md) | NIC drivers, lwIP, sockets — Unix, INET and netlink. |
 | [init.md](architecture/init.md) | `schinit`, PID 1 as a role, and the job manifests. |
 | [packages.md](architecture/packages.md) | The apk root: Alpine's packages, and SchOS as one of them. |
-| [desktop.md](architecture/desktop.md) | Xorg on the framebuffer, Window Maker, and what they stand on. |
+| [desktop.md](architecture/desktop.md) | XPrism on the framebuffer with Window Maker. |
 | [finch.md](architecture/finch.md) | Building and shipping Finch userland programs. |
 | [debugging.md](architecture/debugging.md) | Symbols, a log that outlives the kernel, and asking the kernel a question. |
 
@@ -75,7 +75,8 @@ good chance it is in there.
 | | |
 |---|---|
 | [README](plan/README.md) | Status of the major plans. |
-| [roadmap.md](plan/roadmap.md) | Everything still open, hardware checks first. |
+| [last-roadmap.md](plan/last-roadmap.md) | November 2026 release scope and completion criteria. |
+| [roadmap.md](plan/roadmap.md) | Implementation status and remaining engineering work. |
 | [gpu.md](plan/gpu.md) | Linux's `amdgpu` through LDLS, and `/dev/dri` served by a process. |
 
 ## guides/ — how to work on it

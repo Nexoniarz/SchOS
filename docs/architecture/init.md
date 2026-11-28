@@ -174,8 +174,8 @@ running before it, because the thing it depends on answers on first use — and
 runlevels stop being a concept at all.
 
 SchOS has the two pieces that make it possible: `AF_UNIX` sockets and a real
-`/proc`. Socket sections are parsed and remembered but not yet held, so this is
-still the reason for the shape rather than a feature of it.
+`/proc`. A job with a `[Socket]` section is started this way; see
+[Socket activation](#socket-activation).
 
 ## Constraints on the programs themselves
 
@@ -234,7 +234,7 @@ and this is not a language).
 | `ThrottleInterval` | Seconds between respawns (default 1) |
 | `ControllingTerminal` | Claim the console |
 | `StandardIn` / `StandardOut` / `StandardError` | Paths to open as fd 0, 1, 2 |
-| `[Socket <name>]` | Reported and skipped: socket activation is not built |
+| `[Socket <name>]` | The job's activation socket: `Path` for an `AF_UNIX` stream socket, or `Port` for TCP on every address. One per job. See below |
 
 **Unknown keys and unknown sections are ignored rather than fatal.** A manifest
 written for a newer schinit must not stop this one booting the machine.
@@ -307,18 +307,56 @@ console anyway.
 > An unbootable-looking machine because a manifest was missing would be a poor
 > trade for purity.
 
+## Socket activation
+
+```
+Label   = os.schos.example
+Program = /bin/example
+
+[Socket control]
+Path = /run/example.sock
+```
+
+`schinitd` creates, binds and listens on the socket when it loads the
+manifests, before it starts any job, so a job that connects to another's socket
+at boot finds it whatever order the two start in. A stale socket file at
+`Path` is removed first.
+
+While the job is not running, the socket is in `schinitd`'s `poll`. The first
+connection starts the job: `schinitd` sends the spawn request with `sendmsg`
+and the listening socket attached (`SCM_RIGHTS`), and PID 1 puts it at fd 3 in
+the child with systemd's variables, which programs already read:
+
+| Variable | Value |
+|---|---|
+| `LISTEN_FDS` | `1` |
+| `LISTEN_PID` | the job's own pid |
+| `LISTEN_FDNAMES` | the section's name (`control` above), or the job's label if it has none |
+
+The connection waits in the backlog until the job accepts it. While the job
+runs, `schinitd` does not watch the socket; when the job exits, it watches
+again, and the next connection starts it again -- so `KeepAlive` is not used
+for a socket job. `ThrottleInterval` still applies, so a job that exits without
+accepting cannot turn one waiting connection into a fork loop. `RunAtLoad`
+starts the job at boot with the socket, as launchd does.
+
+PID 1 closes any descriptor that arrives on a message that did not ask for one,
+and its own copy as soon as the child has forked: it holds no files for anyone.
+`make smoke-check` covers it with `cmd/acttest`.
+
+A replaced `schinitd` creates the sockets again. A job that was running across
+the replacement keeps the socket it was given, while new connections go to the
+new socket, which starts a second copy of that job only after the first has
+exited.
+
 ---
 
 ## What it does not do
 
-- **Socket activation is not built.** A `[Socket]` section is reported and its keys
-  skipped. It was parsed and remembered for a milestone that never came, and nothing
-  used it; the design is in [../plan/roadmap.md](../plan/roadmap.md) §5c.
 - **No `schinitctl`.** Jobs cannot be started, stopped or reloaded at runtime.
   They can now be *inspected*, through `/proc/schinit`, which is half of it.
-- **No dependency ordering of any kind**, deliberately — demand launching is
-  meant to make it unnecessary, and until that exists there is nothing in its
-  place either.
+- **No dependency ordering of any kind**, deliberately — a job that needs a
+  service connects to its socket, and socket activation starts it.
 - **No log capture.** `StandardOut` is a path, so a job's output goes wherever
   the manifest says and nothing aggregates it.
 - **`/proc/schinit` records running jobs, not the whole table.** A job that is
@@ -327,4 +365,5 @@ console anyway.
 - **A new compatibility surface exists between PID 1 and PID 2** that did not
   before: two programs that must agree on a protocol. `SCHINIT_PROTO` is
   versioned in the handshake, which is the least that can be done about it.
+  Version 2 added the activation socket to the spawn request.
 - **32 jobs, 16 arguments, 4 KB manifests**, all compile-time.

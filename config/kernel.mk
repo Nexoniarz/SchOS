@@ -5,7 +5,7 @@ KERN_ARCH = $(addprefix $(BUILD)/kernel/arch/x86_64/, \
 
 KERN_CORE = $(addprefix $(BUILD)/kernel/core/, \
               main.o kalloc.o dma.o spinlock.o sleeplock.o string.o console.o \
-              panic.o uaccess.o qr.o time.o ksym.o klog.o sbuf.o kmem.o power.o swap.o hibernate.o pvec.o)
+              panic.o uaccess.o qr.o time.o ksym.o klog.o sbuf.o kmem.o power.o swap.o swapout.o hibernate.o pvec.o)
 
 KERN_DEV  = $(addprefix $(BUILD)/kernel/dev/, \
               bio.o blkdev.o bootsplash.o cdev.o device.o disk.o fb.o ide.o input.o irq.o kbd.o keymap.o mouse.o \
@@ -41,6 +41,9 @@ KERN_DRIVERS += $(if $(filter y,$(DRV_RTL8139)),$(BUILD)/kernel/drivers/net/rtl8
 KERN_DRIVERS += $(if $(filter y,$(DRV_AC97)),$(BUILD)/kernel/drivers/audio/ac97.o)
 KERN_DRIVERS += $(if $(filter y,$(DRV_HDA)),$(BUILD)/kernel/drivers/audio/hda.o)
 KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/xhci/xhci.o
+KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/ehci/ehci.o
+KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/uhci/uhci.o
+KERN_DRIVERS += $(BUILD)/kernel/drivers/bus/ohci/ohci.o
 KERN_DRIVERS += $(if $(filter y,$(DRV_AHCI)),$(BUILD)/kernel/drivers/storage/ahci/ahci.o)
 KERN_DRIVERS += $(if $(filter y,$(DRV_NVME)),$(BUILD)/kernel/drivers/storage/nvme/nvme.o)
 KERN_DRIVERS += $(BUILD)/kernel/drivers/usb/core/usb.o

@@ -15,6 +15,11 @@ pixman on the CPU. When LDLS serves real `/dev/dri` nodes from GPU drivers
 | sysfs | `/sys/class/drm/card0`, `/sys/dev/char/226:0`, `DEVTYPE=drm_minor`; `device` links to the boot display's PCI directory, which has a `drm/` marker — libdrm's test for "is this a DRM node" |
 | test | `make iso && make kms-check` — modetest, then sway + foot typed into, screendumps in `build/kms-check/` |
 
+For driver testing, `ldlsd --list-gpus` reports PCI addresses and ownership.
+Two LDLS processes can claim different PCI GPUs and drive their outputs.
+The hosted devices still need a bridge to publish their own DRM character
+devices. See [the GPU plan](../plan/gpu.md#multiple-adapters).
+
 ## What a client sees
 
 One CRTC (32) with its primary plane (31) and cursor plane (30), one encoder

@@ -56,12 +56,16 @@ int  kpi_virtio_driver_registered(void);
 int  kpi_virtio_pci_ids(unsigned int *pci_device, int max);
 int  kpi_virtio_probe(void *pdev, unsigned int pd_dev, unsigned int pci_device);
 int  kpi_lib_layout(struct btf *b);
+void kpi_dma_layout(struct btf *b);
+int  kpi_dma_init_device(void *dev, uint64 mask);
+uint64 kpi_dma_translate(const void *va, unsigned long size);
 
 void kpi_nop(void);
 int  kpi_zero(void);
 unsigned long kpi_jiffies_ms(void);     // jiffies, at kpi_hz
 long kpi_jiffies_to_ms(long j);
 extern unsigned int kpi_hz;
+extern const char *kpi_firmware_dir;
 
 // --- what the host gives the KPI ---------------------------------------------
 //
@@ -81,13 +85,7 @@ struct kpi_ctx {
   unsigned long long bar_size[6];
   unsigned int       bar_flags[6];
 
-  // The mapping pci_iomap handed out, so register access can be checked
-  // against it. A foreign driver writing outside its own BAR is precisely the
-  // thing worth catching, and without an IOMMU it is also the thing nothing
-  // else will catch.
-  unsigned long  io_base;
-  unsigned long  io_len;
-  long           io_stray;      // accesses refused, so it is countable
+  long           io_stray;      // register accesses outside active mappings
 
   unsigned char  mac[6];        // filled in by dev_addr_mod
   int            have_mac;

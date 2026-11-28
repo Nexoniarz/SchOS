@@ -123,6 +123,7 @@ syscall(struct trapframe *tf)
         strace_call(tf);
         stime_charge(myproc());
         kernel_write_restore();
+        user_holds_clear();
         return;
     }
     kstack_check_canary("syscall entry");
@@ -153,6 +154,7 @@ syscall(struct trapframe *tf)
 
     // What this syscall was let write into is read-only again (sys_mem.c).
     kernel_write_restore();
+    user_holds_clear();
 
     kstack_check_canary("syscall exit");
 }
