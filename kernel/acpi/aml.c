@@ -52,6 +52,8 @@ static int s5_typ_a = -1, s5_typ_b = -1;
 static uacpi_interrupt_ret power_button(uacpi_handle ctx);
 static void cstate_find(void);
 static void ec_init(void);
+static void ec_events_init(void);
+static void psu_find(void);
 
 void
 acpi_aml_init(void)
@@ -94,6 +96,7 @@ acpi_aml_init(void)
     kinfo("acpi: no fixed power button: %s\n", uacpi_status_to_string(st));
 
   buttons_init();
+  ec_events_init();
   uacpi_finalize_gpe_initialization();
   acpi_up = 1;
 
@@ -115,6 +118,7 @@ acpi_aml_init(void)
   }
   ready = 1;
   kinfo("acpi: namespace loaded\n");
+  psu_find();
   cstate_find();
 }
 
@@ -140,8 +144,13 @@ acpi_aml_init(void)
 #define EC_RD      0x80
 #define EC_WR      0x81
 
+#define EC_SCI_EVT 0x20
+#define EC_QUERY   0x84
+
 static uint16 ec_data, ec_cmd;
-static uacpi_namespace_node *ec_node;
+static uacpi_namespace_node *ec_node;     // the EC device, for _GPE and _Qxx
+static int ec_ok;                         // the handler is in
+static int ec_gpe = -1;
 static struct spinlock eclock;
 
 static int
@@ -243,24 +252,125 @@ ec_init(void)
     if (e->ec_control.address && e->ec_data.address) {
       ec_cmd  = (uint16)e->ec_control.address;
       ec_data = (uint16)e->ec_data.address;
-      ec_node = uacpi_namespace_root();
+      // The ECDT names the device (\_SB.PCI0.LPCB.EC0); its _Qxx live there.
+      if (uacpi_namespace_node_find(0, e->ec_id, &ec_node) != UACPI_STATUS_OK)
+        ec_node = 0;
+      ec_gpe = e->gpe_bit;
+      ec_ok = -1;                          // ports known, device maybe not
     }
     uacpi_table_unref(&t);
   }
-  if (!ec_node)
+  if (!ec_node && ec_ok != -1)
     return;
+  ec_ok = 0;
 
-  // Installing runs _REG(3, 1) for the regions under it.
+  // At the root of the namespace, not under the EC device, as Linux has done
+  // since 6.10: installing runs _REG(EmbeddedControl, 1) for every EC region
+  // under the node it goes on, and firmware does not always keep them inside
+  // the EC. A region elsewhere, with the _REG that sets the "EC is ready" flag
+  // beside it, never heard it -- and _BST kept answering "full" and _PSR "on
+  // AC" off the flag, with the charger out and the battery at 25%.
   uacpi_status st = uacpi_install_address_space_handler(
-      ec_node, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER, ec_handler, 0);
+      uacpi_namespace_root(), UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
+      ec_handler, 0);
   if (uacpi_unlikely_error(st)) {
     kinfo("acpi: EC at 0x%x/0x%x, handler refused: %s\n", ec_data, ec_cmd,
           uacpi_status_to_string(st));
     return;
   }
+  ec_ok = 1;
   uint8 probe = 0;
   kinfo("acpi: EC at data 0x%x, command 0x%x%s\n", ec_data, ec_cmd,
         ec_byte(0, 0, &probe) < 0 ? " -- not answering" : "");
+}
+
+// --- EC events ------------------------------------------------------------------
+//
+// The EC says something happened -- the charger went in or out, the battery
+// crossed a level, a hotkey -- by setting SCI_EVT and raising its GPE. The OS
+// asks which with QR_EC (0x84), gets a number, and runs _Qxx for it; that
+// method is what Notify()s the battery and the adapter. Unanswered, the
+// event stays pending: nothing is told the adapter changed, and some ECs stop
+// updating what they report until it is taken.
+
+static int ec_query_queued;
+
+static int
+ec_query(uint8 *q)
+{
+  int r = -1;
+  acquire(&eclock);
+  if (!(inb(ec_cmd) & EC_SCI_EVT)) { r = 1; goto out; }
+  if (ec_wait(0) < 0) goto out;
+  outb(ec_cmd, EC_QUERY);
+  if (ec_wait(1) < 0) goto out;
+  *q = inb(ec_data);
+  r = 0;
+out:
+  release(&eclock);
+  return r;
+}
+
+static void
+ec_query_work(uacpi_handle ctx)
+{
+  (void)ctx;
+  for (int n = 0; n < 32; n++) {       // a few at once is normal; a stuck EC is not
+    uint8 q = 0;
+    if (ec_query(&q) != 0 || q == 0)
+      break;
+    char name[5] = { '_', 'Q', "0123456789ABCDEF"[q >> 4], "0123456789ABCDEF"[q & 15], 0 };
+    if (ec_node)
+      uacpi_execute(ec_node, name, 0);
+  }
+  __atomic_store_n(&ec_query_queued, 0, __ATOMIC_RELEASE);
+  // Only now is the GPE on again: see ec_gpe_handler().
+  uacpi_finish_handling_gpe(0, (uacpi_u16)ec_gpe);
+}
+
+// The EC holds SCI_EVT up until QR_EC is sent, and the query runs later, in
+// the ACPI thread. So the GPE stays off from here until it has: re-enabled at
+// once, it fired again the moment the handler returned, for ever -- the TUF
+// A15 froze at boot after "namespace loaded", before that thread ever ran.
+// Linux masks it the same way while an event is in progress.
+static uacpi_interrupt_ret
+ec_gpe_handler(uacpi_handle ctx, uacpi_namespace_node *dev, uacpi_u16 idx)
+{
+  (void)ctx; (void)dev; (void)idx;
+  if (!(inb(ec_cmd) & EC_SCI_EVT))
+    return UACPI_INTERRUPT_HANDLED | UACPI_GPE_REENABLE;
+  if (!__atomic_exchange_n(&ec_query_queued, 1, __ATOMIC_ACQ_REL) &&
+      uacpi_kernel_schedule_work(UACPI_WORK_GPE_EXECUTION, ec_query_work, 0) != UACPI_STATUS_OK) {
+    __atomic_store_n(&ec_query_queued, 0, __ATOMIC_RELEASE);
+    return UACPI_INTERRUPT_HANDLED | UACPI_GPE_REENABLE;
+  }
+  return UACPI_INTERRUPT_HANDLED;      // off until ec_query_work() is done
+}
+
+static void
+ec_events_init(void)
+{
+  uacpi_u64 gpe;
+  if (ec_ok != 1)
+    return;
+  if (ec_node && uacpi_eval_simple_integer(ec_node, "_GPE", &gpe) == UACPI_STATUS_OK)
+    ec_gpe = (int)gpe;
+  if (ec_gpe < 0 || !ec_node)
+    return;
+  // Edge, as Linux takes it: SCI_EVT stays set until queried, and the query
+  // loop drains everything pending, so one interrupt per burst is enough.
+  if (uacpi_install_gpe_handler(0, (uacpi_u16)ec_gpe, UACPI_GPE_TRIGGERING_EDGE,
+                                ec_gpe_handler, 0) != UACPI_STATUS_OK ||
+      uacpi_enable_gpe(0, (uacpi_u16)ec_gpe) != UACPI_STATUS_OK) {
+    kinfo("acpi: EC events on GPE 0x%x not available\n", ec_gpe);
+    return;
+  }
+  kinfo("acpi: EC events on GPE 0x%x\n", ec_gpe);
+  // Whatever happened before anyone listened -- the charger pulled during boot.
+  if (inb(ec_cmd) & EC_SCI_EVT) {
+    __atomic_store_n(&ec_query_queued, 1, __ATOMIC_RELEASE);
+    uacpi_kernel_schedule_work(UACPI_WORK_GPE_EXECUTION, ec_query_work, 0);
+  }
 }
 
 // --- power -------------------------------------------------------------------
@@ -663,6 +773,24 @@ found_psu(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
 
 static int psu_found;
 
+// 0x80: the status changed (_BST, _PSR); 0x81: the information (_BIX), a
+// battery put in or taken out. Either way it goes out as a power_supply
+// "change", which is what upower and battery widgets wait for; everything is
+// read again on demand. On a change of adapter the batteries are announced
+// too, since charging and discharging is theirs to report.
+static uacpi_status
+psu_notify(uacpi_handle ctx, uacpi_namespace_node *node, uacpi_u64 value)
+{
+  (void)node; (void)value;
+  int i = (int)(uintptr_t)ctx;
+  sysfs_psu_changed(i);
+  if (!psu_isbat[i])
+    for (int k = 0; k < npsu; k++)
+      if (psu_isbat[k])
+        sysfs_psu_changed(k);
+  return UACPI_STATUS_OK;
+}
+
 static void
 psu_find(void)
 {
@@ -671,6 +799,8 @@ psu_find(void)
   psu_found = 1;
   uacpi_find_devices("PNP0C0A", found_psu, (void *)1);
   uacpi_find_devices("ACPI0003", found_psu, 0);
+  for (int i = 0; i < npsu; i++)
+    uacpi_install_notify_handler(psu_node[i], psu_notify, (uacpi_handle)(uintptr_t)i);
 }
 
 int

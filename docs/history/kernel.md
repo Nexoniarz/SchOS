@@ -1311,7 +1311,7 @@ instruction leaves `RFLAGS` in `r11`.
 `preempt_schedule` and its notrace twin are a bare `ret`.
 
 **The transferable part.** A stub that returns zero is not safe when zero changes which path
-runs — the same family as the five in [../architecture/ldls.md](../architecture/ldls.md). The
+runs — the same family as the five in [../architecture/linux-drivers.md](../architecture/linux-drivers.md). The
 tell here was a value that was a plausible *flag word* rather than a plausible *register*.
 
 ## 27. GLib's network monitor spun at 100%

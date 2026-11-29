@@ -9,7 +9,6 @@
 #include "arch/ioperm.h"
 #include "core/spinlock.h"
 #include "arch/vmap.h"
-#include "ldls/kldls.h"
 #include "core/irq.h"
 #include "arch/traps.h"
 #include "uapi/posix.h"        // PROT_*, for vm_protect_range()
@@ -265,10 +264,6 @@ setupkvm(void)
   memset(pml4, 0, PGSIZE);
 
   pml4[PMX(KERNBASE)] = v2p(kpdpt) | PTE_P | PTE_W;
-  // The LDLS window: the kernel's second mapping and the modules above it.
-  // A module's interrupt and its kernel thread can run in any address space,
-  // so it has to be in all of them. See ldls_vm_init().
-  pml4[PMX(LDLS_KALIAS)] = kpml4[PMX(LDLS_KALIAS)];
 
   // The framebuffer is deliberately NOT mapped here.
   //
@@ -331,155 +326,7 @@ kvmalloc(void)
   // correct only while the direct map was exactly four gigabytes.
   ioremap_next = (int)gigs;
 
-  ldls_vm_init();
-
   switchkvm();
-}
-
-// --- the top two gigabytes, for LDLS -----------------------------------------
-//
-// A Linux module is compiled with -mcmodel=kernel, which is a promise that the
-// module and everything it calls live in the top 2 GB of the address space:
-// R_X86_64_32S relocations sign-extend a 32-bit field, so the only addresses
-// they can name are 0xffffffff80000000 and above. This kernel is linked at
-// KERNBASE, nowhere near there, so a module cannot be relocated against it.
-//
-// The fix is the layout Linux itself uses. The kernel image is mapped a second
-// time at LDLS_KALIAS -- same physical pages, so the same code and the same
-// variables -- and modules load at LDLS_MODBASE, a few hundred megabytes above
-// it. Every symbol a module imports then resolves to its alias address, and a
-// call or a data reference reaches it with a 32-bit displacement.
-//
-// Running kernel code at the alias is sound because the whole image moves
-// together: an absolute reference still names the KERNBASE copy, and a
-// rip-relative one names the alias of the same byte. Either way it is the same
-// memory.
-//
-// One PDPT under PML4 slot 511, shared by every address space exactly as
-// kpdpt is, so a mapping made here is visible everywhere at once. Nothing in
-// it is user-accessible: the leaves carry no PTE_U, and the U/S bit is the AND
-// of every level.
-static pdpe_t *hipdpt;
-static struct spinlock kmaplock;
-
-void
-ldls_vm_init(void)
-{
-  extern char end[];
-  pde_t *alias, *vmm;
-  uint64 top, i;
-
-  initlock(&kmaplock, "kmap");
-
-  hipdpt = (pdpe_t *)kalloc();
-  alias  = (pde_t *)kalloc();
-  vmm    = (pde_t *)kalloc();
-  if (!hipdpt || !alias || !vmm)
-    panic("ldls_vm_init");
-  memset(hipdpt, 0, PGSIZE);
-  memset(alias, 0, PGSIZE);
-  memset(vmm, 0, PGSIZE);
-
-  // The alias, in 2 MB pages from physical zero to past the end of the image.
-  // It covers some memory that is not the kernel, which is harmless: it is a
-  // second name for pages the direct map already names.
-  top = ((uint64)V2P(end) + (2ULL << 20) - 1) >> 21;
-  if (top > 256)
-    panic("ldls_vm_init: kernel image larger than 512 MB");
-  for (i = 0; i < top; i++)
-    alias[i] = (i << 21) | PTE_PS | PTE_P | PTE_W;
-
-  hipdpt[PDPX(LDLS_KALIAS)]  = v2p(alias) | PTE_P | PTE_W;
-  hipdpt[PDPX(LDLS_VMEMMAP)] = v2p(vmm) | PTE_P | PTE_W;
-  kpml4[PMX(LDLS_KALIAS)]    = v2p(hipdpt) | PTE_P | PTE_W;
-}
-
-// Map one page in the LDLS window. Returns 0, or -1 if the slot is taken or a
-// page table could not be had.
-int
-kmap_page(uint64 va, addr_t pa)
-{
-  pde_t *pd, *pde;
-  pte_t *pt, *pte;
-
-  if (PMX(va) != PMX(LDLS_KALIAS) || !(hipdpt[PDPX(va)] & PTE_P))
-    return -1;
-
-  acquire(&kmaplock);
-  pd  = (pde_t *)P2V(PTE_ADDR(hipdpt[PDPX(va)]));
-  pde = &pd[PDX(va)];
-  if (*pde & PTE_PS) {
-    release(&kmaplock);
-    return -1;                      // the alias; never mapped over
-  }
-  if (!(*pde & PTE_P)) {
-    if ((pt = (pte_t *)kalloc()) == 0) {
-      release(&kmaplock);
-      return -1;
-    }
-    memset(pt, 0, PGSIZE);
-    *pde = v2p(pt) | PTE_P | PTE_W;
-  }
-  pt  = (pte_t *)P2V(PTE_ADDR(*pde));
-  pte = &pt[PTX(va)];
-  if (*pte & PTE_P) {
-    release(&kmaplock);
-    return -1;
-  }
-  *pte = pa | PTE_P | PTE_W;
-  release(&kmaplock);
-  invlpg((void *)va);
-  return 0;
-}
-
-// What is mapped at `va` in the window, or 0.
-addr_t
-kmap_phys(uint64 va)
-{
-  pde_t *pd, *pde;
-  pte_t *pt;
-
-  if (PMX(va) != PMX(LDLS_KALIAS) || !(hipdpt[PDPX(va)] & PTE_P))
-    return 0;
-  pd  = (pde_t *)P2V(PTE_ADDR(hipdpt[PDPX(va)]));
-  pde = &pd[PDX(va)];
-  if (!(*pde & PTE_P))
-    return 0;
-  if (*pde & PTE_PS)
-    return PTE_ADDR(*pde) + (va & ((2ULL << 20) - 1));
-  pt = (pte_t *)P2V(PTE_ADDR(*pde));
-  if (!(pt[PTX(va)] & PTE_P))
-    return 0;
-  return PTE_ADDR(pt[PTX(va)]) + (va & (PGSIZE - 1));
-}
-
-// Take a page out of the window and say which frame it was, or 0.
-//
-// Only this CPU's TLB is flushed. There is no shootdown IPI in this kernel, so
-// another CPU may keep a stale translation for a while -- which is why the
-// LDLS window never hands the same virtual address out twice. A stale entry
-// for an address nobody will use again is harmless.
-addr_t
-kunmap_page(uint64 va)
-{
-  addr_t pa = kmap_phys(va);
-  pde_t *pd, *pde;
-  pte_t *pt;
-
-  if (!pa)
-    return 0;
-  acquire(&kmaplock);
-  pd  = (pde_t *)P2V(PTE_ADDR(hipdpt[PDPX(va)]));
-  pde = &pd[PDX(va)];
-  if (!(*pde & PTE_PS)) {
-    pt = (pte_t *)P2V(PTE_ADDR(*pde));
-    pt[PTX(va)] = 0;
-  } else {
-    pa = 0;                         // the alias is not ours to unmap
-  }
-  release(&kmaplock);
-  invlpg((void *)va);
-  return pa ? PGROUNDDOWN(pa) : 0;
 }
 
 // Map a device's registers so the kernel can reach them.

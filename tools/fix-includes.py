@@ -4,7 +4,7 @@
 # Rewrite #include "x.h" to the folder x.h lives in under include/.
 #
 # include/ is split by subsystem -- arch/, core/, fs/, dev/, gfx/, net/,
-# uapi/, ldls/ -- and every include names the folder, as Linux's do. Code
+# uapi/ -- and every include names the folder, as Linux's do. Code
 # written before the split, or by habit, says #include "proc.h"; this turns it
 # into #include "core/proc.h". The folder each header is in is read from the
 # tree, so moving a header and running this again is the whole procedure.

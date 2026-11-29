@@ -51,6 +51,7 @@ struct acpi_psu {
 };
 int    acpi_psu_count(void);
 int    acpi_psu_get(int i, struct acpi_psu *out);
+void   sysfs_psu_changed(int i);         // kernel/fs/sysfs.c: a power_supply "change"
 
 // How an idle CPU sleeps: kernel/acpi/aml.c reads it from _CST, and the
 // scheduler's idle path in kernel/proc/proc.c acts on it.

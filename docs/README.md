@@ -55,7 +55,7 @@ good chance it is in there.
 | [sip.md](architecture/sip.md) | `.sip`: the SchOS Installation Package, and how Setup applies it. |
 | [fat.md](architecture/fat.md) | FAT12/16/32 with long names: USB sticks, SD cards, the ESP. |
 | [devices.md](architecture/devices.md) | The device model, driver binding, the class vtables, and drivers that live in a process. |
-| [ldls.md](architecture/ldls.md) | Running Linux's drivers: a `.ko` in a process, reaching hardware through `/dev/pci`. |
+| [linux-drivers.md](architecture/linux-drivers.md) | Running Linux's drivers: a `.ko` in a process, reaching hardware through `/dev/pci`. |
 | [udev.md](architecture/udev.md) | Device discovery, hot-plug, libinput and seats. |
 | [users.md](architecture/users.md) | Logins, groups and device permissions. |
 | [usb.md](architecture/usb.md) | xHCI, the USB core, and the class drivers. |
@@ -77,7 +77,7 @@ good chance it is in there.
 | [README](plan/README.md) | Status of the major plans. |
 | [last-roadmap.md](plan/last-roadmap.md) | November 2026 release scope and completion criteria. |
 | [roadmap.md](plan/roadmap.md) | Implementation status and remaining engineering work. |
-| [gpu.md](plan/gpu.md) | Linux's `amdgpu` through LDLS, and `/dev/dri` served by a process. |
+| [gpu.md](plan/gpu.md) | Linux's `amdgpu` in LKL, and `/dev/dri` served by a process. |
 
 ## guides/ — how to work on it
 

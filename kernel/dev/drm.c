@@ -7,8 +7,8 @@
 // interface, so that programs written for KMS run here. That is every Wayland
 // compositor (wlroots, Weston, KWin, Mutter), Xorg's modesetting driver, Mesa's
 // software rasterisers, and plymouth-style tools. They draw with the CPU into
-// dumb buffers; this copies a buffer to the screen when they flip to it. The
-// GPU drivers LDLS hosts will serve real /dev/dri nodes later, and anything
+// dumb buffers; this copies a buffer to the screen when they flip to it. Linux's
+// GPU drivers, in LKL, will serve real /dev/dri nodes later, and anything
 // that runs on this runs on those unchanged.
 //
 // The shape a client sees, and that wlroots' legacy path and modetest expect:

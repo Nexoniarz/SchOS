@@ -125,6 +125,9 @@ struct desclong {
 #define PTE_A           0x020   // Accessed
 #define PTE_D           0x040   // Dirty
 #define PTE_PS          0x080   // Page Size (Huge Page)
+// The same bit in a 4 KB entry is PAT bit 2: with PCD=PWT=0 it selects PAT
+// entry 4, which pat_init() makes write-combining.
+#define PTE_PAT_WC      0x080
 // No execute. Bit 63, so it is not in PTE_FLAGS() and not in an int: set it
 // with vm_set_nx() or vm_protect_range(), and only while nx_enabled -- with
 // EFER.NXE clear it is a reserved bit and the page faults on every access.

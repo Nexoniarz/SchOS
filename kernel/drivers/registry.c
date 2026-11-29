@@ -79,10 +79,6 @@ static const struct pci_driver *drivers[] = {
 #ifdef CONFIG_DRV_E1000
     &e1000_driver,
 #endif
-    // The RTL8168 is driven by Linux's own r8169 through LDLS
-    // (the ldls-r8169 boot job), which a kernel driver here would claim
-    // first -- so DRV_R8169 is off by default. The native driver stays in the
-    // tree as the fallback for a machine without that job.
 #ifdef CONFIG_DRV_R8169
     &r8169_driver,
 #endif

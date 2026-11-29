@@ -2,8 +2,8 @@
 
 // Port I/O, from a process.
 //
-// A Linux driver does not always ask. `ioread32` is a function call LDLS can
-// implement, but `outl` is an *instruction*, compiled into the module, and the
+// A Linux driver does not always ask. `ioread32` is a function call a host can
+// implement, but `outl` is an *instruction*, compiled into the driver, and the
 // first foreign driver to need one found this the hard way:
 //
 //   e1000_io_write+0xd:  out %eax,(%dx)      -> trap 13 err 0, rdx=0xc000
@@ -22,8 +22,6 @@
 // one worth having: a foreign driver already has DMA with no IOMMU, and the
 // answer to "this is not a security boundary" is not to move it further.
 //
-// It is the same bargain as kpi_io_ok() in ldls/kpi/io.c, one level down and
-// enforced by hardware rather than by the driver's host being polite.
 
 #include "core/types.h"
 

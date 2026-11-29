@@ -274,9 +274,9 @@
     <article class="nv-card">
       <div class="nv-card__header"><h3 class="nv-card__title">Drivers outside the kernel</h3></div>
       <p class="nv-card__body nv-body nv-text-secondary">
-        LDLS runs Linux PCI drivers in a process with access to the device's
-        registers, DMA and interrupts. Networking works in QEMU, and DRM
-        module stacks can be inspected without running them.
+        A process can be handed a PCI device's registers, DMA and
+        interrupts. Linux's own drivers run that way, built into LKL --
+        Linux as a library -- which already boots on SchOS.
       </p>
     </article>
     <article class="nv-card">

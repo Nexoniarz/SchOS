@@ -111,16 +111,18 @@ input devices, with login prompts on eleven virtual terminals and X on tty7. Mes
 provides software OpenGL 4.6 and Vulkan through llvmpipe and lavapipe. ALSA
 uses the OSS devices backed by AC'97 or Intel HDA.
 
-**Drivers** — written from the specifications, and **Linux's own, unmodified,
-through [LDLS](docs/architecture/ldls.md)**: a `.ko` runs in an ordinary process
-and reaches the hardware through `/dev/pci`, so a crashed driver costs an interface,
-not the machine. The Linux Intel driver carries traffic in QEMU and the Linux
-Realtek `r8169` driver probes the laptop's adapter.
+**Drivers** — written from the specifications, and **Linux's own, built from
+source into [LKL](docs/architecture/linux-drivers.md)**: Linux as a library, in an
+ordinary process that reaches the hardware through `/dev/pci`, so a crashed driver
+costs a device, not the machine. At boot, one LKL (Linux 6.12) takes every
+network card SchOS has no driver of its own for, and `schdrv add r8169`
+downloads a driver's firmware from Alpine. amdgpu is built in and is next
+([plan](docs/plan/gpu.md)).
 
 | | |
 |---|---|
 | Storage | AHCI (SATA), NVMe, IDE, USB mass storage |
-| Network | Intel e1000, Realtek RTL8139 and r8169 (the latter also as Linux's driver in a process) |
+| Network | Intel e1000, Realtek RTL8139 and RTL8168; in LKL, Linux's e1000e, igb, igc, r8169 (RTL8125 too), alx, atl1c and tg3 |
 | USB | xHCI, hubs, HID keyboards and mice |
 | Input | PS/2, I2C-HID laptop touchpads and keyboards (DesignWare I2C, found through ACPI) |
 | Display | UEFI GOP framebuffer, virtio-gpu, Bochs/stdvga |
@@ -176,7 +178,6 @@ serial console and asserts on what comes back.
 tools/windows/bootcheck.ps1            # boot, run real commands, check the answers
 tools/windows/bootcheck.ps1 -Tty -Ps   # terminal behaviour, process enumeration
 make schfs-check                       # SchFS B-tree, object and image suites
-make ldls-check                        # Linux module loader and kernel API suites
 ```
 
 `bootcheck` is PowerShell because `pwsh` runs on every supported host. Several
@@ -191,7 +192,6 @@ the [repository website](docs/Website/README.md) together.
 ```
 kernel/     arch/ core/ dev/ drivers/ fs/ net/ proc/ sys/ acpi/ gmmos/ scff/
   fs/schfs/     the filesystem -- same source the host tools compile
-ldls/       the Linux driver layer: the .ko loader, BTF reader, Linux symbols
 include/    kernel and userland headers, by subsystem (arch/ core/ fs/ dev/ ...)
 boot/       uefi/ (PE loader)  common/ (shared loader UI)
 lib/ cmd/   first-party userland runtime and programs
@@ -223,8 +223,8 @@ Another: **syscalls are declared in exactly one place**,
 ## Not there yet
 
 - **Physical GPU acceleration and hybrid render offload.** SchOS enumerates
-  GPUs by PCI address, and LDLS can drive two virtual GPUs independently.
-  AMDGPU has reached register reads on a simulated Radeon PCI endpoint.
+  GPUs by PCI address; Linux's amdgpu is to run in LKL, in a process
+  ([docs/plan/gpu.md](docs/plan/gpu.md)).
   The desktop uses software Mesa on the boot display while the DRM bridge,
   physical GPU drivers and cross-GPU buffer sharing are being developed.
   See [the GPU plan](docs/plan/gpu.md).
@@ -251,8 +251,8 @@ fonts, and Alpine's packages, each under its own licence) keeps that licence;
 
 Drivers may be adapted from BSD sources and, since the move to the GPL, from
 Linux — GPL-2.0-only code combines with GPL-2.0-or-later, and the result ships
-under GPLv2. Linux's own drivers run unmodified through LDLS, and the ISO ships the
-Realtek `r8169` set and its firmware; their licences and source are in [NOTICE](NOTICE). Best of
+under GPLv2. Linux's own drivers are built into LKL and run in a process; third-party
+licences and source offers are in [NOTICE](NOTICE). Best of
 all is still the public specification — xHCI, virtio, AHCI, e1000 — which carries
 no licence on what you write from it.
 

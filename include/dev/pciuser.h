@@ -80,6 +80,24 @@ struct pciuser_cfg {
     unsigned int pad;
 };
 
+// A write to configuration space, of a register the driver owns: 1, 2 or 4
+// bytes, naturally aligned, below 0x100. Refused (EPERM) where a write would
+// take something from the kernel: the BARs and the expansion ROM, which place
+// the device in the physical address space, and the MSI and MSI-X
+// capabilities, which the kernel has pointed at its own vector (PCIIOC_IRQ).
+// Everything else -- the command register, power management, the PCIe
+// capability, vendor registers -- belongs to whoever holds the device.
+struct pciuser_cfgw {
+    unsigned int index;             // in: a device this process has claimed
+    unsigned int offset;            // in
+    unsigned int size;              // in: 1, 2 or 4
+    unsigned int value;             // in
+};
+
+// Up to 32 MB comes from the DMA arena, below 4 GB. A larger block, up to
+// 1 GB, comes from free memory anywhere, still in one physical piece -- for
+// a driver host that gives its whole RAM to Linux (LKL), whose devices are
+// handed addresses in it. Either way the block is zeroed.
 struct pciuser_dma {
     unsigned long long size;        // in:  bytes, rounded up to a page
     unsigned long long uaddr;       // out: where it landed in this process
@@ -100,6 +118,7 @@ struct pciuser_dma_range {
 #define PCIIOC_PANICFB  0x9007   // struct pciuser_panicfb -- see below
 #define PCIIOC_DMA_RANGE 0x9008  // out: struct pciuser_dma_range
 #define PCIIOC_CLAIM_BOOT_DISPLAY 0x9009 // in: int index, retires the firmware scanout
+#define PCIIOC_CFG_WRITE 0x900A  // struct pciuser_cfgw -- write config space
 #define PCIIOC_IRQ      0x9005   // in: int index -- deliver this device's
                                  //     interrupts to this process
 

@@ -37,29 +37,24 @@ Remaining objectives include:
 
 Existing subsystems should be refined rather than replaced without a clear technical justification.
 
-## 3. LDLS — Linux Driver Loading System
+## 3. LKL — Linux's Drivers in a Process
 
-LDLS remains a fundamental component of the SchOS hardware compatibility strategy.
+LKL is the SchOS hardware compatibility strategy: Linux itself, built from source as a library, running in an ordinary SchOS process that reaches its devices through `/dev/pci` and `/dev/netdev`. The drivers are Linux's own, compiled against Linux's own API, so SchOS maintains only the host side.
 
 Its purpose is to allow SchOS to utilize existing Linux kernel drivers without requiring the SchIFT kernel itself to become a Linux kernel.
 
+Already working: the PCI host, DMA and interrupts over `/dev/pci`, firmware read from SchOS's `/lib/firmware` on demand, matching devices through Linux's own alias table, `modprobe.d`, one shared Linux for every card, and `schdrv` downloading firmware through apk.
+
 Remaining development includes:
 
-- Expanding Linux Kernel Programming Interface compatibility.
-- Completing missing kernel symbols and functionality.
-- Improving PCI and PCIe device handling.
-- Improving DMA and interrupt handling.
-- Improving firmware loading.
-- Improving driver initialization and shutdown.
-- Improving driver lifecycle management.
-- Improving communication between hosted drivers and the kernel.
-- Improving driver isolation and failure recovery.
-- Improving power management integration.
-- Supporting reliable driver suspend, resume, and hibernation.
-- Expanding compatibility with complex Linux kernel modules.
+- Running amdgpu on physical hardware.
+- Exposing Linux's KMS and render nodes as SchOS's `/dev/dri`.
+- Wireless and Bluetooth drivers and their userland interfaces.
+- Driver suspend, resume, and hibernation through LKL.
+- Restarting a crashed LKL without losing the display.
 - Testing drivers on physical hardware.
 
-LDLS must become a dependable hardware compatibility layer rather than an experimental driver execution environment.
+LKL must become a dependable hardware compatibility layer rather than an experimental driver execution environment.
 
 ## 4. Graphics and GPU Support
 
@@ -67,7 +62,7 @@ Hardware-accelerated graphics remains one of the most important objectives of Sc
 
 ### AMD Graphics
 
-- Complete AMDGPU compatibility through LDLS.
+- Complete AMDGPU compatibility through LKL.
 - Resolve remaining Linux KPI requirements.
 - Complete GPU firmware initialization.
 - Support integrated and dedicated AMD GPUs.
@@ -110,7 +105,7 @@ Its adoption replaces the previous plan of building the primary SchOS desktop ar
 
 - Build and run XPrism natively on SchOS.
 - Implement the SchOS backend for the XPrism Platform Abstraction Layer.
-- Integrate XPrism with SchIFT and LDLS.
+- Integrate XPrism with SchIFT and LKL.
 - Integrate native device and session management.
 - Validate DRM/KMS compatibility.
 - Enable hardware-accelerated rendering.
@@ -371,7 +366,7 @@ Remaining objectives include:
 - Validating compressed hibernation images.
 - Improving storage reliability during hibernation.
 - Validating device freeze and restore mechanisms.
-- Validating LDLS driver restoration.
+- Validating LKL driver restoration.
 - Supporting reliable GPU restoration.
 - Supporting network device restoration.
 - Supporting wireless device restoration.
@@ -462,7 +457,7 @@ SchOS should expand beyond its original x86-64 architecture.
 
 Architecture-specific code should remain isolated from architecture-independent kernel subsystems.
 
-Portability must extend beyond the kernel to LDLS, SchFS, XPrism, SchWM, SchDE, and the userland wherever technically feasible.
+Portability must extend beyond the kernel to LKL, SchFS, XPrism, SchWM, SchDE, and the userland wherever technically feasible.
 
 ## 15. System Integration
 
@@ -471,7 +466,7 @@ All major SchOS components must operate together as a coherent operating system.
 This includes:
 
 - SchIFT.
-- LDLS.
+- LKL.
 - SchFS.
 - Linux compatibility infrastructure.
 - XPrism.

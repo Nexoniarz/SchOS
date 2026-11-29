@@ -98,6 +98,10 @@ struct mm {
   // not there yet; a page that is there carries it in its PTE. See sys_mem.c.
   struct prot_range *protpg[NPROTPG];
   int nprot;
+  // Where exec put argv's strings, NUL-separated: /proc/<pid>/cmdline reads
+  // them from here, as Linux reads mm->arg_start..arg_end. 0 for a kernel
+  // thread and anything that never exec'd.
+  uint64 arg_start, arg_end;
   int swappable;               // published after the first switch to this mm
   uint64 swap_hand;            // where the swapper's clock stopped last time
 };
@@ -289,7 +293,7 @@ struct procinfo {
   // SigPnd, SigBlk, SigIgn and SigCgt, bit (n-1) for signal n as Linux has it.
   uint64 sigpnd, sigblk, sigign, sigcgt;
   char   name[16];
-  char   exe[64];           // full path, for /proc/<pid>/exe
+  char   exe[256];          // the file, resolved: /proc/<pid>/exe
   int    kthread;           // a kernel thread, not a program
   int    stopped;           // stopped by a signal (ps shows T)
   int    tgid;              // the process this thread belongs to
@@ -327,7 +331,7 @@ struct proc {
   // that fails. Default ps and top output is unaffected. Fixing it properly
   // means symlink support in procfs, which is worth doing with the rest of the
   // VFS work rather than on its own.
-  char exe[64];
+  char exe[256];
 
   // A kernel thread's entry point, or 0 for an ordinary process.
   //
@@ -362,6 +366,12 @@ struct proc {
 
   uint64 signal_mask;
   uint64 pending_signals;
+  // Where each pending signal came from, for the siginfo rt_sigtimedwait()
+  // hands back: si_code (0 SI_USER, -2 SI_TIMER), and for a POSIX timer its
+  // id and sigev_value. Meaningful only while the bit is pending.
+  int16  sig_code[KNSIG];
+  int16  sig_timer[KNSIG];
+  uint64 sig_value[KNSIG];
   // ITIMER_REAL, which alarm() is the whole-second form of: SIGALRM is due at
   // tick alarm_at (0 = not armed) and then every alarm_every ticks after.
   // alarmd, in kernel/proc/proc.c, is what posts it.
@@ -380,8 +390,8 @@ struct proc {
   int in_signal;
   // Where the running handler's ucontext_t is (SA_SIGINFO), 0 otherwise.
   // rt_sigreturn takes the general registers back from it, so a handler that
-  // changes uc_mcontext -- to step past a faulting instruction, as LDLS does
-  // for a Linux module's WARN -- is obeyed, as on Linux.
+  // changes uc_mcontext -- to step past a faulting instruction, say -- is
+  // obeyed, as on Linux.
   uint64 sigframe_uc;
 
   // rt_sigsuspend() support: the pre-suspend mask to restore once the

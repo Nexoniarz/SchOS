@@ -41,10 +41,14 @@ struct frame {
 // polled. Both are single-producer/single-consumer in practice -- one process
 // on one side, the network thread on the other -- but the lock is taken
 // anyway, because "in practice" is not a property the scheduler guarantees.
-static struct {
+//
+// One of these per minor: /dev/netdev is 0, /dev/netdev1../dev/netdev7 the
+// rest, so one process can be several interfaces -- one Linux in LKL driving
+// two cards is two of them. The minor is the one piece of per-open state a
+// character device sees (as /dev/dbgro uses it), so which node was opened
+// *is* which interface.
+struct nuslot {
   struct spinlock lock;
-  int             inited;
-
   struct proc    *owner;
   struct device  *dev;
   uint8           mac[6];
@@ -56,14 +60,24 @@ static struct {
   uint            rx_head, rx_tail;
 
   struct netuser_stat st;
-} nu;
+};
+
+static struct nuslot nus[NETUSER_SLOTS];
+static int nu_inited;
+
+static struct nuslot *
+slot(uint minor)
+{
+  return minor < NETUSER_SLOTS ? &nus[minor] : 0;
+}
 
 static void
 netuser_once(void)
 {
-  if (!nu.inited) {
-    initlock(&nu.lock, "netuser");
-    nu.inited = 1;
+  if (!nu_inited) {
+    for (int i = 0; i < NETUSER_SLOTS; i++)
+      initlock(&nus[i].lock, "netuser");
+    nu_inited = 1;
   }
 }
 
@@ -81,30 +95,30 @@ netuser_transmit(struct device *d, const void *frame, int len)
 {
   int rv = 0;
 
-  (void)d;
+  struct nuslot *s = d->priv;
   if (len <= 0 || len > NETUSER_MTU)
     return -1;
 
-  acquire(&nu.lock);
-  if (!nu.owner) {
-    release(&nu.lock);
+  acquire(&s->lock);
+  if (!s->owner) {
+    release(&s->lock);
     return -1;
   }
-  if (nu.tx_head - nu.tx_tail >= NETUSER_QLEN) {
-    nu.st.tx_dropped++;
+  if (s->tx_head - s->tx_tail >= NETUSER_QLEN) {
+    s->st.tx_dropped++;
     rv = -1;
   } else {
-    struct frame *f = &nu.tx[nu.tx_head % NETUSER_QLEN];
+    struct frame *f = &s->tx[s->tx_head % NETUSER_QLEN];
     memmove(f->data, frame, len);
     f->len = len;
-    nu.tx_head++;
-    nu.st.tx_frames++;
-    nu.st.tx_bytes += len;
+    s->tx_head++;
+    s->st.tx_frames++;
+    s->st.tx_bytes += len;
   }
-  release(&nu.lock);
+  release(&s->lock);
 
   if (rv == 0) {
-    wakeup(&nu.tx_head);
+    wakeup(&s->tx_head);
     poll_kick();
   }
   return rv;
@@ -117,25 +131,25 @@ netuser_receive(struct device *d, void *out, int cap)
 {
   int len = 0;
 
-  (void)d;
-  acquire(&nu.lock);
-  if (nu.rx_head != nu.rx_tail) {
-    struct frame *f = &nu.rx[nu.rx_tail % NETUSER_QLEN];
+  struct nuslot *s = d->priv;
+  acquire(&s->lock);
+  if (s->rx_head != s->rx_tail) {
+    struct frame *f = &s->rx[s->rx_tail % NETUSER_QLEN];
     len = f->len;
     if (len > cap)
       len = cap;
     memmove(out, f->data, len);
-    nu.rx_tail++;
+    s->rx_tail++;
   }
-  release(&nu.lock);
+  release(&s->lock);
   return len;
 }
 
 static const unsigned char *
 netuser_mac(struct device *d)
 {
-  (void)d;
-  return nu.mac;
+  struct nuslot *s = d->priv;
+  return s->mac;
 }
 
 // Up exactly while somebody is holding the descriptor.
@@ -145,8 +159,8 @@ netuser_mac(struct device *d)
 static int
 netuser_link_up(struct device *d)
 {
-  (void)d;
-  return nu.owner != 0;
+  struct nuslot *s = d->priv;
+  return s->owner != 0;
 }
 
 static const struct netdev_ops netuser_ops = {
@@ -159,20 +173,20 @@ static const struct netdev_ops netuser_ops = {
 // --- claiming and releasing --------------------------------------------------
 
 static void
-netuser_drop(void)
+netuser_drop(struct nuslot *s)
 {
   // The device stays registered. Removing it would mean unpicking it from
   // lwIP's interface list, which nothing in that stack supports -- and leaving
   // it with link_up() answering false is the same thing from the stack's point
   // of view, without inventing a teardown path nobody else has.
-  nu.owner   = 0;
-  nu.tx_head = nu.tx_tail = 0;
-  nu.rx_head = nu.rx_tail = 0;
-  nu.st.attached = 0;
+  s->owner   = 0;
+  s->tx_head = s->tx_tail = 0;
+  s->rx_head = s->rx_tail = 0;
+  s->st.attached = 0;
 }
 
 static int
-do_create(uint64 argp)
+do_create(struct nuslot *s, uint64 argp)
 {
   struct netuser_create c;
   struct device *d;
@@ -182,19 +196,19 @@ do_create(uint64 argp)
     return -EFAULT;
 
   netuser_once();
-  acquire(&nu.lock);
-  if (nu.owner) {
-    release(&nu.lock);
+  acquire(&s->lock);
+  if (s->owner) {
+    release(&s->lock);
     return -EBUSY;               // one interface, one process
   }
-  nu.owner = proc_leader(myproc());
+  s->owner = proc_leader(myproc());
   for (int i = 0; i < 6; i++)
-    nu.mac[i] = c.mac[i];
-  nu.tx_head = nu.tx_tail = 0;
-  nu.rx_head = nu.rx_tail = 0;
-  nu.st.attached = 1;
-  d = nu.dev;
-  release(&nu.lock);
+    s->mac[i] = c.mac[i];
+  s->tx_head = s->tx_tail = 0;
+  s->rx_head = s->rx_tail = 0;
+  s->st.attached = 1;
+  d = s->dev;
+  release(&s->lock);
 
   // Registered once and reused. A process that comes back after crashing gets
   // the same interface rather than a second one, which is what makes restart
@@ -204,15 +218,15 @@ do_create(uint64 argp)
     d = device_add(c.name[0] ? c.name : "eth", DEVBUS_PLATFORM, DEVCLASS_NET,
                    "netuser");
     if (!d) {
-      acquire(&nu.lock);
-      netuser_drop();
-      release(&nu.lock);
+      acquire(&s->lock);
+      netuser_drop(s);
+      release(&s->lock);
       return -ENOSPC;
     }
     device_set_desc(d, "a process, acting as a network interface");
     d->ops  = (void *)&netuser_ops;
-    d->priv = 0;
-    nu.dev  = d;
+    d->priv = s;
+    s->dev  = d;
     first   = 1;
   }
 
@@ -224,26 +238,26 @@ do_create(uint64 argp)
     // to ever get one.
     if (net_attach_late(d) < 0) {
       cprintf("netuser: the network stack would not take the interface\n");
-      acquire(&nu.lock);
-      netuser_drop();
-      release(&nu.lock);
+      acquire(&s->lock);
+      netuser_drop(s);
+      release(&s->lock);
       return -ENOSPC;
     }
     cprintf("netuser: %s is a process now, %x:%x:%x:%x:%x:%x\n", d->name,
-            nu.mac[0], nu.mac[1], nu.mac[2], nu.mac[3], nu.mac[4], nu.mac[5]);
+            s->mac[0], s->mac[1], s->mac[2], s->mac[3], s->mac[4], s->mac[5]);
   }
   return 0;
 }
 
 static int
-do_release(void)
+do_release(struct nuslot *s)
 {
   netuser_once();
-  acquire(&nu.lock);
-  if (nu.owner == proc_leader(myproc()))
-    netuser_drop();
-  release(&nu.lock);
-  wakeup(&nu.tx_head);
+  acquire(&s->lock);
+  if (s->owner == proc_leader(myproc()))
+    netuser_drop(s);
+  release(&s->lock);
+  wakeup(&s->tx_head);
   return 0;
 }
 
@@ -253,26 +267,33 @@ void
 netuser_release_all(struct proc *p)
 {
   netuser_once();
-  acquire(&nu.lock);
-  if (nu.owner == p)
-    netuser_drop();
-  release(&nu.lock);
-  wakeup(&nu.tx_head);
+  for (int i = 0; i < NETUSER_SLOTS; i++) {
+    struct nuslot *s = &nus[i];
+    acquire(&s->lock);
+    if (s->owner == p)
+      netuser_drop(s);
+    release(&s->lock);
+    wakeup(&s->tx_head);
+  }
 }
 
 int
-netuser_ioctl(uint64 request, uint64 argp)
+netuser_ioctl(uint minor, uint64 request, uint64 argp)
 {
+  struct nuslot *s = slot(minor);
+
+  if (!s)
+    return -ENXIO;
   switch (request) {
-  case NETUSERIOC_CREATE:  return do_create(argp);
-  case NETUSERIOC_RELEASE: return do_release();
+  case NETUSERIOC_CREATE:  return do_create(s, argp);
+  case NETUSERIOC_RELEASE: return do_release(s);
   case NETUSERIOC_STAT: {
-    struct netuser_stat s;
+    struct netuser_stat st;
     netuser_once();
-    acquire(&nu.lock);
-    s = nu.st;
-    release(&nu.lock);
-    if (copy_to_user(argp, &s, sizeof(s)) < 0)
+    acquire(&s->lock);
+    st = s->st;
+    release(&s->lock);
+    if (copy_to_user(argp, &st, sizeof(st)) < 0)
       return -EFAULT;
     return 0;
   }
@@ -287,32 +308,35 @@ netuser_ioctl(uint64 request, uint64 argp)
 int
 netuser_read(struct inode *ip, uint64 off, char *dst, int n)
 {
+  struct nuslot *s = slot(ip->minor);
   struct frame *f;
   int len;
 
+  if (!s)
+    return -ENXIO;
   (void)off;
   netuser_once();
 
-  if (nu.owner != proc_leader(myproc()))
+  if (s->owner != proc_leader(myproc()))
     return -EACCES;
 
   iunlock(ip);
-  acquire(&nu.lock);
-  while (nu.tx_head == nu.tx_tail) {
-    if (myproc()->killed || nu.owner != proc_leader(myproc())) {
-      release(&nu.lock);
+  acquire(&s->lock);
+  while (s->tx_head == s->tx_tail) {
+    if (myproc()->killed || s->owner != proc_leader(myproc())) {
+      release(&s->lock);
       ilock(ip);
       return -1;
     }
-    sleep(&nu.tx_head, &nu.lock);
+    sleep(&s->tx_head, &s->lock);
   }
-  f   = &nu.tx[nu.tx_tail % NETUSER_QLEN];
+  f   = &s->tx[s->tx_tail % NETUSER_QLEN];
   len = f->len;
   if (len > n)
     len = n;
   memmove(dst, f->data, len);
-  nu.tx_tail++;
-  release(&nu.lock);
+  s->tx_tail++;
+  release(&s->lock);
   ilock(ip);
   return len;
 }
@@ -321,33 +345,36 @@ netuser_read(struct inode *ip, uint64 off, char *dst, int n)
 int
 netuser_write(struct inode *ip, uint64 off, char *src, int n)
 {
-  (void)ip; (void)off;
+  struct nuslot *s = slot(ip->minor);
+  (void)off;
+  if (!s)
+    return -ENXIO;
   netuser_once();
 
-  if (nu.owner != proc_leader(myproc()))
+  if (s->owner != proc_leader(myproc()))
     return -EACCES;
   if (n <= 0 || n > NETUSER_MTU)
     return -EINVAL;
 
-  acquire(&nu.lock);
-  if (nu.rx_head - nu.rx_tail >= NETUSER_QLEN) {
+  acquire(&s->lock);
+  if (s->rx_head - s->rx_tail >= NETUSER_QLEN) {
     // Dropped, and counted. The alternative is blocking the driver until the
     // stack catches up, which on a receive path means the driver stops reading
     // its hardware and the hardware drops it instead -- the same packet lost,
     // further from anything that can say so.
-    nu.st.rx_dropped++;
-    release(&nu.lock);
+    s->st.rx_dropped++;
+    release(&s->lock);
     return n;
   }
   {
-    struct frame *f = &nu.rx[nu.rx_head % NETUSER_QLEN];
+    struct frame *f = &s->rx[s->rx_head % NETUSER_QLEN];
     memmove(f->data, src, n);
     f->len = n;
-    nu.rx_head++;
-    nu.st.rx_frames++;
-    nu.st.rx_bytes += n;
+    s->rx_head++;
+    s->st.rx_frames++;
+    s->st.rx_bytes += n;
   }
-  release(&nu.lock);
+  release(&s->lock);
   return n;
 }
 
@@ -356,12 +383,14 @@ netuser_write(struct inode *ip, uint64 off, char *src, int n)
 int
 netuser_ready(struct inode *ip)
 {
+  struct nuslot *s = slot(ip->minor);
   int r;
-  (void)ip;
+  if (!s)
+    return 0;
   netuser_once();
-  acquire(&nu.lock);
-  r = (nu.tx_head != nu.tx_tail);
-  release(&nu.lock);
+  acquire(&s->lock);
+  r = (s->tx_head != s->tx_tail);
+  release(&s->lock);
   return r;
 }
 
@@ -370,41 +399,47 @@ netuser_ready(struct inode *ip)
 static void
 netuser_dump(struct sbuf *out, const char *arg)
 {
+  int any = 0;
   (void)arg;
   netuser_once();
 
-  acquire(&nu.lock);
-  if (!nu.dev) {
-    sb_puts(out, "  (no process has ever claimed /dev/netdev)\n");
-    release(&nu.lock);
-    return;
+  for (int i = 0; i < NETUSER_SLOTS; i++) {
+  struct nuslot *s = &nus[i];
+  acquire(&s->lock);
+  if (!s->dev) {
+    release(&s->lock);
+    continue;
   }
+  any = 1;
   sb_puts(out, "  interface ");
-  sb_puts(out, nu.dev->name);
-  sb_puts(out, nu.owner ? "  up, held by pid " : "  DOWN, nobody holds it");
-  if (nu.owner)
-    sb_putu(out, nu.owner->pid);
+  sb_puts(out, s->dev->name);
+  sb_puts(out, s->owner ? "  up, held by pid " : "  DOWN, nobody holds it");
+  if (s->owner)
+    sb_putu(out, s->owner->pid);
   sb_putc(out, '\n');
 
   sb_puts(out, "  mac       ");
   for (int i = 0; i < 6; i++) {
-    sb_puthex(out, nu.mac[i], 2);
+    sb_puthex(out, s->mac[i], 2);
     if (i < 5) sb_putc(out, ':');
   }
   sb_putc(out, '\n');
 
-  sb_puts(out, "\n  tx  "); sb_putu(out, nu.st.tx_frames);
-  sb_puts(out, " frames, ");  sb_putu(out, nu.st.tx_bytes);
-  sb_puts(out, " bytes, ");   sb_putu(out, nu.st.tx_dropped);
-  sb_puts(out, " dropped, "); sb_putu(out, nu.tx_head - nu.tx_tail);
+  sb_puts(out, "\n  tx  "); sb_putu(out, s->st.tx_frames);
+  sb_puts(out, " frames, ");  sb_putu(out, s->st.tx_bytes);
+  sb_puts(out, " bytes, ");   sb_putu(out, s->st.tx_dropped);
+  sb_puts(out, " dropped, "); sb_putu(out, s->tx_head - s->tx_tail);
   sb_puts(out, " waiting to be read\n");
 
-  sb_puts(out, "  rx  "); sb_putu(out, nu.st.rx_frames);
-  sb_puts(out, " frames, ");  sb_putu(out, nu.st.rx_bytes);
-  sb_puts(out, " bytes, ");   sb_putu(out, nu.st.rx_dropped);
-  sb_puts(out, " dropped, "); sb_putu(out, nu.rx_head - nu.rx_tail);
+  sb_puts(out, "  rx  "); sb_putu(out, s->st.rx_frames);
+  sb_puts(out, " frames, ");  sb_putu(out, s->st.rx_bytes);
+  sb_puts(out, " bytes, ");   sb_putu(out, s->st.rx_dropped);
+  sb_puts(out, " dropped, "); sb_putu(out, s->rx_head - s->rx_tail);
   sb_puts(out, " waiting for the stack\n");
-  release(&nu.lock);
+  release(&s->lock);
+  }
+  if (!any)
+    sb_puts(out, "  (no process has ever claimed /dev/netdev)\n");
 }
 
 void

@@ -339,8 +339,8 @@ deliver_signals(struct trapframe *tf)
         // written onto an NX stack cannot run. Linux has no stack trampoline
         // on x86-64 at all; the native ABI's programs still need this one.
         uint64 restorer = myproc()->sighand->restorer[sig];
-        // A native program may give one too, by setting SA_RESTORER (ldlsd
-        // does: its driver threads run on stacks that are not executable).
+        // A native program may give one too, by setting SA_RESTORER (a
+        // thread on a stack that is not executable needs to).
         if (restorer > 1 && (myproc()->syscall_map ||
                              (myproc()->sighand->flags[sig] & 0x04000000))) {
             if (copy_to_user(sp, &restorer, 8) < 0) continue;
@@ -496,8 +496,88 @@ addr_t sys_rt_sigpending(void)
     return 0;
 }
 
-// rt_sigtimedwait: wait for a signal from the set; returns -EAGAIN immediately.
-addr_t sys_rt_sigtimedwait(void) { return -EAGAIN; }
+// rt_sigtimedwait(set, info, timeout): sigwaitinfo() and sigtimedwait().
+// Takes one pending signal from the set -- without running its handler --
+// and says where it came from in Linux's 128-byte siginfo_t.
+//
+// It was a stub that said "nothing yet" at once, and musl's SIGEV_THREAD
+// timers are a thread sitting in sigwaitinfo() for SI_TIMER: it spun, and no
+// timer callback ever ran (LKL's clock among them).
+//
+// A NULL timeout waits for ever; a zero one only looks. A signal outside the
+// set that has a handler to run ends the wait with EINTR, as on Linux.
+addr_t
+sys_rt_sigtimedwait(void)
+{
+    addr_t setp, infop, tsp;
+    uint64 uset;
+    struct proc *p = myproc();
+
+    if (argaddr(0, &setp) < 0 || argaddr(1, &infop) < 0 || argaddr(2, &tsp) < 0)
+        return -EINVAL;
+    if (copy_from_user(&uset, setp, sizeof(uset)) < 0)
+        return -EFAULT;
+    uint64 set = sigset_from_user(uset) & ~((1ULL << SIGKILL) | (1ULL << SIGSTOP));
+
+    int have_deadline = 0;
+    uint deadline = 0;
+    if (tsp) {
+        int64 ts[2];
+        if (copy_from_user(ts, tsp, sizeof(ts)) < 0)
+            return -EFAULT;
+        if (ts[0] < 0 || ts[1] < 0 || ts[1] >= 1000000000)
+            return -EINVAL;
+        uint64 tick_ns = 1000000000ULL / HZ;
+        uint64 n = (uint64)ts[0] * HZ + ((uint64)ts[1] + tick_ns - 1) / tick_ns;
+        have_deadline = 1;
+        deadline = ticks + (uint)(n > 0x7fffffff ? 0x7fffffff : n);
+    }
+
+    int sig = 0, code = 0, timer = 0;
+    uint64 value = 0;
+    acquire(&tickslock);
+    for (;;) {
+        uint64 hit = p->pending_signals & set;
+        if (hit) {
+            sig = __builtin_ctzll(hit);
+            p->pending_signals &= ~(1ULL << sig);
+            code = p->sig_code[sig];
+            timer = p->sig_timer[sig];
+            value = p->sig_value[sig];
+            break;
+        }
+        if (p->killed) {
+            release(&tickslock);
+            return -EINTR;
+        }
+        uint64 other = p->pending_signals & ~p->signal_mask & ~set;
+        for (int s = 1; s < KNSIG && other; s++)
+            if ((other & (1ULL << s)) && p->sighand->handler[s] > 1) {
+                release(&tickslock);
+                return -EINTR;          // the handler runs on the way out
+            }
+        if (have_deadline && (int)(ticks - deadline) >= 0) {
+            release(&tickslock);
+            return -EAGAIN;
+        }
+        sleep(&ticks, &tickslock);
+    }
+    release(&tickslock);
+
+    if (infop) {
+        int32 info[32];
+        memset(info, 0, sizeof(info));
+        info[0] = sig;                  // si_signo
+        info[2] = code;                 // si_code
+        if (code == -2) {               // SI_TIMER: si_tid, si_overrun, si_value
+            info[4] = timer;
+            *(uint64 *)&info[6] = value;
+        }
+        if (copy_to_user(infop, info, sizeof(info)) < 0)
+            return -EFAULT;
+    }
+    return sig;
+}
 
 // rt_sigsuspend: atomically replace the signal mask and suspend until a
 // signal not blocked by the *temporary* mask is pending, then return -EINTR.

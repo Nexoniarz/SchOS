@@ -176,7 +176,7 @@ htonl_u32(uint v)
 //
 // netinit() walks the devices that exist when it runs and starts DHCP on each.
 // An interface created later -- by a process claiming /dev/netdev, which is
-// how an LDLS-hosted driver arrives -- misses that entirely, and would come up
+// how a driver running in a process arrives -- misses that entirely, and would come up
 // with no address and no way to ever get one.
 //
 // It lives here rather than in kernel/dev/netuser.c because this is the only
@@ -190,8 +190,7 @@ net_attach_late(struct device *d)
 
     // No stack yet. Either netinit() is still to run, or it ran on a machine
     // with no network device and left the stack off -- which is every boot
-    // now that the laptop's RTL8168 is driven by a process (LDLS) that only
-    // appears later. Start it: net_thread's first act is to attach every
+    // where the only NIC is driven by a process that appears later. Start it: net_thread's first act is to attach every
     // network device there is, and that now includes this one.
     if (!net_ready) {
         if (!net_started)
@@ -317,8 +316,8 @@ net_thread(void)
         // this on the console rather than in a file they have to know about.
         // Over every interface there is now, not over the ones there were at
         // boot: an interface can arrive later. /dev/netdev makes one whenever a
-        // process becomes a network device, and until this counted them an
-        // address on `ldls0` was never reported at all.
+        // process becomes a network device (LKL's lkl0, lkl1 ...), and until
+        // this counted them such an address was never reported at all.
         for (int i = 0; i < net_eth_count() && i < NETIF_MAX; i++) {
             struct netif *nif = net_eth_netif(i);
             if (nif == 0 || net_eth_device(i) == 0)

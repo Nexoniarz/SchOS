@@ -1,0 +1,184 @@
+From: SchOS Project
+Subject: [PATCH] lkl: host firmware, and the PCI alias table of built-in drivers
+
+request_firmware() reads the host's own files first (lkl_host_operations
+.fw_read), so whatever a distribution's firmware package put in the host's
+/lib/firmware is there, without copying it into LKL. /proc/lkl_pci_aliases
+lists the PCI IDs every built-in driver takes, in modules.alias format, for
+the host to match devices against.
+
+diff -ruN a/arch/lkl/drivers/pci.c b/arch/lkl/drivers/pci.c
+--- a/arch/lkl/drivers/pci.c	2026-11-29 12:33:45.333024152 +0100
++++ b/arch/lkl/drivers/pci.c	2026-11-29 12:33:45.333908405 +0100
+@@ -11,6 +11,8 @@
+ #include <linux/scatterlist.h>
+ #include <linux/mm.h>
+ #include <asm/host_ops.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
+ 
+ static int lkl_pci_generic_read(struct pci_bus *bus, unsigned int devfn,
+ 				int where, int size, u32 *val)
+@@ -271,3 +273,72 @@
+ }
+ 
+ subsys_initcall(lkl_pci_init);
++
++/*
++ * /proc/lkl_pci_aliases: every PCI ID the built-in drivers take, as
++ * modules.alias lines -- what modpost writes for a module, and a built-in
++ * driver does not get. The host matches a device's MODALIAS against it to
++ * pick the devices worth starting LKL for. Format: scripts/mod/file2alias.c,
++ * do_pci_entry().
++ */
++static void alias_field(char *p, size_t n, const char *tag, bool set,
++			unsigned int v, int width)
++{
++	size_t l = strlen(p);
++
++	if (set)
++		snprintf(p + l, n - l, "%s%0*X", tag, width, v);
++	else
++		snprintf(p + l, n - l, "%s*", tag);
++}
++
++static int alias_driver(struct device_driver *drv, void *data)
++{
++	struct seq_file *m = data;
++	struct pci_driver *pdrv = to_pci_driver(drv);
++	const struct pci_device_id *id;
++	char a[96];
++
++	for (id = pdrv->id_table; id && (id->vendor || id->subvendor ||
++					 id->class_mask); id++) {
++		unsigned int bm = (id->class_mask >> 16) & 0xFF;
++		unsigned int sm = (id->class_mask >> 8) & 0xFF;
++		unsigned int im = id->class_mask & 0xFF;
++
++		if ((bm && bm != 0xFF) || (sm && sm != 0xFF) ||
++		    (im && im != 0xFF))
++			continue;       /* modpost refuses these too */
++		strscpy(a, "pci:", sizeof(a));
++		alias_field(a, sizeof(a), "v", id->vendor != PCI_ANY_ID,
++			    id->vendor, 8);
++		alias_field(a, sizeof(a), "d", id->device != PCI_ANY_ID,
++			    id->device, 8);
++		alias_field(a, sizeof(a), "sv", id->subvendor != PCI_ANY_ID,
++			    id->subvendor, 8);
++		alias_field(a, sizeof(a), "sd", id->subdevice != PCI_ANY_ID,
++			    id->subdevice, 8);
++		alias_field(a, sizeof(a), "bc", bm == 0xFF,
++			    (id->class >> 16) & 0xFF, 2);
++		alias_field(a, sizeof(a), "sc", sm == 0xFF,
++			    (id->class >> 8) & 0xFF, 2);
++		alias_field(a, sizeof(a), "i", im == 0xFF, id->class & 0xFF, 2);
++		if (a[strlen(a) - 1] != '*')
++			strlcat(a, "*", sizeof(a));
++		/* the module's name, which modprobe.d's options and blacklist use */
++		seq_printf(m, "alias %s %s\n", a,
++			   drv->mod_name ? drv->mod_name : drv->name);
++	}
++	return 0;
++}
++
++static int aliases_show(struct seq_file *m, void *v)
++{
++	return bus_for_each_drv(&pci_bus_type, NULL, m, alias_driver);
++}
++
++static int __init lkl_pci_aliases_init(void)
++{
++	proc_create_single("lkl_pci_aliases", 0444, NULL, aliases_show);
++	return 0;
++}
++late_initcall(lkl_pci_aliases_init);
+diff -ruN a/arch/lkl/include/uapi/asm/host_ops.h b/arch/lkl/include/uapi/asm/host_ops.h
+--- a/arch/lkl/include/uapi/asm/host_ops.h	2026-11-29 12:33:45.332338537 +0100
++++ b/arch/lkl/include/uapi/asm/host_ops.h	2026-11-29 12:33:45.333269038 +0100
+@@ -201,6 +201,16 @@
+ 				enum lkl_prot prot);
+ 
+ 	struct lkl_dev_pci_ops *pci_ops;
++
++	/*
++	 * Firmware from the host's own files: request_firmware() asks for
++	 * each path it would try (/lib/firmware/NAME, the updates/ dirs, with
++	 * .zst and .xz too) before looking in LKL's rootfs. With buf NULL,
++	 * the file's size; otherwise read len bytes at offset. A negative
++	 * errno (-ENOENT when there is no such file), or bytes. Optional.
++	 */
++	long (*fw_read)(const char *path, unsigned long offset, void *buf,
++			unsigned long len);
+ };
+ 
+ /**
+diff -ruN a/drivers/base/firmware_loader/main.c b/drivers/base/firmware_loader/main.c
+--- a/drivers/base/firmware_loader/main.c	2026-11-29 12:33:45.332686649 +0100
++++ b/drivers/base/firmware_loader/main.c	2026-11-29 12:33:45.333761194 +0100
+@@ -485,6 +485,54 @@
+ module_param_string(path, fw_path_para, sizeof(fw_path_para), 0644);
+ MODULE_PARM_DESC(path, "customized firmware image search path with a higher priority than default path");
+ 
++#ifdef CONFIG_LKL
++#include <asm/host_ops.h>
++
++/*
++ * LKL: the firmware is the host's, at the same paths. Same contract as
++ * kernel_read_file_from_path_initns(): fill *buf (vmalloc'd if NULL), at most
++ * max bytes, the whole file unless file_size asks for a partial read.
++ */
++static int lkl_host_read_firmware(const char *path, loff_t offset, void **buf,
++				  size_t max, size_t *file_size)
++{
++	long size, got;
++	size_t n;
++	int allocated = 0;
++
++	if (!lkl_ops->fw_read)
++		return -ENOENT;
++	size = lkl_ops->fw_read(path, 0, NULL, 0);
++	if (size < 0)
++		return size;
++	if (file_size)
++		*file_size = size;
++	if (offset > size)
++		return -EINVAL;
++	n = size - offset;
++	if (n > max) {
++		if (!file_size)
++			return -EFBIG;
++		n = max;
++	}
++	if (!*buf) {
++		*buf = vmalloc(n ? n : 1);
++		if (!*buf)
++			return -ENOMEM;
++		allocated = 1;
++	}
++	got = lkl_ops->fw_read(path, offset, *buf, n);
++	if (got != (long)n) {
++		if (allocated) {
++			vfree(*buf);
++			*buf = NULL;
++		}
++		return got < 0 ? got : -EIO;
++	}
++	return n;
++}
++#endif
++
+ static int
+ fw_get_filesystem_firmware(struct device *device, struct fw_priv *fw_priv,
+ 			   const char *suffix,
+@@ -546,6 +594,11 @@
+ 			file_size_ptr = &file_size;
+ 
+ 		/* load firmware files from the mount namespace of init */
++#ifdef CONFIG_LKL
++		rc = lkl_host_read_firmware(path, fw_priv->offset, &buffer,
++					    msize, file_size_ptr);
++		if (rc == -ENOENT)
++#endif
+ 		rc = kernel_read_file_from_path_initns(path, fw_priv->offset,
+ 						       &buffer, msize,
+ 						       file_size_ptr,

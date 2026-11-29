@@ -1,0 +1,63 @@
+From: SchOS Project
+Subject: [PATCH] lkl: kernel FPU support (no-ops), for amdgpu DC
+
+amdgpu drives DCN display hardware through DC and DML, which use floating
+point between kernel_fpu_begin() and kernel_fpu_end(), and Kconfig gives
+DC that only with ARCH_HAS_KERNEL_FPU_SUPPORT. In LKL the FPU is always
+usable: kernel threads are host threads.
+
+diff --color -ruN a/arch/lkl/include/asm/fpu.h b/arch/lkl/include/asm/fpu.h
+--- a/arch/lkl/include/asm/fpu.h	1970-01-01 01:00:00.000000000 +0100
++++ b/arch/lkl/include/asm/fpu.h	2026-11-29 01:20:06.617604748 +0100
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _ASM_LKL_FPU_H
++#define _ASM_LKL_FPU_H
++
++/*
++ * LKL's kernel runs on ordinary host threads, which the host switches with
++ * their floating-point state, and is compiled with the host's own flags: the
++ * FPU is always there and nothing has to be saved around a use of it.
++ * amdgpu's display code (DC, DML) needs this to drive DCN.
++ */
++static inline bool kernel_fpu_available(void)
++{
++	return true;
++}
++
++static inline void kernel_fpu_begin(void)
++{
++}
++
++static inline void kernel_fpu_end(void)
++{
++}
++
++#endif
+diff --color -ruN a/arch/lkl/Kconfig b/arch/lkl/Kconfig
+--- a/arch/lkl/Kconfig	2026-11-29 01:20:06.567426439 +0100
++++ b/arch/lkl/Kconfig	2026-11-29 01:20:06.617055936 +0100
+@@ -2,6 +2,7 @@
+ 	def_bool y
+ 	depends on !SMP && !COREDUMP && !SECCOMP && !UPROBES && !COMPAT && !USER_RETURN_NOTIFIER
+ 	select ARCH_THREAD_STACK_ALLOCATOR
++	select ARCH_HAS_KERNEL_FPU_SUPPORT
+ 	select GENERIC_ATOMIC64
+ 	select GENERIC_HWEIGHT
+ 	select FLATMEM
+diff --color -ruN a/arch/lkl/Makefile b/arch/lkl/Makefile
+--- a/arch/lkl/Makefile	2026-11-29 01:20:06.568426462 +0100
++++ b/arch/lkl/Makefile	2026-11-29 01:20:06.617453962 +0100
+@@ -50,6 +50,12 @@
+ endif
+ 
+ LDFLAGS_vmlinux += -r
++
++# Kernel FPU use (asm/fpu.h): LKL is compiled with the host's own flags,
++# floating point included, so there is nothing to add or take away.
++CC_FLAGS_FPU :=
++CC_FLAGS_NO_FPU :=
++export CC_FLAGS_FPU CC_FLAGS_NO_FPU
+ LKL_ENTRY_POINTS := lkl_start_kernel lkl_sys_halt lkl_syscall lkl_trigger_irq \
+ 	lkl_get_free_irq lkl_put_irq lkl_is_running lkl_bug lkl_printf \
+ 	lkl_init lkl_cleanup lkl_set_initrd

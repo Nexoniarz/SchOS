@@ -2,9 +2,8 @@
 
 // /dev/netdev -- being a network interface, from a process.
 //
-// docs/architecture/ldls.md calls this "the class bridge", and it is the one
-// kernel interface LDLS needed that did not already exist. A driver hosted by LDLS produces packets
-// in a process; the network stack consumes them through `struct netdev_ops` in
+// docs/architecture/linux-drivers.md calls this "the class bridge". A driver in
+// a process (Linux's, in LKL, or a native one) produces packets there; the network stack consumes them through `struct netdev_ops` in
 // the kernel. This is what joins the two.
 //
 // It is the exact analogue of what `display_ops` is for the GPU, and
@@ -24,8 +23,8 @@
 //   ioctl(NETUSERIOC_RELEASE) stop being one; exiting does this too
 //
 // **A process is the wire.** Whether there is real hardware on the other side
-// of it is the process's business, which is what makes this usable by an
-// LDLS-hosted Linux driver and equally by a test program with no hardware at
+// of it is the process's business, which is what makes this usable by a
+// Linux driver in LKL and equally by a test program with no hardware at
 // all -- and the second one is how the first is debugged.
 
 #include "core/types.h"
@@ -43,11 +42,15 @@
 // network path adds latency instead of throughput.
 #define NETUSER_QLEN 16
 
+// Interfaces one machine can have this way: /dev/netdev, /dev/netdev1 ...
+// /dev/netdev7 -- minor N is interface N. One process may hold several.
+#define NETUSER_SLOTS 8
+
 struct netuser_create {
   uint8 mac[6];
   uint8 pad[2];
-  // The interface's base name; the device model appends an index, so "ldls"
-  // becomes "ldls0". Empty means "eth".
+  // The interface's base name; the device model appends an index, so "lkl"
+  // becomes "lkl0". Empty means "eth".
   char  name[16];
 };
 

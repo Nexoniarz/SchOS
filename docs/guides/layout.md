@@ -19,18 +19,15 @@ schos/
 │                 micro OS under the crash screen) scff/ (the decompressor).
 │                 drivers/ is the in-kernel drivers, by class: audio bus gpu
 │                 net storage usb.
-├─ ldls/          The Linux driver layer: the .ko loader, the BTF reader, the
-│                 Linux symbols reimplemented (kpi/), and host-side test tools.
-│                 The process that runs it is cmd/ldlsd.
 ├─ include/       Headers shared by kernel, userland, and the host tools, by
 │                 subsystem -- see "include/" below
 ├─ lib/           First-party userland runtime: _start glue, syscall stubs,
 │                 the initcode blob embedded in the kernel, user.ld
 ├─ cmd/           First-party programs — one directory per program:
 │                 cmd/<name>/main.c or main.fch → packaging/staging/bin/<name>
-│                 schinit and schinitd are PID 1 and its supervisor; vgpud and
-│                 ldlsd are drivers that run out here rather than in the
-│                 kernel; socktest/shmtest/nettest/pcitest/xready are suites.
+│                 schinit and schinitd are PID 1 and its supervisor; vgpud is
+│                 a driver that runs out here rather than in the kernel;
+│                 socktest/shmtest/nettest/pcitest/xready are suites.
 ├─ app/           The applications, one folder per bundle (app/README.md):
 │                 app/<Name>/{Info.plist,Resources,Sources,Tests} →
 │                 /System/Applications/<Name>.app
@@ -77,7 +74,6 @@ include line says where to find it.
 | `gfx/`  | pixels: `display.h`, `fb.h`, `gfx.h`, `font.h`, `text.h`, `ttf.h`, `theme.h`, `logo.h` (generated), `qr.h` |
 | `net/`  | `socket.h`, `netuser.h` |
 | `uapi/` | what userland is built against: `user.h`, `posix.h`, `errno.h`, `stat.h`, `fcntl.h`, `schinit.h` |
-| `ldls/` | the Linux driver layer's headers |
 
 A side effect worth having: `errno.h`, `stat.h` and `fcntl.h` are no longer
 at the top of `include/`, so a host tool built with `-I./include` gets the
@@ -163,9 +159,7 @@ part of a distributable artifact. A file staged there under a licence that is no
 ours to redistribute does not merely ride along -- it makes the kernel itself
 undistributable. `RAMDISK_EXCLUDE` in `config/images.mk` is the list of paths kept out,
 and enforcing it in the build rather than relying on someone remembering to unstage
-something first is deliberate. (Linux modules for LDLS are staged by `make
-ldls-stage`/`ldls-r8169` on request, and `.gitignore` refuses `*.ko`: binaries stay out of git. The
-r8169 set is meant to be staged before `make iso`, since the ISO ships it.)
+something first is deliberate. (`.gitignore` refuses `*.ko`: binaries stay out of git.)
 
 The knobs: `RAMDISK_SLACK` (free blocks left in the image beyond what `mkschfs`
 used) and `RAMDISK_EXCLUDE`. SchFS has no preallocated inode table, so there is no

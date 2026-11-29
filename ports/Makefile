@@ -21,7 +21,10 @@
 # a port whose licence cannot be combined with GPL-2.0-or-later can be kept here for
 # local testing but must never be built into a SchOS image.
 NOTPORTS :=
-PORTS := $(filter-out $(NOTPORTS), \
+# Ports built only when asked for (make -C ports/<name>), because they are
+# slow and nothing in the image needs them yet. lkl is a whole Linux build.
+OPTPORTS := lkl
+PORTS := $(filter-out $(NOTPORTS) $(OPTPORTS), \
            $(patsubst %/,%,$(sort $(dir $(wildcard */Makefile)))))
 
 .PHONY: all $(PORTS) clean distclean

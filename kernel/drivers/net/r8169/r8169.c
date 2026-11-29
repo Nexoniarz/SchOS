@@ -4,19 +4,20 @@
 // RTL8111/8168 variant answers to 10EC:8168, and the RTL8111H in particular is
 // what prompted this driver.
 //
-// **Native rather than through LDLS**, and the reason is worth recording
-// because the first plan was the other way round. Running Linux's r8169.ko
-// under kernel/../ldls would mean implementing 130 kernel functions it calls,
-// and 35 of those are *phylib* -- `phy_connect_direct`, `phy_start`,
+// **Native rather than Linux's**, and the reason is worth recording because
+// the first plan was the other way round. Loading Linux's compiled r8169.ko,
+// as SchOS did until 2026-11, meant implementing 130 kernel functions it
+// calls, and 35 of those are *phylib* -- `phy_connect_direct`, `phy_start`,
 // `mdiobus_read`, `genphy_soft_reset` and the rest. phylib is a subsystem with
-// a link state machine, not a set of leaf calls, and LDLS's usual answer for a
-// symbol it does not implement -- a stub that reports itself and returns zero
-// -- is exactly wrong for it: `phy_start` returning zero means the link never
-// comes up and there is nothing to see. A native driver reaches the PHY
-// through the chip's own MII window instead and skips the whole subsystem.
+// a link state machine, not a set of leaf calls, and a stub that reports
+// itself and returns zero is exactly wrong for it: `phy_start` returning zero
+// means the link never comes up and there is nothing to see. A native driver
+// reaches the PHY through the chip's own MII window instead and skips the
+// whole subsystem. Linux's r8169 now runs whole, in LKL, for the parts this
+// driver does not match (the RTL8125); docs/architecture/linux-drivers.md.
 //
 // The register layout below is a *fact about the hardware*, taken the way
-// docs/architecture/ldls.md §3 says facts may be taken. None of the expression
+// docs/architecture/linux-drivers.md rule 3 says facts may be taken. None of the expression
 // is Linux's: this is a descriptor-ring driver in the same shape as the e1000
 // beside it, because that is the shape this kernel's netdev class wants.
 

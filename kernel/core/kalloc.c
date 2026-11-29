@@ -342,6 +342,47 @@ kalloc(void)
   return (char*)r;
 }
 
+// `size` bytes of physically contiguous memory, page aligned, or 0.
+//
+// For a driver in a process that needs more than the DMA arena holds: LKL's
+// whole RAM, which Linux hands out to its devices by physical address
+// (kernel/dev/pciuser.c). The free list cannot give this -- its pages are in
+// no order -- but a fresh range is contiguous until kalloc() has walked up
+// through it, so the block comes off the *top* of the roomiest one and
+// kalloc() never meets it. Nothing is reserved at boot for it.
+//
+// Given back page by page with kfree(), onto the free list, like any page.
+// Not zeroed.
+void*
+kalloc_contig(uint64 size)
+{
+  int best = -1;
+  addr_t lo;
+
+  size = PGROUNDUP(size);
+  if (size == 0)
+    return 0;
+  if (kmem.use_lock)
+    acquire(&kmem.lock);
+  for (int i = 0; i < kmem.nfresh; i++) {
+    uint64 room = kmem.fresh[i].end - kmem.fresh[i].next;
+    if (room >= size && (best < 0 ||
+        room > kmem.fresh[best].end - kmem.fresh[best].next))
+      best = i;
+  }
+  if (best < 0) {
+    if (kmem.use_lock)
+      release(&kmem.lock);
+    return 0;
+  }
+  kmem.fresh[best].end -= size;
+  lo = kmem.fresh[best].end;
+  __atomic_sub_fetch(&kmem.nfree, size / PGSIZE, __ATOMIC_RELAXED);
+  if (kmem.use_lock)
+    release(&kmem.lock);
+  return P2V(lo);
+}
+
 // Total free physical memory, in bytes.
 //
 // This walked the free list under the allocator's lock: two million links on

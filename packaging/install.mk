@@ -5,7 +5,32 @@ base-files-install:
 	@mkdir -p "$(SYSROOT)/etc/schinit"
 	@# Drop removed job manifests from a previously staged image.
 	@rm -f "$(SYSROOT)/etc/schinit/"*.job
+	@# The compiled-module loader SchOS had until 2026-11: its daemon, sleep
+	@# hook and the Linux modules it loaded, from an image staged before then.
+	@rm -rf "$(SYSROOT)/bin/ldlsd" "$(SYSROOT)/lib/modules" \
+	    "$(SYSROOT)/usr/lib/systemd/system-sleep/ldls" "$(SYSROOT)/lib/firmware/rtl_nic"
 	@cp -RPp "$(BASE_ROOT)/." "$(SYSROOT)/"
+	@# Linux's drivers in LKL (ports/lkl), when it has been built: lkl-pci,
+	@# the PCI IDs its drivers take, its boot job and gpu-probe. Building LKL
+	@# is a separate step (`make -C ports/lkl`), so an image without it is
+	@# still an image, just without these.
+	@rm -rf "$(SYSROOT)/usr/bin/lkl-pci" "$(SYSROOT)/usr/lib/lkl"
+	@rm -f "$(SYSROOT)/usr/bin/schdrv"
+	@if [ -x "$(LKL_OBJ)/lkl-pci" ] && [ -f "$(LKL_OBJ)/modules.alias" ] && \
+	    [ -f "$(LKL_OBJ)/modules.firmware" ]; then \
+	    mkdir -p "$(SYSROOT)/usr/bin" "$(SYSROOT)/usr/lib/lkl" "$(SYSROOT)/var/log/lkl"; \
+	    strip -o "$(SYSROOT)/usr/bin/lkl-pci" "$(LKL_OBJ)/lkl-pci"; \
+	    cp -p "$(LKL_OBJ)/modules.alias" "$(SYSROOT)/usr/lib/lkl/modules.alias"; \
+	    cp -p "$(LKL_OBJ)/modules.firmware" "$(SYSROOT)/usr/lib/lkl/modules.firmware"; \
+	    install -m 755 ports/lkl/schdrv.sh "$(SYSROOT)/usr/bin/schdrv"; \
+	    mkdir -p "$(SYSROOT)/etc/schos"; \
+	    cp -p ports/lkl/drivers "$(SYSROOT)/etc/schos/drivers"; \
+	    install -m 755 ports/lkl/host/gpu-probe.sh "$(SYSROOT)/usr/bin/gpu-probe"; \
+	    cp -p ports/lkl/lkl-drivers.job "$(SYSROOT)/etc/schinit/lkl-drivers.job"; \
+	    echo "installed lkl-pci: $$(grep -c '^alias' "$(LKL_OBJ)/modules.alias") PCI IDs of Linux drivers"; \
+	else \
+	    echo "lkl-pci not built (make -C ports/lkl): no Linux drivers in this image"; \
+	fi
 	@printf '%s\n' 'VERSION="$(SCHOS_RELEASE)"' 'VERSION_ID="$(SCHOS_RELEASE)"' \
 	    'BUILD_ID="$(SCHOS_RELEASE)"' >> "$(SYSROOT)/etc/os-release"
 
@@ -64,7 +89,7 @@ etc-install: $(LOGO_ASCII) $(WALLPAPERS) $(UI_TTF) apps-install
 	@rm -f $(SYSROOT)/usr/share/usb.ids
 	@for f in usb.ids pci.ids; do [ -f dist/$$f ] && cp -p dist/$$f $(SYSROOT)/usr/share/hwdata/; done; true
 	@# The licences travel with the image: SchOS's, xv6's, and NOTICE, which carries the
-	@# third-party ones -- including Linux's r8169 modules, whose source offer it records.
+	@# third-party ones.
 	@mkdir -p $(SYSROOT)/usr/share/licenses/schos
 	@cp -p LICENSE LICENSE.MIT NOTICE $(SYSROOT)/usr/share/licenses/schos/
 

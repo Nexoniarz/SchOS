@@ -1,0 +1,17 @@
+# /etc/schos/drivers -- the Linux drivers this machine has installed.
+#
+# One driver per line, by its Linux name (r8169, amdgpu, igb ...). It works
+# like apk's /etc/apk/world: say what you want, and `schdrv sync` makes the
+# machine match. A driver that needs firmware gets it downloaded with apk
+# (Alpine's linux-firmware-* packages), tracked as the virtual package
+# .schos-drivers, so taking a driver out takes its firmware away too.
+#
+#     schdrv                  what is installed, and what this machine has
+#     schdrv detect           the drivers this machine's devices need
+#     schdrv add r8169        add one, and download its firmware
+#     schdrv del r8169        take one out
+#     schdrv sync             after editing this file by hand
+#
+# The drivers themselves are built into LKL (ports/lkl/schos.config); what
+# is installed here is what each one needs besides itself. Options for a
+# driver go in /etc/modprobe.d, as on Linux. docs/architecture/linux-drivers.md.

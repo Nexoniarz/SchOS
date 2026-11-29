@@ -139,6 +139,8 @@ fileclose(struct file *f)
     // Give a device a chance to put the hardware back before the inode goes.
     // Done here rather than in exit() because a program that closes the
     // framebuffer without exiting has finished with it just as thoroughly.
+    if(ff.ip && ff.ip->type == T_DEV && ff.ip->major == PCIUSER_MAJOR)
+      pciuser_file_closed(f);
     if(ff.ip && ff.ip->type == T_DEV && ff.ip->major >= 0 &&
        ff.ip->major < NDEV && devsw[ff.ip->major].close)
       devsw[ff.ip->major].close(ff.ip);
@@ -297,6 +299,8 @@ static int
 more_dev(struct file *f)
 {
   int m = f->ip->major, mi = f->ip->minor;
+  if(m == PCIUSER_MAJOR)
+    return pciuser_fready(f);
   if(devsw[m].ready)
     return devsw[m].ready(f->ip);
   return m == 1 && (mi == 2 || mi == 5 || mi == 7 || mi == 8 || mi == 9);
@@ -310,7 +314,9 @@ static int
 k_dev_read(struct file *f, char *k, int n)
 {
   ilock(f->ip);
-  int r = devsw[f->ip->major].read(f->ip, f->off, k, n);
+  // /dev/pci's interrupts are the descriptor's own (pciuser.c, struct irqdev).
+  int r = f->ip->major == PCIUSER_MAJOR ? pciuser_fread(f, f->ip, k, n)
+                                        : devsw[f->ip->major].read(f->ip, f->off, k, n);
   if(r > 0)
     f->off += r;
   iunlock(f->ip);
@@ -327,7 +333,8 @@ static int
 k_dev_write(struct file *f, char *k, int n)
 {
   ilock(f->ip);
-  int r = devsw[f->ip->major].write(f->ip, f->off, k, n);
+  int r = f->ip->major == PCIUSER_MAJOR ? pciuser_fwrite(f, n)
+                                        : devsw[f->ip->major].write(f->ip, f->off, k, n);
   // An evdev file's offset is its read cursor. Writes such as keyboard
   // LED updates do not enqueue an input event or move that cursor.
   if(r > 0 && f->ip->major != INPUT_MAJOR)
@@ -397,6 +404,7 @@ fileread(struct file *f, addr_t uaddr, int n)
       // exactly like a hung renderer rather than a blocking read.
       if(f->nonblock && devsw[f->ip->major].ready &&
          (f->ip->major == INPUT_MAJOR ? !input_ready_at(f->ip->minor, f->off)
+          : f->ip->major == PCIUSER_MAJOR ? !pciuser_fready(f)
                                       : !devsw[f->ip->major].ready(f->ip))){
         iunlock(f->ip);
         return -EAGAIN;

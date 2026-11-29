@@ -12,7 +12,7 @@ reporting that it started.
 
 | | What it runs | What it proves |
 |---|---|---|
-| `make schfs-check`, `make kmem-test`, `make ldls-check` | Host-native unit suites and the Linux-module loader run on the build machine | The filesystem's logic, the slab allocator's bookkeeping, and a `.ko`'s layout, in about a second |
+| `make schfs-check`, `make kmem-test` | Host-native unit suites run on the build machine | The filesystem's logic and the slab allocator's bookkeeping, in about a second |
 | `tools/windows/bootcheck.ps1` | A real boot, driven over the serial console | That the system answers correctly |
 | `make crashqr` | A boot, then pixel assertions from the host | That the *screen* is right |
 
@@ -53,7 +53,7 @@ source**. `mkschfs` cannot disagree with the kernel about the on-disk format,
 because there is only one implementation — so format bugs are findable on the
 host, where the loop is fast.
 
-## Graphics, USB and LDLS checks
+## Graphics, USB and driver checks
 
 Boot the live build in QEMU and run `startx`. From a terminal in X, run
 `glxinfo -B` to check llvmpipe and `vkcube` to check Vulkan presentation
@@ -73,14 +73,38 @@ GPT share the same EFI image. QEMU boots the optical image, the raw USB
 image, and a FAT volume containing just the extracted ISO file tree to
 exercise the chainloader fallback.
 
-`make ldls-check` exercises the loader and Linux kernel API implementations on
-the host. [GPU staging](../plan/gpu.md#order) documents the separate DRM module
-inspection test. A successful inspection verifies relocations and reports
-missing imports. With the staged virtio GPU set, `make ldls-gpu-multi-check`
-checks PCI selection, ownership and visible scanout on two devices at once.
-`make ldls-boot-display-check` uses QEMU's VGA adapter to check the explicit
+`make boot-display-check` uses QEMU's VGA adapter to check the explicit
 firmware display claim, inherited framebuffer mappings and the retired
 framebuffer and DRM interfaces. It uses the repo's own test program.
+
+`make -C ports/lkl` builds LKL, Linux as a library, and its boot self-test,
+`build/ports/lkl/obj/tests/boot`. Copied to SchOS and run there, all 35 of its
+checks pass ([../plan/gpu.md](../plan/gpu.md)).
+
+`make lkl-pci-check` boots the ISO in QEMU with an e1000e and runs
+`lkl-pci` on it. Linux's e1000e, in LKL, over `/dev/pci`, has to bring the
+link up and answer five pings through QEMU's user network. Linux's
+`request_firmware()` also has to load two files from SchOS's
+`/lib/firmware`: a plain one and a `.zst` one.
+
+`make lkl-auto-check` needs an ISO built after `make -C ports/lkl`, and
+Internet access from QEMU. Its only network cards are two `igb`s (the second
+behind a PCIe root port, on 10.0.3.0/24), which SchOS has no driver for. It
+checks:
+- the `lkl-drivers` boot job starts one Linux of 96 MB for both cards by
+  itself;
+- SchOS gets a DHCP lease on each and pings the gateway;
+- `/proc/<pid>/exe` of a program run as `./busybox` is `/bin/busybox`;
+- `schdrv add r8169` downloads `linux-firmware-rtl_nic` from Alpine with apk,
+  `schdrv del r8169` removes it, and the job rescans after each;
+- `modprobe.d` `options` and `blacklist` lines change what `lkl-pci -a`
+  decides.
+
+`make gpu-bundle` is not a test but the hardware probe: `build/gpu-bundle/`
+holds `lkl-pci`, `gpu-probe` and the Radeon 680M's firmware. Copied to a USB
+stick and run on the laptop as `su -c /Volumes/<stick>/gpu-bundle/gpu-probe`,
+it starts amdgpu on the GPU and logs everything to `gpu-bundle/logs/` on the
+stick.
 
 ## `bootcheck` — the boot suite
 
@@ -169,7 +193,6 @@ can; the rest are run by hand or by a script:
 | `evtest`, `locktest`, `sigtest` | the event descriptors; `flock` and record locks; signals |
 | `dynhello` | dynamic linking: TLS, the heap, a forked child that still has its libraries |
 | `xready` | evdev queries, framebuffer ioctls, console calls and `/sys` files used by the framebuffer desktop |
-| `tools/python/ldls_check.py` | what LDLS needs from a kernel's BTF |
 
 ## Pixel assertions
 

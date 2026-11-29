@@ -1,4 +1,4 @@
-# Wi-Fi and Bluetooth through LDLS
+# Wi-Fi and Bluetooth through LKL
 
 The bring-up order is [graphics](gpu.md), Wi-Fi, then Bluetooth. Firmware
 loading and power transitions matter for all three. PCIe Wi-Fi can also use
@@ -7,8 +7,8 @@ own interfaces for applications.
 
 ## Wi-Fi
 
-1. Identify the PCI adapter on the target machine and stage the matching
-   Linux module set and firmware. A MediaTek adapter with PCI ID
+1. Identify the PCI adapter on the target machine and build its Linux
+   driver into LKL, with its firmware. A MediaTek adapter with PCI ID
    `14c3:0608` uses `mt7921e` from the Linux `mt76` stack.
 2. Bring up `cfg80211` and `mac80211` with the driver. Expose the network
    interface to SchOS and implement the `nl80211` operations
@@ -20,7 +20,7 @@ own interfaces for applications.
 
 ## Bluetooth
 
-1. Match the controller by USB interface and stage `btusb` with its chipset
+1. Match the controller by USB interface and build `btusb` into LKL with its chipset
    helpers and firmware. For a combo card, the Bluetooth controller can
    appear on USB while Wi-Fi appears on PCIe.
 2. Add USB interface claims and asynchronous transfers for hosted drivers.

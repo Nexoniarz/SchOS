@@ -6,9 +6,9 @@ to reach it. Architecture pages describe the running system.
 
 | Plan | Status |
 |---|---|
-| [The Last Roadmap](last-roadmap.md) | Release objectives for SchIFT, LDLS, XPrism, SchWM, SchDE, SchFS, hardware, installation and stabilization. |
+| [The Last Roadmap](last-roadmap.md) | Release objectives for SchIFT, LKL, XPrism, SchWM, SchDE, SchFS, hardware, installation and stabilization. |
 | [Implementation status](roadmap.md) | Working, partial and pending work by subsystem. |
-| [GPU](gpu.md) | Threaded LDLS and module inspection work. Native DRM/KMS, Mesa hardware rendering and DMA isolation remain. |
+| [GPU](gpu.md) | Linux's drivers in LKL, in a process: the PCI back end and Ethernet work; amdgpu is built and waits for the laptop; KMS remains. |
 | [Swap paging](swap-paging.md) | Anonymous paging and resume with swapped data are exercised in QEMU. |
 | [Wireless](wireless.md) | Hosted Wi-Fi and Bluetooth drivers, firmware and their Linux userland interfaces remain. |
 
@@ -21,7 +21,7 @@ Plans leave this directory when their architecture replaces the design. Earlier 
 | Descriptor passing, shared memory, sockets in the filesystem, dynamic linking, the event descriptors (`foundations.md`) | [kernel.md](../architecture/kernel.md), [networking.md](../architecture/networking.md), [syscalls.md](../architecture/syscalls.md) |
 | `init.md` | [init.md](../architecture/init.md) |
 | `hybrid.md` — drivers in processes, `/dev/pci`, a modeset API, the panic path, why USB stays | [devices.md](../architecture/devices.md) |
-| `ldls.md` — Linux drivers in a process | [ldls.md](../architecture/ldls.md) |
+| `linux-drivers.md` — Linux drivers in a process | [linux-drivers.md](../architecture/linux-drivers.md) |
 | `debugger.md` | [debugging.md](../architecture/debugging.md) |
 | `alpine.md` — an apk-managed root | [packages.md](../architecture/packages.md) |
 | `xorg.md` — the desktop | [desktop.md](../architecture/desktop.md) |

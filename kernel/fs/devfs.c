@@ -255,6 +255,13 @@ static const struct devnode devnodes[] = {
   // include/core/dbg.h and cmd/schdbgd.
   { "dbgro",   10, 1, D_ROOT , 0644, G_ROOT },
   { "netdev",  11, 0, D_ROOT , 0600, G_ROOT },
+  { "netdev1", 11, 1, D_ROOT , 0600, G_ROOT },
+  { "netdev2", 11, 2, D_ROOT , 0600, G_ROOT },
+  { "netdev3", 11, 3, D_ROOT , 0600, G_ROOT },
+  { "netdev4", 11, 4, D_ROOT , 0600, G_ROOT },
+  { "netdev5", 11, 5, D_ROOT , 0600, G_ROOT },
+  { "netdev6", 11, 6, D_ROOT , 0600, G_ROOT },
+  { "netdev7", 11, 7, D_ROOT , 0600, G_ROOT },
   // Audio, spelled the way UNIX spells it. See include/dev/audio.h.
   { "dsp",     12, 0, D_ROOT , 0660, G_AUDIO },
   { "mouse",   3, 1,  D_ROOT , 0660, G_INPUT },

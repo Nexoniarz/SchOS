@@ -1,0 +1,26 @@
+# Linux's drivers, for the PCI devices SchOS has none of its own for.
+#
+# lkl-pci -S matches every unclaimed device against the drivers built into
+# LKL (/usr/lib/lkl/modules.alias), honours /etc/modprobe.d (options,
+# blacklist), and runs one Linux for all the Ethernet cards it found, each
+# card a SchOS network interface (lkl0, lkl1, ...). That Linux gets 64 MB and
+# 16 MB per card, however many there are. Its log is /var/log/lkl/linux.log;
+# what was matched and started is /var/log/lkl/drivers.log.
+#
+# Firmware: `schdrv add r8169` (or `schdrv detect -a`) downloads what a driver
+# needs and sends this job SIGHUP, which makes it look again -- as does an
+# edit to modprobe.d followed by `kill -HUP`. With nothing to run it waits for
+# that instead of exiting.
+#
+# Installed with lkl-pci, when the image was built after `make -C ports/lkl`.
+# docs/architecture/linux-drivers.md.
+
+Label     = os.schos.lkl-drivers
+Program   = /usr/bin/lkl-pci
+Args      = lkl-pci -S
+RunAtLoad = yes
+KeepAlive = yes
+ThrottleInterval = 10
+
+StandardOut   = /var/log/lkl/drivers.log
+StandardError = /var/log/lkl/drivers.log

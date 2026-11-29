@@ -66,6 +66,23 @@ pci_write32(uint8 bus, uint8 slot, uint8 func, uint8 off, uint32 val)
   outl(PCI_CONFIG_DATA, val);
 }
 
+// Narrower writes are narrower bus cycles: mechanism #1 decodes a byte or a
+// word at 0xCFC + (off & 3). Not read-modify-write of the dword, which would
+// write the status register's sticky bits back as ones and clear them.
+void
+pci_write16(uint8 bus, uint8 slot, uint8 func, uint8 off, uint16 val)
+{
+  outl(PCI_CONFIG_ADDR, cfg_addr(bus, slot, func, off));
+  outw(PCI_CONFIG_DATA + (off & 2), val);
+}
+
+void
+pci_write8(uint8 bus, uint8 slot, uint8 func, uint8 off, uint8 val)
+{
+  outl(PCI_CONFIG_ADDR, cfg_addr(bus, slot, func, off));
+  outb(PCI_CONFIG_DATA + (off & 3), val);
+}
+
 // Config space is only addressable in dwords, so narrower reads are a shift
 // and a mask of the containing dword rather than a narrower bus cycle.
 uint16

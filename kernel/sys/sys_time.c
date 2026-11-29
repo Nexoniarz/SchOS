@@ -303,3 +303,304 @@ sys_clock_nanosleep(void)
         return e;
     return sleep_ticks(want, remaddr);
 }
+
+// --- POSIX timers: timer_create() and friends --------------------------------
+//
+// Linux's per-process timers. Each one, when it expires, sends a signal --
+// to the process (SIGEV_SIGNAL), or to one thread (SIGEV_THREAD_ID, which is
+// how musl builds SIGEV_THREAD: a helper thread waits in sigwaitinfo() for a
+// signal with si_code SI_TIMER and runs the callback). Or nothing
+// (SIGEV_NONE), for a timer only read with timer_gettime().
+//
+// They were missing, and LKL -- the Linux kernel as a library, which runs its
+// clock on one -- waited in start_kernel for a tick that never came.
+//
+// Checked once a tick, by alarmd (kernel/proc/proc.c), so they are as fine as
+// HZ: a 1 ms timer fires on the next tick. The ids are slots of one table,
+// owned by a thread group; a slot whose owner is gone is taken back.
+
+#define NPTIMER         128
+#define SIGEV_SIGNAL    0
+#define SIGEV_NONE      1
+#define SIGEV_THREAD_ID 4
+#define TIMER_ABSTIME   1
+
+struct ptimer {
+  int    used;
+  int    tgid;              // the owning process
+  int    clock;
+  int    notify, signo, tid;
+  uint64 value;             // sigev_value, handed back in the siginfo
+  uint64 next_ns;           // 0: disarmed
+  uint64 interval_ns;
+  int    overrun;           // expiries missed while the last was pending
+};
+
+static struct ptimer ptimers[NPTIMER];
+static struct spinlock ptlock;
+static int ptlock_ready, ptimers_armed;
+
+struct ksigevent {          // Linux's struct sigevent, the part the kernel reads
+  uint64 value;
+  int    signo;
+  int    notify;
+  int    tid;
+};
+
+struct kitimerspec {
+  int64 interval_sec, interval_nsec;
+  int64 value_sec, value_nsec;
+};
+
+static uint64
+pt_now(int clock)
+{
+  uint64 sec, usec;
+  clock_read(clock, &sec, &usec);
+  return sec * 1000000000ULL + usec * 1000ULL;
+}
+
+static void
+pt_init(void)
+{
+  if (!ptlock_ready) {
+    initlock(&ptlock, "ptimer");
+    ptlock_ready = 1;
+  }
+}
+
+// The caller's timer `id`, with ptlock held; 0 if it is not one.
+static struct ptimer *
+pt_get(int id)
+{
+  if (id < 0 || id >= NPTIMER || !ptimers[id].used ||
+      ptimers[id].tgid != myproc()->tgid)
+    return 0;
+  return &ptimers[id];
+}
+
+static void
+pt_current(struct ptimer *t, struct kitimerspec *cur)
+{
+  memset(cur, 0, sizeof(*cur));
+  cur->interval_sec  = (int64)(t->interval_ns / 1000000000ULL);
+  cur->interval_nsec = (int64)(t->interval_ns % 1000000000ULL);
+  if (t->next_ns) {
+    uint64 now = pt_now(t->clock);
+    uint64 left = t->next_ns > now ? t->next_ns - now : 1;
+    cur->value_sec  = (int64)(left / 1000000000ULL);
+    cur->value_nsec = (int64)(left % 1000000000ULL);
+  }
+}
+
+addr_t
+sys_timer_create(void)
+{
+  int clock;
+  addr_t usev, uid;
+  struct ksigevent sev;
+  if (argint(0, &clock) < 0 || argaddr(1, &usev) < 0 || argaddr(2, &uid) < 0)
+    return -EINVAL;
+  // REALTIME, MONOTONIC, BOOTTIME (7) and the *_ALARM ones (8, 9) -- the
+  // last three are MONOTONIC and REALTIME here. CPU-time clocks are not kept.
+  if (clock == 7 || clock == 9) clock = CLOCK_MONOTONIC;
+  if (clock == 8) clock = CLOCK_REALTIME;
+  if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC)
+    return -EINVAL;
+  if (usev) {
+    if (copy_from_user(&sev, usev, sizeof(sev)) < 0)
+      return -EFAULT;
+  } else {
+    sev.notify = SIGEV_SIGNAL;       // POSIX's default: SIGALRM, the id as value
+    sev.signo = SIGALRM;
+    sev.tid = 0;
+    sev.value = (uint64)-1;          // filled in below
+  }
+  if (sev.notify != SIGEV_SIGNAL && sev.notify != SIGEV_NONE &&
+      sev.notify != SIGEV_THREAD_ID)
+    return -EINVAL;
+  if (sev.notify != SIGEV_NONE && (sev.signo <= 0 || sev.signo >= KNSIG))
+    return -EINVAL;
+  struct proc *me = myproc();
+  if (sev.notify == SIGEV_THREAD_ID) {
+    // A thread of this process.
+    if (!proc_in_group(sev.tid, me->tgid))
+      return -EINVAL;
+  }
+
+  pt_init();
+  int id = -1;
+  acquire(&ptlock);
+  for (int pass = 0; pass < 2 && id < 0; pass++) {
+    for (int i = 0; i < NPTIMER; i++) {
+      // The second pass takes back slots of processes that have ended.
+      if (pass && ptimers[i].used && !proc_exists(ptimers[i].tgid)) {
+        if (ptimers[i].next_ns)
+          ptimers_armed--;
+        ptimers[i].used = 0;
+      }
+      if (!ptimers[i].used) { id = i; break; }
+    }
+  }
+  if (id < 0) {
+    release(&ptlock);
+    return -EAGAIN;
+  }
+  ptimers[id] = (struct ptimer){
+    .used = 1, .tgid = me->tgid, .clock = clock, .notify = sev.notify,
+    .signo = sev.signo, .tid = sev.notify == SIGEV_THREAD_ID ? sev.tid : me->tgid,
+    .value = usev ? sev.value : (uint64)id,
+  };
+  release(&ptlock);
+
+  int kid = id;
+  if (copy_to_user(uid, &kid, sizeof(kid)) < 0) {
+    acquire(&ptlock);
+    ptimers[id].used = 0;
+    release(&ptlock);
+    return -EFAULT;
+  }
+  return 0;
+}
+
+addr_t
+sys_timer_settime(void)
+{
+  int id, flags;
+  addr_t unew, uold;
+  struct kitimerspec nv, ov;
+  if (argint(0, &id) < 0 || argint(1, &flags) < 0 ||
+      argaddr(2, &unew) < 0 || argaddr(3, &uold) < 0)
+    return -EINVAL;
+  if (copy_from_user(&nv, unew, sizeof(nv)) < 0)
+    return -EFAULT;
+  if (nv.value_nsec < 0 || nv.value_nsec >= 1000000000 || nv.value_sec < 0 ||
+      nv.interval_nsec < 0 || nv.interval_nsec >= 1000000000 || nv.interval_sec < 0)
+    return -EINVAL;
+
+  pt_init();
+  acquire(&ptlock);
+  struct ptimer *t = pt_get(id);
+  if (!t) {
+    release(&ptlock);
+    return -EINVAL;
+  }
+  pt_current(t, &ov);
+  uint64 value = (uint64)nv.value_sec * 1000000000ULL + (uint64)nv.value_nsec;
+  int was = t->next_ns != 0;
+  t->interval_ns = (uint64)nv.interval_sec * 1000000000ULL + (uint64)nv.interval_nsec;
+  t->overrun = 0;
+  if (value == 0)
+    t->next_ns = 0;
+  else if (flags & TIMER_ABSTIME)
+    t->next_ns = value ? value : 1;
+  else
+    t->next_ns = pt_now(t->clock) + value;
+  ptimers_armed += (t->next_ns != 0) - was;
+  release(&ptlock);
+
+  if (uold && copy_to_user(uold, &ov, sizeof(ov)) < 0)
+    return -EFAULT;
+  return 0;
+}
+
+addr_t
+sys_timer_gettime(void)
+{
+  int id;
+  addr_t ucur;
+  struct kitimerspec cur;
+  if (argint(0, &id) < 0 || argaddr(1, &ucur) < 0)
+    return -EINVAL;
+  pt_init();
+  acquire(&ptlock);
+  struct ptimer *t = pt_get(id);
+  if (!t) {
+    release(&ptlock);
+    return -EINVAL;
+  }
+  pt_current(t, &cur);
+  release(&ptlock);
+  return copy_to_user(ucur, &cur, sizeof(cur)) < 0 ? -EFAULT : 0;
+}
+
+addr_t
+sys_timer_getoverrun(void)
+{
+  int id, n;
+  if (argint(0, &id) < 0)
+    return -EINVAL;
+  pt_init();
+  acquire(&ptlock);
+  struct ptimer *t = pt_get(id);
+  n = t ? t->overrun : -EINVAL;
+  release(&ptlock);
+  return n;
+}
+
+addr_t
+sys_timer_delete(void)
+{
+  int id;
+  if (argint(0, &id) < 0)
+    return -EINVAL;
+  pt_init();
+  acquire(&ptlock);
+  struct ptimer *t = pt_get(id);
+  if (!t) {
+    release(&ptlock);
+    return -EINVAL;
+  }
+  if (t->next_ns)
+    ptimers_armed--;
+  t->used = 0;
+  t->next_ns = 0;
+  release(&ptlock);
+  return 0;
+}
+
+// Once a tick, from alarmd. Due timers are collected under the lock and
+// signalled after it, since sending takes ptable.lock.
+void
+ptimer_tick(void)
+{
+  struct { int tid, sig, id; uint64 value; } due[16];
+  int n = 0;
+
+  if (!ptlock_ready || ptimers_armed == 0)
+    return;
+  uint64 now_rt = pt_now(CLOCK_REALTIME), now_mono = pt_now(CLOCK_MONOTONIC);
+  acquire(&ptlock);
+  for (int i = 0; i < NPTIMER && n < (int)NELEM(due); i++) {
+    struct ptimer *t = &ptimers[i];
+    if (!t->used || !t->next_ns)
+      continue;
+    uint64 now = t->clock == CLOCK_REALTIME ? now_rt : now_mono;
+    if (now < t->next_ns)
+      continue;
+    if (t->interval_ns) {
+      // Expiries that fell between two ticks count as overruns, as on Linux.
+      uint64 missed = (now - t->next_ns) / t->interval_ns;
+      t->overrun = missed > 0x7fffffff ? 0x7fffffff : (int)missed;
+      t->next_ns += (missed + 1) * t->interval_ns;
+    } else {
+      t->next_ns = 0;
+      ptimers_armed--;
+    }
+    if (t->notify != SIGEV_NONE)
+      due[n++] = (typeof(due[0])){ t->tid, t->signo, i, t->value };
+  }
+  release(&ptlock);
+
+  for (int i = 0; i < n; i++)
+    if (sigsend_timer(due[i].tid, due[i].sig, due[i].id, due[i].value) < 0) {
+      // The thread is gone. Its timer is the process's still, but no one is
+      // left to hear it: disarm it rather than retry every tick.
+      acquire(&ptlock);
+      if (ptimers[due[i].id].used && ptimers[due[i].id].next_ns) {
+        ptimers[due[i].id].next_ns = 0;
+        ptimers_armed--;
+      }
+      release(&ptlock);
+    }
+}

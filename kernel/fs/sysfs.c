@@ -1668,6 +1668,13 @@ psu_uevent(int idx, const char *action)
   announce(action, path, "power_supply", vars, v.n);
 }
 
+// A battery or adapter changed (an ACPI Notify; kernel/acpi/aml.c).
+void
+sysfs_psu_changed(int idx)
+{
+  psu_uevent(idx, "change");
+}
+
 void
 sysfs_usb_root_uevent(int bus, const char *action)
 {

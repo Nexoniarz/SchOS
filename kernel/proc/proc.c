@@ -779,6 +779,8 @@ fork(void)
   np->sz = pm->sz;
   np->mm->sz = pm->sz;
   np->mm->pgdir = np->pgdir;
+  np->mm->arg_start = pm->arg_start;
+  np->mm->arg_end = pm->arg_end;
   // A child of any thread is a child of the process.
   np->parent = proc_leader(myproc());
 
@@ -1787,6 +1789,19 @@ waitpid(int pid, int *status, int options, uint64 *ut, uint64 *st)
       return 0;
     }
 
+    // A signal with a handler (and no SA_RESTART) ends the wait, as futex and
+    // sleep already did: without this, a supervisor sleeping in wait() for
+    // its child took SIGHUP -- pending, caught, the process woken -- and went
+    // straight back to sleep, its handler never run until a child died. A
+    // stop is taken in sig_blocking_check() and the wait goes on after.
+    if(sig_attention(myproc())){
+      release(&ptable.lock);
+      if(sig_blocking_check() < 0)
+        return -EINTR;
+      acquire(&ptable.lock);
+      continue;
+    }
+
     sleep(me, &ptable.lock);
   }
 }
@@ -2785,6 +2800,7 @@ alarm_thread(void)
     uint now = ticks;
     release(&tickslock);
     vm_defer_tick();          // pages waiting out other CPUs' TLBs
+    ptimer_tick();            // timer_create()'s timers, kernel/sys/sys_time.c
     if (alarms_armed == 0)
       continue;
 
@@ -2992,7 +3008,7 @@ sig_permitted(struct proc *from, struct proc *to)
 // `check` is for a signal a process sends on purpose, by kill(2). The kernel's
 // own -- SIGPIPE, the terminal's SIGINT -- is nobody's to refuse.
 static int
-sigsend_x(int pid, int sig, int check)
+sigsend_xi(int pid, int sig, int check, int code, int timer, uint64 value)
 {
   struct proc *p;
 
@@ -3011,6 +3027,9 @@ sigsend_x(int pid, int sig, int check)
         return 0;           // silently dropped, as POSIX requires
       }
       p->pending_signals |= 1ULL << sig;
+      p->sig_code[sig]  = (int16)code;
+      p->sig_timer[sig] = (int16)timer;
+      p->sig_value[sig] = value;
       sig_job_control(p, sig);
       // A stop or a resume is the whole program's, so every thread gets it.
       if(sig == SIGCONT || sig_default_stops(sig))
@@ -3033,10 +3052,37 @@ sigsend_x(int pid, int sig, int check)
   return -1;
 }
 
+static int
+sigsend_x(int pid, int sig, int check)
+{
+  return sigsend_xi(pid, sig, check, 0, 0, 0);
+}
+
 int
 sigsend(int pid, int sig)
 {
   return sigsend_x(pid, sig, 0);
+}
+
+// Whether thread `tid` is alive and belongs to thread group `tgid`.
+int
+proc_in_group(int tid, int tgid)
+{
+  int ok = 0;
+  acquire(&ptable.lock);
+  for (struct proc *p = ptable.proc; p < &ptable.proc[NPROC]; p++)
+    if (p->pid == tid && p->tgid == tgid && p->state != UNUSED && p->state != ZOMBIE)
+      ok = 1;
+  release(&ptable.lock);
+  return ok;
+}
+
+// A POSIX timer's expiry (kernel/sys/sys_time.c): si_code SI_TIMER, so that
+// musl's SIGEV_THREAD helper, waiting in sigwaitinfo(), runs the callback.
+int
+sigsend_timer(int tid, int sig, int timerid, uint64 value)
+{
+  return sigsend_xi(tid, sig, 0, -2, timerid, value);
 }
 
 // -1 if there is no such process, -2 if there is and the caller may not.
@@ -3351,6 +3397,54 @@ proc_snapshot(int idx, struct procinfo *out)
   }
   release(&ptable.lock);
   return -1;
+}
+
+// /proc/<pid>/cmdline: argv as exec left it, read from the process's own
+// memory, NUL-separated. The mm is held by a reference, not ptable.lock, and
+// each page pinned for its copy, so neither exit nor the swapper can take it
+// away mid-read. Returns the bytes copied, 0 when there is nothing (a kernel
+// thread, a page swapped out), -1 for no such process.
+int
+proc_cmdline(int pid, char *buf, int cap)
+{
+  struct proc *p;
+  struct mm *m = 0;
+  uint64 a = 0, e = 0;
+  int n = 0;
+
+  acquire(&ptable.lock);
+  for (p = ptable.proc; p < &ptable.proc[NPROC]; p++)
+    if (p->pid == pid && p->state != UNUSED && p->state != ZOMBIE) {
+      m = p->mm;
+      if (m && m->pgdir) {
+        mm_get(m);
+        a = m->arg_start;
+        e = m->arg_end;
+      } else
+        m = 0;
+      break;
+    }
+  release(&ptable.lock);
+  if (p == &ptable.proc[NPROC])
+    return -1;
+  if (!m)
+    return 0;
+  if (e > a + (uint64)cap)
+    e = a + (uint64)cap;
+  while (a < e) {
+    uint64 c = PGSIZE - (a & (PGSIZE - 1));
+    if (c > e - a)
+      c = e - a;
+    char *k = uva_pin(m->pgdir, a, 0);
+    if (!k)
+      break;
+    memmove(buf + n, k, c);
+    uva_unpin();
+    n += (int)c;
+    a += c;
+  }
+  mm_put(m);
+  return n;
 }
 
 // The same, by pid rather than index.

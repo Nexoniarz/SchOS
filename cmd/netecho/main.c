@@ -2,7 +2,7 @@
 //
 // netecho -- a network, in a process.
 //
-// docs/architecture/ldls.md, "The class bridge". `/dev/netdev` lets a process
+// docs/architecture/linux-drivers.md, "The class bridge". `/dev/netdev` lets a process
 // be a network interface; this is the program that proves it, and it is
 // deliberately *not* a driver.
 // It has no hardware, claims none, and answers every frame itself:

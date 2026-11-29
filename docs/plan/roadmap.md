@@ -11,11 +11,11 @@ what still needs engineering or validation. Subsystem details are in the
 | --- | --- | --- |
 | Live image and installer | UEFI boot, SchFS root, text Setup and installation from the live image or a SIP package it finds on a mounted volume | Rerun raw USB and chainloading on the three target machines. Build graphical Setup and boot entries. Validate updates and recovery. |
 | XPrism | The x86-64 image starts XPrism from `startx`. QEMU exercises control by keyboard and `chvt`, framebuffer restoration after RTC wake, and software OpenGL and Vulkan. | Qualify VT switching and suspend on physical displays. Complete the PAL, device and session management, policy and launcher integration, WX11, and native rendering tests. |
-| GPU and display | Kernel simpledrm and software-rendered sway in QEMU. LDLS can drive two virtio GPU scanouts. The staged AMDGPU stack has reached register reads against an emulated 680M endpoint. | Expose hosted KMS and render nodes, finish DMA-BUF and synchronization, then validate physical AMDGPU and Nouveau initialization, acceleration, hotplug, PRIME and display timing. |
+| GPU and display | Kernel simpledrm and software-rendered sway in QEMU. LKL (Linux 6.12 as a library) drives PCI devices from a SchOS process; amdgpu is built into it. | Run amdgpu on the laptop, then expose its KMS and render nodes, finish DMA-BUF and synchronization, then validate physical AMDGPU and Nouveau initialization, acceleration, hotplug, PRIME and display timing. |
 | SchWM and SchDE | The opt-in SchWM manages X11 placement, focus, move, resize, close, maximization, fullscreen and four virtual workspaces. Files already has columns, previews and drag-and-drop. The bundle loader and native applications are in the image. | Add decorations, minimization, per-monitor placement and XPRISM-SCENE to SchWM. Build the SchDE session, workspace controls, MicroDock, Status Capsule, permissions and settings, and decide which Files code to carry into Workspace. |
 | Icyus | IcyusKit supplies a dark theme, accent derivation, Crystal/Glacial geometry, and reduced-motion primitives. | Apply Icyus across SchWM and SchDE. Finish native light appearance, live theme updates, and accessibility validation. |
 | SchIFT and power | x86-64 SMP, anonymous swap, suspend and hibernation have QEMU coverage, including resume with swapped pages. | Stress memory, scheduling and locking. Validate repeated sleep and hibernation with real storage, graphics, and network drivers. |
-| Network and laptop devices | Ethernet works in QEMU. Hosted r8169 reaches the laptop's PHY. HDA plays in QEMU, and the touchpad sends mouse events. | Test sustained r8169 traffic on the laptop. Bring up Wi-Fi and Bluetooth, then finish HDA jack and amplifier handling, lid events and touchpad gestures. |
+| Network and laptop devices | Ethernet works in QEMU, with SchOS's own drivers and with Linux's in LKL: the `lkl-drivers` job starts one Linux for every card SchOS has no driver for, and `schdrv` downloads drivers' firmware through apk. HDA plays in QEMU, and the touchpad sends mouse events. | Run Linux's r8169 in LKL on the laptop's RTL8125B. Bring up Wi-Fi and Bluetooth, then finish HDA jack and amplifier handling, lid events and touchpad gestures. |
 | SchFS on Linux | FUSE passes its semantics, fsx and fsstress tests. Most applicable generic xfstests pass. | Resolve the remaining xfstests failures and coverage gaps before a native Linux module. |
 | Application and service compatibility | Alpine packages run through the Linux ABI. NetSurf ships, Finch builds three bundled commands on the host, and schinit runs jobs, including socket-activated ones. | Stabilize WebKit, upstream Finch's musl C importer fix, and run Finch on SchOS. |
 | ARM64 and RISC-V 64 | Both have entry and exception assembly, low-level CPU and MMU code, and interrupt-controller support in `kernel/arch/`. | Wire each port into a kernel build and boot target. Complete platform initialization, get to QEMU userland, then validate SMP, drivers and physical boards. |
@@ -32,8 +32,9 @@ QEMU/OVMF; what is left is re-running it on the machines it is for.
   the early console, USB input and the touchpad ([boot.md](../architecture/boot.md),
   [usb.md](../architecture/usb.md)). [The hardware guide](../guides/hardware-report.md)
   says how to capture a failure.
-- **Linux's `r8169` on the laptop.** It finds the PHY; sustained traffic is
-  unverified ([networking.md](../architecture/networking.md)).
+- **Linux's `r8169` in LKL on the laptop's RTL8125B**, after
+  `schdrv add r8169` ([linux-drivers.md](../architecture/linux-drivers.md#installing-a-driver)).
+  QEMU covers the same path with Intel cards.
 - **Hibernation on the laptop**, by the checklist in
   [power.md](../architecture/power.md#on-real-hardware): QEMU covers every
   driver SchOS has, real firmware and real disks are what is left.
@@ -51,9 +52,8 @@ what is present ([boot.md](../architecture/boot.md)).
 
 ## 2. Graphics
 
-- **Per-GPU DRM devices** served by LDLS, with KMS for display controllers
-  and render nodes for acceleration. PCI-address selection and two independent
-  virtio GPU scanouts are the current test bed. See [gpu.md](gpu.md).
+- **Per-GPU DRM devices** served by Linux's drivers in LKL, with KMS for display controllers
+  and render nodes for acceleration. See [gpu.md](gpu.md).
 - **Hybrid graphics on the TUF.** Bring up the Radeon 680M, map the panel and
   external connectors to their owning GPU, and add RTX render offload with
   shared buffers and explicit synchronization.
@@ -66,7 +66,7 @@ what is present ([boot.md](../architecture/boot.md)).
 
 ## 3. Networking
 
-- **LDLS wireless, after graphics.** Bring up [Wi-Fi, then Bluetooth](wireless.md).
+- **Wireless in LKL, after graphics.** Bring up [Wi-Fi, then Bluetooth](wireless.md).
   Wi-Fi needs the Linux wireless stack and `nl80211` for `wpa_supplicant`.
   Bluetooth needs USB driver hosting and the HCI and management interfaces
   used by BlueZ.
@@ -84,7 +84,7 @@ what is present ([boot.md](../architecture/boot.md)).
   the firmware's default clock.
 - **Touchpad gestures** — two-finger scroll, palm rejection — on top of I2C-HID's mouse mode.
 - **An IOMMU** (VT-d / AMD-Vi), which turns "a driver in a process is isolated against bugs" into "against malice" —
-  the largest honest caveat on [ldls.md](../architecture/ldls.md).
+  the largest honest caveat on [linux-drivers.md](../architecture/linux-drivers.md).
 
 ## 4b. Applications
 
@@ -110,9 +110,6 @@ what is present ([boot.md](../architecture/boot.md)).
 - **GNUstep applications** (compatibility level 2 in
   [bundles.md](../architecture/bundles.md#compatibility-with-macos-and-gnustep)):
   base, GUI and back end, and `libobjc2`.
-- **The in-kernel LDLS window.** The unused kernel-side LDLS mapping and the
-  display vtable are still in the tree; userspace LDLS replaced them. To delete,
-  on the owner's word.
 
 ## 5. XPrism, SchWM and SchDE
 
@@ -125,7 +122,7 @@ through `make kms-check`.
    `make xprism-check` covers the release/acquire handshake and framebuffer
    restoration after RTC wake. The current package uses XPrism's Linux ABI
    paths and static SchOS evdev configuration. Bring up the PAL device and
-   session integration against SchIFT and LDLS.
+   session integration against SchIFT and the LKL GPU driver.
 2. Complete hosted KMS, render nodes, DMA-BUF and sync files, then qualify
    XPrism's modesetting and compositor paths. Test OpenGL, Vulkan, multiple
    GPUs and displays, hotplug, frame timing and supported color modes.

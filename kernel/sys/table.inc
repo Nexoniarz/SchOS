@@ -312,6 +312,13 @@ SYSCALL(181,        290, eventfd2)
 SYSCALL(182,        283, timerfd_create)
 SYSCALL(183,        286, timerfd_settime)
 SYSCALL(184,        287, timerfd_gettime)
+
+// --- POSIX timers (kernel/sys/sys_time.c) ---
+SYSCALL(236,        222, timer_create)
+SYSCALL(237,        223, timer_settime)
+SYSCALL(238,        224, timer_gettime)
+SYSCALL(239,        225, timer_getoverrun)
+SYSCALL(240,        226, timer_delete)
 SYSCALL(202,        213, epoll_create)
 SYSCALL(203,        281, epoll_pwait)
 SYSCALL(204,        282, signalfd)

@@ -1,0 +1,18 @@
+From: SchOS Project
+Subject: [PATCH] drm/ttm: no boot_cpu_data on LKL
+
+LKL is compiled with the host's __x86_64__ defined but is not x86: it
+has no struct cpuinfo_x86. Treat it like UML.
+
+diff --color -ruN a/drivers/gpu/drm/ttm/ttm_module.c b/drivers/gpu/drm/ttm/ttm_module.c
+--- a/drivers/gpu/drm/ttm/ttm_module.c	2026-11-29 01:28:12.365763035 +0100
++++ b/drivers/gpu/drm/ttm/ttm_module.c	2026-11-29 01:28:12.367763083 +0100
+@@ -68,7 +68,7 @@
+ #if defined(__i386__) || defined(__x86_64__)
+ 	if (caching == ttm_write_combined)
+ 		tmp = pgprot_writecombine(tmp);
+-#ifndef CONFIG_UML
++#if !defined(CONFIG_UML) && !defined(CONFIG_LKL)
+ 	else if (boot_cpu_data.x86 > 3)
+ 		tmp = pgprot_noncached(tmp);
+ #endif /* CONFIG_UML */

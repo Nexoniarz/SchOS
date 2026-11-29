@@ -16,10 +16,10 @@ and so did `net/e1000/` and `gpu/virtio_gpu/`.
 
 1. **A native driver, written from the specification.** The default, and what every driver in the
    kernel is.
-2. **Linux's own driver, unmodified, through LDLS** ([ldls.md](../architecture/ldls.md)), when the
+2. **Linux's own driver, built into LKL** ([linux-drivers.md](../architecture/linux-drivers.md)), when the
    device is one Linux supports and SchOS cannot afford to write a driver for — a NIC with a PHY
    behind it, a GPU, a Wi-Fi card. It runs in a process, so a crash costs the interface and not the
-   machine. This is how the laptop's Realtek NIC is driven.
+   machine. This is how the laptop's GPU is to be driven ([../plan/gpu.md](../plan/gpu.md)).
 3. **BSD or Linux code taken into the tree.** Licensing no longer forbids either: SchOS is
    GPL-2.0-or-later, so GPL-2.0-only code combines with it, and BSD-2/3 code can be used directly with
    a `NOTICE` entry — see [../licensing.md](../licensing.md). The reason to prefer 1 and 2 is

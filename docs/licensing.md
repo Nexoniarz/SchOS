@@ -267,81 +267,26 @@ copied file is a file to be understood, attributed and maintained forever.
 
 ---
 
-## 6. LDLS, and shipping Linux's drivers
+## 6. LKL, and shipping Linux's drivers
 
-[architecture/ldls.md](architecture/ldls.md) runs Linux drivers. This section used to be about a
-distribution boundary: written when SchOS was Apache-2.0, it said a GPL-2.0-only `.ko` could not be
-shipped and so SchOS would ship the layer and never the modules. **That no longer holds.** SchOS is
-GPL-2.0-or-later, GPL-2.0-only code combines with it, and the owner has decided that Linux code and
-firmware blobs are shipped. The ISO carries Linux's **r8169 set** — `mdio-bus`, `libphy`,
-`mdio_devres`, the Realtek PHY driver and `r8169`, unmodified — and the RTL8168 and RTL8125 firmware.
+[architecture/linux-drivers.md](architecture/linux-drivers.md) runs Linux's drivers. This section used to be
+about a distribution boundary: written when SchOS was Apache-2.0, it said GPL-2.0-only Linux code could not
+be shipped. **That no longer holds.** SchOS is GPL-2.0-or-later, GPL-2.0-only code combines with it, and
+the owner has decided that Linux code and firmware blobs are shipped.
 
-### What shipping them asks of us
+Linux's drivers run in [LKL](https://github.com/lkl/linux), Linux itself built as a library and linked
+into an ordinary SchOS program. That program is a work based on Linux, so it is GPL-2.0-only as a whole;
+SchOS's host-side code linked into it is GPL-2.0-or-later, which is compatible.
 
-- **The licence stays with the code.** The modules are GPL-2.0-only, the firmware is Realtek's, redistributed
-  under linux-firmware's terms. `NOTICE` lists both, with where they come from.
-- **The source goes with the binary** (GPLv2 §3). The modules are stock builds of the Linux kernel version
-  that `make ldls-r8169` took them from, so the corresponding source is that release of Linux, unmodified.
-- **Nothing combines at link time.** The modules are loaded into an ordinary process by our loader; our code
-  is GPL-2.0-or-later, theirs GPL-2.0-only, and both are GPLv2-compatible whichever way one reads "combined".
-- **No binary in git.** The repository stays source-only: `.gitignore` refuses `*.ko`, and `make ldls-r8169`
-  stages the set from a Linux build into the image.
+### What shipping it asks of us
 
-### LDLS is ours
+- **The licence stays with the code.** When an LKL build is in an image, `NOTICE` lists it, and any
+  firmware with it, with where they come from.
+- **The source goes with the binary** (GPLv2 §3). `ports/lkl` pins the exact LKL commit and carries the
+  patches applied to it, which together are the corresponding source.
+- **No binary and no copy of Linux in git.** `ports/lkl` downloads the source at build time, into
+  `build/`; `.gitignore` refuses `*.ko`.
 
-Every file under `ldls/` is ours, GPL-2.0-or-later. The loader was written from the ELF-64 gABI and the
-x86-64 psABI; the shim is written under the rule in [architecture/ldls.md](architecture/ldls.md). Copying
-Linux code into it would no longer be a licence problem, but the shim's value is that it is small and
-understood, so the existing rule stands.
-
-### `EXPORT_SYMBOL_GPL` does not apply
-
-Linux marks much of its internal API `EXPORT_SYMBOL_GPL`, and modules carry
-`MODULE_LICENSE`. Supplying those symbols while asserting a licence one does
-not hold would be circumvention, and it is worth saying why LDLS is not doing
-that.
-
-**LDLS has no Linux symbols to gate.** `EXPORT_SYMBOL_GPL` is Linux marking
-*Linux's own* symbols, and the check it drives protects those. Every symbol
-LDLS provides is ours — reimplemented from facts, under GPL-2.0-or-later. There is no
-gate being bypassed, because there is no Linux symbol being exposed.
-
-So LDLS implements no licence check. It **reads** the module's declared licence
-and prints it before loading anything, because that is the one property that
-decides whether an object should be on a machine at all and it costs nothing to
-show.
-
-### BTF: the layouts are not in our source at all
-
-Rule 3 of [architecture/ldls.md](architecture/ldls.md) has one uncomfortable row — struct layouts. A compiled driver
-indexes fields by offset, so the shim has to reproduce them exactly, and a
-field-for-field match *looks* like transcription even when it is not.
-
-It does not have to be in our source. Kernels built with `CONFIG_DEBUG_INFO_BTF`
-— which is most distribution kernels — publish `/sys/kernel/btf/vmlinux`, and
-that file carries both halves of what the shim needs:
-
-```
-struct pci_dev {
-        struct list_head           bus_list;      /*     0    16 */
-        struct pci_bus *           bus;           /*    16     8 */
-        ...
-
-[97814] FUNC 'pci_iomap' type_id=97813 linkage=static
-[97815] FUNC_PROTO '(anon)' ret_type_id=108 vlen=4
-```
-
-Layouts **and** prototypes, as generated binary type data describing the kernel
-the user already has installed. LDLS can read them at load time, on the user's
-machine, from the user's own kernel — so our source contains neither, and there
-is nothing to have transcribed.
-
-Three things improve together: the provenance question largely disappears, the
-version-pinning problem (plan §4) mostly dissolves because BTF describes the
-kernel that is actually there, and it is less work than writing hundreds of
-struct definitions by hand.
-
-**What BTF does not give is behaviour.** It says `napi_complete_done` takes
-these arguments and returns that type. What it *does* is still ours to
-implement from documentation, and that is the real work — BTF does not touch
-it.
+Until 2026-11 SchOS instead loaded Debian's compiled modules; the r8169 modules and Realtek firmware it
+shipped are no longer in the image. Firmware now comes from Alpine's `linux-firmware-*` packages, installed
+on the machine by `schdrv` and never part of the image.

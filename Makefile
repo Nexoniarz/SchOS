@@ -7,7 +7,6 @@ include config/kernel.mk
 include config/userland.mk
 include config/qemu.mk
 include config/images.mk
-include config/ldls.mk
 
 # Rewritten only when the choice changes, so registry.o is rebuilt then and not otherwise.
 DRV_STAMP = $(BUILD)/kernel/drivers/.config
@@ -70,7 +69,7 @@ endif
 # If another file ever starts to use ROOTDEV or RAMDISK_ROOT, add it here.
 RAMROOT_STATE := $(if $(RAMROOT),on,off)
 RAMROOT_STAMP := $(BUILD)/ramroot.state
-ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out ldls ldls-check ldls-stage-gpu swap-check xprism xprism-lock xprism-check schwm,$(MAKECMDGOALS)),all)),)
+ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out swap-check xprism xprism-lock xprism-check schwm,$(MAKECMDGOALS)),all)),)
 $(shell mkdir -p $(BUILD); \
         if [ "$$(cat $(RAMROOT_STAMP) 2>/dev/null)" != "$(RAMROOT_STATE)" ]; then \
             rm -f $(BUILD)/kernel/proc/proc.o $(BUILD)/kernel/dev/ramdisk.o; \
@@ -243,7 +242,6 @@ projects:
 # CFLAGS and make cannot see that.
 # -----------------------------------------------------------------------
 iso:
-	@$(MAKE) --no-print-directory ldls-r8169-if-present
 	$(MAKE) --no-print-directory $(DISK_KERNEL)
 	$(MAKE) RAMROOT=1 schos.iso
 
@@ -271,7 +269,6 @@ iso-layout-check: $(OVMF_CODE) $(OVMF_VARS)
 # A live USB image with a single EFI system partition, for firmware that
 # does not enumerate the hybrid ISO when it is written to a USB disk.
 usb:
-	@$(MAKE) --no-print-directory ldls-r8169-if-present
 	$(MAKE) --no-print-directory $(DISK_KERNEL)
 	$(MAKE) RAMROOT=1 $(BUILD)/schos-usb.img
 
@@ -612,42 +609,6 @@ $(BUILD)/lib/%.o: lib/%.S
 	@mkdir -p $(BUILD)/lib
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# ldlsd links the LDLS core as well as its own main, so it needs a rule of its
-# own -- a specific rule beats the pattern one below. ldls/ko.c, btf.c and
-# stub.c are freestanding and build unchanged for either side, which is the
-# whole point of having written them that way.
-# A Linux module is compiled with an 8-byte-aligned stack and, being kernel
-# code, never sets %al for a variadic call -- so it arrives in this code with
-# the stack off by eight and %al garbage. Any function here that takes `...`
-# then opens with `movaps %xmm0, -0xb0(%rbp)`, which faults on a misaligned
-# address: that was the general-protection fault in ldlsd on real hardware, in
-# the log function, the moment the first driver message was printed.
-# -mstackrealign makes every function re-align its own stack on entry.
-LDLS_ALIGN = -mstackrealign
-LDLS_GUEST = $(addprefix $(BUILD)/ldls/guest/, ko.o btf.o stub.o) \
-             $(addprefix $(BUILD)/ldls/guest/kpi/, kpi.o pci.o io.o net.o skb.o string.o work.o sched.o worker.o thunk.o base.o virtio.o lib.o fence.o)
-
-$(BUILD)/ldls/guest/%.o: ldls/%.c ldls/ko.h ldls/btf.h ldls/stub.h
-	@mkdir -p $(BUILD)/ldls/guest
-	$(CC) $(CFLAGS) $(LDLS_ALIGN) -c $< -o $@
-
-# The KPI -- the Linux symbols, implemented. Guest-only: it reaches /dev/pci
-# and /dev/netdev, which exist on SchOS and nowhere else.
-$(BUILD)/ldls/guest/kpi/%.o: ldls/kpi/%.c ldls/kpi/kpi.h ldls/kpi/link_modes.inc ldls/btf.h
-	@mkdir -p $(BUILD)/ldls/guest/kpi
-	$(CC) $(CFLAGS) $(LDLS_ALIGN) -I./ldls -c $< -o $@
-
-$(BUILD)/ldls/guest/kpi/worker.o: ldls/kpi/worker.S
-	@mkdir -p $(BUILD)/ldls/guest/kpi
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BUILD)/cmd/ldlsd: cmd/ldlsd/main.c $(ULIB) $(LDLS_GUEST)
-	@mkdir -p $(BUILD)/cmd
-	$(CC) $(CFLAGS) $(LDLS_ALIGN) -I./ldls -c $< -o $(BUILD)/cmd/ldlsd.o
-	$(LD) $(LDFLAGS) $(LD_LOWBASE) -e _start -Ttext 0x4000 -o $@ \
-	    $(BUILD)/cmd/ldlsd.o $(LDLS_GUEST) $(ULIB)
-	$(OBJCOPY) -S $@
-
 # dynhello is a musl program, and the only dynamically linked one: the test
 # that the kernel loads an interpreter and the interpreter maps libraries.
 # Not -static, against libc.so rather than libc.a, with musl's loader named as
@@ -972,183 +933,63 @@ crashshot:
 crashqr:
 	$(PYTHON) tools/python/crashqr.py
 
-# -----------------------------------------------------------------------
-# LDLS -- the Linux Driver Layer. docs/architecture/ldls.md.
-#
-# ldls/ko.c is freestanding and builds on both sides: here as part of a host
-# tool, and later as part of the SchOS-side host. Same discipline as SchFS,
-# and for the same reason -- the failures at this layer are format failures,
-# and one found on the host costs a second instead of a boot.
-# -----------------------------------------------------------------------
-LDLS_INSPECT = $(BUILD)/tools/ldls-inspect$(EXE)
-LDLS_RUN     = $(BUILD)/tools/ldls-run$(EXE)
-LDLS_TYPES   = $(BUILD)/tools/ldls-types$(EXE)
-LDLS_REFMOD  = $(BUILD)/ldls/refmod.o
-
-$(LDLS_INSPECT): ldls/host/inspect.c ldls/ko.c ldls/ko.h
-	@mkdir -p $(BUILD)/tools
-	$(HOSTCC) $(HOSTWARN) -O1 -o $@ ldls/host/inspect.c ldls/ko.c
-
-# L1. Calls a module's init with every symbol stubbed, to read off the call
-# order. -fno-strict-aliasing because this deliberately treats loaded bytes as
-# code, and no optimiser assumption about that is one we want.
-$(LDLS_RUN): ldls/host/run.c ldls/ko.c ldls/stub.c ldls/btf.c \
-             ldls/ko.h ldls/stub.h ldls/btf.h
-	@mkdir -p $(BUILD)/tools
-	$(HOSTCC) $(HOSTWARN) -O1 -fno-strict-aliasing -o $@ \
-	    ldls/host/run.c ldls/ko.c ldls/stub.c ldls/btf.c
-
-# The test object, compiled and never linked. Ours, because docs/architecture/ldls.md
-# rule 1 means no .ko is committed here -- see the header of refmod.c.
-#
-# -fno-pic matters: a PIC object routes its data through the GOT, and a GOT is
-# a thing the loader would have to build. A module is built -fno-pic for the
-# same reason, so this matches what the real input looks like.
-$(LDLS_REFMOD): ldls/test/refmod.c
-	@mkdir -p $(BUILD)/ldls
-	$(HOSTCC) -c -O1 -fno-pic -fno-asynchronous-unwind-tables -o $@ $<
-
-# L2. Reads struct layouts out of a kernel's own BTF, so they are never in our
-# source. See ldls/btf.h.
-$(LDLS_TYPES): ldls/host/types.c ldls/btf.c ldls/btf.h
-	@mkdir -p $(BUILD)/tools
-	$(HOSTCC) $(HOSTWARN) -O1 -o $@ ldls/host/types.c ldls/btf.c
-
-ldls: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES)
-
-# Stage the matching DRM modules and BTF for a GPU bring-up test. This target
-# writes to the build tree so an experimental driver never starts at boot.
-
-.PHONY: ldls-stage-gpu
-ldls-stage-gpu:
-	sh tools/posix/ldls-stage-gpu.sh "$(BUILD)/ldls/gpu" "$(LDLS_LINUX_ROOT)" \
-	    "$(LDLS_LINUX_RELEASE)" "$(LDLS_LINUX_BTF)" "$(LDLS_GPU)"
-
-# Put a module and its kernel's BTF into the *local* sysroot, for testing ldlsd
-# in QEMU.
-#
-#     make ldls-stage KO=/path/to/8139too.ko BTF=/sys/kernel/btf/vmlinux
-#
-# For trying any module, not just the one that ships. Deliberately **not** a
-# dependency of `all`, so an ordinary build never picks it up, and `.gitignore`
-# refuses `*.ko` so a binary cannot be committed by accident. An image with a
-# module in it is a distribution of that module's code, under its own licence
-# (docs/licensing.md §6) -- fine for the ones SchOS ships (r8169, below), and
-# a thing to check for any other.
-ldls-stage:
-	@test -n "$(KO)" || { 	  echo "usage: make ldls-stage KO=<module.ko> [BTF=<vmlinux-btf>]"; exit 1; }
-	@mkdir -p $(SYSROOT)/lib/modules
-	cp "$(KO)" $(SYSROOT)/lib/modules/
-	@test -z "$(BTF)" || cp "$(BTF)" $(SYSROOT)/lib/modules/btf
-	@echo "staged into $(SYSROOT)/lib/modules -- this image is now yours alone"
-
-# Linux's r8169 and what it needs, from the kernel this machine runs, for
-# the ldls-r8169 boot job. The module set is r8169's dependency closure less
-# what LDLS answers itself (led-class, of_mdio, fwnode_mdio, fixed_phy), in load
-# order; the firmware is the RTL8168/8111 and RTL8125 PHY patches -- the laptop's
-# NIC is an RTL8125B (10ec:8125, XID 641), which loads rtl8125b-2.fw, and
-# staging only rtl8168* left it without. These are the modules and
-# firmware SchOS ships in its ISO (docs/licensing.md §6, NOTICE): run this before
-# `make iso` for an image that has the laptop's network.
-# Every file is replaced only if its contents differ. sysroot.stamp records the
-# mtime of each staged file, `make iso` runs this every time, and rewriting the
-# same bytes moved every mtime -- which rebuilt the root image and compressed it
-# at zstd -19 (a minute) after a one-line kernel change.
-
-ldls-r8169:
-	@mkdir -p $(SYSROOT)/lib/modules $(SYSROOT)/lib/firmware/rtl_nic
-	@set -e; list=; for m in $(LDLS_R8169); do \
-	    f=$$(ls $(LDLS_KDIR)/$$m.ko* | head -1); n=$$(basename $$m).ko; \
-	    t=$(SYSROOT)/lib/modules/$$n; \
-	    case $$f in *.xz) xz -dc $$f;; *.zst) zstd -qdc $$f;; *) cat $$f;; esac > $$t.new; \
-	    if cmp -s $$t.new $$t; then rm -f $$t.new; else mv -f $$t.new $$t; fi; \
-	    list=$$list$${list:+,}/lib/modules/$$n; done; \
-	  if ! cmp -s /sys/kernel/btf/vmlinux $(SYSROOT)/lib/modules/btf; then \
-	      cp /sys/kernel/btf/vmlinux $(SYSROOT)/lib/modules/btf; fi; \
-	  printf '#!/bin/sh\nmkdir -p /var/log /run\necho $$$$ > /run/ldls-r8169.pid\nexec /bin/ldlsd %s /lib/modules/btf > /var/log/ldls-r8169.log 2>&1\n' \
-	      "$$list" > $(SYSROOT)/lib/modules/ldls-r8169.sh.new; \
-	  if cmp -s $(SYSROOT)/lib/modules/ldls-r8169.sh.new $(SYSROOT)/lib/modules/ldls-r8169.sh; then \
-	      rm -f $(SYSROOT)/lib/modules/ldls-r8169.sh.new; \
-	  else mv -f $(SYSROOT)/lib/modules/ldls-r8169.sh.new $(SYSROOT)/lib/modules/ldls-r8169.sh; fi
-	@for f in $(LDLS_FWDIR)/rtl_nic/rtl8168*.fw* $(LDLS_FWDIR)/rtl_nic/rtl8125*.fw*; do \
-	    [ -e "$$f" ] || continue; \
-	    n=$$(basename $$f); case $$n in \
-	    *.zst) out=$${n%.zst}; zstd -qdc $$f > $(SYSROOT)/lib/firmware/rtl_nic/$$out.new;; \
-	    *.xz)  out=$${n%.xz};  xz -dc $$f   > $(SYSROOT)/lib/firmware/rtl_nic/$$out.new;; \
-	    *)     out=$$n; cp $$f $(SYSROOT)/lib/firmware/rtl_nic/$$out.new;; esac; \
-	    d=$(SYSROOT)/lib/firmware/rtl_nic/$$out; \
-	    if cmp -s $$d.new $$d; then rm -f $$d.new; else mv -f $$d.new $$d; fi; done
-	@echo "staged Linux r8169 ($(shell uname -r)) into $(SYSROOT)"
-
-# `make iso` runs this first: the ISO ships Linux's r8169 set (NOTICE), so stage it whenever
-# this machine has the modules and the BTF to stage it from, and say so when it does not.
-ldls-r8169-if-present:
-	@if ls $(LDLS_KDIR)/drivers/net/ethernet/realtek/r8169.ko* >/dev/null 2>&1 && [ -r /sys/kernel/btf/vmlinux ]; then \
-	    $(MAKE) --no-print-directory ldls-r8169; \
-	else \
-	    echo "iso: no Linux r8169 modules or BTF on this machine ($(LDLS_KDIR)) -- this ISO will not carry them"; \
-	fi
-
-ldls-unstage:
-	rm -rf $(SYSROOT)/lib/modules
-	@echo "removed"
-
-# Load our own object and check the loader got it right. No network, no QEMU,
-# no module from anywhere.
-# Linux's virtio-gpu stack under LDLS, in QEMU: the ISO, a FAT disk with ldlsd
-# and the module set, a virtio-gpu beside the console's display. Draws colour
-# bars through the driver's fbdev and screendumps the virtio-gpu to
-# $(BUILD)/ldls-gpu/virtio-gpu.ppm. Needs `make iso` and a staged set
-# (`make ldls-stage-gpu LDLS_GPU=virtio_gpu ...`, with LDLS_GPU_SET naming it).
-LDLS_GPU_SET ?= $(firstword $(wildcard $(BUILD)/ldls/gpu/*-virtio_gpu))
-ldls-gpu-run: $(BUILD)/cmd/ldlsd
-	@test -f schos.iso || { echo "ldls-gpu-run: make iso first" >&2; exit 1; }
-	@test -n "$(LDLS_GPU_SET)" || { echo "ldls-gpu-run: no staged virtio_gpu set" >&2; exit 1; }
-	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
-	    $(BUILD)/cmd/ldlsd "$(LDLS_GPU_SET)" $(BUILD)/ldls-gpu
-
-# The same driver set in two processes, each driving one virtio GPU.
-ldls-gpu-multi-check: $(BUILD)/cmd/ldlsd
-	@test -f schos.iso || { echo "ldls-gpu-multi-check: make iso first" >&2; exit 1; }
-	@test -n "$(LDLS_GPU_SET)" || { echo "ldls-gpu-multi-check: no staged virtio_gpu set" >&2; exit 1; }
-	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
-	    $(BUILD)/cmd/ldlsd "$(LDLS_GPU_SET)" $(BUILD)/ldls-gpu-multi --dual
-
-# Run the graphics stack's init before a physical Radeon is available. The
-# absence of a matching PCI device is the expected result.
-LDLS_AMDGPU_SET ?= $(firstword $(wildcard $(BUILD)/ldls/gpu/*-amdgpu))
-ldls-amdgpu-init-check: $(BUILD)/cmd/ldlsd $(OVMF_CODE) $(OVMF_VARS)
-	@test -f schos.iso || { echo "ldls-amdgpu-init-check: make iso first" >&2; exit 1; }
-	@test -n "$(LDLS_AMDGPU_SET)" || { echo "ldls-amdgpu-init-check: no staged amdgpu set" >&2; exit 1; }
-	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
-	    $(BUILD)/cmd/ldlsd "$(LDLS_AMDGPU_SET)" $(BUILD)/ldls-amdgpu-init --amdgpu-init
-
 $(BUILD)/tools/boot-display-test: tools/boot_display_test.c $(ULIB) include/dev/pciuser.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@.o
 	$(LD) $(LDFLAGS) $(LD_LOWBASE) -e _start -Ttext 0x4000 -o $@ $@.o $(ULIB)
 
-ldls-boot-display-check: $(BUILD)/tools/boot-display-test $(BUILD)/cmd/ldlsd $(OVMF_CODE) $(OVMF_VARS)
-	@test -f schos.iso || { echo "ldls-boot-display-check: make iso first" >&2; exit 1; }
-	$(PYTHON) tools/python/ldls_gpu_run.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
-	    $(BUILD)/cmd/ldlsd $(BUILD)/tools $(BUILD)/ldls-boot-display-check --boot-display-check
+# The boot display handed to a driver in a process, in QEMU
+# (tools/python/boot_display_check.py). Needs `make iso`.
+boot-display-check: $(BUILD)/tools/boot-display-test $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "boot-display-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/boot_display_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
+	    $(BUILD)/tools $(BUILD)/boot-display-check
 
-.PHONY: ldls-gpu-run ldls-gpu-multi-check ldls-amdgpu-init-check ldls-boot-display-check
+.PHONY: boot-display-check
 
-# A Linux driver under LDLS across a hibernation, in QEMU: this machine's
-# 8139too.ko on QEMU's RTL8139, its own .freeze and .restore called by the
-# system-sleep hook (tools/python/ldls_pm_check.py). Needs `make iso`, the
-# module and the BTF of the running kernel; LDLS_HZ is that kernel's HZ.
-LDLS_HZ ?= $(shell zcat /proc/config.gz 2>/dev/null | sed -n 's/^CONFIG_HZ=//p')
-ldls-pm-check: $(BUILD)/cmd/ldlsd
-	@test -f schos.iso || { echo "ldls-pm-check: make iso first" >&2; exit 1; }
-	@mkdir -p $(BUILD)/ldls-pm
-	@f=$$(ls $(LDLS_KDIR)/drivers/net/ethernet/realtek/8139too.ko* | head -1); \
-	  case $$f in *.xz) xz -dc $$f;; *.zst) zstd -qdc $$f;; *) cat $$f;; esac > $(BUILD)/ldls-pm/8139too.ko
-	@install -m 644 /sys/kernel/btf/vmlinux $(BUILD)/ldls-pm/btf
-	$(PYTHON) tools/python/ldls_pm_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
-	    $(BUILD)/cmd/ldlsd $(BUILD)/ldls-pm/8139too.ko $(BUILD)/ldls-pm/btf $(or $(LDLS_HZ),250) $(BUILD)/ldls-pm
-.PHONY: ldls-pm-check
+# Linux's e1000e in LKL, in a process, driving QEMU's e1000e over /dev/pci
+# and answering a ping (tools/python/lkl_pci_check.py). Needs `make iso` and
+# `make -C ports/lkl` (ports/lkl/Makefile says how, on NixOS).
+LKL_PCI = build/ports/lkl/obj/lkl-pci
+lkl-pci-check: $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "lkl-pci-check: make iso first" >&2; exit 1; }
+	@test -x $(LKL_PCI) || { echo "lkl-pci-check: make -C ports/lkl first" >&2; exit 1; }
+	@mkdir -p $(BUILD)/lkl-pci-check
+	strip -o $(BUILD)/lkl-pci-check/lkl-pci $(LKL_PCI)
+	$(PYTHON) tools/python/lkl_pci_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
+	    $(BUILD)/lkl-pci-check/lkl-pci $(BUILD)/lkl-pci-check
+
+.PHONY: lkl-pci-check
+
+# The same, with nothing typed: QEMU's igb, which SchOS has no driver for.
+# The image's lkl-drivers job has to start Linux's igb on it by itself, and
+# SchOS's own stack has to get DHCP and ping through it; then modprobe.d's
+# options and blacklist have to count (tools/python/lkl_auto_check.py).
+# Needs an ISO built after `make -C ports/lkl`.
+lkl-auto-check: $(OVMF_CODE) $(OVMF_VARS)
+	@test -f schos.iso || { echo "lkl-auto-check: make iso first" >&2; exit 1; }
+	$(PYTHON) tools/python/lkl_auto_check.py schos.iso $(OVMF_CODE) $(OVMF_VARS) \
+	    $(BUILD)/lkl-auto-check
+
+.PHONY: lkl-auto-check
+
+# The amdgpu probe, for the laptop: a folder to copy onto a USB stick, with
+# lkl-pci, gpu-probe and the Radeon 680M's (yellow_carp) firmware from
+# linux-firmware. On SchOS: plug the stick in and run
+# `su -c /Volumes/<stick>/gpu-bundle/gpu-probe`; the log lands in
+# gpu-bundle/logs/ on the stick. docs/plan/gpu.md, step 3.
+GPU_BUNDLE_FW ?= amdgpu/yellow_carp_*
+gpu-bundle:
+	@test -x $(LKL_PCI) || { echo "gpu-bundle: make -C ports/lkl first" >&2; exit 1; }
+	rm -rf build/gpu-bundle/firmware
+	mkdir -p build/gpu-bundle/firmware/amdgpu
+	strip -o build/gpu-bundle/lkl-pci $(LKL_PCI)
+	install -m 755 ports/lkl/host/gpu-probe.sh build/gpu-bundle/gpu-probe
+	fw=$$(nix-build --no-out-link '<nixpkgs>' -A linux-firmware)/lib/firmware; \
+	    cp $$fw/$(GPU_BUNDLE_FW) build/gpu-bundle/firmware/amdgpu/
+	@echo "gpu-bundle: build/gpu-bundle ($$(du -sh build/gpu-bundle | cut -f1))"
+
+.PHONY: gpu-bundle
 
 # The KMS device and Wayland, in QEMU: modetest on /dev/dri/card0, then sway
 # with foot, typed into through QEMU's keyboard. Screendumps land in
@@ -1208,9 +1049,6 @@ $(BUILD)/lz4-test: tools/lz4_test.c include/core/lz4.h
 lz4-check: $(BUILD)/lz4-test
 	$(BUILD)/lz4-test
 .PHONY: lz4-check
-
-ldls-check: $(LDLS_INSPECT) $(LDLS_RUN) $(LDLS_TYPES) $(LDLS_REFMOD)
-	$(PYTHON) tools/python/ldls_check.py $(LDLS_INSPECT) $(LDLS_REFMOD) $(LDLS_RUN)
 
 # Stage everything a running system needs into $(SYSROOT), then image it.
 #
@@ -1552,4 +1390,4 @@ distclean: clean
 -include $(shell find $(BUILD) \( -path $(BUILD)/aroot -o -path $(BUILD)/iso -o -path $(BUILD)/ports \) -prune -o -type f -name '*.d' -print 2>/dev/null)
 
 FORCE:
-.PHONY: FORCE ldls-r8169-if-present
+.PHONY: FORCE

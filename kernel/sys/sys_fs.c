@@ -1143,7 +1143,15 @@ addr_t sys_fchdir(void)
     if (inode_permission(f->ip, 1, 0) < 0) { iunlock(f->ip); return -EACCES; }
     iunlock(f->ip);
     iput(myproc()->cwd); idup(f->ip); myproc()->cwd = f->ip;
-    myproc()->cwd_path[0] = '/'; myproc()->cwd_path[1] = 0;
+    // The path the directory was opened by (file_setpath), so getcwd() and
+    // relative paths after fchdir are where the program went -- not "/",
+    // which is what every fchdir used to leave behind (find, rm -r and
+    // tar walk trees this way).
+    if (f->path && strlen(f->path) < sizeof(myproc()->cwd_path))
+        safestrcpy(myproc()->cwd_path, f->path, sizeof(myproc()->cwd_path));
+    else {
+        myproc()->cwd_path[0] = '/'; myproc()->cwd_path[1] = 0;
+    }
     return 0;
 }
 
@@ -1999,9 +2007,9 @@ addr_t sys_ioctl(void)
     if (is_dev && f->ip->major == INPUT_MAJOR)
         return input_ioctl(f->ip, (int)request, argp);
     if (is_dev && f->ip->major == PCIUSER_MAJOR)
-        return pciuser_ioctl(request, argp);
+        return pciuser_ioctl(f, request, argp);
     if (is_dev && f->ip->major == NETUSER_MAJOR)
-        return netuser_ioctl(request, argp);
+        return netuser_ioctl(f->ip->minor, request, argp);
     if (is_dev && f->ip->major == AUDIO_MAJOR)
         return dsp_ioctl((int)request, argp);
 

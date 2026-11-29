@@ -5,15 +5,14 @@ of it.
 
 Writing a driver is [../guides/adding-a-driver.md](../guides/adding-a-driver.md).
 Drivers that live in a process rather than in the kernel are described below
-(*Drivers that are not in the kernel*), and the foreign ones in [ldls.md](ldls.md).
+(*Drivers that are not in the kernel*), and the foreign ones in [linux-drivers.md](linux-drivers.md).
 
 ---
 
 ## Which drivers are compiled in
 
 `config/drivers.conf` lists the drivers that can be left out of a kernel, `y` (compiled in and offered every device it can
-drive) or `n` (not linked at all), all `y` unless a line says otherwise — the one exception is the native `r8169`, `n`
-because Linux's runs in its place under LDLS. Override one for a build with `make DRV_E1000=n DRV_NVME=n`. A changed
+drive) or `n` (not linked at all), all `y`. Override one for a build with `make DRV_E1000=n DRV_NVME=n`. A changed
 choice rebuilds only `registry.o` and the link. The list is short on purpose: a driver is optional only if nothing else in
 the kernel calls it (display: `vga_pci`, `virtio_gpu`; network: `e1000`, `rtl8139`, `r8169`; storage: `ahci`, `nvme`;
 audio: `ac97`). `vga_fb`, the USB stack and the legacy PS/2, IDE and UART devices are always there, because the console, the
@@ -54,7 +53,7 @@ nothing. A second, quieter difference: `/dev/pci` hands over one PCI *function*,
 owner and nothing shared, while a USB device sits behind a controller other devices
 also sit behind — "the xHCI controller" includes the keyboard. What the eviction was
 for, third-party drivers living outside the kernel, survives and belongs to
-[ldls.md](ldls.md).
+[linux-drivers.md](linux-drivers.md).
 
 The root filesystem stays in the kernel for the same reason (SchFS cannot be
 restarted, and a bug in it is fatal), and so does the first NIC, because the network
@@ -152,7 +151,7 @@ therefore hands the process the whole page it sits in — forced by the hardware
 rather than chosen. Comparing against the BAR's own size instead meant a
 sub-page BAR could not be mapped at all, which nothing noticed until an
 rtl8139 with 256 bytes of registers turned up; see
-[ldls.md](ldls.md), "The bug a foreign driver found in its
+[linux-drivers.md](linux-drivers.md), "The bug a foreign driver found in its
 first minute".
 
 **DMA is a call, not a mapping.** The process is told the *physical* address,
@@ -242,7 +241,7 @@ handing over a NIC the kernel was actively using:
   missing half of `net_attach_late()`. An interface left in the stack keeps its
   address and the route to its subnet, so the stack goes on choosing it and
   every frame reaches a `transmit` that now correctly refuses. Nothing reports
-  an error. See [ldls.md](ldls.md).
+  an error. See [linux-drivers.md](linux-drivers.md).
 
 It also **changes the display mode**, on a control socket, with `schmode` as the
 client — and that is worth a sentence here because it is the thing the device
@@ -341,19 +340,15 @@ worth having on those terms. VT-d/AMD-Vi is its own project.
 
 ## Linux drivers
 
-[ldls.md](ldls.md) is how SchOS uses them: a Linux `.ko` runs in a process and
-reaches the hardware through `/dev/pci`. The licensing position, stated exactly
+[linux-drivers.md](linux-drivers.md) is how SchOS uses them: Linux's drivers are built from source
+into LKL, Linux as a library, which runs in a process and reaches the hardware through `/dev/pci`. The licensing position, stated exactly
 because it is easy to get wrong in both directions:
 
 - **Distribution is what triggers the GPL.** SchOS is GPL-2.0-or-later, so shipping a
   GPL-2.0-only driver in an image is *lawful* — see [../licensing.md](../licensing.md) §6 —
-  and the owner has decided it is wanted (code and firmware blobs). The ISO ships Linux's
-  r8169 set. The repository holds no binary: `.gitignore` refuses `*.ko`, and
-  `make ldls-r8169` stages the modules from a Linux build, where the matching BTF is.
-- **Implementing a loader is not copying.** Writing support for a module format and
-  a driver ABI from published documentation produces our own work; the layouts come
-  from the kernel's BTF at load time on the user's machine, so the source holds none
-  of Linux's.
+  and the owner has decided it is wanted (code and firmware blobs). LKL's source is
+  fetched and built by `ports/lkl`; it is not in this repository, and `.gitignore`
+  refuses `*.ko`.
 
 The loader is ours and GPL-2.0-or-later; what it loads is Linux's, unmodified, with its own
 licence and source recorded in `NOTICE`.
@@ -481,7 +476,7 @@ the console's minors to the console and the rest to their own functions. But
   nothing can be added to the kernel after the build. A driver *outside* the
   kernel is an ordinary program and can be started whenever — it reaches its
   device through `/dev/pci`, and a NIC driver can publish itself to the network
-  class through `/dev/netdev` (LDLS does); a display driver publishes nothing to
+  class through `/dev/netdev`; a display driver publishes nothing to
   `display_ops`, so the console cannot be handed to one.
 - **The kernel does not rebind its own driver.** `PCIIOC_RELEASE`, or the process
   exiting, leaves the interrupt line masked and the in-kernel driver unbound —

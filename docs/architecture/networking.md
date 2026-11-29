@@ -28,7 +28,7 @@ that completes a handshake and drops every byte.
                      │  struct netdev_ops
     ┌────────────────┴───────────────────┐
     │  e1000  rtl8139  r8169  — or a    │   in the kernel
-    │  Linux driver in a process, which  │   (LDLS, via /dev/netdev)
+    │  Linux driver in a process, which  │   (LKL, via /dev/netdev)
     │  is a netdev like any other        │
     └────────────────────────────────────┘
 ```
@@ -92,26 +92,24 @@ arrived.
 
 ### Native first, then Linux's own
 
-The first plan was to run Linux's `r8169.ko` under [ldls.md](ldls.md), and
+The first plan was to run Linux's `r8169.ko` under [linux-drivers.md](linux-drivers.md), and
 measuring it changed that: the module has **183 undefined symbols, 130 of them not
 implemented**, and 35 of those 130 are **phylib** — `phy_connect_direct`,
 `phy_start`, `mdiobus_read`, `genphy_soft_reset`. phylib is a subsystem with a link
-state machine, not a set of leaf calls, and LDLS's usual answer for an
+state machine, not a set of leaf calls, and the loader's usual answer for an
 unimplemented symbol — a stub that reports itself and returns zero — is precisely
 wrong for it: `phy_start` returning zero means the link never comes up and nothing
 says why. So a **native driver** came first: it reaches the PHY through the
 chip's own MII window (`PHYAR`, one register that is a whole MII bus) and skips
 the subsystem, in the shape of the e1000 beside it.
 
-It has since been done the other way as well. LDLS grew a driver core, devres,
-firmware loading and phylib's tables ([ldls.md](ldls.md), *A set of modules*),
-and the ASUS TUF A15's RTL8168H is now driven by **Linux's r8169, unmodified, in
-a process**: `make ldls-r8169` stages it with libphy, mdio-bus and the PHY driver,
-and `packaging/base/root/etc/schinit/ldls-r8169.job` starts it at boot. The native driver is **out of
-the registry** — it would claim the device first — and stays in the tree, with
-Linux's 8168H setup, as a fallback.
+The laptop's NIC is in fact an RTL8125B (`10EC:8125`), which the native driver
+does not match. Linux's r8169 runs it instead, inside LKL, where phylib is
+Linux's own: the `lkl-drivers` job starts it at boot once `schdrv add r8169`
+has downloaded its firmware ([linux-drivers.md](linux-drivers.md#installing-a-driver)).
+The native driver stays in the registry for the RTL8168/8111 family.
 
-On that laptop the interface is `ldls0`, and it appears *after* boot, which is why
+An interface from a driver in a process appears *after* boot, which is why
 `net_attach_late()` starts the stack when the first interface arrives instead of
 turning it away.
 
@@ -130,10 +128,8 @@ circular receive buffer rather than descriptors — so it is deliberately *not* 
 the match table. Claiming it would break a NIC that works.
 
 What has been verified: both drivers build, their presence changes nothing on a
-machine without the device, and Linux's r8169 under LDLS loads, links and
-initialises in QEMU, registering and finding no device. On the laptop it reached
-probe and read the PHY (after a bug in LDLS that made every MDIO read return
-`0x02460246` was fixed); the native 8168H bring-up — the PLL, the receive gate, the
+machine without the device, and an earlier compiled copy of Linux's r8169 reached
+probe and read the PHY on the laptop; the native 8168H bring-up — the PLL, the receive gate, the
 PHY through the OCP window — has not run on a part.
 
 What has not: traffic on real hardware, from either.
@@ -151,7 +147,7 @@ four facts separate "the chip is not there", "the chip is there and the PHY
 sees nothing", and "everything is up and the rings are wrong".
 
 The kernel turns **ASPM off** on Realtek NIC links at boot, as Linux's driver
-does through `pci_disable_link_state` — which a process under LDLS cannot do.
+does through `pci_disable_link_state` — which a driver in a process cannot do.
 
 ### Two constants that were wrong first
 
@@ -713,7 +709,7 @@ information was there and the code did not ask.
   kernel's device events, group 2 what udevd re-announces, and a datagram can be addressed to a port id.
 - **No IPv6**, no firewall or packet filter of any kind, and a TCP stack that has
   been used for downloads at tens of megabits and no more than that.
-- **Three drivers in the kernel, one Linux driver outside it**, and the class is
-  proven with two e1000 cards and an LDLS handover, not on a wide range of
+- **Three drivers in the kernel**, and the class is proven with two e1000 cards
+  and a handover to a driver in a process, not on a wide range of
   hardware. The Realtek parts have never carried a packet on real silicon from this
   tree.

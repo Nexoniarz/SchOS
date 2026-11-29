@@ -30,8 +30,8 @@ or `chvt N` -- each with its own screen, line discipline and foreground process 
       │ XPrism + Window Maker · Alpine packages (apk)   │   desktop, userland
       │ toybox  mksh  musl  first-party cmd/ (C, Finch) │
       ├─────────────────────────────────────────────────┤
-      │ vgpud, ldlsd — drivers that are ordinary        │
-      │ processes (and Linux's r8169 inside ldlsd)      │
+      │ vgpud, LKL — drivers that are ordinary          │
+      │ processes (Linux's own, inside LKL)             │
       ├─────────────────────────────────────────────────┤
       │  schinit — PID 1, job manifests, supervision    │
       ├─────────────────────────────────────────────────┤
@@ -60,8 +60,8 @@ never names its consumer and a consumer never names a driver. And at
 **`/dev/pci`**, a driver stops having to be in the kernel at all: a process is
 handed a device's registers, DMA memory and interrupts, and the in-kernel driver
 that held it releases it cleanly. `vgpud` is the virtio-gpu driver living out
-there when started manually, and `ldlsd` runs Linux's own drivers the same way. See
-[devices.md](devices.md) and [ldls.md](ldls.md).
+there when started manually, and LKL is how Linux's own drivers run the same way. See
+[devices.md](devices.md) and [linux-drivers.md](linux-drivers.md).
 
 ---
 
@@ -108,7 +108,7 @@ Read in this order if you are new:
 | [audio.md](audio.md) | `/dev/dsp`, AudioEngine, AC'97 and Intel HDA. |
 | [init.md](init.md) | `schinit`, PID 1 as a role, and the job manifests. |
 | [debugging.md](debugging.md) | Symbols, a log that outlives the kernel, and asking the kernel a question. |
-| [ldls.md](ldls.md) | Running somebody else's drivers: a Linux `.ko`, in a process, reaching hardware through `/dev/pci`. |
+| [linux-drivers.md](linux-drivers.md) | Running somebody else's drivers: a Linux `.ko`, in a process, reaching hardware through `/dev/pci`. |
 | [finch.md](finch.md) | SchOS programs written in Finch instead of C: how they build, which to move, and what moving `httpd` found. |
 
 ---

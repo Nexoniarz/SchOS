@@ -34,7 +34,7 @@ exit(void)
 //     *out = in;                  /* struct pciuser_info, 96 bytes */
 //
 // -- which gcc unrolled into stores and clang turned into `call memcpy`, so
-// ldlsd linked for months and then did not, on a machine where nothing about
+// a driver process linked for months and then did not, on a machine where nothing about
 // it had changed except which compiler ran. The fix is not to avoid struct
 // assignment; it is to provide the four functions, because the compiler is
 // within its rights either way.

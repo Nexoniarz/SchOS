@@ -397,6 +397,68 @@ vma_carve(struct proc *p, uint64 addr, uint64 length)
     }
 }
 
+// Device and DMA memory: a BAR or a /dev/pci DMA block, or a second mapping of
+// one. Pages that are not this process's to free, in a record that can be cut
+// like an anonymous one -- unlike the framebuffer (pinned as a whole) and a
+// shared segment (detached as a whole).
+static int
+vma_device(const struct vma *v)
+{
+    return v->used && v->no_free && v->no_free != VMA_FRAMEBUFFER &&
+           v->shmid < 0 && !v->ip;
+}
+
+// Take [addr, addr+length) out of every device mapping it touches: the PTEs
+// go without the pages going to kfree(), and the record is trimmed or split.
+// LKL unmaps a page at a time out of a run it mapped at once (its vmalloc),
+// and a MAP_FIXED over a DMA block used to free the block into the page
+// allocator while the arena still owned it. -ENOMEM, with nothing changed,
+// when a split needs a record there is no room for.
+static int
+vma_carve_device(struct proc *p, uint64 addr, uint64 length)
+{
+    uint64 end = addr + length;
+    int splits = 0;
+
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
+        if (vma_device(v) && addr > v->addr && end < v->addr + v->length)
+            splits++;
+    }
+    // Records do not overlap, so at most one is split: one free slot.
+    if (splits && !vma_free_slot(p))
+        return -ENOMEM;
+    for (int i = 0; i < vma_end(p->mm); i++) {
+        struct vma *v = &VMA(p->mm, i);
+        if (!vma_device(v))
+            continue;
+        uint64 vs = v->addr, ve = v->addr + v->length;
+        if (end <= vs || addr >= ve)
+            continue;
+        uint64 a = addr > vs ? addr : vs, b = end < ve ? end : ve;
+        vm_unmap_norelease(p->pgdir, a, b - a);
+        if (addr <= vs && end >= ve) {
+            v->used = v->addr = v->length = 0;
+            v->no_free = 0;
+            v->shmid = -1;
+        } else if (addr <= vs) {
+            v->addr = end;
+            v->length = ve - end;
+        } else if (end >= ve) {
+            v->length = addr - vs;
+        } else {
+            struct vma *w = vma_free_slot(p);
+            if (!w)
+                return -ENOMEM; // counted above; cannot happen
+            *w = *v;
+            w->addr = end;
+            w->length = ve - end;
+            v->length = addr - vs;
+        }
+    }
+    return 0;
+}
+
 // Nothing recorded and nothing mapped anywhere in [va, va+len).
 static int
 range_free(struct proc *p, uint64 va, uint64 len)
@@ -898,6 +960,35 @@ sys_brk(void)
     return myproc()->sz;
 }
 
+// /dev/pci: the offset is the physical address of a BAR, or of a DMA block
+// the process holds (pciuser_dma_ok), at `va` in record `v`.
+//
+// Checked against the BARs of the devices *this process has claimed*,
+// which is what stops it being /dev/mem with extra steps -- without that
+// test a process could map the kernel's own memory and call it a driver.
+static addr_t
+pci_map(struct vma *v, uint64 va, uint64 length, uint64 offset)
+{
+    uint64 phys = PGROUNDDOWN(offset);
+    uint64 len  = PGROUNDUP(length);
+    // Or inside a DMA block of its own: RAM, so cached.
+    int dma = !pciuser_mmio_ok(phys, len);
+    if (dma && !pciuser_dma_ok(phys, len))
+        return -EACCES;
+    if (!v)
+        return -ENOMEM;
+    // PAT entry 3 is uncacheable, including BARs above the PCI hole.
+    if (mappages(myproc()->pgdir, (void*)va, len, phys,
+                 PTE_W | PTE_U | (dma ? 0 : PTE_PCD | PTE_PWT)) < 0) {
+        vm_unmap_norelease(myproc()->pgdir, va, len);
+        return -ENOMEM;
+    }
+    *v = (struct vma){ .addr = va, .length = len, .used = 1,
+                       .no_free = 1,     // not ours to free
+                       .shmid = -1 };
+    return va;
+}
+
 static addr_t
 mmap_locked(void)
 {
@@ -924,11 +1015,23 @@ mmap_locked(void)
     if (flags & MAP_FIXED) {
         if (bad_user_range(va, length) || (va % PGSIZE))
             return -EINVAL;
+        // Over the framebuffer or a shared segment: refused, because the
+        // anonymous unmap below would free their pages. Over device or DMA
+        // memory: cut out first, its pages kept.
         for (int i = 0; i < vma_end(myproc()->mm); i++) {
             struct vma *v = &VMA(myproc()->mm, i);
-            if (v->used && v->no_free == VMA_FRAMEBUFFER &&
+            if (v->used && (v->no_free == VMA_FRAMEBUFFER || v->shmid >= 0) &&
                 va < v->addr + v->length && v->addr < va + length)
                 return -EBUSY;
+        }
+        if (vma_carve_device(myproc(), va, length) < 0)
+            return -ENOMEM;
+        if (f && f->type == FD_INODE && f->ip->type == T_DEV &&
+            f->ip->major == PCIUSER_MAJOR) {
+            vm_unmap_range(myproc()->pgdir, va, length);
+            vma_carve(myproc(), va, length);
+            mapname_unmap(myproc()->mm, va, length);
+            return pci_map(vma_free_slot(myproc()), va, length, offset);
         }
         struct inode *was[MAXFLUSH];
         int nwas = shared_files(myproc(), va, length, was);
@@ -1152,28 +1255,10 @@ mmap_locked(void)
         return va;
     }
 
-    // /dev/pci: the offset is the physical address of a BAR.
-    //
-    // Checked against the BARs of the devices *this process has claimed*,
-    // which is what stops it being /dev/mem with extra steps -- without that
-    // test a process could map the kernel's own memory and call it a driver.
+    // /dev/pci: the offset is the physical address of a BAR. See pci_map().
     if (f && f->type == FD_INODE && f->ip->type == T_DEV &&
-        f->ip->major == PCIUSER_MAJOR) {
-        uint64 phys = PGROUNDDOWN(offset);
-        uint64 len  = PGROUNDUP(length);
-        if (!pciuser_mmio_ok(phys, len))
-            return -EACCES;
-        if (!v)
-            return -ENOMEM;
-        // PAT entry 3 is uncacheable, including BARs above the PCI hole.
-        if (mappages(myproc()->pgdir, (void*)va, len, phys,
-                     PTE_W | PTE_U | PTE_PCD | PTE_PWT) < 0)
-            return -ENOMEM;
-        v->addr = va; v->length = len; v->used = 1;
-        v->no_free = 1;                 // device memory is not ours to free
-        v->shmid = -1; v->never_write = 0;
-        return va;
-    }
+        f->ip->major == PCIUSER_MAJOR)
+        return pci_map(v, va, length, offset);
 
     if (framebuffer) {
         // Map the framebuffer where it actually is. This used to map a
@@ -1193,7 +1278,13 @@ mmap_locked(void)
         }
         if (length > fbsz)
             length = fbsz;
-        if (mappages(myproc()->pgdir, (void*)va, length, fb, PTE_W | PTE_U) < 0) {
+        // Write-combined, like the kernel's own mapping of it (ioremap_wc)
+        // and like Linux's fbdev. With the default type the screen was
+        // whatever the MTRRs said: uncached and slow, or on firmware that
+        // covers the aperture with write-back, cached -- pixels stayed in
+        // the CPU's cache and reached the screen late, so dragged windows
+        // left pieces behind. A cached alias of a WC page is undefined, too.
+        if (mappages(myproc()->pgdir, (void*)va, length, fb, PTE_W | PTE_U | PTE_PAT_WC) < 0) {
             vm_unmap_norelease(myproc()->pgdir, va, length);
             gfx_scanout_unpin();
             return -ENOMEM;
@@ -1204,6 +1295,9 @@ mmap_locked(void)
         // the kernel's only chance to notice that the screen no longer belongs
         // to the text console. fbclose() puts it back.
         fb_mapped();
+        // Named in /proc/<pid>/maps, as on Linux: while it is mapped the
+        // screen cannot be handed to a GPU driver, and this says who has it.
+        mapname_add(myproc()->mm, va, length, 0, "/dev/fb0");
         return va;
     }
     if (mmap_lazy(prot, flags, length)) {
@@ -1244,12 +1338,16 @@ munmap_locked(void)
     uint64 end = addr + length;
     mapname_unmap(p->mm, addr, length);
 
-    // A segment or device mapping goes only as a whole, by its own address.
+    // Device and DMA memory: cut out exactly the range, pages kept.
+    if (vma_carve_device(p, addr, length) < 0)
+        return -ENOMEM;
+
+    // A segment or the framebuffer goes only as a whole, by its own address.
     // Part of one is refused: unmapping it the anonymous way below would kfree
     // pages that are the framebuffer's or another process's.
     for (int i = 0; i < vma_end(p->mm); i++) {
         struct vma *v = &VMA(p->mm, i);
-        if (!v->used || vma_anon(v))
+        if (!v->used || vma_anon(v) || vma_device(v))
             continue;
         if (v->addr == addr) {
             if (v->shmid >= 0)

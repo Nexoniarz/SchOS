@@ -305,9 +305,9 @@ gen_pid_statm(struct sb *s, const struct procinfo *pi)
   sbputi(s, pages); sbputs(s, " 0 0 0 0 0\n");
 }
 
-// argv is not kept after exec, so the best honest answer is the process name.
-// Linux separates arguments with NUL and ps turns those into spaces; one
-// NUL-terminated string is a valid degenerate case of that.
+// argv, NUL-separated as Linux has it (proc_cmdline reads exec's copy in the
+// process's memory). The name stands in when there is none to read: a kernel
+// thread, or a page of it swapped out.
 static void
 gen_pid_cmdline(struct sb *s, const struct procinfo *pi)
 {
@@ -340,7 +340,13 @@ gen_file(uint64 ino, char *buf, int cap)
   switch (INO_FILE(ino)) {
   case PF_STAT:    gen_pid_stat(&s, &pi);    break;
   case PF_STATUS:  gen_pid_status(&s, &pi);  break;
-  case PF_CMDLINE: gen_pid_cmdline(&s, &pi); break;
+  case PF_CMDLINE: {
+    int n = proc_cmdline(pi.pid, buf, cap);
+    if (n > 0)
+      return n;
+    gen_pid_cmdline(&s, &pi);
+    break;
+  }
   case PF_STATM:   gen_pid_statm(&s, &pi);   break;
   case PF_EXE:     sbputs(&s, pi.exe[0] ? pi.exe : pi.name); break;
   case PF_COMM:    sbputs(&s, pi.name); sbputc(&s, '\n'); break;

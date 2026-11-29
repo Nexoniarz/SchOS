@@ -45,7 +45,7 @@
       ["architecture/desktop.md",     "The desktop (XPrism)"],
       ["architecture/bundles.md",     "Applications and bundles"],
       ["architecture/finch.md",        "Finch programs"],
-      ["architecture/ldls.md",        "Linux drivers (LDLS)"],
+      ["architecture/linux-drivers.md",        "Linux drivers (LKL)"],
       ["architecture/debugging.md",   "Debugging"]
     ]},
     { group: "Guides", items: [

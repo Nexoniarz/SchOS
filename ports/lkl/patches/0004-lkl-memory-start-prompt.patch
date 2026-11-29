@@ -1,0 +1,19 @@
+From: SchOS Project
+Subject: [PATCH] lkl: let a config set LKL_MEMORY_START
+
+A symbol without a prompt always takes its default, so a defconfig
+fragment could not move LKL's RAM. SchOS maps it at 256 GB, clear of
+the addresses it gives the process's own mappings.
+
+diff --color -ruN a/arch/lkl/Kconfig b/arch/lkl/Kconfig
+--- a/arch/lkl/Kconfig	2026-11-29 01:23:31.715186499 +0100
++++ b/arch/lkl/Kconfig	2026-11-29 01:23:31.739110876 +0100
+@@ -63,7 +63,7 @@
+ 	default 3
+ 
+ config LKL_MEMORY_START
+-	hex
++	hex "Base address of LKL's kernel memory"
+ 	default 0x50000000
+ 	help
+ 	  Base address of kernel virtual address space for LKL. No particular

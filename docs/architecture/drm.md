@@ -4,7 +4,7 @@ SchOS offers the screen the kernel already draws on — the firmware
 framebuffer, the Bochs VGA, its own virtio-gpu — through Linux's DRM/KMS
 interface. It is what Linux's `simpledrm` is, and it is what makes Wayland
 compositors run: sway (wlroots) with foot runs on it today, rendering with
-pixman on the CPU. When LDLS serves real `/dev/dri` nodes from GPU drivers
+pixman on the CPU. When Linux's GPU drivers, in LKL, serve real `/dev/dri` nodes
 ([plan/gpu.md](../plan/gpu.md)), the same programs move to them unchanged.
 
 | | |
@@ -15,10 +15,8 @@ pixman on the CPU. When LDLS serves real `/dev/dri` nodes from GPU drivers
 | sysfs | `/sys/class/drm/card0`, `/sys/dev/char/226:0`, `DEVTYPE=drm_minor`; `device` links to the boot display's PCI directory, which has a `drm/` marker — libdrm's test for "is this a DRM node" |
 | test | `make iso && make kms-check` — modetest, then sway + foot typed into, screendumps in `build/kms-check/` |
 
-For driver testing, `ldlsd --list-gpus` reports PCI addresses and ownership.
-Two LDLS processes can claim different PCI GPUs and drive their outputs.
-The hosted devices still need a bridge to publish their own DRM character
-devices. See [the GPU plan](../plan/gpu.md#multiple-adapters).
+A GPU driver in a process still needs a bridge to publish its own DRM
+character devices. See [the GPU plan](../plan/gpu.md#multiple-adapters).
 
 ## What a client sees
 

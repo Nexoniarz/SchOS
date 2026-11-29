@@ -62,13 +62,19 @@ static struct panicfb panicfb[NPCI];
 static struct spinlock pciuser_lock;
 static struct sleeplock claim_lock;
 
-// Interrupt delivery, one device per process.
+// Interrupt delivery: each binding is one device's line, to one descriptor.
+//
+// A process may hold several devices (one Linux in LKL driving two cards), so
+// a binding belongs to the descriptor PCIIOC_IRQ was asked on, and read() and
+// write() on that descriptor are that device's. A process with one binding
+// gets it on any of its descriptors, as before.
 //
 // The count is what read() returns and what the reader compares against: a
 // driver that was slow sees the count jump rather than missing an edge, which
 // is the property that makes a count better than a flag.
 struct irqdev {
   struct proc *proc;        // who reads, 0 when unused
+  struct file *file;        // the descriptor it was bound on, 0 once closed
   struct pci_dev *device;
   int    irq;               // the line
   uint64 count;             // interrupts taken
@@ -79,13 +85,20 @@ struct irqdev {
 static struct irqdev irq_slots[NPCI];
 static struct irqdev *irq_active;
 
+// The binding a descriptor reads: its own, else -- for a descriptor that
+// asked for none -- the process's first.
 static struct irqdev *
-irq_for(struct proc *p)
+irq_for(struct proc *p, struct file *f)
 {
+  struct irqdev *any = 0;
   for (struct irqdev *irq = irq_active; irq; irq = irq->next)
-    if (irq->proc == p)
-      return irq;
-  return 0;
+    if (irq->proc == p) {
+      if (f && irq->file == f)
+        return irq;
+      if (!any)
+        any = irq;
+    }
+  return any;
 }
 
 // DMA buffers handed out, so they can be taken back.
@@ -100,7 +113,22 @@ struct dmablk {
   struct proc *proc;
   void  *kva;
   uint64 size;
+  int    big;                   // from kalloc_contig(), not the arena
 };
+
+// Back where a block came from.
+static void
+dmablk_free(struct dmablk *b)
+{
+  if (!b->kva)
+    return;
+  if (b->big) {
+    for (uint64 o = 0; o < b->size; o += PGSIZE)
+      kfree((char *)b->kva + o);
+  } else {
+    dma_free(b->kva, b->size);
+  }
+}
 static struct dmablk dmablk[PCIUSER_MAXDMA];
 
 // The handler. Runs in interrupt context, so it does the two things that
@@ -295,6 +323,29 @@ pciuser_init(void)
 // Length matters as much as the base. A caller asking for one page at the end
 // of a BAR must not be handed the page after it, which on a real machine is
 // the next device's registers.
+// Is [phys, phys+len) inside a DMA block this process holds? Then it may map
+// it again, anywhere: LKL in MMU mode maps its RAM -- which is such a block --
+// a page at a time at its vmalloc addresses. Its own memory, so nothing is
+// opened up that it could not already write.
+int
+pciuser_dma_ok(uint64 phys, uint64 len)
+{
+  struct proc *p = proc_leader(myproc());
+  int ok = 0;
+
+  if (len == 0 || phys + len < phys)
+    return 0;
+  acquire(&pciuser_lock);
+  for (int i = 0; i < PCIUSER_MAXDMA; i++) {
+    if (dmablk[i].proc != p || !dmablk[i].kva)
+      continue;
+    uint64 base = dma_phys(dmablk[i].kva);
+    if (phys >= base && phys + len <= base + dmablk[i].size) { ok = 1; break; }
+  }
+  release(&pciuser_lock);
+  return ok;
+}
+
 int
 pciuser_mmio_ok(uint64 phys, uint64 len)
 {
@@ -398,11 +449,11 @@ pciuser_release_all(struct proc *p)
   for (int i = 0; i < PCIUSER_MAXDMA; i++) {
     if (dmablk[i].proc != p)
       continue;
-    if (dmablk[i].kva)
-      dma_free(dmablk[i].kva, dmablk[i].size);
+    dmablk_free(&dmablk[i]);
     dmablk[i].proc = 0;
     dmablk[i].kva  = 0;
     dmablk[i].size = 0;
+    dmablk[i].big  = 0;
   }
 
   release(&pciuser_lock);
@@ -619,8 +670,11 @@ do_dma(uint64 argp)
   // ration memory -- the arena does that, and says so properly when it runs
   // out -- it is there so that a wild `size` from a process cannot ask for the
   // whole arena by accident.
+  //
+  // Past that, up to 1 GB, the block comes from kalloc_contig() instead: LKL
+  // hands Linux its whole RAM, and a device may be given any address in it.
   uint64 size = PGROUNDUP(req->size);
-  if (size == 0 || size > 32 * 1024 * 1024)
+  if (size == 0 || size > 1024ULL * 1024 * 1024)
     return -EINVAL;
 
   struct proc *p = proc_leader(myproc());
@@ -670,22 +724,28 @@ do_dma(uint64 argp)
     return -ENOMEM;
   }
 
-  void *kva = dma_alloc(size, PGSIZE);
+  int big = size > 32 * 1024 * 1024;
+  void *kva = big ? kalloc_contig(size) : dma_alloc(size, PGSIZE);
   if (!kva) {
     blk->proc = 0;
     return -ENOMEM;
   }
+  if (big)
+    memset(kva, 0, size);         // dma_alloc() zeroes; this does not
   p->mm->mmap_next += size;
 
   uint64 phys = dma_phys(kva);
   if (mappages(p->pgdir, (void *)va, size, phys, PTE_W | PTE_U) < 0) {
     vm_unmap_norelease(p->pgdir, va, size);   // whatever part of it took
-    dma_free(kva, size);
+    blk->kva = kva; blk->size = size; blk->big = big;
+    dmablk_free(blk);
+    blk->kva = 0; blk->size = 0; blk->big = 0;
     blk->proc = 0;
     return -ENOMEM;
   }
   blk->kva  = kva;
   blk->size = size;
+  blk->big  = big;
 
   v->addr    = va;
   v->length  = size;
@@ -778,7 +838,7 @@ pciuser_panic_surface(int idx, uint64 *paddr, int *w, int *h, uint32 *stride,
 
 // Hand a device's interrupts to the calling process.
 static int
-do_irq(uint64 argp)
+do_irq(struct file *f, uint64 argp)
 {
   int idx;
   if (copy_from_user(&idx, argp, sizeof(idx)) < 0)
@@ -794,12 +854,14 @@ do_irq(uint64 argp)
     release(&pciuser_lock);
     return -EACCES;
   }
-  struct irqdev *old = irq_for(proc_leader(myproc()));
-  if (old) {
-    int rc = old->device == d ? 0 : -EBUSY;
-    release(&pciuser_lock);
-    return rc;
-  }
+  // Bound already: on this descriptor, fine; one binding per descriptor and
+  // one descriptor per line, so anything else is busy.
+  for (struct irqdev *old = irq_active; old; old = old->next)
+    if (old->proc == proc_leader(myproc()) && (old->file == f || old->device == d)) {
+      int rc = (old->file == f && old->device == d) ? 0 : -EBUSY;
+      release(&pciuser_lock);
+      return rc;
+    }
 
   // MSI has its own vector. An INTx pin can only be masked for userspace
   // when it has no other handler.
@@ -811,7 +873,8 @@ do_irq(uint64 argp)
     return -EBUSY;
   }
   *irq = (struct irqdev){
-    .proc = proc_leader(myproc()), .device = d, .irq = line, .next = irq_active,
+    .proc = proc_leader(myproc()), .file = f, .device = d, .irq = line,
+    .next = irq_active,
   };
   irq_active = irq;
   release(&pciuser_lock);
@@ -853,8 +916,8 @@ do_cfg(uint64 argp)
   // That is device-specific, it is what a driver reads to find its own
   // registers, and it belongs to whoever holds the device.
   //
-  // Reads only. There is no config *write* here at all, and that is the line
-  // that matters -- a write is how you move a BAR out from under the kernel.
+  // Reads only; writes are PCIIOC_CFG_WRITE, which refuses the BARs -- a
+  // write is how you move a BAR out from under the kernel.
   if (c->offset >= 0x40 && owner[idx] != proc_leader(myproc()))
     return -EACCES;
 
@@ -865,8 +928,60 @@ do_cfg(uint64 argp)
   return copy_to_user(argp, c, sizeof(*c));
 }
 
+// Bytes [off, off+len) of `cap`'s structure, if the device has it.
+static int
+in_cap(struct pci_dev *d, uint8 id, uint32 off, uint32 len)
+{
+  uint8 at = pci_find_cap(d, id);
+  uint32 size;
+  if (!at)
+    return 0;
+  if (id == 0x05) {               // MSI: 10 bytes, +4 for 64-bit, +10 for masking
+    uint16 ctl = pci_read16(d->bus, d->slot, d->func, at + 2);
+    size = 10 + ((ctl & 0x80) ? 4 : 0) + ((ctl & 0x100) ? 10 : 0);
+  } else {
+    size = 12;                    // MSI-X
+  }
+  return off < at + size && off + len > at;
+}
+
+// A config write, of a register the driver owns. See struct pciuser_cfgw.
+static int
+do_cfg_write(uint64 argp)
+{
+  struct pciuser_cfgw w;
+  if (copy_from_user(&w, argp, sizeof(w)) < 0)
+    return -EFAULT;
+  if (w.index >= (unsigned int)pci_count() || w.index >= NPCI)
+    return -ENODEV;
+  if (owner[w.index] != proc_leader(myproc()))
+    return -EACCES;
+  if ((w.size != 1 && w.size != 2 && w.size != 4) || (w.offset & (w.size - 1)) ||
+      w.offset + w.size > 0x100)
+    return -EINVAL;
+
+  struct pci_dev *d = (struct pci_dev *)pci_get((int)w.index);
+  if (!d)
+    return -ENODEV;
+  uint32 lo = w.offset, hi = w.offset + w.size;
+  if (hi <= 0x04)                                  // IDs: read-only anyway
+    return 0;
+  if ((lo < 0x28 && hi > 0x10) || (lo < 0x34 && hi > 0x30))
+    return -EPERM;                                 // BARs, expansion ROM
+  if (in_cap(d, 0x05, lo, w.size) || in_cap(d, 0x11, lo, w.size))
+    return -EPERM;                                 // MSI, MSI-X: the kernel's
+
+  if (w.size == 4)
+    pci_write32(d->bus, d->slot, d->func, (uint8)lo, w.value);
+  else if (w.size == 2)
+    pci_write16(d->bus, d->slot, d->func, (uint8)lo, (uint16)w.value);
+  else
+    pci_write8(d->bus, d->slot, d->func, (uint8)lo, (uint8)w.value);
+  return 0;
+}
+
 int
-pciuser_ioctl(uint64 request, uint64 argp)
+pciuser_ioctl(struct file *f, uint64 request, uint64 argp)
 {
   switch (request) {
   case PCIIOC_COUNT: {
@@ -885,8 +1000,9 @@ pciuser_ioctl(uint64 request, uint64 argp)
     struct pciuser_dma_range range = { start, end };
     return copy_to_user(argp, &range, sizeof(range));
   }
-  case PCIIOC_IRQ:     return do_irq(argp);
+  case PCIIOC_IRQ:     return do_irq(f, argp);
   case PCIIOC_CFG:     return do_cfg(argp);
+  case PCIIOC_CFG_WRITE: return do_cfg_write(argp);
   case PCIIOC_PANICFB: return do_panicfb(argp);
   default:             return -ENOTTY;
   }
@@ -899,16 +1015,14 @@ pciuser_ioctl(uint64 request, uint64 argp)
 // alternative is either losing them or queueing them, and a device does not
 // care how many times you noticed it.
 int
-pciuser_read(struct inode *ip, uint64 off, char *dst, int n)
+pciuser_fread(struct file *f, struct inode *ip, char *dst, int n)
 {
-  (void)off;
-
   if (n < (int)sizeof(uint64))
     return -1;
 
   iunlock(ip);
   acquire(&pciuser_lock);
-  struct irqdev *irq = irq_for(proc_leader(myproc()));
+  struct irqdev *irq = irq_for(proc_leader(myproc()), f);
   while (irq && irq->proc == proc_leader(myproc()) && irq->count == irq->seen) {
     if (myproc()->killed) {
       release(&pciuser_lock);
@@ -932,11 +1046,10 @@ pciuser_read(struct inode *ip, uint64 off, char *dst, int n)
 }
 
 int
-pciuser_ready(struct inode *ip)
+pciuser_fready(struct file *f)
 {
-  (void)ip;
   acquire(&pciuser_lock);
-  struct irqdev *irq = irq_for(proc_leader(myproc()));
+  struct irqdev *irq = irq_for(proc_leader(myproc()), f);
   int ready = irq && irq->count != irq->seen;
   release(&pciuser_lock);
   return ready;
@@ -949,12 +1062,10 @@ pciuser_ready(struct inode *ip)
 // is the contract, it cannot be checked from here, and getting it wrong is the
 // 72,000-interrupts-a-second failure in docs/history/kernel.md section 13.
 int
-pciuser_write(struct inode *ip, uint64 off, char *src, int n)
+pciuser_fwrite(struct file *f, int n)
 {
-  (void)ip; (void)off; (void)src;
-
   acquire(&pciuser_lock);
-  struct irqdev *irq = irq_for(proc_leader(myproc()));
+  struct irqdev *irq = irq_for(proc_leader(myproc()), f);
   if (!irq) {
     release(&pciuser_lock);
     return -ENODEV;
@@ -965,4 +1076,40 @@ pciuser_write(struct inode *ip, uint64 off, char *src, int n)
   }
   release(&pciuser_lock);
   return n;
+}
+
+// The devsw forms, for a caller with no descriptor in hand (poll's view of
+// readiness): the process's first binding.
+int
+pciuser_read(struct inode *ip, uint64 off, char *dst, int n)
+{
+  (void)off;
+  return pciuser_fread(0, ip, dst, n);
+}
+
+int
+pciuser_write(struct inode *ip, uint64 off, char *src, int n)
+{
+  (void)ip; (void)off; (void)src;
+  return pciuser_fwrite(0, n);
+}
+
+int
+pciuser_ready(struct inode *ip)
+{
+  (void)ip;
+  return pciuser_fready(0);
+}
+
+// A descriptor closed: its binding stays the process's (until the device is
+// released) but no longer that descriptor's, so a new file in the same slot
+// of the file table is not mistaken for it.
+void
+pciuser_file_closed(struct file *f)
+{
+  acquire(&pciuser_lock);
+  for (struct irqdev *irq = irq_active; irq; irq = irq->next)
+    if (irq->file == f)
+      irq->file = 0;
+  release(&pciuser_lock);
 }

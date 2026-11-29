@@ -394,6 +394,108 @@ do_exec(char *path, struct argsrc *av, struct argsrc *ev)
   return r;
 }
 
+// The program's path as /proc/<pid>/exe gives it: absolute, no `.` or `..`,
+// every link resolved -- the file itself, which is what Linux reports. It used
+// to be the string exec() was given. `./prog` then made /proc/self/exe a
+// relative link, resolved inside /proc/<pid>/ to nothing, so a program that
+// re-executes itself through it (Go's runtime, Chromium, lkl-pci -S) failed
+// or ran something else. `/proc/self/exe` itself is resolved to what it
+// names, never stored as a link to itself.
+#define EXE_MAXLINKS 40
+
+static void
+exe_realpath(const char *path, char *out, int cap)
+{
+  char *res = kalloc(), *rest = kalloc(), *t = kalloc();
+  int links = 0;
+
+  if (!res || !rest || !t)
+    goto fallback;
+  if (path[0] == '/') {
+    res[0] = 0;
+  } else {
+    safestrcpy(res, myproc()->cwd_path, PGSIZE);
+    int l = strlen(res);
+    while (l > 0 && res[l - 1] == '/')
+      res[--l] = 0;                    // "/" becomes "": components add '/'
+  }
+  safestrcpy(rest, path, PGSIZE);
+
+  char *p = rest;
+  while (*p) {
+    while (*p == '/')
+      p++;
+    if (!*p)
+      break;
+    char *e = p;
+    while (*e && *e != '/')
+      e++;
+    int n = e - p;
+    if (n == 1 && p[0] == '.') {
+      p = e;
+      continue;
+    }
+    if (n == 2 && p[0] == '.' && p[1] == '.') {
+      char *sl = 0;
+      for (char *q = res; *q; q++)
+        if (*q == '/')
+          sl = q;
+      if (sl)
+        *sl = 0;
+      p = e;
+      continue;
+    }
+    int rl = strlen(res);
+    if (rl + 1 + n >= PGSIZE)
+      goto fallback;
+    res[rl] = '/';
+    memmove(res + rl + 1, p, n);
+    res[rl + 1 + n] = 0;
+    p = e;
+
+    // A link: its target takes its place, before what is left of the path.
+    struct inode *ip = namei(res);
+    if (!ip)
+      continue;
+    ilock(ip);
+    if (ip->type != T_SYMLINK) {
+      iunlockput(ip);
+      continue;
+    }
+    int len = ++links > EXE_MAXLINKS ? -1
+            : readi(ip, 0, (uint64)t, 0, PGSIZE - 1);
+    iunlockput(ip);
+    int pl = strlen(p);
+    if (len <= 0 || len + pl + 1 >= PGSIZE)
+      goto fallback;
+    t[len] = 0;
+    memmove(t + len, p, pl + 1);       // p is "" or starts with '/'
+    safestrcpy(rest, t, PGSIZE);
+    p = rest;
+    if (rest[0] == '/') {
+      res[0] = 0;
+    } else {                           // relative to the link's directory
+      char *sl = 0;
+      for (char *q = res; *q; q++)
+        if (*q == '/')
+          sl = q;
+      if (sl)
+        *sl = 0;
+    }
+  }
+  safestrcpy(out, res[0] ? res : "/", cap);
+  kfree(res);
+  kfree(rest);
+  kfree(t);
+  return;
+
+fallback:
+  safestrcpy(out, path, cap);
+  if (res) kfree(res);
+  if (rest) kfree(rest);
+  if (t) kfree(t);
+}
+
 static int
 exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
 {
@@ -548,6 +650,7 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
     goto bad;
   if (arg_copy(av, argc, pgdir, &at, sz, bounce, &t) < 0 || tbl_put(&t, 0) < 0)
     goto bad;
+  addr_t arg_end = at;               // argv's strings are [strbase, arg_end)
   // The environment used to be a single zero here, with the comment "(no
   // environment)". Nothing on SchOS had one: not a shell, not a musl program
   // that had just called execve with a perfectly good envp, not anything. So
@@ -593,7 +696,7 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   safestrcpy(myproc()->name, last, sizeof(myproc()->name));
   if (strace_wanted(myproc()->name))
     myproc()->strace = 1;
-  safestrcpy(myproc()->exe, path, sizeof(myproc()->exe));
+  exe_realpath(path, myproc()->exe, sizeof(myproc()->exe));
 
   for(int i = 0; i < NOFILE; i++){
     if(myproc()->files->ofile[i] && (myproc()->files->flags[i] & FD_CLOEXEC)){
@@ -621,6 +724,8 @@ exec_elf(char *path, struct argsrc *av, struct argsrc *ev)
   proc_exec_threads();
   newmm->pgdir = pgdir;
   newmm->sz = sz;
+  newmm->arg_start = strbase;
+  newmm->arg_end = arg_end;
   oldmm = myproc()->mm;
   myproc()->mm = newmm;
   myproc()->pgdir = pgdir;

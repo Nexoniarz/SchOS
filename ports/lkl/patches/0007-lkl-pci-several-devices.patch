@@ -1,0 +1,103 @@
+From: SchOS Project
+Subject: [PATCH] lkl: drive several PCI devices in one LKL
+
+lkl_pci= takes a comma-separated list, and each device gets a bus of its
+own (so it is devfn 0 there, as the config accessors require, with its own
+host handle as sysdata). One LKL, with one block of RAM, then serves all
+of a host's devices rather than one Linux per device.
+
+diff -ruN a/arch/lkl/drivers/pci.c b/arch/lkl/drivers/pci.c
+--- a/arch/lkl/drivers/pci.c	2026-11-29 13:21:50.755113169 +0100
++++ b/arch/lkl/drivers/pci.c	2026-11-29 13:21:50.755388332 +0100
+@@ -182,15 +182,18 @@
+ 	return 1;
+ }
+ 
++/*
++ * lkl_pci=NAME[,NAME...]: one device per name, each on a bus of its own, so
++ * that every one of them is devfn 0 -- the only function the accessors above
++ * pass through -- and has its own host handle as the bus's sysdata. One LKL
++ * then drives all of a host's devices, instead of one Linux per device.
++ */
++#define LKL_PCI_MAX 16
+ static char *pcidev_name;
++static struct pci_bus *lkl_pci_buses[LKL_PCI_MAX];
+ 
+ static int __init setup_pci_device(char *str)
+ {
+-	if (pcidev_name) {
+-		pr_info("The PCI driver supports only one PCI device.");
+-		pr_info("'%s' will be discarded.", str);
+-		return -1;
+-	}
+ 	pcidev_name = str;
+ 	return 0;
+ }
+@@ -209,35 +212,47 @@
+ 
+ static int lkl_pci_probe(struct platform_device *pdev)
+ {
+-	struct lkl_pci_dev *dev;
+-	struct pci_bus *bus;
++	char *names, *cur, *name;
++	int nbus = 0;
+ 
+ 	if (!lkl_ops->pci_ops || !pcidev_name)
+ 		return -1;
+ 
+-	dev = lkl_ops->pci_ops->add(pcidev_name, (void *)memory_start,
+-				    memory_end - memory_start);
+-	if (!dev)
+-		return -1;
+-
+-	bus = pci_scan_bus(0, &lkl_pci_root_ops, (void *)dev);
+-	if (!bus) {
+-		lkl_ops->pci_ops->remove(dev);
+-		return -1;
++	names = kstrdup(pcidev_name, GFP_KERNEL);
++	if (!names)
++		return -ENOMEM;
++	cur = names;
++	while ((name = strsep(&cur, ",")) && nbus < LKL_PCI_MAX) {
++		struct lkl_pci_dev *dev;
++		struct pci_bus *bus;
++
++		if (!*name)
++			continue;
++		dev = lkl_ops->pci_ops->add(name, (void *)memory_start,
++					    memory_end - memory_start);
++		if (!dev) {
++			pr_err("lkl_pci: the host has no device '%s'\n", name);
++			continue;
++		}
++		bus = pci_scan_bus(nbus, &lkl_pci_root_ops, (void *)dev);
++		if (!bus) {
++			lkl_ops->pci_ops->remove(dev);
++			continue;
++		}
++		pci_walk_bus(bus, lkl_pci_override_resource, NULL);
++		pci_bus_add_devices(bus);
++		lkl_pci_buses[nbus++] = bus;
+ 	}
+-	pci_walk_bus(bus, lkl_pci_override_resource, NULL);
+-	pci_bus_add_devices(bus);
+-	dev_set_drvdata(&pdev->dev, bus);
+-
+-	return 0;
++	kfree(names);
++	return nbus ? 0 : -1;
+ }
+ 
+ static void lkl_pci_shutdown(struct platform_device *pdev)
+ {
+-	struct pci_bus *bus = (struct pci_bus *)dev_get_drvdata(&pdev->dev);
+-
+-	if (bus)
+-		pci_walk_bus(bus, lkl_pci_remove_devices, NULL);
++	for (int i = 0; i < LKL_PCI_MAX; i++)
++		if (lkl_pci_buses[i])
++			pci_walk_bus(lkl_pci_buses[i], lkl_pci_remove_devices,
++				     NULL);
+ }
+ 
+ static struct platform_driver lkl_pci_driver = {

@@ -76,7 +76,7 @@ Two details in that line matter:
 **Which programs to move.** The ones that parse input they did not write: network
 protocols, configuration files, and anything setuid. A program that exists to poke
 one ioctl gains nothing. Programs on the `ULIB` path (no libc, linked at
-`0x4000`, such as `schinit`, `vgpud` and `ldlsd`) become musl programs when they
+`0x4000`, such as `schinit` and `vgpud`) become musl programs when they
 move. That is fine for most of them, but **process 1 should not be first**. Move
 something whose failure is survivable, run it for a while, then decide.
 

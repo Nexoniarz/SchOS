@@ -76,6 +76,19 @@ compositor both see every event.
 itself, as before. A machine with no session still turns off when you press
 the button.
 
+## The battery and the charger
+
+`/sys/class/power_supply/BAT0` and `AC` are ACPI's battery (`_BIX`/`_BIF`,
+`_BST`) and adapter (`_PSR`), read every time a file is read
+(`kernel/acpi/aml.c`, `kernel/fs/sysfs.c`). On a laptop the battery data is
+held by the Embedded Controller. The firmware reports "full, on AC" until
+`_REG(EmbeddedControl, 1)` tells it the EC can be read. The EC handler is
+installed at the namespace root, as Linux has done since 6.10, so `_REG` runs
+for every EC region, including ones kept outside the EC device. The EC's
+events (its GPE, then QR_EC and `_Qxx`) are handled. A `Notify` on the
+battery or adapter is sent out as a power_supply `change` uevent.
+`dmesg | grep 'acpi: EC'` shows the EC ports and the GPE it uses for events.
+
 ## What they do: powerd
 
 powerd reads logind's keys (see `logind.conf(5)` and `systemd-sleep.conf(5)`).
@@ -205,7 +218,7 @@ re-reads the wall clock from the RTC.
 | AC'97 | reset, the rate set again; the next write starts it |
 | virtio-gpu | the device's resources made again over the same framebuffer, and the screen presented |
 | VGA / firmware framebuffer | the loader sets the same mode again |
-| Linux drivers under LDLS (r8169) | their own power callbacks: the `system-sleep` hook `ldls` signals `ldlsd`, which calls the driver's `.freeze` before and `.restore` after, as Linux's PM core does. A driver without them, or whose restore fails, is started again and probes the device afresh |
+| Linux drivers in LKL | not yet: LKL has Linux's own PM core, and a `system-sleep` hook will ask it to freeze before and restore after, once a driver runs there ([../plan/gpu.md](../plan/gpu.md)) |
 
 A driver with no resume hook says so in the log, and its device stays off
 until a reboot.
@@ -224,8 +237,8 @@ happened (`suspend`, `hibernate`, `suspend-after-failed-hibernate`). Writing to
 - Paging to swap when memory runs low: the memory manager's, planned in
   [swap-paging.md](../plan/swap-paging.md).
 - Real hardware (below). In QEMU, `make hibernate-check` covers NVMe, AHCI,
-  xHCI, e1000, RTL8139, HD audio, AC'97 and virtio-gpu, `make ldls-pm-check`
-  a Linux driver under LDLS (`8139too`), and `make lz4-check` the compression.
+  xHCI, e1000, RTL8139, HD audio, AC'97 and virtio-gpu, and `make lz4-check`
+  the compression.
 
 ### On real hardware
 
@@ -246,8 +259,6 @@ amplifiers on GPIOs, and `r8169`. On the laptop, from a console as root:
      driver says it resumed; nothing says it did not.
    - The keyboard and the touchpad work; the music plays on (from silence,
      where the ring restarted); the ping carries on.
-   - `cat /var/log/ldls-r8169.log | grep power:`: `.freeze` and `.restore`
-     both returned 0, and the wired network works.
    - `date` is right, and `uptime` left out the time spent off.
 6. Then the lid: close it with the default settings, wait a minute, open it.
    That is suspend, not hibernation. For suspend-then-hibernate in a test,

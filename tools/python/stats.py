@@ -24,7 +24,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 FIRST_PARTY = ("kernel/", "include/", "boot/", "lib/", "cmd/", "app/", "tools/",
-               "ldls/", "config/", "packaging/base/root/")
+               "config/", "packaging/base/root/")
 BUILD_FILES = {"Makefile", "shell.nix", "run.ps1", "write.sh", "packaging/install.mk"}
 LANGS = {
     ".c": "C", ".h": "C", ".S": "Assembly", ".s": "Assembly", ".asm": "Assembly",

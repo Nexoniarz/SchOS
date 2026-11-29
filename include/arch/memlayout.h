@@ -91,22 +91,6 @@ extern uint64 lowtop;
 #define KERNPHYS 0x1000000
 #define KERNLINK (KERNBASE+KERNPHYS) // Address where kernel is linked
 
-// The LDLS window, in the top 2 GB, where a Linux module expects to live. See
-// ldls_vm_init() in kernel/arch/x86_64/vm.c.
-//
-//   LDLS_VMEMMAP  1 GB   Linux's `struct page` array, 64 bytes per frame --
-//                        enough for 64 GB, not for all of PHYSTOP_MAX; a
-//                        frame above that has no struct page. Backed on demand.
-//   LDLS_KALIAS   512 MB the kernel image again, from physical zero
-//   LDLS_MODBASE  512 MB modules, their stacks and their vmalloc
-#define LDLS_VMEMMAP 0xFFFFFFFF40000000ULL
-#define LDLS_KALIAS  0xFFFFFFFF80000000ULL
-#define LDLS_MODBASE 0xFFFFFFFFA0000000ULL
-#define LDLS_MODEND  0xFFFFFFFFC0000000ULL
-
-// A kernel address, as a module sees it.
-#define LDLS_ALIAS(a) ((uint64)(a) - KERNBASE + LDLS_KALIAS)
-
 #ifndef __ASSEMBLER__
 static inline addr_t v2p(void *a) {
   return ((addr_t)(a)) - ((addr_t)KERNBASE);

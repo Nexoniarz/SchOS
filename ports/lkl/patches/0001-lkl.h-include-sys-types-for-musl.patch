@@ -1,0 +1,12 @@
+--- a/tools/lkl/include/lkl.h
++++ b/tools/lkl/include/lkl.h
+@@ -3,6 +3,9 @@
+ 
+ #include "lkl_autoconf.h"
+ 
++/* mode_t, dev_t, off_t, size_t: glibc gives them through other headers, musl does not. */
++#include <sys/types.h>
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
